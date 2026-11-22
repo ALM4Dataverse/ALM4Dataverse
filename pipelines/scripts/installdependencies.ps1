@@ -4,8 +4,10 @@
 .DESCRIPTION
     This script reads the alm-config.psd1 file to determine which PowerShell modules,
     NuGet libraries and PAC CLI version are needed for the scripts to run. Use -ForBuild
-    when the operation may build configured Power Apps code apps; Node.js is installed
-    only when that operation has at least one configured code app.
+    when the operation may build configured Power Apps code apps or Power Pages code
+    sites; Node.js is installed only when that operation has at least one configured
+    code app or code site. Configured CMR apps install their pinned cmrNodeVersion for
+    every pipeline phase.
     Use -InfrastructureOnly to install only the configured infrastructure CLIs,
     including when no infrastructure modules are configured in the current directory.
 
@@ -49,6 +51,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . $PSScriptRoot/common.ps1
+. (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 
 function Get-NodePlatform {
     $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
@@ -459,6 +462,30 @@ if ($InfrastructureOnly) {
     return
 }
 
+$lockFile = 'scriptDependencies.lock.json'
+if (Test-Path $lockFile) {
+    $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
+    $config.scriptDependencies = $lockData.scriptDependencies
+    foreach ($name in @('pacCliVersion', 'cmrCliVersion', 'cmrNodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        if ($lockData.ContainsKey($name)) {
+            $config[$name] = $lockData[$name]
+        }
+    }
+    if ($lockData.ContainsKey('nugetDependencies')) {
+        $config.nugetDependencies = $lockData.nugetDependencies
+    }
+    Write-Host "Using pinned versions from lock file"
+}
+
+$configuredCmrApps = @(Get-CmrAppEntry -Config $config -BaseDirectory (Get-Location).Path -AllowMissingProject)
+if ($configuredCmrApps.Count -gt 0) {
+    if ([string]::IsNullOrWhiteSpace([string]$config.cmrNodeVersion)) {
+        throw 'cmrNodeVersion must be configured when cmrApps are configured.'
+    }
+    Assert-CmrCliVersionSpecifier -VersionSpecifier ([string]$config.cmrCliVersion)
+    Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.cmrNodeVersion)
+}
+
 if ($ForBuild) {
     $configuredCodeApps = @()
     $configuredCodeSites = @()
@@ -476,22 +503,6 @@ if ($ForBuild) {
     else {
         Write-Host 'No Power Apps code apps or Power Pages code sites are configured; skipping Node.js installation.'
     }
-}
-
-$lockFile = 'scriptDependencies.lock.json'
-if (Test-Path $lockFile) {
-    $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
-    $config.scriptDependencies = $lockData.scriptDependencies
-    if ($lockData.ContainsKey('pacCliVersion')) {
-        $config.pacCliVersion = $lockData.pacCliVersion
-    }
-    if ($lockData.ContainsKey('nugetDependencies')) {
-        $config.nugetDependencies = $lockData.nugetDependencies
-    }
-    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
-        if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
-    }
-    Write-Host "Using pinned versions from lock file"
 }
 
 # Load PnP.PowerShell first so its authentication dependencies cannot be pre-loaded

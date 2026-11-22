@@ -679,6 +679,30 @@
     # bicepCliVersion = '0.37.4'
     # terraformCliVersion = '1.13.3'
 
+    # Experimental: Copilot Managed Runtime (CMR) apps.
+    # CMR end-to-end automation currently works only in Microsoft's 'test' cloud.
+    # App-only public-cloud deployment is blocked by Microsoft authorization.
+    # Supported values: 'public', 'test', 'preprod', 'usgov', 'usgovhigh',
+    # 'usgovdod' and 'china'. The value must match the target environment's cloud.
+    # cmrCloud = 'test'
+    #
+    # Optional CMR app IDs, or hashtables with appId, deploymentMode
+    # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
+    # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name
+    # plus '(ALM4Dataverse)' and is saved with the build.
+    # cmrApps = @(
+    #     @{
+    #         appId = '<managed-app-id-guid>'
+    #         deploymentMode = 'artifact' # or 'source' to use a platform-managed target Git repository
+    #         targetDisplayName = 'Customer Contacts (ALM4Dataverse)' # Optional
+    #     }
+    # )
+    #
+    # Optional CMR CLI and Node.js overrides. CMR CLI 1.0.1 requires Node.js
+    # 24.11 or newer. BUILD records resolved versions in scriptDependencies.lock.json.
+    # cmrCliVersion = '1.0.1'
+    # cmrNodeVersion = '24.11.1'
+
     # Client-side timeout in seconds for each solution import. Omitted uses the
     # shared default in alm-config-defaults.psd1. Increase this value when large
     # solutions time out. The CI job timeout still applies, and a timed-out client
