@@ -7,9 +7,10 @@ settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
 The picker combines the maintained organization-table catalog with the settings
 reported by the connected DEV environment. Type to filter the list, then edit
 the value before saving. Existing settings can be edited, removed, or moved
-between the pre-deployment and post-deployment phases. OrgDbOrgSettings and
-Power Platform entries are not fabricated from a static list: they are available
-to add only when the DEV metadata exposes them.
+between the pre-deployment and post-deployment phases. OrgDbOrgSettings entries
+come from the maintained community catalog and are supplemented with settings
+reported by DEV; Power Platform entries are available to add only when DEV
+metadata exposes them.
 
 Enter Boolean values as `$true` or `$false`, integer and number values without
 quotes, and text values without surrounding quotes. An empty string is valid

@@ -232,12 +232,11 @@ deployment, and enables Code Apps. The setting keys and types must match the
 target feature's documentation.
 Microsoft lists organization-table columns in the [Organization table reference](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/organization)
 and describes supported setting updates in [Read and update environment settings](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/organization-table).
-For OrgDbOrgSettings, setup reads the current property set from the DEV
-environment at runtime. Use Microsoft's [environment database settings guidance](https://learn.microsoft.com/en-us/power-platform/admin/environment-database-settings)
-and the [community-maintained settings list](https://github.com/seanmcne/OrgDbOrgSettings/blob/master/mspfedyn_/OrgDbOrgSettings/Solution/WebResources/mspfedyn_/OrgDbOrgSettings/Settings.xml)
-as references when deciding which discovered settings to configure. The
-third-party list may not include newer settings; verify each name and its type
-against current feature guidance before using it.
+For OrgDbOrgSettings, setup uses the [community-maintained settings XML](https://github.com/seanmcne/OrgDbOrgSettings/blob/master/mspfedyn_/OrgDbOrgSettings/Solution/WebResources/mspfedyn_/OrgDbOrgSettings/Settings.xml)
+as its maintained catalog and supplements it with the current property set from
+the DEV environment at runtime. Use Microsoft's [environment database settings guidance](https://learn.microsoft.com/en-us/power-platform/admin/environment-database-settings)
+as an additional reference. The third-party list may not include newer settings;
+verify each name and its type against current feature guidance before using it.
 
 Setup reads the current Power Platform environment-management settings from the
 DEV environment at runtime; unavailable or unsupported settings are therefore

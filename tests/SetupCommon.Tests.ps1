@@ -56,9 +56,11 @@ Describe 'Configuration settings menu entries' {
 }
 
 Describe 'Configuration settings runtime catalog' {
-    It 'keeps the maintained catalog limited to organization table settings' {
+    It 'includes organization table and community OrgDbOrgSettings catalog entries' {
         @(Get-SetupConfigurationSettingCatalog | Select-Object -ExpandProperty Type | Sort-Object -Unique) |
-            Should -Be @('organizationSettings')
+            Should -Be @('orgDbOrgSettings', 'organizationSettings')
+        (Get-SetupConfigurationSettingCatalog | Where-Object Name -eq 'ActivateAdditionalRefreshOfWorkflowConditions').Type |
+            Should -Be 'orgDbOrgSettings'
     }
 
     It 'infers value types for runtime metadata' {

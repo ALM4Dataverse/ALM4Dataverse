@@ -1,11 +1,11 @@
 function Get-SetupConfigurationSettingCatalog {
     <#
     .SYNOPSIS
-        Returns the maintained catalog of organization table settings.
+        Returns the maintained catalog of organization table and OrgDbOrgSettings entries.
     .DESCRIPTION
-        Organization settings are sourced from the documented public catalog. OrgDbOrgSettings
-        and Power Platform settings are discovered from the connected DEV environment instead
-        of being maintained as a potentially stale local list.
+        Organization settings are sourced from the documented public catalog and OrgDbOrgSettings
+        entries are sourced from the community XML catalog. Power Platform settings are discovered
+        from the connected DEV environment instead of being maintained as a potentially stale list.
     #>
     [CmdletBinding()]
     param()
@@ -14,6 +14,24 @@ function Get-SetupConfigurationSettingCatalog {
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; ValueType = 'Boolean'; Description = 'Enables custom controls in canvas apps.' }
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; ValueType = 'Boolean'; Description = 'Allows email monitoring for the organization.' }
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; ValueType = 'Integer'; Description = 'Maximum records returned by a retrieval operation.' }
+
+        if (-not [string]::IsNullOrWhiteSpace($script:SetupOrgDbOrgSettingsCatalogXml)) {
+            $catalogXml = [xml]$script:SetupOrgDbOrgSettingsCatalogXml
+            foreach ($setting in @($catalogXml.defaultOrgSettings.orgSetting)) {
+                if ([string]$setting.isOrganizationAttribute -eq 'true') { continue }
+                $valueType = switch ([string]$setting.settingType) {
+                    'Boolean' { 'Boolean' }
+                    'Number' { 'Number' }
+                    default { 'Text' }
+                }
+                [pscustomobject]@{
+                    Type        = 'orgDbOrgSettings'
+                    Name        = [string]$setting.name
+                    ValueType   = $valueType
+                    Description = [string]$setting.description
+                }
+            }
+        }
     )
 }
 
@@ -202,11 +220,15 @@ function Get-SetupConfigurationSettingDevDefaults {
             Write-Host "Could not read DEV Power Platform settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
 
-        $defaults.Catalog = @(
-            (Get-SetupConfigurationSettingCatalog)
-            (Get-SetupConfigurationSettingRuntimeEntries -Value $orgDbSettings -Type orgDbOrgSettings)
-            (Get-SetupConfigurationSettingRuntimeEntries -Value $powerPlatformSettings -Type powerPlatformSettings)
-        )
+        $catalogByName = @{}
+        foreach ($entry in @(
+                (Get-SetupConfigurationSettingCatalog)
+                (Get-SetupConfigurationSettingRuntimeEntries -Value $orgDbSettings -Type orgDbOrgSettings)
+                (Get-SetupConfigurationSettingRuntimeEntries -Value $powerPlatformSettings -Type powerPlatformSettings)
+            )) {
+            $catalogByName["$($entry.Type)|$($entry.Name)".ToLowerInvariant()] = $entry
+        }
+        $defaults.Catalog = @($catalogByName.Values)
     }
     catch {
         Write-Host "Could not read DEV settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
