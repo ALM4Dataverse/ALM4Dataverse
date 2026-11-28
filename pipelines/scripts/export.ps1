@@ -13,7 +13,8 @@
     version in both the source and the environment.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the export process
-    to allow for custom pre- and post-export actions.
+    to allow for custom pre- and post-export actions. Declarative data entries are
+    exported after solutions are unpacked and versioned, before the postExport hook.
 
     Inline mappings redirect unpacked components to their configured source paths
     without running buildCommand entries. Old/new comparison packages use the same
@@ -78,6 +79,8 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 
 # Read solutions configuration
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
+# Validate declarative data before exporting solutions.
+$null = @(Get-AlmDataEntry -Config $solutionsConfig)
 $exportSettings = Get-AlmExportSetting -Config $solutionsConfig
 $exportConnection = Get-DataverseConnection -GetDefault
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -374,6 +377,9 @@ if ($null -ne $exportPipeline) {
     $solutionHookResults = $exportPipeline.SolutionHookResults
     $parallelExportSolutionHookResults = $exportPipeline.ParallelExportSolutionHookResults
 }
+# Declarative configuration data runs before postExport so hooks can review or
+# post-process the generated JSON folders in the same EXPORT run.
+Invoke-AlmDataExport -Config $solutionsConfig -BaseDirectory $SourceDirectory -AdditionalContext $exportHookContext -Connection $exportConnection
 Invoke-Hook -HookType "postExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext ($exportHookContext + @{
         SolutionHookResults = $solutionHookResults
         ParallelExportSolutionHookResults = $parallelExportSolutionHookResults

@@ -62,8 +62,9 @@ The `IMPORT` pipeline for each repo is used:
 The script connects to the development target, runs the normal build process, then
 deploys every solution with `UseUnmanagedSolutions`. That switch overrides individual
 `deployUnmanaged` settings. Enabled checker rules and `preBuild`/`postBuild` hooks run,
-followed by `preDeploy`, `dataMigrations`, and `postDeploy`. There are no separate
-`preImport` or `postImport` hooks.
+followed by `preDeploy`, `dataMigrations`, declarative
+[`data`](versioning-configuration-data.md) deployment, and `postDeploy`. There
+are no separate `preImport` or `postImport` hooks.
 
 Code Apps are built and published exactly as in BUILD and DEPLOY, so a configured app
 needs a committed npm lock file and must already be in its solution. See

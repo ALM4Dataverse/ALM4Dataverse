@@ -270,16 +270,28 @@ solutions. The summary shows them in dependency order. See
 
 ![Selecting and ordering managed solutions](./screenshots/solutions-configuration.png)
 
-#### 6. Configure GitHub OIDC identity
+#### 6. Configure data
 
-When a selected credential uses workload identity federation and immutable subjects are
-not already enabled, setup asks whether to enable them for the repository. The setting is
+The optional **Configure data** step is shared with Azure DevOps setup. It manages the
+declarative `data` value that versions configuration records with the repository. The
+current jobs are listed above the menu, tables come from the selected DEV environment,
+and advanced options such as FetchXML are edited per entry. See
+[Configure data in guided setup](data-configuration.md).
+
+#### 7. Advanced
+
+**Advanced** groups repository-wide settings that most projects keep at their defaults.
+Choose **GitHub OIDC subject format** to use immutable subjects (recommended) or legacy
+subjects when at least one credential uses workload identity federation. The setting is
 changed during Apply. Review other applications that trust the repository before changing
-this repository-wide setting.
+this repository-wide setting; switching to immutable subjects can stop workflows that
+still expect legacy subjects.
 
-![GitHub OIDC immutable-subject confirmation](./screenshots/github-oidc-identity.png)
+![Advanced GitHub settings submenu](./screenshots/github-advanced-settings.png)
 
-#### 7. Preview and apply
+![GitHub OIDC subject format choice](./screenshots/github-oidc-identity.png)
+
+#### 8. Preview and apply
 
 **Preview changes** shows the generated files, the `alm-config.psd1` diff and the external
 operations that Apply will perform: repository OIDC settings, environment variables,
@@ -310,8 +322,9 @@ workflows without the settings editors:
 This mode selects an existing repository and reads the provider, repository, ref, provider
 options and branch mappings from the committed config. It does not create repositories,
 configure GitHub environments, secrets, OIDC subjects or approvals, or offer the branch,
-environment, solution, BUILD validation and OIDC editors. To change those settings, edit
-and commit `alm-config.psd1`, then run the command again. Add `-PreviewOnly` to inspect the
+environment, solution, BUILD validation, data or Advanced editors. It reads the committed
+`data` value and packages its folders. To change those settings, edit and commit
+`alm-config.psd1`, then run the command again. Add `-PreviewOnly` to inspect the
 diffs without publishing:
 
 ```powershell

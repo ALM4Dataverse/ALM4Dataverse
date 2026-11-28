@@ -157,6 +157,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
         [Parameter()][AllowNull()][object]$SolutionData,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -190,6 +191,7 @@ function Get-AzDoSetupArtifactsPreview {
             -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $BranchStates[0] -PropertyName 'BranchName')) `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $solutions `
+            -Data $Data `
             -DeploymentEnvironments @() `
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
@@ -255,6 +257,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         -BranchStates $branchStates `
         -ProviderOptions $ProviderOptions
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
+    $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -290,6 +293,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -SharedRepositoryRef $SharedRepositoryRef `
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -Solutions $solutions `
+                -Data $data `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

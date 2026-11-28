@@ -1,0 +1,112 @@
+# Configure Data In Guided Setup
+
+Both the [GitHub](github-setup.md) and [Azure DevOps](azdo-automated-setup.md) guided
+setup wizards include the same optional **Configure data** step. Use it to build the
+declarative `data` value in `alm-config.psd1` without hand-editing PowerShell until you
+need an advanced option.
+
+The step appears after **Configure solutions**. It reads the committed `data` value when
+it opens, so existing entries are retained unless you remove or change them. Closing the
+step without changes leaves the committed value in place.
+
+For the task guide and the complete property rules, see
+[Version configuration data](../usage/versioning-configuration-data.md) and
+[configuration data](../config/alm-config.md#configuration-data). For data moves that the
+declarative setting cannot express, see
+[Advanced data import and export with hooks](../config/example-hooks/data-import-export.md).
+
+## Review The Current Jobs
+
+The current jobs, tables, JSON folders, removal behavior and dependencies are shown above
+the editor menu. Review this table before adding another entry; it is the same plan EXPORT,
+BUILD and DEPLOY use.
+
+![Current configuration data jobs above the editor menu](./screenshots/data-configuration.png)
+
+Choose **Add a data entry**, **Edit a data entry**, **Remove a data entry**, or
+**Move a data entry** to change the plan. The list is updated after every action. Moving
+asks whether the entry goes above or below another entry, or to the top or bottom.
+
+## Choose A Table
+
+**Add a data entry** and **Edit a data entry** list every table in the selected DEV
+environment with its display name and logical name. Type in the search box to narrow a
+long list. When the table is not available in that environment, choose
+**Type a table logical name...** and enter the logical name directly.
+
+![Choosing a table from the environment list](./screenshots/data-entry-add.png)
+
+The environment is the solution source selected in **Configure solutions**, with the first
+configured DEV environment as a fallback. If setup cannot reach the environment, the
+table list is unavailable and the step asks for a typed logical name instead.
+
+## Configure One Entry
+
+Adding or editing an entry opens a field menu. Each item shows the current value,
+including the table, query style, dependency name, folder, columns, natural key, removal
+behavior and dependencies. Choose a field to change it and return to the menu to review
+the result.
+
+![Data entry field menu with current values](./screenshots/data-entry-menu.png)
+
+Each entry lets you set:
+
+- a **dependency name**, unique across entries; the table logical name is the default;
+- the **folder** for the JSON records, defaulting to `data/<tableName>`;
+- the **columns** to export, or blank for all non-system columns;
+- a **natural key** for file names and target matching;
+- how removed target records are handled: delete, deactivate, keep, or a custom
+  scriptblock;
+- the entries this job waits for, or `none` for an independent job.
+
+The removal choice applies when a previously exported record is no longer returned by the
+source query. Delete removes the target record, deactivate applies the entry's state and
+status values, and keep writes the deletion marker without processing it.
+
+![Choosing how removed records are handled](./screenshots/data-entry-deletion.png)
+
+The table field keeps the current table at the top of the environment list. Other fields
+pre-fill the current value, so changing one option does not require re-entering the rest.
+
+![Editing a data entry with pre-filled values](./screenshots/data-entry-edit.png)
+
+Omit `dependsOn` to keep the default serial chain. Choose `none` only when the job is
+independent and may run in parallel; see
+[Run independent jobs in parallel](../usage/versioning-configuration-data.md#run-independent-jobs-in-parallel).
+
+## Edit FetchXML
+
+Choose **Use a FetchXML query** or **Edit the FetchXML query** when the entry needs linked
+entities, grouped filters, or ordering that the column and filter options cannot express.
+FetchXML replaces columns, filters and ordering for that entry.
+
+![Editing a FetchXML query](./screenshots/data-entry-fetchxml.png)
+
+The query must contain exactly one top-level entity and match the selected table. When a
+DEV environment is available, setup executes the query against it. If execution fails,
+setup shows the Dataverse error and lets you choose **Edit FetchXML again** or
+**Continue with this FetchXML**. Continuing keeps the query for EXPORT or DEPLOY, where it
+will fail again unless the environment changes.
+
+![FetchXML validation failure with the Dataverse error](./screenshots/data-entry-fetchxml-error.png)
+
+## Advanced Editing
+
+Basic fields do not cover filters, extra cmdlet parameters, or custom deletion handlers.
+Choose **Show the data entry as text** to inspect one entry, or **Advanced editing
+(PowerShell text)** to change it. The prompt is labelled **Advanced editing** and links to
+the guidance doc. The value is one PowerShell hashtable expression and must use literal
+values and scriptblocks, just like `alm-config.psd1`.
+
+![Advanced editing for one data entry](./screenshots/data-entry-text.png)
+
+Advanced editing is intentionally per entry; there is no whole-`data` replacement step.
+FetchXML supplied through advanced editing is also executed and validated before the
+entry is accepted. See [Use FetchXML](../usage/versioning-configuration-data.md#use-fetchxml)
+for an example, and
+[advanced cmdlet parameters](../usage/versioning-configuration-data.md#advanced-cmdlet-parameters)
+for parameter overrides.
+
+> [!NOTE]
+> `-ApplyConfig` reads the committed `data` value and packages its folders. It does not
+> open the data editor; edit and commit `alm-config.psd1` to change data in that mode.

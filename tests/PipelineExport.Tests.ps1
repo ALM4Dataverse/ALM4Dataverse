@@ -48,6 +48,19 @@ public static class AlmExportMappingTestCapture
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RemainingArguments', Justification = 'The mapping regression mock inspects git pathspec arguments.')]
         param($Command, [Parameter(ValueFromRemainingArguments = $true)][string[]]$RemainingArguments)
     }
+    function Get-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        param($TableName, $FetchXml, $Columns, $FilterValues, $ActiveOnly, $OrderBy, $Top)
+    }
+    function Set-DataverseRecordsFolder {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock stub; Pester replaces the body and no Dataverse write occurs.')]
+        [CmdletBinding()]
+        param($OutputPath, [Parameter(ValueFromPipeline = $true)]$InputObject, $Connection, [switch]$withdeletions, $idproperties)
+
+        process { }
+        end { }
+    }
 }
 
 Describe 'Export and version changes' {
@@ -327,5 +340,83 @@ Describe 'Export and version changes' {
         $null = & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName 'feature/new' -DefaultBranchName main 3>&1 |
             ForEach-Object { if ($_ -is [System.Management.Automation.WarningRecord]) { $script:capturedWarnings += $_.Message } }
         $script:capturedWarnings.Count | Should -Be 0
+    }
+    It 'honors explicit data job dependencies when parallel execution is disabled' {
+        $orderPath = Join-Path $TestDrive 'data-order.log'
+        $savedOrderPath = $env:ALM4DATAVERSE_TEST_DATA_ORDER
+        $env:ALM4DATAVERSE_TEST_DATA_ORDER = $orderPath
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{}
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+    dataJobs = @{ maxParallel = 1 }
+    data = @(
+        @{ tableName = 'contoso_a'; path = 'data/a'; dependsOn = @() }
+        @{ tableName = 'contoso_c'; path = 'data/c'; dependsOn = @() }
+        @{ tableName = 'contoso_b'; path = 'data/b'; dependsOn = @('contoso_a', 'contoso_c') }
+    )
+}
+'@
+        Mock Get-DataverseRecord {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_ORDER -Value $TableName
+            [pscustomobject]@{ Id = [guid]::NewGuid() }
+        }
+        Mock Set-DataverseRecordsFolder { }
+
+        try {
+            & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -EnvironmentName TEST -BranchName main -DefaultBranchName main
+            (Get-Content -LiteralPath $orderPath) -join ',' | Should -Be 'contoso_a,contoso_c,contoso_b'
+        }
+        finally {
+            $env:ALM4DATAVERSE_TEST_DATA_ORDER = $savedOrderPath
+        }
+    }
+
+    It 'exports declarative data with cmdlet options, FetchXML and deletion markers' {
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    hooks = @{}
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+    data = @(
+        @{
+            tableName    = 'contoso_setting'
+            path         = 'data/settings'
+            columns      = @('contoso_name', 'contoso_value')
+            filterValues = @(@{ 'contoso_name:Like' = 'App.%' })
+            activeOnly   = $true
+            idProperties = @('contoso_name')
+        }
+        @{
+            path     = 'data/queues'
+            onDelete = 'none'
+            fetchXml = '<fetch><entity name="queue"><attribute name="queueid" /></entity></fetch>'
+        }
+    )
+}
+'@
+        Mock Get-DataverseRecord { [pscustomobject]@{ Id = [guid]::NewGuid() } }
+        Mock Set-DataverseRecordsFolder { }
+
+        & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -EnvironmentName TEST -BranchName main -DefaultBranchName main
+
+        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'contoso_setting' -and $null -eq $FetchXml -and $ActiveOnly -and
+            ($Columns -join ',') -eq 'contoso_name,contoso_value' -and
+            $FilterValues[0]['contoso_name:Like'] -eq 'App.%'
+        }
+        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $null -eq $TableName -and $FetchXml -like '*<entity name="queue">*'
+        }
+        Should -Invoke Set-DataverseRecordsFolder -Times 1 -Exactly -ParameterFilter {
+            $OutputPath -like '*data/settings' -and $withdeletions -and
+            ($idproperties -join ',') -eq 'contoso_name'
+        }
+        Should -Invoke Set-DataverseRecordsFolder -Times 1 -Exactly -ParameterFilter {
+            $OutputPath -like '*data/queues' -and -not $withdeletions
+        }
     }
 }

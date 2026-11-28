@@ -16,9 +16,9 @@ solutions/
     ...
   ContosoApp/
 data/
-  system/
-    export.ps1                  # Example postExport hook (no-op until customized)
-    import.ps1                  # Example postDeploy hook (no-op until customized)
+  contoso_category/             # Example declarative data folder, written by EXPORT
+    <record-id>.json
+    deletions/                  # Removed records, processed at deployment
 .github/workflows/              # GitHub Actions callers: BUILD, EXPORT, IMPORT,
                                 #   DEPLOY-<branch>, CLEANUP-RELEASES
 pipelines/                      # Azure DevOps callers: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
@@ -37,11 +37,12 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | --- | --- | --- |
 | `solutions/<unique-name>/` | **EXPORT** | Deleted and re-created from the development environment on every export. Hand edits are lost at the next EXPORT unless the same change is made in Dataverse. Review it in pull requests; don't edit it directly. |
 | `solutions/<unique-name>/Other/Solution.xml` version | **EXPORT** | Incremented when the solution changes. See [version increments](../usage/exporting-changes.md#version-increments). |
-| `alm-config.psd1` | You | Solution list and order, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
-| Hook scripts and their data folders | You, plus your export hooks | Export hooks typically write data files here, which EXPORT then commits. |
+| `alm-config.psd1` | You | Solution list and order, configuration data, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
+| `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
+| Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |
 | Caller workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
-| `data/` and `AGENTS.md` | Setup creates them, then you | Setup never overwrites them once they exist. Add application-specific agent notes to `AGENTS.md`. |
+| `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
 ## What Never Goes In The Repository
 

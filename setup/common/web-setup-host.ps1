@@ -1367,6 +1367,7 @@ function Enable-SetupWebOverride {
         'Select-FromMenu'                 = 'Read-SetupWebMenu'
         'Read-YesNo'                      = 'Read-SetupWebYesNo'
         'Read-TextWithDefault'            = 'Read-SetupWebTextWithDefault'
+        'Read-MultilineText'              = 'Read-SetupWebMultilineText'
         'Read-SecretText'                 = 'Read-SetupWebSecretText'
         'Write-Section'                   = 'Write-SetupWebSection'
         'Write-SetupDashboard'            = 'Write-SetupWebDashboard'
@@ -1388,6 +1389,7 @@ function Enable-SetupWebOverride {
         'Wait-ForUserAcknowledgement'     = 'Wait-SetupWebAcknowledgement'
         'Show-KeyValueSummaryTable'       = 'Show-SetupWebKeyValueSummaryTable'
         'Show-BranchEnvironmentMappingTable' = 'Show-SetupWebBranchEnvironmentMappingTable'
+        'Show-SetupDataEntriesTable'      = 'Show-SetupWebDataEntriesTable'
         'Show-EnvironmentConfigurationTable' = 'Show-SetupWebEnvironmentConfigurationTable'
         'Show-SpectreMetricCard'          = 'Show-SetupWebMetricCard'
         'Show-SetupFilePreview'           = 'Show-SetupWebFilePreview'
@@ -1561,7 +1563,7 @@ function Write-SetupWebPromptFrame {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$PromptText,
-        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret')][string]$PromptKind,
+        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline')][string]$PromptKind,
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
@@ -1600,6 +1602,7 @@ function Write-SetupWebPromptFrame {
         $effectiveGuidanceLines = switch ($PromptKind) {
             'Menu' { @('Choose the option that fits your setup.', 'You can return to earlier setup steps at any time.') }
             'Text' { @('Enter the requested value. When a default is available, the field is pre-filled and Reset to default restores it.') }
+            'Multiline' { @('Paste or type the complete value. Multi-line content is supported.') }
             'YesNo' { @('Choose Yes or No. The highlighted choice is the default.') }
             'Secret' { @('Input is masked while typing and is never included in setup summaries.') }
         }
@@ -1822,6 +1825,81 @@ function Read-SetupWebTextWithDefault {
     }
 }
 
+function Read-SetupWebMultilineText {
+    <#
+    .SYNOPSIS
+        Browser replacement for Read-MultilineText.
+    .DESCRIPTION
+        Publishes a textarea prompt so FetchXML and other structured values can span
+        lines. The current value is prefilled; blank input keeps it when a default
+        exists, returns an allowed empty value, or shows a validation message.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter()][string]$DefaultValue,
+        [Parameter()][string[]]$PromptGuidanceLines,
+        [Parameter()][string]$PromptGuidanceDocRelativePath,
+        [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][switch]$AllowEmpty
+    )
+
+    $navigation = Get-SetupWebPromptNavigation
+    $effectiveDefault = if ([string]::IsNullOrWhiteSpace($DefaultValue)) { $null } else { $DefaultValue }
+    $errorMessage = $null
+
+    while ($true) {
+        Write-SetupWebPromptFrame `
+            -PromptText $Prompt `
+            -PromptKind 'Multiline' `
+            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+
+        $promptState = Get-SetupWebPromptBase -Kind 'multiline' -Title $Prompt -AllowBack:$navigation.AllowBack -CancelLabel $navigation.CancelLabel
+        $promptState['default'] = $effectiveDefault
+        $promptState['allowEmpty'] = [bool]$AllowEmpty
+        $promptState['valueLabel'] = $Prompt
+        if (-not [string]::IsNullOrWhiteSpace($errorMessage)) {
+            $promptState['error'] = $errorMessage
+        }
+        $promptStateId = Publish-SetupWebPrompt -Prompt $promptState
+
+        $submittedValue = $null
+        while ($true) {
+            $action = Read-SetupWebPromptAction -PromptId $promptStateId
+            switch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')) {
+                'submit' {
+                    $submittedValue = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'value')
+                    break
+                }
+                'back' { Invoke-SetupWebBackNavigation }
+                'cancel' { Invoke-SetupWebCancelNavigation }
+            }
+            if ($null -ne $submittedValue) {
+                break
+            }
+        }
+
+        if ([string]::IsNullOrWhiteSpace($submittedValue)) {
+            if (-not [string]::IsNullOrWhiteSpace($effectiveDefault)) {
+                Complete-SetupWebPrompt
+                return $effectiveDefault
+            }
+            if ($AllowEmpty) {
+                Complete-SetupWebPrompt
+                return ''
+            }
+            $errorMessage = 'A value is required. Please try again.'
+            continue
+        }
+
+        Complete-SetupWebPrompt
+        return $submittedValue.Trim()
+    }
+}
+
 function Read-SetupWebSecretText {
     <#
     .SYNOPSIS
@@ -1894,7 +1972,7 @@ function Show-SetupWebStatusBar {
     # Browser layout owns prompt hints, so the console status bar is a no-op.
     [CmdletBinding()]
     param(
-        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Diff')][string]$PromptKind = 'Text',
+        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'Diff')][string]$PromptKind = 'Text',
         [Parameter()][switch]$SearchEnabled,
         [Parameter()][string]$StatusDetail
     )
@@ -2063,7 +2141,7 @@ function Show-SetupWebKeyValueSummaryTable {
     # Captures a key/value table for the next prompt or review screen.
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][hashtable]$Values,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Values,
         [Parameter()][string]$Heading = 'Summary'
     )
 
@@ -2150,6 +2228,32 @@ function Show-SetupWebBranchEnvironmentMappingTable {
             type    = 'table'
             heading = 'Branch environment mappings'
             columns = @('Branch', 'DEV environment', 'Deployment environments', 'BUILD validation')
+            rows    = $rows
+        })
+}
+
+function Show-SetupWebDataEntriesTable {
+    # Captures the data job plan as a browser table without running the console renderer.
+    [CmdletBinding()]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+
+    $items = @($Entries)
+    $rows = @(
+        foreach ($entry in $items) {
+            , @(
+                (Get-SetupDataJobName -Entry $entry)
+                (Get-SetupDataTableName -Entry $entry)
+                (Get-SetupDataEntryPath -Entry $entry)
+                (Get-SetupDataRemovalLabel -Entry $entry)
+                (Get-SetupDataDependencyLabel -Entry $entry)
+            )
+        }
+    )
+
+    Add-SetupWebContentBlock -Block ([ordered]@{
+            type    = 'table'
+            heading = 'Configuration data'
+            columns = @('Job', 'Table', 'Folder', 'Removal', 'Depends on')
             rows    = $rows
         })
 }

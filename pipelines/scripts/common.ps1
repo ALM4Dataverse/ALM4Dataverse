@@ -1922,6 +1922,1149 @@ function Write-AlmBuildVersionInfo {
         Write-Host "##[endgroup]"
     }
 
+function ConvertTo-AlmDataTableName {
+    <#
+    .SYNOPSIS
+        Validates a Dataverse table logical name used by a data entry.
+    .DESCRIPTION
+        Rejects blank names and characters outside the logical-name shape. The
+        validated name becomes a default folder segment, so separators and dot
+        segments cannot escape the data path.
+    #>
+    [OutputType([string])]
+    param(
+        [AllowEmptyString()][string]$TableName,
+        [Parameter(Mandatory)][string]$EntryLabel
+    )
+
+    if ([string]::IsNullOrWhiteSpace($TableName)) {
+        throw "Configuration data $EntryLabel must specify tableName or a fetchXml containing exactly one top-level <entity name='...'> element."
+    }
+    $trimmed = $TableName.Trim()
+    if ($trimmed -notmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+        throw "Configuration data $EntryLabel has invalid tableName '$trimmed'. Use the table logical name, for example 'contoso_setting'."
+    }
+    return $trimmed
+}
+
+function ConvertTo-AlmDataPath {
+    <#
+    .SYNOPSIS
+        Validates and normalizes a repository-relative configuration data folder.
+    .DESCRIPTION
+        Replaces backslashes with forward slashes and rejects rooted paths plus
+        empty, '.' and '..' segments. Returns the normalized relative path used
+        for both the source checkout and the build artifact.
+    #>
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$EntryLabel
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        throw "Configuration data $EntryLabel must have a non-empty path."
+    }
+    $normalized = $Path.Trim().Replace('\', '/').TrimEnd('/')
+    if ([System.IO.Path]::IsPathRooted($normalized) -or $normalized -match '^[A-Za-z]:') {
+        throw "Configuration data $EntryLabel path '$Path' must be relative to the repository or artifact root."
+    }
+    foreach ($segment in $normalized.Split('/')) {
+        if ($segment -eq '' -or $segment -eq '.' -or $segment -eq '..') {
+            throw "Configuration data $EntryLabel path '$Path' must not contain empty, '.' or '..' segments."
+        }
+    }
+    return $normalized
+}
+
+function ConvertTo-AlmDataStringArray {
+    <#
+    .SYNOPSIS
+        Normalizes a scalar or array property to a non-empty string array.
+    .DESCRIPTION
+        A single string becomes a one-item array. Null returns an empty array.
+        Blank or non-string items fail so cmdlet errors point at configuration
+        instead of a later parameter binding failure.
+    #>
+    [OutputType([string[]])]
+    param(
+        $Value,
+        [Parameter(Mandatory)][string]$PropertyName,
+        [Parameter(Mandatory)][string]$EntryLabel
+    )
+
+    if ($null -eq $Value) {
+        return @()
+    }
+    if ($Value -is [string]) {
+        $items = @($Value)
+    }
+    elseif ($Value -is [array]) {
+        $items = @($Value)
+    }
+    else {
+        throw "Configuration data $EntryLabel property '$PropertyName' must be a string or an array of strings."
+    }
+    foreach ($item in $items) {
+        if ($item -isnot [string] -or [string]::IsNullOrWhiteSpace($item)) {
+            throw "Configuration data $EntryLabel property '$PropertyName' must contain only non-empty strings."
+        }
+    }
+    return ,[string[]]$items
+}
+
+function ConvertTo-AlmDataMatchOn {
+    <#
+    .SYNOPSIS
+        Normalizes matchOn values to the String[][] shape required by the cmdlets.
+    .DESCRIPTION
+        A flat list of column names is one match set; nested lists are fallback
+        sets tried in order. Explicit null returns null so the caller can omit
+        MatchOn, while an empty array disables the idProperties-derived default.
+    #>
+    param(
+        $Value,
+        [Parameter(Mandatory)][string]$EntryLabel
+    )
+
+    if ($null -eq $Value) {
+        return $null
+    }
+    if ($Value -is [string]) {
+        $Value = @($Value)
+    }
+    if ($Value -isnot [array]) {
+        throw "Configuration data $EntryLabel property 'matchOn' must be a column name, an array of column names, or an array of arrays of column names."
+    }
+
+    if ($Value.Count -eq 0) {
+        return ,@()
+    }
+
+    $sets = [System.Collections.Generic.List[string[]]]::new()
+    $hasNestedSet = @($Value | Where-Object { $_ -is [array] }).Count -gt 0
+    if (-not $hasNestedSet) {
+        foreach ($column in $Value) {
+            if ($column -isnot [string] -or [string]::IsNullOrWhiteSpace($column)) {
+                throw "Configuration data $EntryLabel property 'matchOn' must contain only non-empty column names."
+            }
+        }
+        $sets.Add([string[]]@($Value))
+    }
+    else {
+        foreach ($item in $Value) {
+            if ($item -isnot [array]) {
+                throw "Configuration data $EntryLabel property 'matchOn' mixes nested and flat match sets. Use either a flat column list or nested lists, not both."
+            }
+            $set = @($item)
+            if ($set.Count -eq 0) {
+                throw "Configuration data $EntryLabel property 'matchOn' must not contain an empty match set."
+            }
+            foreach ($column in $set) {
+                if ($column -isnot [string] -or [string]::IsNullOrWhiteSpace($column)) {
+                    throw "Configuration data $EntryLabel property 'matchOn' must contain only non-empty column names."
+                }
+            }
+            $sets.Add([string[]]$set)
+        }
+    }
+
+    return ,$sets.ToArray()
+}
+
+function ConvertTo-AlmDataParameterMap {
+    <#
+    .SYNOPSIS
+        Copies a configured pass-through parameter map and rejects reserved keys.
+    .DESCRIPTION
+        Reserved keys are supplied by the data entry or by the runtime pipeline, so
+        allowing them here would produce contradictory or ambiguous cmdlet calls.
+        Values are copied without evaluation; scriptblocks resolve at execution.
+    #>
+    [OutputType([hashtable])]
+    param(
+        $Value,
+        [Parameter(Mandatory)][string]$PropertyName,
+        [Parameter(Mandatory)][string]$EntryLabel,
+        [Parameter(Mandatory)][string[]]$ReservedKeys
+    )
+
+    $parameters = @{}
+    if ($null -eq $Value) {
+        return $parameters
+    }
+    if ($Value -isnot [System.Collections.IDictionary]) {
+        throw "Configuration data $EntryLabel property '$PropertyName' must be a hashtable of cmdlet parameters."
+    }
+    foreach ($key in $Value.Keys) {
+        $keyText = [string]$key
+        $reservedKey = @($ReservedKeys | Where-Object { $_ -ieq $keyText })
+        if ($reservedKey.Count -gt 0) {
+            throw "Configuration data $EntryLabel property '$PropertyName' must not set the reserved parameter '$($reservedKey[0])'."
+        }
+        $parameters[$keyText] = $Value[$key]
+    }
+    return $parameters
+}
+
+function Resolve-AlmDataParameterValue {
+    <#
+    .SYNOPSIS
+        Evaluates scriptblocks recursively inside a configured data parameter value.
+    .DESCRIPTION
+        Scriptblocks receive the deployment or export context and must emit one
+        value. Hashtables and arrays keep their shape, and nested scriptblocks
+        resolve the same way, so filters and pass-through parameters can compute
+        values without a custom hook.
+    #>
+    param(
+        $Value,
+        [Parameter(Mandatory)][hashtable]$Context,
+        [Parameter(Mandatory)][string]$EntryLabel,
+        [Parameter(Mandatory)][string]$MapName
+    )
+
+    if ($Value -is [scriptblock]) {
+        $output = @(& $Value $Context)
+        if ($output.Count -eq 1 -and $output[0] -is [scriptblock]) {
+            $output = @(& $output[0] $Context)
+        }
+        if ($output.Count -ne 1) {
+            throw "Scriptblock for '$MapName' in configuration data $EntryLabel must emit exactly one value; emitted $($output.Count)."
+        }
+        return ,$output[0]
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $resolved = @{}
+        foreach ($key in $Value.Keys) {
+            $resolved[$key] = Resolve-AlmDataParameterValue -Value $Value[$key] -Context $Context -EntryLabel $EntryLabel -MapName "$MapName.$key"
+        }
+        return ,$resolved
+    }
+    if ($Value -is [array]) {
+        $resolved = @(
+            foreach ($item in $Value) {
+                Resolve-AlmDataParameterValue -Value $item -Context $Context -EntryLabel $EntryLabel -MapName $MapName
+            }
+        )
+        return ,$resolved
+    }
+    return $Value
+}
+
+function Resolve-AlmDataParameterMap {
+    <#
+    .SYNOPSIS
+        Resolves every value in a data parameter map with the supplied context.
+    #>
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$Parameters,
+        [Parameter(Mandatory)][hashtable]$Context,
+        [Parameter(Mandatory)][string]$EntryLabel,
+        [Parameter(Mandatory)][string]$MapName
+    )
+
+    $resolved = @{}
+    foreach ($key in $Parameters.Keys) {
+        $resolved[$key] = Resolve-AlmDataParameterValue -Value $Parameters[$key] -Context $Context -EntryLabel $EntryLabel -MapName "$MapName.$key"
+    }
+    return $resolved
+}
+
+function Get-AlmDataEntry {
+    <#
+    .SYNOPSIS
+        Validates and normalizes the declarative 'data' configuration entries.
+    .DESCRIPTION
+        A missing or null data setting returns no entries. Each item is a table
+        logical name string or a hashtable. Unknown properties fail so typos are
+        visible before EXPORT, BUILD or DEPLOY starts. FetchXML entries own the
+        entity, attributes, filters, links and order, so combining fetchXml with
+        simple query properties fails instead of silently dropping them. tableName
+        is inferred from a single top-level FetchXML entity and must match when
+        both are supplied. Paths must be relative and unique. Returned entries
+        keep export, deploy and delete parameter maps unresolved so scriptblocks
+        can see the operation-specific context.
+    .PARAMETER Config
+        Merged alm-config.psd1 hashtable.
+    .OUTPUTS
+        Objects with TableName, Path, FetchXml, IdProperties, MatchOn, OnDelete,
+        DeleteState, ExportParameters, DeployParameters and DeleteParameters.
+    #>
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    if (-not $Config.Contains('data') -or $null -eq $Config['data']) {
+        return @()
+    }
+    if ($Config['data'] -isnot [array]) {
+        throw 'The data setting must be an array of configuration data entries; wrap a single entry in @().'
+    }
+
+    $allowedKeys = @(
+        'name', 'dependsOn', 'tableName', 'path', 'fetchXml', 'columns', 'excludeColumns',
+        'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy',
+        'top', 'idProperties', 'matchOn', 'lookupColumns', 'ignoreProperties',
+        'noUpdateColumns', 'noCreate', 'noUpdate', 'createOnly', 'upsert', 'onDelete',
+        'deleteState', 'exportParameters', 'deployParameters', 'deleteParameters'
+    )
+    $fetchXmlConflictKeys = @('columns', 'excludeColumns', 'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top')
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    for ($index = 0; $index -lt $Config['data'].Count; $index++) {
+        $item = $Config['data'][$index]
+        $entryLabel = "entry $($index + 1)"
+        if ($item -is [string]) {
+            $item = @{ tableName = $item }
+        }
+        if ($item -isnot [System.Collections.IDictionary]) {
+            throw "Configuration data $entryLabel must be a table name string or a hashtable."
+        }
+
+        $unknownKeys = @($item.Keys | Where-Object { [string]$_ -notin $allowedKeys })
+        if ($unknownKeys.Count -gt 0) {
+            throw "Configuration data $entryLabel has unknown properties: $($unknownKeys -join ', '). Supported properties: $($allowedKeys -join ', ')."
+        }
+
+        $fetchXml = ''
+        if ($item.Contains('fetchXml') -and $null -ne $item['fetchXml']) {
+            if ($item['fetchXml'] -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$item['fetchXml'])) {
+                throw "Configuration data $entryLabel property 'fetchXml' must be a non-empty string."
+            }
+            $fetchXml = [string]$item['fetchXml']
+        }
+
+        $configuredTableName = ''
+        if ($item.Contains('tableName') -and $null -ne $item['tableName']) {
+            if ($item['tableName'] -isnot [string]) {
+                throw "Configuration data $entryLabel property 'tableName' must be a string."
+            }
+            # A blank tableName defers to the FetchXML entity name.
+            if (-not [string]::IsNullOrWhiteSpace($item['tableName'])) {
+                $configuredTableName = ConvertTo-AlmDataTableName -TableName $item['tableName'] -EntryLabel $entryLabel
+            }
+        }
+
+        if ($fetchXml) {
+            $conflictingKeys = @($fetchXmlConflictKeys | Where-Object { $item.Contains($_) -and $null -ne $item[$_] })
+            if ($conflictingKeys.Count -gt 0) {
+                throw "Configuration data $entryLabel combines 'fetchXml' with simple query properties that FetchXML controls itself: $($conflictingKeys -join ', '). Express columns, filters and ordering inside the FetchXML."
+            }
+            try {
+                [xml]$fetchDocument = $fetchXml
+            }
+            catch {
+                throw "Configuration data $entryLabel property 'fetchXml' is not valid XML: $($_.Exception.Message)"
+            }
+            if ($fetchDocument.DocumentElement.LocalName -ne 'fetch') {
+                throw "Configuration data $entryLabel property 'fetchXml' must have a <fetch> root element."
+            }
+            $entityElements = @($fetchDocument.DocumentElement.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.LocalName -eq 'entity' })
+            if ($entityElements.Count -ne 1) {
+                throw "Configuration data $entryLabel property 'fetchXml' must contain exactly one top-level <entity> element; found $($entityElements.Count). Split multiple entities into separate data entries."
+            }
+            $fetchTableName = ConvertTo-AlmDataTableName -TableName ([string]$entityElements[0].GetAttribute('name')) -EntryLabel "$entryLabel fetchXml entity"
+            if ($configuredTableName -and $configuredTableName -ine $fetchTableName) {
+                throw "Configuration data $entryLabel tableName '$configuredTableName' does not match the fetchXml entity name '$fetchTableName'."
+            }
+            $configuredTableName = $fetchTableName
+        }
+        elseif (-not $configuredTableName) {
+            throw "Configuration data $entryLabel must specify tableName or fetchXml."
+        }
+
+        $entryLabel = "'$configuredTableName' ($entryLabel)"
+        $path = if ($item.Contains('path') -and $null -ne $item['path']) {
+            if ($item['path'] -isnot [string]) {
+                throw "Configuration data $entryLabel property 'path' must be a relative folder path string."
+            }
+            ConvertTo-AlmDataPath -Path $item['path'] -EntryLabel $entryLabel
+        }
+        else {
+            "data/$configuredTableName"
+        }
+        if (-not $paths.Add($path)) {
+            throw "Configuration data $entryLabel path '$path' is also used by another entry. Each entry needs its own folder."
+        }
+
+        $idProperties = @('Id')
+        if ($item.Contains('idProperties') -and $null -ne $item['idProperties']) {
+            $idProperties = ConvertTo-AlmDataStringArray -Value $item['idProperties'] -PropertyName 'idProperties' -EntryLabel $entryLabel
+            if ($idProperties.Count -eq 0) {
+                throw "Configuration data $entryLabel property 'idProperties' must contain at least one column name."
+            }
+        }
+
+        $matchOn = $null
+        if ($item.Contains('matchOn') -and $null -ne $item['matchOn']) {
+            $matchOn = ConvertTo-AlmDataMatchOn -Value $item['matchOn'] -EntryLabel $entryLabel
+        }
+        elseif (@($idProperties | Where-Object { $_ -ine 'Id' }).Count -gt 0) {
+            # A natural-key file name implies the same key must identify the target
+            # record, otherwise re-deployments would create duplicates.
+            $matchOn = ,[string[]]$idProperties
+        }
+
+        $exportParameters = @{}
+        if ($item.Contains('columns') -and $null -ne $item['columns']) {
+            $exportParameters['Columns'] = ConvertTo-AlmDataStringArray -Value $item['columns'] -PropertyName 'columns' -EntryLabel $entryLabel
+        }
+        if ($item.Contains('excludeColumns') -and $null -ne $item['excludeColumns']) {
+            $exportParameters['ExcludeColumns'] = ConvertTo-AlmDataStringArray -Value $item['excludeColumns'] -PropertyName 'excludeColumns' -EntryLabel $entryLabel
+        }
+        if ($exportParameters.ContainsKey('Columns') -and $exportParameters.ContainsKey('ExcludeColumns')) {
+            throw "Configuration data $entryLabel must not combine 'columns' with 'excludeColumns'; the export cmdlet ignores ExcludeColumns when Columns is supplied."
+        }
+        foreach ($filterKey in @('filterValues', 'excludeFilterValues')) {
+            if (-not $item.Contains($filterKey) -or $null -eq $item[$filterKey]) {
+                continue
+            }
+            $filterValue = $item[$filterKey]
+            if ($filterValue -is [System.Collections.IDictionary]) {
+                $filterItems = @($filterValue)
+            }
+            elseif ($filterValue -is [array]) {
+                $filterItems = @($filterValue)
+            }
+            else {
+                throw "Configuration data $entryLabel property '$filterKey' must be a hashtable or an array of hashtables."
+            }
+            foreach ($filterItem in $filterItems) {
+                if ($filterItem -isnot [System.Collections.IDictionary]) {
+                    throw "Configuration data $entryLabel property '$filterKey' must contain only hashtables."
+                }
+            }
+            $parameterName = if ($filterKey -eq 'filterValues') { 'FilterValues' } else { 'ExcludeFilterValues' }
+            $exportParameters[$parameterName] = $filterItems
+        }
+        if ($item.Contains('excludeFilterOr') -and $null -ne $item['excludeFilterOr']) {
+            if ($item['excludeFilterOr'] -isnot [bool]) {
+                throw "Configuration data $entryLabel property 'excludeFilterOr' must be `$true or `$false."
+            }
+            $exportParameters['ExcludeFilterOr'] = $item['excludeFilterOr']
+        }
+        if ($item.Contains('activeOnly') -and $null -ne $item['activeOnly']) {
+            if ($item['activeOnly'] -isnot [bool]) {
+                throw "Configuration data $entryLabel property 'activeOnly' must be `$true or `$false."
+            }
+            $exportParameters['ActiveOnly'] = $item['activeOnly']
+        }
+        if ($item.Contains('orderBy') -and $null -ne $item['orderBy']) {
+            $exportParameters['OrderBy'] = ConvertTo-AlmDataStringArray -Value $item['orderBy'] -PropertyName 'orderBy' -EntryLabel $entryLabel
+        }
+        if ($item.Contains('top') -and $null -ne $item['top']) {
+            if ($item['top'] -isnot [int] -or $item['top'] -lt 1) {
+                throw "Configuration data $entryLabel property 'top' must be a positive integer."
+            }
+            $exportParameters['Top'] = $item['top']
+        }
+
+        $deployParameters = @{}
+        foreach ($booleanKey in @('noCreate', 'noUpdate', 'createOnly', 'upsert')) {
+            if ($item.Contains($booleanKey) -and $null -ne $item[$booleanKey]) {
+                if ($item[$booleanKey] -isnot [bool]) {
+                    throw "Configuration data $entryLabel property '$booleanKey' must be `$true or `$false."
+                }
+                if ($item[$booleanKey]) {
+                    $parameterName = @{ noCreate = 'NoCreate'; noUpdate = 'NoUpdate'; createOnly = 'CreateOnly'; upsert = 'Upsert' }[$booleanKey]
+                    $deployParameters[$parameterName] = $true
+                }
+            }
+        }
+        if ($deployParameters.ContainsKey('Upsert')) {
+            if ($deployParameters.ContainsKey('CreateOnly') -or $deployParameters.ContainsKey('NoCreate') -or $deployParameters.ContainsKey('NoUpdate')) {
+                throw "Configuration data $entryLabel must not combine 'upsert' with createOnly, noCreate or noUpdate."
+            }
+            if ($null -eq $matchOn -or @($matchOn).Count -eq 0) {
+                throw "Configuration data $entryLabel requires matchOn when 'upsert' is enabled; Upsert needs a table alternate key."
+            }
+            if (@($matchOn).Count -gt 1) {
+                throw "Configuration data $entryLabel property 'matchOn' must be a single match set when 'upsert' is enabled."
+            }
+        }
+        if ($deployParameters.ContainsKey('CreateOnly') -and ($deployParameters.ContainsKey('NoCreate') -or $deployParameters.ContainsKey('NoUpdate'))) {
+            throw "Configuration data $entryLabel must not combine 'createOnly' with noCreate or noUpdate."
+        }
+        if ($item.Contains('lookupColumns') -and $null -ne $item['lookupColumns']) {
+            if ($item['lookupColumns'] -isnot [System.Collections.IDictionary]) {
+                throw "Configuration data $entryLabel property 'lookupColumns' must be a hashtable."
+            }
+            $lookupColumns = @{}
+            foreach ($key in $item['lookupColumns'].Keys) {
+                $lookupColumns[[string]$key] = $item['lookupColumns'][$key]
+            }
+            $deployParameters['LookupColumns'] = $lookupColumns
+        }
+        if ($item.Contains('ignoreProperties') -and $null -ne $item['ignoreProperties']) {
+            $deployParameters['IgnoreProperties'] = ConvertTo-AlmDataStringArray -Value $item['ignoreProperties'] -PropertyName 'ignoreProperties' -EntryLabel $entryLabel
+        }
+        if ($item.Contains('noUpdateColumns') -and $null -ne $item['noUpdateColumns']) {
+            $deployParameters['NoUpdateColumns'] = ConvertTo-AlmDataStringArray -Value $item['noUpdateColumns'] -PropertyName 'noUpdateColumns' -EntryLabel $entryLabel
+        }
+
+        # File names and target matching read exported columns. Validate explicit
+        # column lists; scriptblock values are resolved later and are not inspected.
+        if (-not $fetchXml) {
+            $identifyingColumns = [System.Collections.Generic.List[string]]::new()
+            foreach ($column in @($idProperties)) {
+                if ($column -ine 'Id' -and -not $identifyingColumns.Contains($column)) { $identifyingColumns.Add($column) }
+            }
+            if ($null -ne $matchOn) {
+                foreach ($matchSet in @($matchOn)) {
+                    foreach ($column in @($matchSet)) {
+                        if ($column -ine 'Id' -and -not $identifyingColumns.Contains($column)) { $identifyingColumns.Add($column) }
+                    }
+                }
+            }
+            foreach ($columnListName in @('Columns', 'ExcludeColumns')) {
+                if (-not $exportParameters.ContainsKey($columnListName)) { continue }
+                $columnList = $exportParameters[$columnListName]
+                if ($columnList -is [string]) { $columnList = @($columnList) }
+                if ($columnList -isnot [array] -or @($columnList | Where-Object { $_ -isnot [string] }).Count -gt 0) { continue }
+                # Get-DataverseRecord accepts a :Raw or :Display suffix; the
+                # exported property keeps the plain logical name.
+                $plainColumnList = @($columnList | ForEach-Object { $_ -replace ':(?i)(raw|display)$', '' })
+                foreach ($column in $identifyingColumns) {
+                    $isMissing = $columnListName -eq 'Columns' -and $column -notin $plainColumnList
+                    $isExcluded = $columnListName -eq 'ExcludeColumns' -and $column -in $plainColumnList
+                    if ($isMissing) {
+                        throw "Configuration data $entryLabel property 'columns' must include column '$column' because idProperties or matchOn needs it."
+                    }
+                    if ($isExcluded) {
+                        throw "Configuration data $entryLabel property 'excludeColumns' must not exclude column '$column' because idProperties or matchOn needs it."
+                    }
+                }
+            }
+        }
+
+        $onDelete = 'delete'
+        if ($item.Contains('onDelete') -and $null -ne $item['onDelete']) {
+            if ($item['onDelete'] -is [scriptblock]) {
+                $onDelete = $item['onDelete']
+            }
+            elseif ($item['onDelete'] -is [string] -and ([string]$item['onDelete']).Trim().ToLowerInvariant() -in @('delete', 'deactivate', 'none')) {
+                $onDelete = ([string]$item['onDelete']).Trim().ToLowerInvariant()
+            }
+            else {
+                throw "Configuration data $entryLabel property 'onDelete' must be 'delete', 'deactivate', 'none', or a scriptblock."
+            }
+        }
+
+        $deleteState = @{ statecode = 1 }
+        if ($item.Contains('deleteState') -and $null -ne $item['deleteState']) {
+            if ($onDelete -ne 'deactivate') {
+                throw "Configuration data $entryLabel property 'deleteState' is only used when 'onDelete' is 'deactivate'."
+            }
+            if ($item['deleteState'] -isnot [System.Collections.IDictionary]) {
+                throw "Configuration data $entryLabel property 'deleteState' must be a hashtable of statecode/statuscode values."
+            }
+            $deleteState = @{}
+            foreach ($key in $item['deleteState'].Keys) {
+                $deleteState[[string]$key] = $item['deleteState'][$key]
+            }
+            if (-not $deleteState.ContainsKey('statecode') -and -not $deleteState.ContainsKey('statuscode')) {
+                throw "Configuration data $entryLabel property 'deleteState' must set statecode, statuscode, or both."
+            }
+        }
+
+        $jobName = $configuredTableName
+        if ($item.Contains('name') -and $null -ne $item['name']) {
+            if ($item['name'] -isnot [string] -or [string]::IsNullOrWhiteSpace($item['name'])) {
+                throw "Configuration data $entryLabel property 'name' must be a non-empty string."
+            }
+            $jobName = $item['name'].Trim()
+            if ($jobName -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') {
+                throw "Configuration data $entryLabel property 'name' '$jobName' may contain only letters, digits, '_', '.' and '-'."
+            }
+        }
+
+        $dependsOnProvided = $false
+        $explicitDependsOn = @()
+        if ($item.Contains('dependsOn') -and $null -ne $item['dependsOn']) {
+            $dependsOnProvided = $true
+            $explicitDependsOn = ConvertTo-AlmDataStringArray -Value $item['dependsOn'] -PropertyName 'dependsOn' -EntryLabel $entryLabel
+        }
+
+        $entryExportParameters = ConvertTo-AlmDataParameterMap -Value $(if ($item.Contains('exportParameters')) { $item['exportParameters'] } else { $null }) -PropertyName 'exportParameters' -EntryLabel $entryLabel -ReservedKeys @('TableName', 'Connection', 'FetchXml')
+        foreach ($key in $entryExportParameters.Keys) {
+            $exportParameters[$key] = $entryExportParameters[$key]
+        }
+        if ($fetchXml) {
+            $exportParameters['FetchXml'] = $fetchXml
+        }
+
+        $entryDeployParameters = ConvertTo-AlmDataParameterMap -Value $(if ($item.Contains('deployParameters')) { $item['deployParameters'] } else { $null }) -PropertyName 'deployParameters' -EntryLabel $entryLabel -ReservedKeys @('TableName', 'Connection', 'InputObject', 'Id')
+        foreach ($key in $entryDeployParameters.Keys) {
+            $deployParameters[$key] = $entryDeployParameters[$key]
+        }
+
+        $deleteParameters = ConvertTo-AlmDataParameterMap -Value $(if ($item.Contains('deleteParameters')) { $item['deleteParameters'] } else { $null }) -PropertyName 'deleteParameters' -EntryLabel $entryLabel -ReservedKeys @('TableName', 'Connection', 'InputObject', 'Id', 'IfExists')
+        if ($null -ne $matchOn -and -not $deleteParameters.ContainsKey('MatchOn') -and -not $deployParameters.ContainsKey('MatchOn')) {
+            $deleteParameters['MatchOn'] = $matchOn
+        }
+        elseif ($deployParameters.ContainsKey('MatchOn') -and -not $deleteParameters.ContainsKey('MatchOn')) {
+            $deleteParameters['MatchOn'] = $deployParameters['MatchOn']
+        }
+
+        $entries.Add([pscustomobject]@{
+            Name             = $jobName
+            DependsOn        = @()
+            DependsOnProvided = $dependsOnProvided
+            PendingDependsOn = @($explicitDependsOn)
+            TableName        = $configuredTableName
+            Path             = $path
+            FetchXml         = $fetchXml
+            IdProperties     = $idProperties
+            MatchOn          = $matchOn
+            OnDelete         = $onDelete
+            DeleteState      = $deleteState
+            ExportParameters = $exportParameters
+            DeployParameters = $deployParameters
+            DeleteParameters = $deleteParameters
+        })
+    }
+
+    $entriesByName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) {
+        if ($entriesByName.ContainsKey($entry.Name)) {
+            throw "Configuration data job name '$($entry.Name)' is used more than once. Set a unique 'name' on entries that share a table."
+        }
+        $entriesByName[$entry.Name] = $entry
+    }
+
+    for ($entryIndex = 0; $entryIndex -lt $entries.Count; $entryIndex++) {
+        $entry = $entries[$entryIndex]
+        $requestedDependencies = if ($entry.DependsOnProvided) {
+            @($entry.PendingDependsOn)
+        }
+        else {
+            # No dependsOn keeps the historical behavior: every entry waits for all
+            # entries listed before it, so the default plan is fully serial.
+            $previousNames = [System.Collections.Generic.List[string]]::new()
+            for ($previousIndex = 0; $previousIndex -lt $entryIndex; $previousIndex++) {
+                $previousNames.Add($entries[$previousIndex].Name)
+            }
+            $previousNames.ToArray()
+        }
+
+        $effectiveDependencies = [System.Collections.Generic.List[string]]::new()
+        $seenDependencies = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($dependencyName in @($requestedDependencies)) {
+            if ($dependencyName -ieq $entry.Name) {
+                throw "Configuration data job '$($entry.Name)' must not depend on itself."
+            }
+            if (-not $entriesByName.ContainsKey($dependencyName)) {
+                throw "Configuration data job '$($entry.Name)' depends on unknown job '$dependencyName'. Use another entry's name or tableName."
+            }
+            if ($seenDependencies.Add($dependencyName)) {
+                $effectiveDependencies.Add($entriesByName[$dependencyName].Name)
+            }
+        }
+        $entry.DependsOn = $effectiveDependencies.ToArray()
+    }
+
+    # Kahn's algorithm detects cycles without relying on recursion depth. The
+    # default chain cannot cycle, but explicit dependsOn can.
+    $remainingNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) { $null = $remainingNames.Add($entry.Name) }
+    while ($remainingNames.Count -gt 0) {
+        $resolvedAny = $false
+        foreach ($entryName in @($remainingNames)) {
+            $entry = $entriesByName[$entryName]
+            $unresolvedDependencies = @($entry.DependsOn | Where-Object { $remainingNames.Contains($_) })
+            if ($unresolvedDependencies.Count -eq 0) {
+                $null = $remainingNames.Remove($entryName)
+                $resolvedAny = $true
+            }
+        }
+        if (-not $resolvedAny) {
+            throw "Configuration data job dependencies contain a cycle involving: $((@($remainingNames) | Sort-Object) -join ', ')."
+        }
+    }
+
+    return $entries.ToArray()
+}
+
+function Get-AlmDataJobSetting {
+    <#
+    .SYNOPSIS
+        Validates the data job scheduler setting.
+    .DESCRIPTION
+        Missing/null/empty values keep the default of two concurrent jobs. Values
+        must be integers from 1 to 8; maxParallel = 1 forces sequential data jobs.
+        Jobs only run concurrently when an entry supplies dependsOn; the default
+        dependency chain remains serial regardless of this limit.
+    #>
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $settings = @{ maxParallel = 2 }
+    if ($Config.Contains('dataJobs') -and $null -ne $Config['dataJobs']) {
+        $configured = $Config['dataJobs']
+        if ($configured -isnot [System.Collections.IDictionary]) {
+            throw 'dataJobs must be a hashtable.'
+        }
+        if ($configured.Contains('maxParallel') -and $null -ne $configured['maxParallel']) {
+            $value = $configured['maxParallel']
+            if ($value -is [string] -and [string]::IsNullOrEmpty($value)) {
+                # Keep the default for blank values, matching other settings.
+            }
+            else {
+                $settings.maxParallel = $value
+            }
+        }
+    }
+    if ($settings.maxParallel -isnot [int] -or $settings.maxParallel -lt 1 -or $settings.maxParallel -gt 8) {
+        throw 'dataJobs.maxParallel must be an integer between 1 and 8.'
+    }
+    return $settings
+}
+
+function Get-AlmDataConnectionClone {
+    <#
+    .SYNOPSIS
+        Creates an independent Dataverse client for one parallel data job.
+    .DESCRIPTION
+        A null connection yields null so sequential or file-only jobs can run
+        without one. A non-null connection must expose a one-argument Clone method,
+        matching the parallel export scheduler. The caller owns and disposes the clone.
+    #>
+    param($Connection)
+
+    if ($null -eq $Connection) {
+        return $null
+    }
+    $cloneMethod = $Connection.GetType().GetMethods() | Where-Object {
+        $_.Name -eq 'Clone' -and $_.GetParameters().Count -eq 1
+    } | Select-Object -First 1
+    if (-not $cloneMethod) {
+        throw 'Data job parallelism requires a cloneable Dataverse connection. Set dataJobs.maxParallel = 1 to run data jobs sequentially.'
+    }
+    $clone = $cloneMethod.Invoke($Connection, [object[]]@($null))
+    if ($null -eq $clone) {
+        throw 'Dataverse connection cloning returned no client for a parallel data job.'
+    }
+    return ,$clone
+}
+
+function Invoke-AlmDataJobPhase {
+    <#
+    .SYNOPSIS
+        Runs one data phase with dependency-aware in-process or parallel execution.
+    .DESCRIPTION
+        Jobs carry Name, DependsOn, DependsOnProvided, ForceSequential and Action.
+        The default dependency chain is evaluated by Get-AlmDataEntry; this helper
+        only schedules ready jobs. With explicit dependencies and maxParallel > 1,
+        ready jobs run in thread jobs with cloned connections; otherwise every job
+        runs in the current runspace in list order. ReverseDependencies inverts the
+        edges for deletion, so dependents are removed before their dependencies.
+        A failure stops pending work, removes jobs, disposes clones and throws;
+        completed jobs are not rolled back.
+    .PARAMETER Jobs
+        Normalized job records. Action is called as & Action $Job $Connection.
+    .PARAMETER Phase
+        Log label: Export, Upsert or Delete.
+    .PARAMETER MaxParallel
+        Maximum concurrent jobs from dataJobs.maxParallel.
+    .PARAMETER Connection
+        Main connection or null; parallel jobs receive independent clones.
+    .PARAMETER ModulePath
+        Dataverse module imported by worker runspaces. Empty skips the import.
+    .PARAMETER ReverseDependencies
+        Schedules a job only after every job that depends on it (deletion order).
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseUsingScopeModifierInNewRunspaces', '', Justification = 'Worker parameters are passed explicitly through Start-ThreadJob ArgumentList; using: would not bind them to the runspace local variables.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Jobs,
+        [Parameter(Mandatory)][string]$Phase,
+        [Parameter(Mandatory)][int]$MaxParallel,
+        [AllowNull()]$Connection,
+        [AllowEmptyString()][string]$ModulePath = '',
+        [switch]$ReverseDependencies
+    )
+
+    if ($Jobs.Count -eq 0) {
+        return
+    }
+
+    if ($ReverseDependencies) {
+        # Do not reuse the switch parameter's name for a local collection: the
+        # parameter's [switch] type constraint would coerce the assignment.
+        $reverseDependencyMap = @{}
+        foreach ($task in $Jobs) {
+            $reverseDependencyMap[$task.Name] = [System.Collections.Generic.List[string]]::new()
+        }
+        foreach ($task in $Jobs) {
+            foreach ($dependencyName in @($task.DependsOn)) {
+                $reverseDependencyMap[$dependencyName].Add($task.Name)
+            }
+        }
+        foreach ($task in $Jobs) {
+            $task | Add-Member -NotePropertyName PhaseDependsOn -NotePropertyValue $reverseDependencyMap[$task.Name].ToArray() -Force
+        }
+    }
+    else {
+        foreach ($task in $Jobs) {
+            $task | Add-Member -NotePropertyName PhaseDependsOn -NotePropertyValue @($task.DependsOn) -Force
+        }
+    }
+
+    $useWorkers = (
+        $MaxParallel -gt 1 -and
+        $Jobs.Count -gt 1 -and
+        @($Jobs | Where-Object { $_.DependsOnProvided }).Count -gt 0 -and
+        @($Jobs | Where-Object { $_.ForceSequential }).Count -eq 0
+    )
+    if ($useWorkers) {
+        Get-Command Start-ThreadJob -ErrorAction Stop | Out-Null
+    }
+
+    $pending = [System.Collections.Generic.List[object]]::new()
+    foreach ($task in $Jobs) { $pending.Add($task) }
+    $completedNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $active = [System.Collections.Generic.List[object]]::new()
+    $clones = [System.Collections.Generic.List[object]]::new()
+    $mainConnection = $Connection
+
+    try {
+        while ($pending.Count -gt 0 -or $active.Count -gt 0) {
+            $readyTasks = @($pending | Where-Object {
+                @($_.PhaseDependsOn | Where-Object { -not $completedNames.Contains($_) }).Count -eq 0
+            })
+
+            if (-not $useWorkers) {
+                if ($readyTasks.Count -eq 0) {
+                    throw "Configuration data $Phase jobs have no runnable job; check dependsOn for a cycle."
+                }
+                $task = $readyTasks[0]
+                Write-Host "##[group][Data:$Phase] $($task.Label)"
+                & $task.Action $task $Connection
+                $pending.Remove($task) | Out-Null
+                $null = $completedNames.Add($task.Name)
+                Write-Host '##[endgroup]'
+                continue
+            }
+
+            while ($active.Count -lt $MaxParallel -and $readyTasks.Count -gt 0) {
+                $task = $readyTasks[0]
+                $readyTasks = @($readyTasks | Select-Object -Skip 1)
+                if ($null -eq $mainConnection) {
+                    $mainConnection = Get-DataverseConnection -GetDefault
+                }
+                if ($null -eq $mainConnection) {
+                    throw 'Parallel data jobs require a default Dataverse connection.'
+                }
+                $client = Get-AlmDataConnectionClone -Connection $mainConnection
+                if ($null -ne $client) { $clones.Add($client) }
+                $threadJob = Start-ThreadJob -ArgumentList @($ModulePath, $client, $task) -ScriptBlock {
+                    param($ModulePath, $Client, $Task)
+                    $ErrorActionPreference = 'Stop'
+                    if (-not [string]::IsNullOrWhiteSpace($ModulePath)) {
+                        Import-Module $ModulePath
+                    }
+                    & $Task.Action $Task $Client
+                }
+                $threadJob | Add-Member -NotePropertyName AlmDataName -NotePropertyValue $task.Name
+                $pending.Remove($task) | Out-Null
+                $active.Add([pscustomobject]@{ Task = $task; Job = $threadJob })
+                Write-Host "[$Phase] Started data job '$($task.Name)' (pid $($threadJob.Id))."
+            }
+
+            if ($active.Count -eq 0) {
+                throw "Configuration data $Phase jobs have no runnable job; check dependsOn for a cycle."
+            }
+
+            $finishedJob = Wait-Job -Job @($active | ForEach-Object { $_.Job }) -Any
+            $activeEntry = $active | Where-Object { $_.Job.Id -eq $finishedJob.Id } | Select-Object -First 1
+            $jobOutput = @(Receive-Job -Job $finishedJob -ErrorAction Continue *>&1)
+            $jobError = @($jobOutput | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] })
+            $details = @($jobOutput | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { [string]$_ })
+            if ($finishedJob.State -ne 'Completed' -or $jobError.Count -gt 0) {
+                $failureDetail = (@($jobError + $details) | ForEach-Object { [string]$_ } | Where-Object { $_ }) -join [Environment]::NewLine
+                throw "Configuration data $Phase job '$($activeEntry.Task.Name)' failed.$([Environment]::NewLine)$failureDetail"
+            }
+            foreach ($line in $details) { Write-Host "[$Phase][$($activeEntry.Task.Name)] $line" }
+            Remove-Job -Job $finishedJob -Force -ErrorAction SilentlyContinue
+            $active.Remove($activeEntry) | Out-Null
+            $null = $completedNames.Add($activeEntry.Task.Name)
+            Write-Host "[$Phase] Completed data job '$($activeEntry.Task.Name)'."
+        }
+    }
+    finally {
+        foreach ($activeEntry in @($active)) {
+            Stop-Job -Job $activeEntry.Job -ErrorAction SilentlyContinue
+            Remove-Job -Job $activeEntry.Job -Force -ErrorAction SilentlyContinue
+        }
+        foreach ($client in $clones) {
+            $client.Dispose()
+        }
+    }
+}
+
+function Invoke-AlmDataExport {
+    <#
+    .SYNOPSIS
+        Exports configured configuration data tables to their JSON folders.
+    .DESCRIPTION
+        Runs before postExport so later hooks can post-process the files. Each
+        entry queries with Get-DataverseRecord and writes through
+        Set-DataverseRecordsFolder. ExportParameters scriptblocks are resolved
+        before scheduling. Deletion markers are written unless onDelete is 'none'.
+        Entries without dependsOn keep the historical serial order; explicit
+        dependencies allow independent entries to run concurrently up to
+        dataJobs.maxParallel. Errors stop EXPORT; folders written earlier are not
+        rolled back.
+    .PARAMETER Config
+        Merged alm-config.psd1 hashtable.
+    .PARAMETER BaseDirectory
+        Repository checkout that receives the JSON folders.
+    .PARAMETER AdditionalContext
+        Export hook context merged into scriptblock context.
+    .PARAMETER Connection
+        Connection used for file-column downloads. Omitted value uses the default
+        Dataverse connection.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$BaseDirectory,
+        [hashtable]$AdditionalContext = @{},
+        $Connection
+    )
+
+    $entries = @(Get-AlmDataEntry -Config $Config)
+    if ($entries.Count -eq 0) {
+        return
+    }
+
+    if ($null -eq $Connection) {
+        $Connection = Get-DataverseConnection -GetDefault
+    }
+
+    $context = @{ HookType = 'postExport'; BaseDirectory = $BaseDirectory; Config = $Config }
+    foreach ($key in $AdditionalContext.Keys) {
+        $context[$key] = $AdditionalContext[$key]
+    }
+
+    $jobSettings = Get-AlmDataJobSetting -Config $Config
+    $dataModule = Get-Module -Name 'Rnwood.Dataverse.Data.PowerShell' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $modulePath = if ($dataModule) { $dataModule.Path } else { '' }
+    if ($jobSettings.maxParallel -gt 1 -and @($entries | Where-Object { $_.DependsOnProvided }).Count -gt 0 -and [string]::IsNullOrWhiteSpace($modulePath)) {
+        throw 'Parallel data jobs require the Rnwood.Dataverse.Data.PowerShell module. Run installdependencies.ps1 or set dataJobs.maxParallel = 1.'
+    }
+
+    $exportAction = {
+        param($Task, $Client)
+        $parameters = @{}
+        foreach ($key in $Task.Parameters.Keys) { $parameters[$key] = $Task.Parameters[$key] }
+        if ($null -ne $Client) { $parameters['Connection'] = $Client }
+        Get-DataverseRecord @parameters |
+            Set-DataverseRecordsFolder -OutputPath $Task.OutputPath -Connection $Client -withdeletions:$Task.WithDeletions -idproperties $Task.IdProperties
+    }
+
+    Write-Host '##[section]Exporting configuration data'
+    $jobs = @(foreach ($entry in $entries) {
+        $entryLabel = "'$($entry.Name)' ($($entry.Path))"
+        $parameters = Resolve-AlmDataParameterMap -Parameters $entry.ExportParameters -Context $context -EntryLabel $entryLabel -MapName 'exportParameters'
+        $hasFetchXml = $false
+        foreach ($key in @($parameters.Keys)) {
+            if ($key -eq 'FetchXml' -and -not [string]::IsNullOrWhiteSpace([string]$parameters[$key])) {
+                $hasFetchXml = $true
+                break
+            }
+        }
+        if ($hasFetchXml) {
+            # Get-DataverseRecord exposes FetchXml in a separate parameter set;
+            # TableName is inferred from the query and cannot be supplied with it.
+            $parameters.Remove('TableName')
+        }
+        elseif (-not $parameters.ContainsKey('TableName')) {
+            $parameters['TableName'] = $entry.TableName
+        }
+        [pscustomobject]@{
+            Name              = $entry.Name
+            Label             = "Export configuration data $entryLabel"
+            DependsOn         = @($entry.DependsOn)
+            DependsOnProvided = [bool]$entry.DependsOnProvided
+            ForceSequential   = $false
+            Parameters        = $parameters
+            OutputPath        = Join-Path $BaseDirectory $entry.Path
+            WithDeletions     = ($entry.OnDelete -ne 'none')
+            IdProperties      = @($entry.IdProperties)
+            Action            = $exportAction
+        }
+    })
+    Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel $jobSettings.maxParallel -Connection $Connection -ModulePath $modulePath
+}
+
+function Invoke-AlmDataDeploy {
+    <#
+    .SYNOPSIS
+        Deploys configured configuration data folders to the connected environment.
+    .DESCRIPTION
+        Upserts entries in dependency order, then processes deletion markers with
+        the dependency edges reversed so dependents are removed first. Missing
+        folders are skipped, allowing a repository to configure data before its
+        first export. A files subfolder is passed as FileDirectory so file-column
+        attachments round-trip. onDelete selects logged deletion, deactivation or
+        no processing; a scriptblock receives the deletion records, normalized
+        entry and deployment context and forces that phase to run sequentially.
+        Entries without dependsOn remain fully serial. Deployment is not
+        transactional and does not roll back completed jobs.
+    .PARAMETER Config
+        Merged alm-config.psd1 hashtable.
+    .PARAMETER BaseDirectory
+        Artifact root containing the JSON folders.
+    .PARAMETER AdditionalContext
+        Deployment hook context merged into scriptblock context.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$BaseDirectory,
+        [hashtable]$AdditionalContext = @{}
+    )
+
+    $entries = @(Get-AlmDataEntry -Config $Config)
+    if ($entries.Count -eq 0) {
+        return
+    }
+
+    $context = @{ HookType = 'postDeploy'; BaseDirectory = $BaseDirectory; Config = $Config }
+    foreach ($key in $AdditionalContext.Keys) {
+        $context[$key] = $AdditionalContext[$key]
+    }
+
+    $jobSettings = Get-AlmDataJobSetting -Config $Config
+    $dataModule = Get-Module -Name 'Rnwood.Dataverse.Data.PowerShell' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $modulePath = if ($dataModule) { $dataModule.Path } else { '' }
+    if ($jobSettings.maxParallel -gt 1 -and @($entries | Where-Object { $_.DependsOnProvided }).Count -gt 0 -and [string]::IsNullOrWhiteSpace($modulePath)) {
+        throw 'Parallel data jobs require the Rnwood.Dataverse.Data.PowerShell module. Run installdependencies.ps1 or set dataJobs.maxParallel = 1.'
+    }
+
+    $upsertAction = {
+        param($Task, $Client)
+        if (-not (Test-Path -LiteralPath $Task.InputPath -PathType Container)) {
+            Write-Host "Configuration data folder not found; nothing to deploy: $($Task.InputPath)"
+            return
+        }
+        $parameters = @{}
+        foreach ($key in $Task.Parameters.Keys) { $parameters[$key] = $Task.Parameters[$key] }
+        if ($null -ne $Client) { $parameters['Connection'] = $Client }
+        Get-DataverseRecordsFolder -InputPath $Task.InputPath |
+            Set-DataverseRecord @parameters -Verbose
+    }
+
+    $deleteAction = {
+        param($Task, $Client)
+        if ($Task.OnDeleteMode -eq 'none') {
+            return
+        }
+        $deletionsPath = Join-Path $Task.InputPath 'deletions'
+        if (-not (Test-Path -LiteralPath $deletionsPath -PathType Container)) {
+            return
+        }
+        $records = @(Get-DataverseRecordsFolder -InputPath $Task.InputPath -deletions)
+        if ($records.Count -eq 0) {
+            return
+        }
+        if ($null -ne $Task.OnDeleteScript) {
+            Write-Host "Processing $($records.Count) deletion marker(s) with the configured scriptblock."
+            $scriptOutput = @(& $Task.OnDeleteScript $records $Task.Entry $Task.Context)
+            # Imported PSD1 scriptblocks are wrapped; unwrap once like setting maps.
+            if ($scriptOutput.Count -eq 1 -and $scriptOutput[0] -is [scriptblock]) {
+                $null = & $scriptOutput[0] $records $Task.Entry $Task.Context
+            }
+            return
+        }
+        $parameters = @{}
+        foreach ($key in $Task.Parameters.Keys) { $parameters[$key] = $Task.Parameters[$key] }
+        if ($null -ne $Client) { $parameters['Connection'] = $Client }
+        if ($Task.Deactivate) {
+            Write-Host "Deactivating $($records.Count) removed record(s)."
+            $parameters['NoCreate'] = $true
+            $records | ForEach-Object {
+                foreach ($key in $Task.State.Keys) {
+                    $_ | Add-Member -NotePropertyName $key -NotePropertyValue $Task.State[$key] -Force
+                }
+                $_
+            } | Set-DataverseRecord @parameters -Verbose
+        }
+        else {
+            Write-Host "Deleting $($records.Count) removed record(s)."
+            $records | Remove-DataverseRecord @parameters -IfExists -Verbose
+        }
+    }
+
+    Write-Host '##[section]Deploying configuration data'
+    $upsertJobs = @(foreach ($entry in $entries) {
+        $entryLabel = "'$($entry.Name)' ($($entry.Path))"
+        $inputPath = Join-Path $BaseDirectory $entry.Path
+        $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeployParameters -Context $context -EntryLabel $entryLabel -MapName 'deployParameters'
+        if (-not $parameters.ContainsKey('TableName')) {
+            $parameters['TableName'] = $entry.TableName
+        }
+        if ($null -ne $entry.MatchOn -and -not $parameters.ContainsKey('MatchOn')) {
+            $parameters['MatchOn'] = $entry.MatchOn
+        }
+        $filesPath = Join-Path $inputPath 'files'
+        if ((Test-Path -LiteralPath $filesPath -PathType Container) -and -not $parameters.ContainsKey('FileDirectory')) {
+            $parameters['FileDirectory'] = $filesPath
+        }
+        [pscustomobject]@{
+            Name              = $entry.Name
+            Label             = "Upsert configuration data $entryLabel"
+            DependsOn         = @($entry.DependsOn)
+            DependsOnProvided = [bool]$entry.DependsOnProvided
+            ForceSequential   = $false
+            InputPath         = $inputPath
+            Parameters        = $parameters
+            Action            = $upsertAction
+        }
+    })
+    Invoke-AlmDataJobPhase -Jobs $upsertJobs -Phase 'Upsert' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath
+
+    $deleteJobs = @(foreach ($entry in $entries) {
+        $entryLabel = "'$($entry.Name)' ($($entry.Path))"
+        $inputPath = Join-Path $BaseDirectory $entry.Path
+        $onDeleteScript = if ($entry.OnDelete -is [scriptblock]) { $entry.OnDelete } else { $null }
+        $parameters = @{}
+        $state = @{}
+        if ($entry.OnDelete -in @('delete', 'deactivate')) {
+            $parameters = Resolve-AlmDataParameterMap -Parameters $entry.DeleteParameters -Context $context -EntryLabel $entryLabel -MapName 'deleteParameters'
+            if (-not $parameters.ContainsKey('TableName')) {
+                $parameters['TableName'] = $entry.TableName
+            }
+            if ($null -ne $entry.MatchOn -and -not $parameters.ContainsKey('MatchOn')) {
+                $parameters['MatchOn'] = $entry.MatchOn
+            }
+        }
+        if ($entry.OnDelete -eq 'deactivate') {
+            $state = Resolve-AlmDataParameterMap -Parameters $entry.DeleteState -Context $context -EntryLabel $entryLabel -MapName 'deleteState'
+        }
+        [pscustomobject]@{
+            Name              = $entry.Name
+            Label             = "Process removed records for configuration data $entryLabel"
+            DependsOn         = @($entry.DependsOn)
+            DependsOnProvided = [bool]$entry.DependsOnProvided
+            ForceSequential   = ($null -ne $onDeleteScript)
+            InputPath         = $inputPath
+            Parameters        = $parameters
+            State             = $state
+            Deactivate        = ($entry.OnDelete -eq 'deactivate')
+            OnDeleteMode      = if ($entry.OnDelete -is [scriptblock]) { 'script' } else { $entry.OnDelete }
+            OnDeleteScript    = $onDeleteScript
+            Entry             = $entry
+            Context           = $context
+            Action            = $deleteAction
+        }
+    })
+    Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -ReverseDependencies
+}
+
 function Invoke-Hook {
     <#
     .SYNOPSIS

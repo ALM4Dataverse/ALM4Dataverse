@@ -35,6 +35,30 @@ See the detailed [organization settings configuration](../config/alm-config.md#o
 before applying environment-wide changes. Power Platform API setting names have no
 complete public catalog; inspect the PPAC request in your browser's Network tab.
 
+## Configuration Data
+
+Configuration and reference records that are not solution components can be versioned
+with the declarative `data` setting. EXPORT writes them to JSON folders, BUILD packages
+the folders, and DEPLOY, IMPORT and BUILD validation upsert them after solutions are
+imported. List referenced tables before the tables that look them up:
+
+```powershell
+@{
+    data = @(
+        @{ tableName = 'contoso_category' }
+        @{
+            tableName    = 'contoso_setting'
+            idProperties = @('contoso_name')
+        }
+    )
+}
+```
+
+See [Version configuration data](versioning-configuration-data.md) for scope, FetchXML,
+natural keys and removal handling, and the
+[configuration data reference](../config/alm-config.md#configuration-data) for every
+property.
+
 ## Solutions
 
 Create or select a solution in Power Apps, set its publisher and unique name, then add

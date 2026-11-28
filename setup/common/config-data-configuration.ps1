@@ -1,0 +1,1552 @@
+function Copy-SetupDataValue {
+    # Deep-copies dictionaries and arrays so editor changes do not mutate imported
+    # configuration or cached wizard state; scriptblocks remain shared.
+    param($Value)
+
+    if ($null -eq $Value) {
+        return $null
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $copy = @{}
+        foreach ($key in $Value.Keys) {
+            $copy[$key] = Copy-SetupDataValue -Value $Value[$key]
+        }
+        return $copy
+    }
+    if ($Value -is [System.Array] -or $Value -is [System.Collections.IList]) {
+        return ,@(foreach ($item in $Value) { Copy-SetupDataValue -Value $item })
+    }
+    return $Value
+}
+
+function Get-SetupDataValue {
+    # Returns an optional data-entry property without throwing for string entries.
+    param(
+        $Entry,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($Entry -is [System.Collections.IDictionary] -and $Entry.Contains($Name)) {
+        return ,$Entry[$Name]
+    }
+    return $null
+}
+
+function Get-SetupDataFetchXmlTableName {
+    param([Parameter(Mandatory)][string]$FetchXml)
+
+    try {
+        [xml]$document = $FetchXml
+    }
+    catch {
+        throw "fetchXml is not valid XML: $($_.Exception.Message)"
+    }
+    $entities = @($document.SelectNodes('/fetch/entity'))
+    if ($entities.Count -ne 1) {
+        throw 'fetchXml must contain exactly one top-level entity element.'
+    }
+    $inferredTableName = [string]$entities[0].GetAttribute('name')
+    if ([string]::IsNullOrWhiteSpace($inferredTableName)) {
+        throw 'The fetchXml entity element must set a name attribute.'
+    }
+    return $inferredTableName
+}
+
+function Get-SetupDataTableName {
+    # FetchXML entries omit tableName because the runtime infers it from the single
+    # top-level entity; setup needs the same value for labels, paths and dependencies.
+    param($Entry)
+
+    $tableName = [string](Get-SetupDataValue -Entry $Entry -Name 'tableName')
+    $fetchXml = [string](Get-SetupDataValue -Entry $Entry -Name 'fetchXml')
+    if (-not [string]::IsNullOrWhiteSpace($fetchXml)) {
+        $inferredTableName = Get-SetupDataFetchXmlTableName -FetchXml $fetchXml
+        if (-not [string]::IsNullOrWhiteSpace($tableName) -and $tableName.Trim() -ine $inferredTableName) {
+            throw "Data entry tableName '$($tableName.Trim())' does not match the fetchXml entity '$inferredTableName'."
+        }
+        return $inferredTableName
+    }
+    return $tableName.Trim()
+}
+
+function Get-SetupDataverseTableDisplayName {
+    param($Metadata, [Parameter(Mandatory)][string]$LogicalName)
+
+    foreach ($propertyName in @('DisplayCollectionName', 'DisplayName')) {
+        $value = Get-OptionalObjectPropertyValue -InputObject $Metadata -PropertyName $propertyName
+        if ($null -eq $value) {
+            continue
+        }
+        if ($value -is [string]) {
+            if (-not [string]::IsNullOrWhiteSpace($value)) {
+                return $value
+            }
+            continue
+        }
+        $localized = Get-OptionalObjectPropertyValue -InputObject $value -PropertyName 'UserLocalizedLabel'
+        if ($null -ne $localized) {
+            $label = [string](Get-OptionalObjectPropertyValue -InputObject $localized -PropertyName 'Label')
+            if (-not [string]::IsNullOrWhiteSpace($label)) {
+                return $label
+            }
+        }
+        $label = [string](Get-OptionalObjectPropertyValue -InputObject $value -PropertyName 'Label')
+        if (-not [string]::IsNullOrWhiteSpace($label)) {
+            return $label
+        }
+    }
+    return $LogicalName
+}
+
+function Get-SetupDataverseTableInfo {
+    param([Parameter(Mandatory)]$Connection)
+
+    return Get-DataverseEntityMetadata `
+        -Connection $Connection `
+        -ExcludeAttributes `
+        -ExcludePrivileges `
+        -ExcludeRelationships
+}
+
+function Get-SetupDataverseTableList {
+    <#
+    .SYNOPSIS
+        Lists every table in a Dataverse environment for the data editor.
+    .DESCRIPTION
+        Connects with the setup tenant credentials, retrieves entity metadata
+        without attributes, privileges or relationships, and returns unique
+        LogicalName/DisplayName pairs sorted for a searchable menu. The connection
+        is disposed on both success and failure. Connection and metadata failures
+        propagate so callers can fall back to typed table names.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter()][string]$TenantId
+    )
+
+    $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl
+    if ([string]::IsNullOrWhiteSpace($normalizedUrl)) {
+        throw 'A Dataverse environment URL is required to list tables.'
+    }
+    $accessTokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $normalizedUrl -TenantId $TenantId
+    $connection = Invoke-WithSpectreStatus -Status 'Connecting to the Dataverse environment to list tables...' -ScriptBlock {
+        Get-DataverseConnection -Url $normalizedUrl -AccessToken $accessTokenCallback
+    }
+    if (-not $connection) {
+        throw "Failed to connect to Dataverse environment '$normalizedUrl'."
+    }
+
+    try {
+        $metadata = @(Invoke-WithSpectreStatus -Status 'Retrieving Dataverse tables...' -ScriptBlock {
+                Get-SetupDataverseTableInfo -Connection $connection
+            })
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $tables = [System.Collections.Generic.List[object]]::new()
+        foreach ($entity in $metadata) {
+            $logicalName = [string](Get-OptionalObjectPropertyValue -InputObject $entity -PropertyName 'LogicalName')
+            if ([string]::IsNullOrWhiteSpace($logicalName) -or -not $seen.Add($logicalName)) {
+                continue
+            }
+            $tables.Add([pscustomobject]@{
+                    LogicalName = $logicalName
+                    DisplayName = Get-SetupDataverseTableDisplayName -Metadata $entity -LogicalName $logicalName
+                })
+        }
+        return @($tables.ToArray() | Sort-Object DisplayName, LogicalName)
+    }
+    finally {
+        if ($connection -is [System.IDisposable]) {
+            $connection.Dispose()
+        }
+    }
+}
+
+function Get-SetupDataverseFetchXmlRecord {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$FetchXml
+    )
+
+    return Get-DataverseRecord -Connection $Connection -FetchXml $FetchXml | Select-Object -First 1
+}
+
+function Test-SetupDataverseFetchXml {
+    <#
+    .SYNOPSIS
+        Executes a FetchXML query to validate it against a Dataverse environment.
+    .DESCRIPTION
+        Connects with setup credentials, retrieves at most one record through
+        Get-DataverseRecord, and disposes the connection. Empty result sets pass;
+        query syntax, entity, attribute and relationship failures propagate to the
+        editor so the user can correct the FetchXML.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter()][string]$TenantId,
+        [Parameter(Mandatory)][string]$FetchXml
+    )
+
+    if ([string]::IsNullOrWhiteSpace($FetchXml)) {
+        throw 'FetchXML is required to validate a query.'
+    }
+    $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl
+    if ([string]::IsNullOrWhiteSpace($normalizedUrl)) {
+        throw 'A Dataverse environment URL is required to validate FetchXML.'
+    }
+    $accessTokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $normalizedUrl -TenantId $TenantId
+    $connection = Invoke-WithSpectreStatus -Status 'Connecting to the Dataverse environment to validate FetchXML...' -ScriptBlock {
+        Get-DataverseConnection -Url $normalizedUrl -AccessToken $accessTokenCallback
+    }
+    if (-not $connection) {
+        throw "Failed to connect to Dataverse environment '$normalizedUrl'."
+    }
+
+    try {
+        Invoke-WithSpectreStatus -Status 'Validating FetchXML...' -ScriptBlock {
+            Get-SetupDataverseFetchXmlRecord -Connection $connection -FetchXml $FetchXml
+        } | Out-Null
+    }
+    finally {
+        if ($connection -is [System.IDisposable]) {
+            $connection.Dispose()
+        }
+    }
+}
+
+function Get-SetupDataTableLabel {
+    param($Table)
+
+    $logicalName = [string](Get-OptionalObjectPropertyValue -InputObject $Table -PropertyName 'LogicalName')
+    $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $Table -PropertyName 'DisplayName')
+    if ([string]::IsNullOrWhiteSpace($displayName)) {
+        return $logicalName
+    }
+    if ($displayName -ieq $logicalName) {
+        return $displayName
+    }
+    return "$displayName ($logicalName)"
+}
+
+function Get-SetupDataJobName {
+    # The dependency identifier defaults to the table logical name.
+    param($Entry)
+
+    $name = [string](Get-SetupDataValue -Entry $Entry -Name 'name')
+    if (-not [string]::IsNullOrWhiteSpace($name)) {
+        return $name
+    }
+    return Get-SetupDataTableName -Entry $Entry
+}
+
+function Get-SetupDataEntryPath {
+    param($Entry)
+
+    $path = [string](Get-SetupDataValue -Entry $Entry -Name 'path')
+    if (-not [string]::IsNullOrWhiteSpace($path)) {
+        return $path.Replace('\', '/').TrimEnd('/')
+    }
+    return "data/$(Get-SetupDataTableName -Entry $Entry)"
+}
+
+function Get-SetupDataEntryLabel {
+    # Compact menu label: dependency name, table and folder.
+    param($Entry)
+
+    $name = Get-SetupDataJobName -Entry $Entry
+    $tableName = Get-SetupDataTableName -Entry $Entry
+    $label = if (-not [string]::IsNullOrWhiteSpace($tableName) -and $name -ine $tableName) {
+        "$name ($tableName)"
+    }
+    else {
+        $name
+    }
+    $path = Get-SetupDataEntryPath -Entry $Entry
+    if (-not [string]::IsNullOrWhiteSpace($path)) {
+        return "$label -> $path"
+    }
+    return $label
+}
+
+function ConvertTo-SetupDataEntryArray {
+    # Normalizes string shorthand and rejects values the runtime cannot consume.
+    param($Data)
+
+    if ($null -eq $Data) {
+        return
+    }
+    if ($Data -isnot [array]) {
+        throw 'The data setting must be an array; wrap a single entry in @().'
+    }
+    $entries = @(foreach ($item in $Data) {
+        if ($item -is [string]) {
+            if ([string]::IsNullOrWhiteSpace($item)) {
+                throw 'A data entry string must be a non-empty table name.'
+            }
+            @{ tableName = $item.Trim() }
+        }
+        elseif ($item -is [System.Collections.IDictionary]) {
+            Copy-SetupDataValue -Value $item
+        }
+        else {
+            throw 'Each data entry must be a table name string or a hashtable.'
+        }
+    })
+    return $entries
+}
+
+function Get-SetupDataEntriesFromConfig {
+    <#
+    .SYNOPSIS
+        Reads the committed data entries for the setup editor.
+    .DESCRIPTION
+        Missing files and missing/null data return no entries. String shorthand is
+        converted to a hashtable so the editor can update individual properties.
+        Imported and invalid data errors propagate with setup context.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][string]$ConfigPath)
+
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        return @()
+    }
+    $configuration = Get-AlmConfigForSetup -ConfigPath $ConfigPath
+    if (-not $configuration.Contains('data')) {
+        return @()
+    }
+    return ConvertTo-SetupDataEntryArray -Data $configuration['data']
+}
+
+function ConvertFrom-SetupDataText {
+    <#
+    .SYNOPSIS
+        Parses a text data expression and returns normalized entries.
+    .DESCRIPTION
+        The text is a PowerShell data expression for the complete data array. It is
+        placed in a temporary PSD1 so Import-PowerShellDataFile enforces the same
+        restrictions as alm-config.psd1. The result is structurally validated.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        throw 'Enter a PowerShell data expression for the data array.'
+    }
+    $content = "@{`n    data = $Text`n}`n"
+    $configuration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $content
+    $entries = ConvertTo-SetupDataEntryArray -Data $configuration['data']
+    Test-SetupDataEntry -Entries $entries
+    return $entries
+}
+
+function Test-SetupDataEntry {
+    <#
+    .SYNOPSIS
+        Validates setup data entries before they are written to alm-config.psd1.
+    .DESCRIPTION
+        Checks hashtable shape, table/fetchXml presence, unique job names and
+        folders, and dependency references and cycles. The pipeline repeats fuller
+        cmdlet-level validation; this keeps obvious editor mistakes local.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+
+    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $paths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $entriesByName = @{}
+    foreach ($entry in @($Entries)) {
+        if ($entry -isnot [System.Collections.IDictionary]) {
+            throw 'Each data entry must be a hashtable.'
+        }
+        $tableName = Get-SetupDataTableName -Entry $entry
+        if ([string]::IsNullOrWhiteSpace($tableName)) {
+            throw "A data entry must set tableName or fetchXml. Entry: '$($entry | ConvertTo-Json -Compress -Depth 5)'"
+        }
+        if ($tableName -notmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+            throw "Data entry tableName '$tableName' is not a valid table logical name."
+        }
+        if (-not [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml'))) {
+            $incompatibleProperties = @('columns', 'excludeColumns', 'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top')
+            $configuredProperties = @($incompatibleProperties | Where-Object { $null -ne (Get-SetupDataValue -Entry $entry -Name $_) })
+            if ($configuredProperties.Count -gt 0) {
+                throw "Data entry '$tableName' combines fetchXml with $($configuredProperties -join ', '). Use one query style per entry."
+            }
+        }
+
+        $name = Get-SetupDataJobName -Entry $entry
+        if ([string]::IsNullOrWhiteSpace($name)) {
+            throw 'Each data entry needs a dependency name or tableName.'
+        }
+        if (-not $names.Add($name)) {
+            throw "Data job name '$name' is used more than once. Set a unique 'name' on entries that share a table."
+        }
+        $entriesByName[$name] = $entry
+
+        $path = Get-SetupDataEntryPath -Entry $entry
+        if (-not $paths.Add($path)) {
+            throw "Data folder '$path' is used by more than one entry."
+        }
+        if ($path.StartsWith('/') -or $path -match '^[A-Za-z]:' -or @($path.Split('/') | Where-Object { $_ -in @('', '.', '..') }).Count -gt 0) {
+            throw "Data folder '$path' must be a relative path without '.' or '..' segments."
+        }
+    }
+
+    foreach ($entry in @($Entries)) {
+        $name = Get-SetupDataJobName -Entry $entry
+        $dependsOn = Get-SetupDataValue -Entry $entry -Name 'dependsOn'
+        if ($null -eq $dependsOn) {
+            continue
+        }
+        if ($dependsOn -is [string]) {
+            $dependsOn = @($dependsOn)
+        }
+        if ($dependsOn -isnot [array]) {
+            throw "Data entry '$name' dependsOn must be a job name or array of job names."
+        }
+        foreach ($dependencyName in @($dependsOn)) {
+            if ($dependencyName -isnot [string] -or [string]::IsNullOrWhiteSpace($dependencyName)) {
+                throw "Data entry '$name' dependsOn must contain only non-empty job names."
+            }
+            if ($dependencyName -ieq $name) {
+                throw "Data entry '$name' must not depend on itself."
+            }
+            if (-not $entriesByName.ContainsKey($dependencyName)) {
+                throw "Data entry '$name' depends on unknown job '$dependencyName'."
+            }
+        }
+    }
+
+    # Reject dependency cycles so the runtime scheduler always has a ready job.
+    $remaining = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in $names) { $null = $remaining.Add($name) }
+    while ($remaining.Count -gt 0) {
+        $resolvedAny = $false
+        foreach ($name in @($remaining)) {
+            $dependsOn = Get-SetupDataValue -Entry $entriesByName[$name] -Name 'dependsOn'
+            $unresolved = @(@($dependsOn) | Where-Object { $_ -is [string] -and $remaining.Contains($_) })
+            if ($unresolved.Count -eq 0) {
+                $null = $remaining.Remove($name)
+                $resolvedAny = $true
+            }
+        }
+        if (-not $resolvedAny) {
+            throw "Data job dependencies contain a cycle involving: $((@($remaining) | Sort-Object) -join ', ')."
+        }
+    }
+}
+
+function ConvertTo-SetupDataEntriesText {
+    <#
+    .SYNOPSIS
+        Serializes data entries as a PowerShell data array expression.
+    .DESCRIPTION
+        Uses the same setup data literal writer as the rest of alm-config.psd1.
+        Scriptblocks are preserved as source text so custom onDelete handlers and
+        parameter maps survive a text edit.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
+        [Parameter()][int]$Indent = 0
+    )
+
+    return ConvertTo-SetupPowerShellDataLiteral -Value @($Entries) -Indent $Indent
+}
+
+function Set-AlmConfigDataInFile {
+    <#
+    .SYNOPSIS
+        Replaces or inserts the data value in an alm-config.psd1 file.
+    .DESCRIPTION
+        Null Data preserves the existing text. Otherwise the complete data array is
+        serialized and replaces only the data value extent, preserving unrelated
+        source text and comments outside that value. A missing file requires
+        CreateIfMissing and uses TemplatePath when supplied. Parsing errors throw;
+        writes are not transactional. Returns whether the text changed.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][switch]$CreateIfMissing,
+        [Parameter()][string]$TemplatePath
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($ConfigPath, 'Update configured data')) { return $false }
+    if ($null -eq $Data) { return $false }
+
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        if (-not $CreateIfMissing) {
+            throw "alm-config.psd1 not found: $ConfigPath"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($TemplatePath) -and (Test-Path -LiteralPath $TemplatePath)) {
+            Copy-Item -LiteralPath $TemplatePath -Destination $ConfigPath -Force
+        }
+        else {
+            Set-Content -LiteralPath $ConfigPath -Value "@{`n    data = @()`n}`n" -NoNewline
+        }
+    }
+
+    $configContent = Get-Content -LiteralPath $ConfigPath -Raw
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($configContent, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        throw "Could not parse existing alm-config.psd1 '$ConfigPath': $($parseErrors[0].Message)"
+    }
+    $rootHashtable = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.HashtableAst]
+    }, $false)
+    if (-not $rootHashtable) {
+        throw "Could not find the root hashtable in '$ConfigPath'."
+    }
+
+    $dataEntry = $rootHashtable.KeyValuePairs | Where-Object {
+        $keyText = $_.Item1.Extent.Text.Trim()
+        $keyText -in @('data', "'data'", '"data"')
+    } | Select-Object -First 1
+    $dataLiteral = ConvertTo-SetupDataEntriesText -Entries @($Data) -Indent 4
+
+    if ($dataEntry) {
+        $valueExtent = $dataEntry.Item2.Extent
+        $updatedContent = $configContent.Substring(0, $valueExtent.StartOffset) + $dataLiteral + $configContent.Substring($valueExtent.EndOffset)
+    }
+    else {
+        $insertOffset = $rootHashtable.Extent.EndOffset - 1
+        $lineEnding = if ($configContent -match "`r`n") { "`r`n" } else { "`n" }
+        $insertText = "$lineEnding    data = $dataLiteral$lineEnding"
+        $updatedContent = $configContent.Substring(0, $insertOffset) + $insertText + $configContent.Substring($insertOffset)
+    }
+
+    $hasChanges = ($updatedContent -ne $configContent)
+    if ($hasChanges) {
+        Set-Content -LiteralPath $ConfigPath -Value $updatedContent -NoNewline
+    }
+    return $hasChanges
+}
+
+function Get-SetupDataConfigSummary {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+
+    $count = @($Entries).Count
+    if ($count -eq 0) {
+        return 'Not configured'
+    }
+    if ($count -eq 1) {
+        return "1 entry: $(Get-SetupDataEntryLabel -Entry $Entries[0])"
+    }
+    $firstNames = @($Entries | Select-Object -First 2 | ForEach-Object { Get-SetupDataJobName -Entry $_ })
+    return "$count entries: $($firstNames -join ', ')"
+}
+
+function Get-SetupDataRemovalLabel {
+    param($Entry)
+
+    $onDelete = Get-SetupDataValue -Entry $Entry -Name 'onDelete'
+    if ($onDelete -is [scriptblock]) {
+        return 'Custom'
+    }
+    switch ([string]$onDelete) {
+        'deactivate' { return 'Deactivate' }
+        'none' { return 'Keep' }
+        default { return 'Delete' }
+    }
+}
+
+function Get-SetupDataDependencyLabel {
+    param($Entry)
+
+    $dependsOn = Get-SetupDataValue -Entry $Entry -Name 'dependsOn'
+    if ($null -eq $dependsOn) {
+        return 'Previous entries'
+    }
+    $names = @($dependsOn)
+    if ($names.Count -eq 0) {
+        return 'Independent'
+    }
+    return ($names -join ', ')
+}
+
+function Show-SetupDataEntriesTable {
+    <#
+    .SYNOPSIS
+        Displays the configured data jobs above the editor menu.
+    .DESCRIPTION
+        Mirrors the branch configuration table: job name, table, folder, removal
+        behavior and dependencies. Beginning from the committed or edited list
+        makes the current configuration visible before each add, edit or remove.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+
+    Initialize-SpectreConsole
+    $items = @($Entries)
+    if ($items.Count -eq 0) {
+        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No data entries configured yet.[/]')
+        return
+    }
+
+    $table = New-SpectreTable -Columns @('Job', 'Table', 'Folder', 'Removal', 'Depends on')
+    foreach ($entry in $items) {
+        Add-SpectreTableRow -Table $table -Cells @(
+            (Get-SetupDataJobName -Entry $entry)
+            (Get-SetupDataTableName -Entry $entry)
+            (Get-SetupDataEntryPath -Entry $entry)
+            (Get-SetupDataRemovalLabel -Entry $entry)
+            (Get-SetupDataDependencyLabel -Entry $entry)
+        )
+    }
+    [Spectre.Console.AnsiConsole]::Write($table)
+}
+
+function Read-SetupDataDeletionMode {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $existingOnDelete = Get-SetupDataValue -Entry $ExistingEntry -Name 'onDelete'
+    if ($existingOnDelete -is [scriptblock]) {
+        Write-Host 'This entry uses a custom onDelete scriptblock. Choosing a standard mode replaces it only if you save an edit.' -ForegroundColor DarkGray
+    }
+    $onDeleteItems = @(
+        'Delete removed target records (default)'
+        'Deactivate removed target records'
+        'Keep deletion markers without processing'
+    )
+    if ($existingOnDelete -is [scriptblock]) {
+        $onDeleteItems += 'Keep the current custom scriptblock'
+    }
+    $onDeleteSelection = Select-FromMenu `
+        -Title "Removed records for '$Name'" `
+        -Items $onDeleteItems `
+        -PromptGuidanceLines @(
+            'Delete uses Remove-DataverseRecord -IfExists.',
+            'Deactivate applies deleteState (statecode = 1 by default) with Set-DataverseRecord -NoCreate.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ($null -eq $onDeleteSelection) { return $null }
+    return @('delete', 'deactivate', 'none', 'custom')[$onDeleteSelection]
+}
+
+function Read-SetupDataQueryMode {
+    param(
+        $Entry,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $hasFetchXml = -not [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $Entry -Name 'fetchXml'))
+    $items = if ($hasFetchXml) {
+        @(
+            'Keep the current FetchXML query'
+            'Edit the FetchXML query'
+            'Use columns and filters instead'
+        )
+    }
+    else {
+        @(
+            'Use columns and filters (default)'
+            'Use a FetchXML query'
+        )
+    }
+    $selection = Select-FromMenu `
+        -Title 'Query for this data entry' `
+        -Items $items `
+        -PromptGuidanceLines @(
+            'FetchXML supports linked entities, complex filter groups and ordering.',
+            'FetchXML replaces columns, filters and ordering for this entry; it cannot be combined with them.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ($null -eq $selection) { return $null }
+    if ($hasFetchXml) {
+        return @('keep', 'edit', 'simple')[$selection]
+    }
+    return @('simple', 'fetch')[$selection]
+}
+
+function Read-SetupDataFetchXml {
+    param(
+        [Parameter()][AllowEmptyString()][string]$ExistingFetchXml = '',
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter()][scriptblock]$ValidateFetchXml,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $currentValue = $ExistingFetchXml
+    while ($true) {
+        $fetchXml = Read-MultilineText `
+            -Prompt 'FetchXML query' `
+            -DefaultValue $currentValue `
+            -AllowEmpty `
+            -PromptGuidanceLines @(
+                'Paste a FetchXML query with exactly one top-level entity.',
+                'Setup executes the query to validate it when a DEV environment is available.',
+                'Enter only a period to remove the query and use columns and filters.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        $fetchXml = $fetchXml.Trim()
+        if ([string]::IsNullOrWhiteSpace($fetchXml)) {
+            return ''
+        }
+
+        $validationError = $null
+        $structuralError = $false
+        try {
+            $inferredTableName = Get-SetupDataFetchXmlTableName -FetchXml $fetchXml
+            if ($inferredTableName -ine $TableName) {
+                $structuralError = $true
+                throw "The FetchXML entity '$inferredTableName' does not match the selected table '$TableName'."
+            }
+        }
+        catch {
+            $structuralError = $true
+            $validationError = $_.Exception.Message
+        }
+
+        if ([string]::IsNullOrWhiteSpace($validationError)) {
+            if ($null -ne $ValidateFetchXml) {
+                try {
+                    & $ValidateFetchXml $fetchXml
+                }
+                catch {
+                    $validationError = $_.Exception.Message
+                }
+            }
+            else {
+                Write-Host 'FetchXML was not executed because no DEV environment is available. EXPORT will validate it.' -ForegroundColor Yellow
+            }
+        }
+
+        if ([string]::IsNullOrWhiteSpace($validationError)) {
+            return $fetchXml
+        }
+
+        Write-Host "FetchXML validation failed: $validationError" -ForegroundColor Red
+        if ($structuralError) {
+            $currentValue = $fetchXml
+            continue
+        }
+        $nextAction = Select-FromMenu `
+            -Title 'FetchXML validation failed' `
+            -Items @(
+                'Edit FetchXML again'
+                'Continue with this FetchXML'
+            ) `
+            -PromptGuidanceLines @(
+                "Validation error: $validationError",
+                'Continuing keeps the query for EXPORT or DEPLOY, where it will fail again unless the environment changes.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $nextAction -or $nextAction -eq 0) {
+            $currentValue = $fetchXml
+            continue
+        }
+        return $fetchXml
+    }
+}
+
+function Read-SetupDataEntryText {
+    param(
+        $Entry,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    Show-SetupFilePreview -Path 'Selected data entry' -Content (ConvertTo-SetupPowerShellDataLiteral -Value $Entry)
+    $text = Read-TextWithDefault `
+        -Prompt 'Advanced editing' `
+        -AllowEmpty `
+        -PromptGuidanceLines @(
+            "Enter one PowerShell hashtable expression for this entry, for example @{ tableName = 'queue'; fetchXml = '<fetch>...</fetch>' }.",
+            'See the data configuration documentation for FetchXML, filters, advanced cmdlet parameters and deletion scriptblocks.',
+            'Press Enter alone to keep the current entry.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return $null
+    }
+    $replacementEntries = @(ConvertFrom-SetupDataText -Text "@($text)")
+    if ($replacementEntries.Count -ne 1) {
+        throw 'Enter exactly one hashtable entry.'
+    }
+    return $replacementEntries[0]
+}
+
+function Read-SetupDataTableChoice {
+    param(
+        [Parameter()][AllowEmptyString()][string]$ExistingTableName = '',
+        [Parameter()][AllowEmptyCollection()][object[]]$AvailableTables = @(),
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $tableChoices = @(
+        foreach ($availableTable in @($AvailableTables)) {
+            $logicalName = if ($availableTable -is [string]) {
+                $availableTable
+            }
+            else {
+                [string](Get-OptionalObjectPropertyValue -InputObject $availableTable -PropertyName 'LogicalName')
+            }
+            if ([string]::IsNullOrWhiteSpace($logicalName)) {
+                continue
+            }
+            $displayName = if ($availableTable -is [string]) {
+                $availableTable
+            }
+            else {
+                [string](Get-OptionalObjectPropertyValue -InputObject $availableTable -PropertyName 'DisplayName')
+            }
+            [pscustomobject]@{
+                LogicalName = $logicalName.Trim()
+                DisplayName = $displayName
+            }
+        }
+    )
+
+    $tableName = ''
+    if ($tableChoices.Count -gt 0) {
+        # Editing keeps the current table at the top of the searchable list.
+        if (-not [string]::IsNullOrWhiteSpace($ExistingTableName)) {
+            $currentChoice = @($tableChoices | Where-Object { $_.LogicalName -ieq $ExistingTableName })
+            $otherChoices = @($tableChoices | Where-Object { $_.LogicalName -ine $ExistingTableName })
+            $tableChoices = @($currentChoice) + @($otherChoices)
+        }
+        $tableLabels = @(
+            foreach ($choice in $tableChoices) {
+                $label = Get-SetupDataTableLabel -Table $choice
+                if (-not [string]::IsNullOrWhiteSpace($ExistingTableName) -and $choice.LogicalName -ieq $ExistingTableName) {
+                    $label += ' (current)'
+                }
+                $label
+            }
+        )
+        $tableLabels += 'Type a table logical name...'
+        $tableSelection = Select-FromMenu `
+            -Title 'Table logical name' `
+            -Items $tableLabels `
+            -PromptGuidanceLines @(
+                'Choose the Dataverse table to export and deploy.',
+                'Search narrows the list. Choose the last option when the table is not in this environment.',
+                'Entries are deployed in dependency order after their dependencies complete.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $tableSelection) {
+            return $null
+        }
+        if ($tableSelection -lt $tableChoices.Count) {
+            $tableName = [string]$tableChoices[$tableSelection].LogicalName
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($tableName)) {
+        $tableName = Read-TextWithDefault `
+            -Prompt 'Table logical name (for example contoso_setting)' `
+            -DefaultValue $ExistingTableName `
+            -PromptGuidanceLines @(
+                'Use the Dataverse table logical name, not the display name.',
+                'The environment table list was unavailable or the table was not listed.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+    }
+    $tableName = $tableName.Trim()
+    if ($tableName -notmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+        throw "Table logical name '$tableName' is not valid. Use letters, digits and underscores, starting with a letter."
+    }
+    return $tableName
+}
+
+function Read-SetupDataJobName {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @(),
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $existingName = [string](Get-SetupDataValue -Entry $ExistingEntry -Name 'name')
+    $defaultName = if (-not [string]::IsNullOrWhiteSpace($existingName)) { $existingName } else { $TableName }
+    while ($true) {
+        $name = Read-TextWithDefault `
+            -Prompt 'Dependency name (unique across data entries; defaults to the table name)' `
+            -DefaultValue $defaultName `
+            -PromptGuidanceLines @(
+                'Other entries use this name in dependsOn.',
+                'Set a distinct name when multiple entries use the same table.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        $name = $name.Trim()
+        $duplicate = @($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $name }).Count -gt 0
+        if (-not $duplicate) {
+            return $name
+        }
+        Write-Host "Another data entry already uses the name '$name'. Choose a different name." -ForegroundColor Yellow
+    }
+}
+
+function Read-SetupDataFolder {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @(),
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $defaultPath = "data/$TableName"
+    $existingPath = [string](Get-SetupDataValue -Entry $ExistingEntry -Name 'path')
+    $pathDefault = if (-not [string]::IsNullOrWhiteSpace($existingPath)) { $existingPath } else { $defaultPath }
+    while ($true) {
+        $path = Read-TextWithDefault `
+            -Prompt 'Folder path for the JSON records (relative to the repository root)' `
+            -DefaultValue $pathDefault `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        $normalizedPath = $path.Trim().Replace('\', '/').TrimEnd('/')
+        if ($normalizedPath.StartsWith('/') -or $normalizedPath -match '^[A-Za-z]:' -or @($normalizedPath.Split('/') | Where-Object { $_ -in @('', '.', '..') }).Count -gt 0) {
+            Write-Host "Enter a relative folder path without '.' or '..' segments." -ForegroundColor Yellow
+            continue
+        }
+        $duplicate = @($OtherEntries | Where-Object { (Get-SetupDataEntryPath -Entry $_) -ieq $normalizedPath }).Count -gt 0
+        if ($duplicate) {
+            Write-Host "Another data entry already uses the folder '$normalizedPath'. Choose a different folder." -ForegroundColor Yellow
+            continue
+        }
+        return $normalizedPath
+    }
+}
+
+function Read-SetupDataColumn {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $existingColumns = Get-SetupDataValue -Entry $ExistingEntry -Name 'columns'
+    $columnsDefault = @($existingColumns) -join ', '
+    $columnsText = Read-TextWithDefault `
+        -Prompt 'Columns to export (comma-separated; blank exports all non-system columns)' `
+        -DefaultValue $columnsDefault `
+        -AllowEmpty `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ([string]::IsNullOrWhiteSpace($columnsText)) {
+        return @()
+    }
+    return @($columnsText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+function Read-SetupDataNaturalKey {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $existingIdProperties = Get-SetupDataValue -Entry $ExistingEntry -Name 'idProperties'
+    $idDefault = if (@($existingIdProperties).Count -gt 0) { @($existingIdProperties) -join ', ' } else { 'Id' }
+    $idText = Read-TextWithDefault `
+        -Prompt 'Natural-key columns for file names and target matching (comma-separated; blank uses the primary Id)' `
+        -DefaultValue $idDefault `
+        -AllowEmpty `
+        -PromptGuidanceLines @(
+            'Use a natural key when record IDs differ between environments.',
+            'When matchOn is not set explicitly, deployment matches target records on these columns.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ([string]::IsNullOrWhiteSpace($idText) -or $idText -ieq 'Id') {
+        return @()
+    }
+    return @($idText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+function Read-SetupDataDependency {
+    param(
+        $ExistingEntry,
+        [Parameter(Mandatory)][string]$EffectiveName,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @(),
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $dependsOnValue = Get-SetupDataValue -Entry $ExistingEntry -Name 'dependsOn'
+    $dependsOnDefault = if ($null -eq $dependsOnValue) {
+        ''
+    }
+    elseif (@($dependsOnValue).Count -eq 0) {
+        'none'
+    }
+    else {
+        @($dependsOnValue) -join ', '
+    }
+    while ($true) {
+        $dependsOnText = Read-TextWithDefault `
+            -Prompt "Depends on (comma-separated job names; blank waits for all previous entries; type 'none' for independent jobs)" `
+            -DefaultValue $dependsOnDefault `
+            -AllowEmpty `
+            -PromptGuidanceLines @(
+                'Only add dependencies when independent jobs may run in parallel.',
+                'Jobs without dependsOn keep the default serial chain.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ([string]::IsNullOrWhiteSpace($dependsOnText)) {
+            return [pscustomobject]@{ Provided = $false; Names = @() }
+        }
+        if ($dependsOnText.Trim() -ieq 'none') {
+            return [pscustomobject]@{ Provided = $true; Names = @() }
+        }
+        $dependencies = @($dependsOnText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $unknown = @($dependencies | Where-Object { $_ -ieq $EffectiveName -or @($OtherEntries | Where-Object { (Get-SetupDataJobName -Entry $_) -ieq $_ }).Count -eq 0 })
+        if ($unknown.Count -gt 0) {
+            Write-Host "Unknown or self dependency: $($unknown -join ', '). Enter names of other data entries." -ForegroundColor Yellow
+            continue
+        }
+        return [pscustomobject]@{ Provided = $true; Names = $dependencies }
+    }
+}
+
+function Get-SetupDataEntrySummaryValue {
+    param($Entry)
+
+    $tableName = try { Get-SetupDataTableName -Entry $Entry } catch { '<invalid>' }
+    $jobName = try { Get-SetupDataJobName -Entry $Entry } catch { '<invalid>' }
+    $folder = try { Get-SetupDataEntryPath -Entry $Entry } catch { '<invalid>' }
+    $hasFetchXml = -not [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $Entry -Name 'fetchXml'))
+    $columns = if ($hasFetchXml) {
+        'Controlled by FetchXML'
+    }
+    else {
+        $configuredColumns = Get-SetupDataValue -Entry $Entry -Name 'columns'
+        $columnNames = @()
+        if ($null -ne $configuredColumns) {
+            $columnNames = @($configuredColumns)
+        }
+        if ($columnNames.Count -gt 0) { $columnNames -join ', ' } else { 'All non-system columns' }
+    }
+    $configuredIdProperties = Get-SetupDataValue -Entry $Entry -Name 'idProperties'
+    $idProperties = @()
+    if ($null -ne $configuredIdProperties) {
+        $idProperties = @($configuredIdProperties)
+    }
+    $naturalKey = if ($idProperties.Count -gt 0) { $idProperties -join ', ' } else { 'Id' }
+
+    return [ordered]@{
+        'Table' = $(if ([string]::IsNullOrWhiteSpace($tableName)) { '<not set>' } else { $tableName })
+        'Query' = $(if ($hasFetchXml) { 'FetchXML' } else { 'Columns and filters' })
+        'Dependency name' = $(if ([string]::IsNullOrWhiteSpace($jobName)) { '<not set>' } else { $jobName })
+        'Folder' = $(if ([string]::IsNullOrWhiteSpace($folder)) { '<not set>' } else { $folder })
+        'Columns' = $columns
+        'Natural key' = $naturalKey
+        'Removed records' = Get-SetupDataRemovalLabel -Entry $Entry
+        'Depends on' = Get-SetupDataDependencyLabel -Entry $Entry
+    }
+}
+
+function Read-SetupDataEntry {
+    <#
+    .SYNOPSIS
+        Edits one data entry through a field submenu.
+    .DESCRIPTION
+        Shows a summary of the current entry and a menu for each editable part:
+        table, query or FetchXML, dependency name, folder, columns, natural key,
+        removal behavior, dependencies and advanced PowerShell editing. New entries
+        prompt for a table first. The menu returns to the summary after each field so
+        the configuration stays visible. Returning null cancels.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter()][AllowNull()]$ExistingEntry,
+        [Parameter()][AllowEmptyCollection()][object[]]$OtherEntries = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$AvailableTables = @(),
+        [Parameter()][scriptblock]$ValidateFetchXml,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $entry = if ($null -ne $ExistingEntry) { Copy-SetupDataValue -Value $ExistingEntry } else { @{} }
+    $isNewEntry = $null -eq $ExistingEntry
+    if ($isNewEntry -and [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'tableName')) -and
+        [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml'))) {
+        $tableName = Read-SetupDataTableChoice `
+            -ExistingTableName '' `
+            -AvailableTables $AvailableTables `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef
+        if ($null -eq $tableName) {
+            return $null
+        }
+        $entry['tableName'] = $tableName
+    }
+
+    while ($true) {
+        Write-Section `
+            -Message 'Configure data entry' `
+            -GuidanceLines @(
+                'Each item shows the current value. Choose a field to change it.',
+                'Use Advanced editing for FetchXML, filters, custom parameters or deletion scriptblocks.'
+            ) `
+            -GuidanceDocRelativePath $HelpDocRelativePath `
+            -GuidanceRef $HelpRef
+
+        $hasFetchXml = -not [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml'))
+        $summaryValues = Get-SetupDataEntrySummaryValue -Entry $entry
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $items.Add("Table: $($summaryValues['Table'])"); $actions.Add([pscustomobject]@{ Kind = 'Table' })
+        $items.Add("Query: $($summaryValues['Query'])"); $actions.Add([pscustomobject]@{ Kind = 'Query' })
+        $items.Add("Dependency name: $($summaryValues['Dependency name'])"); $actions.Add([pscustomobject]@{ Kind = 'Name' })
+        $items.Add("Folder: $($summaryValues['Folder'])"); $actions.Add([pscustomobject]@{ Kind = 'Folder' })
+        if (-not $hasFetchXml) {
+            $items.Add("Columns: $($summaryValues['Columns'])"); $actions.Add([pscustomobject]@{ Kind = 'Columns' })
+        }
+        $items.Add("Natural key: $($summaryValues['Natural key'])"); $actions.Add([pscustomobject]@{ Kind = 'NaturalKey' })
+        $items.Add("Removed records: $($summaryValues['Removed records'])"); $actions.Add([pscustomobject]@{ Kind = 'Removal' })
+        $items.Add("Dependencies: $($summaryValues['Depends on'])"); $actions.Add([pscustomobject]@{ Kind = 'Dependencies' })
+        $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'Advanced' })
+        $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title 'What do you want to change?' `
+            -Items $items.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PreserveExistingContent `
+            -SkipPromptGuidance
+        if ($null -eq $selection) {
+            return $null
+        }
+
+        switch ($actions[$selection].Kind) {
+            'Table' {
+                $tableName = Read-SetupDataTableChoice `
+                    -ExistingTableName ([string](Get-SetupDataValue -Entry $entry -Name 'tableName')) `
+                    -AvailableTables $AvailableTables `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $tableName) { continue }
+                if ($hasFetchXml) {
+                    $inferredTableName = try { Get-SetupDataFetchXmlTableName -FetchXml ([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml')) } catch { '' }
+                    if ($inferredTableName -ine $tableName) {
+                        Write-Host "The FetchXML query targets '$inferredTableName'. Edit Query or FetchXML before changing the table." -ForegroundColor Yellow
+                        continue
+                    }
+                }
+                $entry['tableName'] = $tableName
+            }
+            'Query' {
+                $queryMode = Read-SetupDataQueryMode -Entry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -eq $queryMode -or $queryMode -eq 'keep') { continue }
+                if ($queryMode -eq 'simple') {
+                    $entry.Remove('fetchXml')
+                    continue
+                }
+                $tableName = try { Get-SetupDataTableName -Entry $entry } catch { '' }
+                if ([string]::IsNullOrWhiteSpace($tableName)) {
+                    Write-Host 'Choose the table before adding a FetchXML query.' -ForegroundColor Yellow
+                    continue
+                }
+                $fetchXml = Read-SetupDataFetchXml `
+                    -ExistingFetchXml ([string](Get-SetupDataValue -Entry $entry -Name 'fetchXml')) `
+                    -TableName $tableName `
+                    -ValidateFetchXml $ValidateFetchXml `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $fetchXml) { continue }
+                if ([string]::IsNullOrWhiteSpace($fetchXml)) {
+                    $entry.Remove('fetchXml')
+                }
+                else {
+                    $entry['fetchXml'] = $fetchXml
+                    foreach ($incompatibleProperty in @('columns', 'excludeColumns', 'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top')) {
+                        $entry.Remove($incompatibleProperty)
+                    }
+                }
+            }
+            'Name' {
+                $tableName = try { Get-SetupDataTableName -Entry $entry } catch { '' }
+                if ([string]::IsNullOrWhiteSpace($tableName)) {
+                    Write-Host 'Choose the table first.' -ForegroundColor Yellow
+                    continue
+                }
+                $name = Read-SetupDataJobName -ExistingEntry $entry -TableName $tableName -OtherEntries $OtherEntries -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($name -ieq $tableName) { $entry.Remove('name') } else { $entry['name'] = $name }
+            }
+            'Folder' {
+                $tableName = try { Get-SetupDataTableName -Entry $entry } catch { '' }
+                if ([string]::IsNullOrWhiteSpace($tableName)) {
+                    Write-Host 'Choose the table first.' -ForegroundColor Yellow
+                    continue
+                }
+                $path = Read-SetupDataFolder -ExistingEntry $entry -TableName $tableName -OtherEntries $OtherEntries -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($path -ieq "data/$tableName") { $entry.Remove('path') } else { $entry['path'] = $path }
+            }
+            'Columns' {
+                $columns = @(Read-SetupDataColumn -ExistingEntry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef)
+                if ($columns.Count -eq 0) { $entry.Remove('columns') } else { $entry['columns'] = @($columns) }
+            }
+            'NaturalKey' {
+                $idProperties = @(Read-SetupDataNaturalKey -ExistingEntry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef)
+                if ($idProperties.Count -eq 0) { $entry.Remove('idProperties') } else { $entry['idProperties'] = @($idProperties) }
+            }
+            'Removal' {
+                $effectiveName = try { Get-SetupDataJobName -Entry $entry } catch { '' }
+                if ([string]::IsNullOrWhiteSpace($effectiveName)) { $effectiveName = '<not set>' }
+                $deletionMode = Read-SetupDataDeletionMode -ExistingEntry $entry -Name $effectiveName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -eq $deletionMode) { continue }
+                switch ($deletionMode) {
+                    'delete' { $entry.Remove('onDelete'); $entry.Remove('deleteState') }
+                    'deactivate' {
+                        $entry['onDelete'] = 'deactivate'
+                        if ($null -eq (Get-SetupDataValue -Entry $entry -Name 'deleteState')) {
+                            $entry['deleteState'] = @{ statecode = 1 }
+                        }
+                    }
+                    'none' { $entry['onDelete'] = 'none'; $entry.Remove('deleteState') }
+                    'custom' { }
+                }
+            }
+            'Dependencies' {
+                $effectiveName = try { Get-SetupDataJobName -Entry $entry } catch { '' }
+                if ([string]::IsNullOrWhiteSpace($effectiveName)) {
+                    Write-Host 'Set the table or dependency name first.' -ForegroundColor Yellow
+                    continue
+                }
+                $dependencies = Read-SetupDataDependency -ExistingEntry $entry -EffectiveName $effectiveName -OtherEntries $OtherEntries -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if (-not $dependencies.Provided) {
+                    $entry.Remove('dependsOn')
+                }
+                else {
+                    $entry['dependsOn'] = @($dependencies.Names)
+                }
+            }
+            'Advanced' {
+                try {
+                    $replacement = Read-SetupDataEntryText -Entry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                    if ($null -eq $replacement) { continue }
+                    Test-SetupDataEntry -Entries @($replacement)
+                    $replacementFetchXml = [string](Get-SetupDataValue -Entry $replacement -Name 'fetchXml')
+                    if (-not [string]::IsNullOrWhiteSpace($replacementFetchXml) -and $null -ne $ValidateFetchXml) {
+                        try {
+                            & $ValidateFetchXml $replacementFetchXml
+                        }
+                        catch {
+                            $validationError = $_.Exception.Message
+                            Write-Host "FetchXML validation failed: $validationError" -ForegroundColor Red
+                            $nextAction = Select-FromMenu `
+                                -Title 'FetchXML validation failed' `
+                                -Items @(
+                                    'Edit the entry again'
+                                    'Continue with this entry'
+                                ) `
+                                -PromptGuidanceLines @(
+                                    "Validation error: $validationError",
+                                    'Continuing keeps the query for EXPORT or DEPLOY, where it will fail again unless the environment changes.'
+                                ) `
+                                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                                -PromptGuidanceRef $HelpRef
+                            if ($null -eq $nextAction -or $nextAction -eq 0) {
+                                continue
+                            }
+                        }
+                    }
+                    $entry = $replacement
+                }
+                catch {
+                    Write-Host "The advanced value was not accepted: $($_.Exception.Message)" -ForegroundColor Red
+                }
+            }
+            'Done' {
+                try {
+                    Test-SetupDataEntry -Entries @($entry)
+                    return $entry
+                }
+                catch {
+                    Write-Host "Fix the data entry before continuing: $($_.Exception.Message)" -ForegroundColor Red
+                }
+            }
+        }
+    }
+}
+
+function Select-SetupDataEntryIndex {
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    return Select-FromMenu `
+        -Title $Title `
+        -Items @($Entries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+}
+
+function Show-SetupDataEntryText {
+    param($Entry)
+
+    $label = Get-SetupDataEntryLabel -Entry $Entry
+    Show-SetupFilePreview -Path "Data entry '$label'" -Content (ConvertTo-SetupPowerShellDataLiteral -Value $Entry)
+    Wait-ForUserAcknowledgement `
+        -Message "Choose Advanced editing from the data entry menu to change FetchXML, filters, custom parameters, a deletion scriptblock or other advanced values. See the data configuration documentation for examples. You can also edit alm-config.psd1 after applying." `
+        -ContinueLabel 'Continue'
+}
+
+function Invoke-SetupDataConfigurationEditor {
+    <#
+    .SYNOPSIS
+        Edits the declarative data entries for guided setup.
+    .DESCRIPTION
+        Provides add/edit/remove actions for the common options and per-entry text
+        editing for advanced properties (FetchXML, filters, custom parameters and
+        scriptblocks). The current jobs table is shown above the menu. Returns the
+        edited entries and whether anything changed; returns null when the user
+        cancels the whole editor. The caller persists the result only when Changed
+        is true.
+    .PARAMETER AvailableTables
+        Environment table metadata used by the table menu. Empty falls back to a
+        typed logical name so the editor still works when metadata is unavailable.
+    .PARAMETER ValidateFetchXml
+        Optional callback that executes a FetchXML query against the DEV environment.
+        The FetchXML editor shows its error and lets the user edit again or continue.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$AvailableTables = @(),
+        [Parameter()][scriptblock]$ValidateFetchXml,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $current = @($Entries | ForEach-Object { Copy-SetupDataValue -Value $_ })
+    $changed = $false
+
+    while ($true) {
+        Write-Section `
+            -Message 'Configure configuration data' `
+            -GuidanceLines @(
+                'Configuration records are exported to JSON folders and deployed with your solutions.',
+                'Use the per-entry text actions for FetchXML, filters, custom parameters or deletion scriptblocks.'
+            ) `
+            -GuidanceDocRelativePath $HelpDocRelativePath `
+            -GuidanceRef $HelpRef
+        Show-SetupDataEntriesTable -Entries @($current)
+        Write-Host ''
+
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $items.Add('Add a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        if ($current.Count -gt 0) {
+            $items.Add('Edit a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Edit' })
+            $items.Add('Remove a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Remove' })
+            $items.Add('Move a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Move' })
+            $items.Add('Show the data entry as text'); $actions.Add([pscustomobject]@{ Kind = 'ShowEntry' })
+            $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'EditEntry' })
+        }
+        $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title 'Configure configuration data' `
+            -Items $items.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PreserveExistingContent `
+            -SkipPromptGuidance
+        if ($null -eq $selection) {
+            return $null
+        }
+
+        $action = $actions[$selection].Kind
+        switch ($action) {
+            'Add' {
+                $newEntry = Read-SetupDataEntry `
+                    -ExistingEntry $null `
+                    -OtherEntries @($current) `
+                    -AvailableTables $AvailableTables `
+                    -ValidateFetchXml $ValidateFetchXml `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -ne $newEntry) {
+                    $candidate = @($current) + @($newEntry)
+                    try {
+                        Test-SetupDataEntry -Entries $candidate
+                        $current = $candidate
+                        $changed = $true
+                    }
+                    catch {
+                        Write-Host "The data entry was not added: $($_.Exception.Message)" -ForegroundColor Red
+                    }
+                }
+            }
+            'Edit' {
+                $entryIndex = Select-SetupDataEntryIndex `
+                    -Entries @($current) `
+                    -Title 'Select the data entry to edit' `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $entryIndex) { continue }
+                $otherEntries = @($current | Where-Object { $_ -ne $current[$entryIndex] })
+                $editedEntry = Read-SetupDataEntry `
+                    -ExistingEntry $current[$entryIndex] `
+                    -OtherEntries $otherEntries `
+                    -AvailableTables $AvailableTables `
+                    -ValidateFetchXml $ValidateFetchXml `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -ne $editedEntry) {
+                    $candidate = @($current)
+                    $candidate[$entryIndex] = $editedEntry
+                    try {
+                        Test-SetupDataEntry -Entries $candidate
+                        $current = $candidate
+                        $changed = $true
+                    }
+                    catch {
+                        Write-Host "The data entry was not updated: $($_.Exception.Message)" -ForegroundColor Red
+                    }
+                }
+            }
+            'Remove' {
+                $entryIndex = Select-SetupDataEntryIndex `
+                    -Entries @($current) `
+                    -Title 'Select the data entry to remove' `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $entryIndex) { continue }
+                if (Read-YesNo -Prompt "Remove data entry '$(Get-SetupDataEntryLabel -Entry $current[$entryIndex])'?" -DefaultNo) {
+                    $current = @($current | Where-Object { $_ -ne $current[$entryIndex] })
+                    $changed = $true
+                }
+            }
+            'Move' {
+                $entryIndex = Select-SetupDataEntryIndex `
+                    -Entries @($current) `
+                    -Title 'Select the data entry to move' `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $entryIndex) { continue }
+                $placement = Select-FromMenu `
+                    -Title "Move data entry '$(Get-SetupDataEntryLabel -Entry $current[$entryIndex])'" `
+                    -Items @(
+                        'Above another entry'
+                        'Below another entry'
+                        'To the top'
+                        'To the bottom'
+                    ) `
+                    -PromptGuidanceLines @(
+                        'Order controls the default dependency chain and deletion order.',
+                        'Explicit dependsOn names stay with the entry when it moves.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $placement) { continue }
+                $entryToMove = $current[$entryIndex]
+                $remaining = [System.Collections.Generic.List[object]]::new()
+                foreach ($item in @($current | Where-Object { $_ -ne $entryToMove })) {
+                    $remaining.Add($item)
+                }
+                $insertIndex = 0
+                if ($placement -eq 2) {
+                    $insertIndex = 0
+                }
+                elseif ($placement -eq 3) {
+                    $insertIndex = $remaining.Count
+                }
+                else {
+                    if ($remaining.Count -eq 0) {
+                        Write-Host 'Add another data entry before moving this one above or below.' -ForegroundColor Yellow
+                        continue
+                    }
+                    $targetIndex = Select-SetupDataEntryIndex `
+                        -Entries @($remaining) `
+                        -Title $(if ($placement -eq 0) { 'Move above which data entry?' } else { 'Move below which data entry?' }) `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                    if ($null -eq $targetIndex) { continue }
+                    $insertIndex = if ($placement -eq 0) { $targetIndex } else { $targetIndex + 1 }
+                }
+                $remaining.Insert($insertIndex, $entryToMove)
+                $current = @($remaining)
+                $changed = $true
+            }
+            'ShowEntry' {
+                $entryIndex = Select-SetupDataEntryIndex `
+                    -Entries @($current) `
+                    -Title 'Select the data entry to show as text' `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $entryIndex) { continue }
+                Show-SetupDataEntryText -Entry $current[$entryIndex]
+            }
+            'EditEntry' {
+                $entryIndex = Select-SetupDataEntryIndex `
+                    -Entries @($current) `
+                    -Title 'Select the data entry to edit as text' `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $entryIndex) { continue }
+                while ($true) {
+                    try {
+                        $replacement = Read-SetupDataEntryText `
+                            -Entry $current[$entryIndex] `
+                            -HelpDocRelativePath $HelpDocRelativePath `
+                            -HelpRef $HelpRef
+                    }
+                    catch {
+                        Write-Host "The entry was not accepted: $($_.Exception.Message)" -ForegroundColor Red
+                        continue
+                    }
+                    if ($null -eq $replacement) { break }
+                    $candidate = @($current)
+                    $candidate[$entryIndex] = $replacement
+                    try {
+                        Test-SetupDataEntry -Entries $candidate
+                        $current = $candidate
+                        $changed = $true
+                        break
+                    }
+                    catch {
+                        Write-Host "The entry was not accepted: $($_.Exception.Message)" -ForegroundColor Red
+                    }
+                }
+            }
+            'Done' {
+                try {
+                    Test-SetupDataEntry -Entries @($current)
+                    return [pscustomobject]@{ Entries = @($current); Changed = $changed }
+                }
+                catch {
+                    Write-Host "Fix the data configuration before continuing: $($_.Exception.Message)" -ForegroundColor Red
+                }
+            }
+        }
+    }
+}

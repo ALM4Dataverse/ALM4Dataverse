@@ -1,29 +1,31 @@
 # Writing Hooks
 
 Hooks are PowerShell scripts that ALM4Dataverse runs at fixed points in EXPORT, BUILD,
-DEPLOY and IMPORT. Use them for work that isn't a solution component: configuration
-data, organization changes, data migrations, extra build outputs, or checks.
+DEPLOY and IMPORT. Use them for work that isn't a solution component: custom data moves,
+organization changes, data migrations, extra build outputs, or checks.
 
 This guide covers writing, registering, testing and debugging a hook. The
 [hook reference](../config/alm-config.md#hooks) lists every hook point, the operations
 that run it, and the exact `$Context` values it receives.
 
 > [!TIP]
-> Check for a declarative option before writing a hook. Organization settings,
-> SolutionPackager mappings, Code Apps and connection references are all configured
-> directly in [`alm-config.psd1`](../config/alm-config.md).
+> Check for a declarative option before writing a hook. Configuration data,
+> organization settings, SolutionPackager mappings, Code Apps and connection references
+> are all configured directly in [`alm-config.psd1`](../config/alm-config.md). Most
+> configuration-record versioning needs the `data` setting, not a hook; see
+> [Version configuration data](versioning-configuration-data.md).
 
 ## Choose The Hook Point
 
 | You want to... | Use |
 | --- | --- |
-| Capture configuration records into source control | `postExport` |
+| Capture simple configuration records into source control | The declarative [`data`](../config/alm-config.md#configuration-data) setting, not a hook |
 | Do per-solution work during export, such as extra files for that solution | `postExportSolution` or `parallelExportSolution` |
 | Generate or validate files before packing | `preBuild` |
 | Inspect or add to the packed artifact | `postBuild` |
 | Prepare the target before solutions are imported | `preDeploy` |
 | Move data that needs both old and new schema | `dataMigrations` |
-| Load configuration data or finish setup after import | `postDeploy` |
+| Run custom data logic or finish setup after import | `postDeploy` |
 
 Deployment hooks run in **three** situations: DEPLOY to a target, IMPORT to a
 development environment, and BUILD validation against its validation environment.
@@ -194,4 +196,4 @@ them to the fork's `alm-config-defaults.psd1`. See
 
 ## Examples
 
-- [Data import and export](../config/example-hooks/data-import-export.md): version configuration records with your solutions.
+- [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative `data` setting is not enough.

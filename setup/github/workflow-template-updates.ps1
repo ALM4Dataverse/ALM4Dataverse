@@ -170,6 +170,7 @@ function Update-AlmConfigInRepoClone {
     [OutputType([bool])]
     param(
         [Parameter()][AllowNull()][array]$Solutions,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -190,6 +191,9 @@ function Update-AlmConfigInRepoClone {
         Write-Host 'Skipping solution list updates in alm-config.psd1 because solution selection was not run.' -ForegroundColor Yellow
     }
 
+    if ($null -ne $Data) {
+        [void](Set-AlmConfigDataInFile -ConfigPath $configPath -Data @($Data) -CreateIfMissing -TemplatePath $templatePath)
+    }
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
     }

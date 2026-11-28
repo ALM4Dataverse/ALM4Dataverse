@@ -292,6 +292,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$SharedWorkflowReference,
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -310,6 +311,7 @@ function Invoke-GitHubSetupArtifactGeneration {
 
     Update-AlmConfigInRepoClone `
         -Solutions $Solutions `
+        -Data $Data `
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
@@ -390,6 +392,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter(Mandatory)][string]$SharedWorkflowReference,
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -494,6 +497,7 @@ function Publish-GitHubBranchSetupChange {
             -SharedWorkflowReference $SharedWorkflowReference `
             -PromotionMode $PromotionMode `
             -Solutions $Solutions `
+            -Data $Data `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `
@@ -611,7 +615,8 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter(Mandatory)][object]$ExistingSetupState,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
-        [Parameter()][AllowNull()][object]$SolutionResult
+        [Parameter()][AllowNull()][object]$SolutionResult,
+        [Parameter()][AllowNull()][array]$Data
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -640,6 +645,7 @@ function Get-GitHubSetupArtifactsPreview {
             -SharedWorkflowReference $Ref `
             -PromotionMode $PromotionMode `
             -Solutions $solutions `
+            -Data $Data `
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
@@ -708,6 +714,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
+    $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -734,6 +741,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -SharedWorkflowReference $SharedWorkflowReference `
                 -PromotionMode $PromotionMode `
                 -Solutions $solutions `
+                -Data $data `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

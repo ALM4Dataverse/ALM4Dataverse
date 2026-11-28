@@ -34,7 +34,7 @@ function Get-SetupPromptInlineText {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('Text', 'YesNo', 'Secret')][string]$PromptKind,
+        [Parameter(Mandatory)][ValidateSet('Text', 'YesNo', 'Secret', 'Multiline')][string]$PromptKind,
         [Parameter()][string]$PromptText
     )
 
@@ -51,6 +51,7 @@ function Get-SetupPromptInlineText {
         'Text' { return $inlinePrefix }
         'YesNo' { return $inlinePrefix }
         'Secret' { return $inlinePrefix }
+        'Multiline' { return $inlinePrefix }
     }
 }
 
@@ -141,7 +142,7 @@ function Show-SetupStatusBarAtBottom {
     # row-range details share the same bottom bar as other prompt hints.
     [CmdletBinding()]
     param(
-        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Diff')][string]$PromptKind = 'Text',
+        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'Diff')][string]$PromptKind = 'Text',
         [Parameter()][switch]$SearchEnabled,
         [Parameter()][string]$StatusDetail
     )
@@ -196,6 +197,14 @@ function Show-SetupStatusBarAtBottom {
                 'Enter=confirm',
                 $helpHint,
                 $escapeHint,
+                'Ctrl+C=exit'
+            )
+        }
+        'Multiline' {
+            @(
+                'Type one line at a time',
+                'Finish with a single period (.)',
+                $helpHint,
                 'Ctrl+C=exit'
             )
         }
@@ -480,7 +489,7 @@ function Write-SetupPromptFrame {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$PromptText,
-        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret')][string]$PromptKind,
+        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline')][string]$PromptKind,
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,

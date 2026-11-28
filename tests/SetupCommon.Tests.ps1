@@ -3034,7 +3034,7 @@ Describe 'Setup configuration and validation helpers' {
         (Get-AlmConfigForSetup -ConfigPath $missingConfigPath).Count | Should -Be 0
         $configPath = Join-Path $TestDrive 'unsupported-setup-value.psd1'
         Set-Content -LiteralPath $configPath -Value "@{ provider = 'GitHub' }"
-        { Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings @{ provider = { 'GitHub' } } } |
+        { Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings @{ provider = [datetime]'2020-01-01' } } |
             Should -Throw '*Unsupported ALM configuration data value type*'
     }
 
@@ -4268,5 +4268,523 @@ Describe 'Setup entrypoint call signatures' {
         }
 
         $violations | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Setup data configuration' {
+    BeforeEach {
+        $script:dataPrompts = [System.Collections.Generic.List[string]]::new()
+        $script:dataMenuSelections = [System.Collections.Generic.Queue[int]]::new()
+        $script:dataTableCalls = 0
+        Mock Write-Section {}
+        Mock Show-SetupDataEntriesTable { $script:dataTableCalls++ }
+        Mock Select-FromMenu { $script:dataMenuSelections.Dequeue() }
+        Mock Read-TextWithDefault {
+            $script:dataPrompts.Add([string]$Prompt)
+            switch -Wildcard ([string]$Prompt) {
+                'Table logical name*' { return 'contact' }
+                'Dependency name*' { return 'contact' }
+                'Folder path*' { return $DefaultValue }
+                'Columns to export*' { return 'emailaddress1' }
+                'Natural-key*' { return 'emailaddress1' }
+                'Depends on*' { return '' }
+                'Advanced editing*' { return "@{ tableName = 'queue'; dependsOn = @() }" }
+                default { return $DefaultValue }
+            }
+        }
+        Mock Read-YesNo { $true }
+        Mock Show-SetupFilePreview {}
+        Mock Wait-ForUserAcknowledgement {}
+    }
+
+    It 'reads committed data and normalizes table-name shorthand' {
+        $path = Join-Path $TestDrive 'alm-config.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    data = @(
+        'contact'
+        @{ tableName = 'account'; dependsOn = @() }
+    )
+}
+'@
+
+        $entries = Get-SetupDataEntriesFromConfig -ConfigPath $path
+
+        $entries.Count | Should -Be 2
+        $entries[0].tableName | Should -Be 'contact'
+        $entries[1].tableName | Should -Be 'account'
+        $entries[1].dependsOn.Count | Should -Be 0
+    }
+
+    It 'returns no entries when the file or data setting is absent' {
+        @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $TestDrive 'missing.psd1')).Count | Should -Be 0
+        $path = Join-Path $TestDrive 'no-data.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}"
+        @(Get-SetupDataEntriesFromConfig -ConfigPath $path).Count | Should -Be 0
+    }
+
+    It 'infers the table from a single fetchXml entity' {
+        $fetchXml = '<fetch><entity name="queue"><attribute name="name" /></entity></fetch>'
+        $entries = @(ConvertFrom-SetupDataText -Text "@(@{ fetchXml = '$fetchXml' })")
+
+        $entries.Count | Should -Be 1
+        Get-SetupDataTableName -Entry $entries[0] | Should -Be 'queue'
+        Get-SetupDataJobName -Entry $entries[0] | Should -Be 'queue'
+        Get-SetupDataEntryPath -Entry $entries[0] | Should -Be 'data/queue'
+        Get-SetupDataEntryLabel -Entry $entries[0] | Should -Be 'queue -> data/queue'
+    }
+
+    It 'rejects invalid or ambiguous fetchXml and mixed query styles' {
+        { ConvertFrom-SetupDataText -Text "@(@{ fetchXml = '<not-xml' })" } | Should -Throw '*not valid XML*'
+        { ConvertFrom-SetupDataText -Text "@(@{ fetchXml = '<fetch><entity name=""a"" /><entity name=""b"" /></fetch>' })" } | Should -Throw '*exactly one top-level entity*'
+        { ConvertFrom-SetupDataText -Text "@(@{ fetchXml = '<fetch><entity name=""queue"" /></fetch>'; columns = @('name') })" } | Should -Throw '*combines fetchXml with columns*'
+        { ConvertFrom-SetupDataText -Text "@(@{ tableName = 'account'; fetchXml = '<fetch><entity name=""queue"" /></fetch>' })" } | Should -Throw '*does not match the fetchXml entity*'
+    }
+
+    It 'rejects duplicate names, duplicate folders, unknown dependencies and cycles' {
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact' }, @{ tableName = 'contact' }) } |
+            Should -Throw '*used more than once*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 'one'; path = 'data/shared' }, @{ tableName = 'account'; name = 'two'; path = 'data/shared' }) } |
+            Should -Throw '*used by more than one entry*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; dependsOn = @('missing') }) } |
+            Should -Throw '*unknown job*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; dependsOn = @('contact') }) } |
+            Should -Throw '*must not depend on itself*'
+        { Test-SetupDataEntry -Entries @(@{ tableName = 'contact'; name = 'one'; path = 'data/one'; dependsOn = @('two') }, @{ tableName = 'account'; name = 'two'; path = 'data/two'; dependsOn = @('one') }) } |
+            Should -Throw '*contain a cycle*'
+    }
+
+    It 'serializes scriptblocks and round-trips them through the text editor' {
+        $entries = @(
+            @{
+                tableName = 'contact'
+                onDelete = { param($Records, $Entry, $Context) $null = $Entry; $Context.Removed += @($Records) }
+            }
+        )
+
+        $text = ConvertTo-SetupDataEntriesText -Entries $entries
+        $text | Should -Match 'param\(\$Records'
+
+        $parsed = @(ConvertFrom-SetupDataText -Text $text)
+        $parsed.Count | Should -Be 1
+        (Get-SetupDataValue -Entry $parsed[0] -Name 'onDelete') | Should -Not -BeNullOrEmpty
+    }
+
+    It 'replaces only the data value and preserves surrounding configuration text' {
+        $path = Join-Path $TestDrive 'replace.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    # provider comment
+    provider = 'GitHub'
+    data = @(
+        @{ tableName = 'old' }
+    )
+    branches = @{ main = @{} }
+}
+'@
+
+        $changed = Set-AlmConfigDataInFile -ConfigPath $path -Data @(@{ tableName = 'contact'; idProperties = @('emailaddress1') })
+
+        $changed | Should -BeTrue
+        $content = Get-Content -LiteralPath $path -Raw
+        $content | Should -Match '# provider comment'
+        $configuration = Import-PowerShellDataFile -LiteralPath $path
+        $configuration.provider | Should -Be 'GitHub'
+        $configuration.data.Count | Should -Be 1
+        $configuration.data[0].tableName | Should -Be 'contact'
+        $configuration.data[0].idProperties | Should -Be @('emailaddress1')
+        $configuration.branches.ContainsKey('main') | Should -BeTrue
+    }
+
+    It 'inserts a missing data value and can create the file from a template' {
+        $path = Join-Path $TestDrive 'insert.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}"
+
+        Set-AlmConfigDataInFile -ConfigPath $path -Data @(@{ tableName = 'contact' }) | Should -BeTrue
+        (Import-PowerShellDataFile -LiteralPath $path).data[0].tableName | Should -Be 'contact'
+
+        $templatePath = Join-Path $TestDrive 'template.psd1'
+        Set-Content -LiteralPath $templatePath -Value "@{`n    provider = 'GitHub'`n}"
+        $newPath = Join-Path $TestDrive 'created.psd1'
+        Set-AlmConfigDataInFile -ConfigPath $newPath -Data @(@{ tableName = 'account' }) -CreateIfMissing -TemplatePath $templatePath | Should -BeTrue
+        $created = Import-PowerShellDataFile -LiteralPath $newPath
+        $created.provider | Should -Be 'GitHub'
+        $created.data[0].tableName | Should -Be 'account'
+    }
+
+    It 'preserves the file for null data, WhatIf and a missing file without CreateIfMissing' {
+        $path = Join-Path $TestDrive 'preserve.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    data = @(@{ tableName = 'contact' })`n}"
+        $before = Get-FileHash -LiteralPath $path
+
+        Set-AlmConfigDataInFile -ConfigPath $path -Data $null | Should -BeFalse
+        Set-AlmConfigDataInFile -ConfigPath $path -Data @(@{ tableName = 'account' }) -WhatIf | Should -BeFalse
+        (Get-FileHash -LiteralPath $path).Hash | Should -Be $before.Hash
+        { Set-AlmConfigDataInFile -ConfigPath (Join-Path $TestDrive 'missing.psd1') -Data @(@{ tableName = 'contact' }) } |
+            Should -Throw '*not found*'
+    }
+
+    It 'adds a data entry through the basic editor options' {
+        $script:dataMenuSelections.Enqueue(0) # Add a data entry
+        $script:dataMenuSelections.Enqueue(4) # Columns
+        $script:dataMenuSelections.Enqueue(5) # Natural key
+        $script:dataMenuSelections.Enqueue(6) # Removed records
+        $script:dataMenuSelections.Enqueue(0) # Delete removed records
+        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(6) # Done in the data menu
+
+        $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        $result.Entries.Count | Should -Be 1
+        $result.Entries[0].tableName | Should -Be 'contact'
+        $result.Entries[0].columns | Should -Be @('emailaddress1')
+        $result.Entries[0].idProperties | Should -Be @('emailaddress1')
+        $result.Entries[0].ContainsKey('onDelete') | Should -BeFalse
+        $result.Entries[0].ContainsKey('dependsOn') | Should -BeFalse
+        $script:dataTableCalls | Should -BeGreaterThan 0
+    }
+
+    It 'edits every field of one data entry through its submenu' {
+        $availableTables = @(
+            [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Account' }
+            [pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }
+        )
+        Mock Read-TextWithDefault {
+            switch -Wildcard ([string]$Prompt) {
+                'Dependency name*' { return 'people' }
+                'Folder path*' { return 'data/people' }
+                'Columns to export*' { return 'emailaddress1' }
+                'Natural-key*' { return 'emailaddress1' }
+                'Depends on*' { return 'none' }
+                'Advanced editing*' {
+                    return "@{ tableName = 'account'; name = 'people'; path = 'data/people'; columns = @('emailaddress1'); idProperties = @('emailaddress1'); onDelete = 'deactivate'; dependsOn = @() }"
+                }
+                default { return $DefaultValue }
+            }
+        }
+        $script:dataMenuSelections.Enqueue(0) # Table
+        $script:dataMenuSelections.Enqueue(1) # Account
+        $script:dataMenuSelections.Enqueue(2) # Dependency name
+        $script:dataMenuSelections.Enqueue(3) # Folder
+        $script:dataMenuSelections.Enqueue(4) # Columns
+        $script:dataMenuSelections.Enqueue(5) # Natural key
+        $script:dataMenuSelections.Enqueue(6) # Removed records
+        $script:dataMenuSelections.Enqueue(1) # Deactivate
+        $script:dataMenuSelections.Enqueue(7) # Dependencies
+        $script:dataMenuSelections.Enqueue(8) # Advanced editing
+        $script:dataMenuSelections.Enqueue(9) # Done
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact' } `
+            -OtherEntries @() `
+            -AvailableTables $availableTables `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.tableName | Should -Be 'account'
+        $result.name | Should -Be 'people'
+        $result.path | Should -Be 'data/people'
+        $result.columns | Should -Be @('emailaddress1')
+        $result.idProperties | Should -Be @('emailaddress1')
+        $result.onDelete | Should -Be 'deactivate'
+        $result.dependsOn.Count | Should -Be 0
+    }
+
+    It 'moves a data entry to the top and bottom' {
+        $script:dataMenuSelections.Enqueue(3) # Move a data entry
+        $script:dataMenuSelections.Enqueue(2) # Select the third entry
+        $script:dataMenuSelections.Enqueue(2) # To the top
+        $script:dataMenuSelections.Enqueue(3) # Move a data entry
+        $script:dataMenuSelections.Enqueue(0) # Select the first entry (now queue)
+        $script:dataMenuSelections.Enqueue(3) # To the bottom
+        $script:dataMenuSelections.Enqueue(6) # Done
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        ($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('contact', 'account', 'queue')
+    }
+
+    It 'moves a data entry above another entry' {
+        $script:dataMenuSelections.Enqueue(3) # Move a data entry
+        $script:dataMenuSelections.Enqueue(2) # Select the third entry
+        $script:dataMenuSelections.Enqueue(0) # Above another entry
+        $script:dataMenuSelections.Enqueue(0) # Above the first entry
+        $script:dataMenuSelections.Enqueue(6) # Done
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        ($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('queue', 'contact', 'account')
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'moves a data entry below another entry' {
+        $script:dataMenuSelections.Enqueue(3) # Move a data entry
+        $script:dataMenuSelections.Enqueue(0) # Select the first entry
+        $script:dataMenuSelections.Enqueue(1) # Below another entry
+        $script:dataMenuSelections.Enqueue(0) # Below the first remaining entry
+        $script:dataMenuSelections.Enqueue(6) # Done
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        ($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('account', 'contact', 'queue')
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'edits FetchXML through the per-entry submenu' {
+        $script:dataMenuSelections.Enqueue(1) # Query or FetchXML
+        $script:dataMenuSelections.Enqueue(1) # Use a FetchXML query
+        $script:dataMenuSelections.Enqueue(8) # Done in the entry submenu
+        Mock Read-MultilineText { '<fetch><entity name="contact" /></fetch>' }
+
+        $result = Read-SetupDataEntry `
+            -ExistingEntry @{ tableName = 'contact' } `
+            -OtherEntries @() `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.fetchXml | Should -Be '<fetch><entity name="contact" /></fetch>'
+        $result.ContainsKey('columns') | Should -BeFalse
+    }
+
+    It 'shows one data entry as text without changing it' {
+        $script:showPreviewPath = ''
+        Mock Show-SetupFilePreview { $script:showPreviewPath = $Path }
+        $script:dataMenuSelections.Enqueue(4) # Show the data entry as text
+        $script:dataMenuSelections.Enqueue(0) # select the first entry
+        $script:dataMenuSelections.Enqueue(6) # Done
+
+        $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
+
+        $result.Changed | Should -BeFalse
+        $result.Entries[0].tableName | Should -Be 'contact'
+        $script:showPreviewPath | Should -Match "Data entry 'contact"
+    }
+
+    It 'edits one data entry as text' {
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Advanced editing*') {
+                return "@{ tableName = 'account'; dependsOn = @() }"
+            }
+            return $DefaultValue
+        }
+        $script:dataMenuSelections.Enqueue(5) # Advanced editing
+        $script:dataMenuSelections.Enqueue(0) # select the first entry
+        $script:dataMenuSelections.Enqueue(6) # Done
+
+        $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        $result.Entries.Count | Should -Be 1
+        $result.Entries[0].tableName | Should -Be 'account'
+        $result.Entries[0].dependsOn.Count | Should -Be 0
+    }
+
+    It 'returns an unchanged result for Done and null for Cancel' {
+        $script:dataMenuSelections.Enqueue(1) # Done with no entries
+        $done = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
+        $done.Changed | Should -BeFalse
+        $done.Entries.Count | Should -Be 0
+
+        Mock Select-FromMenu { $null }
+        Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable' |
+            Should -BeNullOrEmpty
+    }
+
+    It 'selects the table from the environment list' {
+        $availableTables = @(
+            [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Account' }
+            [pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }
+        )
+        $script:dataMenuSelections.Enqueue(0) # Add a data entry
+        $script:dataMenuSelections.Enqueue(1) # Select Contact
+        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(6) # Done in the data menu
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @() `
+            -AvailableTables $availableTables `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Entries[0].tableName | Should -Be 'contact'
+    }
+
+    It 'lists environment tables with display labels and disposes the connection' {
+        if (-not ('AlmSetupDataTestConnection' -as [type])) {
+            Add-Type -TypeDefinition @'
+public class AlmSetupDataTestConnection : System.IDisposable
+{
+    public bool Disposed;
+    public void Dispose() { Disposed = true; }
+}
+'@
+        }
+        $script:tableConnection = [AlmSetupDataTestConnection]::new()
+        Mock Invoke-WithSpectreStatus { & $ScriptBlock }
+        Mock Get-SetupAccessTokenCallback { { 'example-token' } }
+        Mock Get-DataverseConnection { $script:tableConnection }
+        Mock Get-SetupDataverseTableInfo {
+            @(
+                [pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }
+                [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Account' }
+                [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Duplicate account' }
+                [pscustomobject]@{ LogicalName = 'queue' }
+            )
+        }
+
+        $tables = @(Get-SetupDataverseTableList -EnvironmentUrl 'https://dev.example.com' -TenantId 'example.com')
+
+        $tables.Count | Should -Be 3
+        $tables[0].LogicalName | Should -Be 'account'
+        $tables[0].DisplayName | Should -Be 'Account'
+        $tables[1].LogicalName | Should -Be 'contact'
+        $tables[2].LogicalName | Should -Be 'queue'
+        $tables[2].DisplayName | Should -Be 'queue'
+        $script:tableConnection.Disposed | Should -BeTrue
+    }
+
+    It 'reads multi-line text until a period and keeps the default for an empty value' {
+        Mock Write-SetupPromptFrame {}
+        Mock Show-SetupFilePreview {}
+        Mock Show-SetupStatusBarAtBottom {}
+        Mock Clear-SetupStatusBarAtBottom {}
+        $script:multilineInputs = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($line in @('<fetch>', '  <entity name="contact" />', '</fetch>', '.')) {
+            $script:multilineInputs.Enqueue($line)
+        }
+        Mock Read-Host { $script:multilineInputs.Dequeue() }
+
+        Read-MultilineText -Prompt 'FetchXML query' | Should -Be "<fetch>`n  <entity name=`"contact`" />`n</fetch>"
+
+        $script:multilineInputs.Enqueue('.')
+        Read-MultilineText -Prompt 'FetchXML query' -DefaultValue '<fetch />' | Should -Be '<fetch />'
+    }
+
+    It 'returns the selected FetchXML deletion mode' {
+        $script:dataMenuSelections.Enqueue(1) # Deactivate
+        Read-SetupDataDeletionMode -ExistingEntry @{ tableName = 'contact' } -Name 'contact' -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable' |
+            Should -Be 'deactivate'
+
+        $script:dataMenuSelections.Enqueue(3) # Keep custom scriptblock
+        Read-SetupDataDeletionMode -ExistingEntry @{ tableName = 'contact'; onDelete = { param($Records) $null = $Records } } -Name 'contact' -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable' |
+            Should -Be 'custom'
+    }
+
+    It 'validates FetchXML and lets the user edit again after failure' {
+        $script:fetchXmlInputs = [System.Collections.Generic.Queue[string]]::new()
+        $script:fetchXmlInputs.Enqueue('<fetch><entity name="contact" /></fetch>')
+        $script:fetchXmlInputs.Enqueue('<fetch><entity name="contact" /></fetch>')
+        Mock Read-MultilineText { $script:fetchXmlInputs.Dequeue() }
+        $script:validationCalls = 0
+        $validator = {
+            param($FetchXml)
+            $null = $FetchXml
+            $script:validationCalls++
+            if ($script:validationCalls -eq 1) { throw 'The attribute does not exist.' }
+        }
+        $script:dataMenuSelections.Enqueue(0) # Edit FetchXML again
+
+        $result = Read-SetupDataFetchXml `
+            -TableName 'contact' `
+            -ValidateFetchXml $validator `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result | Should -Be '<fetch><entity name="contact" /></fetch>'
+        $script:validationCalls | Should -Be 2
+    }
+
+    It 'lets the user continue with FetchXML that failed validation' {
+        Mock Read-MultilineText { '<fetch><entity name="contact" /></fetch>' }
+        $validator = { param($FetchXml) $null = $FetchXml; throw 'The attribute does not exist.' }
+        $script:dataMenuSelections.Enqueue(1) # Continue with this FetchXML
+
+        $result = Read-SetupDataFetchXml `
+            -TableName 'contact' `
+            -ValidateFetchXml $validator `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result | Should -Be '<fetch><entity name="contact" /></fetch>'
+    }
+
+    It 'validates FetchXML by executing it and disposes the connection' {
+        if (-not ('AlmSetupDataTestConnection' -as [type])) {
+            Add-Type -TypeDefinition @'
+public class AlmSetupDataTestConnection : System.IDisposable
+{
+    public bool Disposed;
+    public void Dispose() { Disposed = true; }
+}
+'@
+        }
+        $script:fetchConnection = [AlmSetupDataTestConnection]::new()
+        Mock Invoke-WithSpectreStatus { & $ScriptBlock }
+        Mock Get-SetupAccessTokenCallback { { 'example-token' } }
+        Mock Get-DataverseConnection { $script:fetchConnection }
+        Mock Get-SetupDataverseFetchXmlRecord {}
+
+        Test-SetupDataverseFetchXml `
+            -EnvironmentUrl 'https://dev.example.com' `
+            -TenantId 'example.com' `
+            -FetchXml '<fetch><entity name="contact" /></fetch>'
+
+        $script:fetchConnection.Disposed | Should -BeTrue
+    }
+
+    It 'propagates FetchXML execution errors and disposes the connection' {
+        $script:fetchConnection = [AlmSetupDataTestConnection]::new()
+        Mock Invoke-WithSpectreStatus { & $ScriptBlock }
+        Mock Get-SetupAccessTokenCallback { { 'example-token' } }
+        Mock Get-DataverseConnection { $script:fetchConnection }
+        Mock Get-SetupDataverseFetchXmlRecord { throw 'The attribute does not exist.' }
+
+        { Test-SetupDataverseFetchXml `
+                -EnvironmentUrl 'https://dev.example.com' `
+                -TenantId 'example.com' `
+                -FetchXml '<fetch><entity name="contact" /></fetch>' } |
+            Should -Throw '*attribute does not exist*'
+        $script:fetchConnection.Disposed | Should -BeTrue
+    }
+
+    It 'keeps FetchXML entries intact when editing the common options' {
+        $fetchXml = '<fetch><entity name="queue"><attribute name="name" /></entity></fetch>'
+        $entry = @{ path = 'data/queues'; fetchXml = $fetchXml; idProperties = @('name') }
+        $script:dataMenuSelections.Enqueue(5) # Removed records
+        $script:dataMenuSelections.Enqueue(0) # Keep the default delete mode
+        $script:dataMenuSelections.Enqueue(8) # Done in the entry submenu
+
+        $edited = Read-SetupDataEntry -ExistingEntry $entry -OtherEntries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
+
+        $edited.fetchXml | Should -Be $fetchXml
+        $edited.ContainsKey('tableName') | Should -BeFalse
+        $edited.ContainsKey('columns') | Should -BeFalse
+        $script:dataPrompts | Should -Not -Contain 'Table logical name (for example contoso_setting)'
+        $script:dataPrompts | Should -Not -Contain 'Columns to export (comma-separated; blank exports all non-system columns)'
+    }
+
+    It 'renders the current data jobs in a summary table' {
+        { Show-SetupDataEntriesTable -Entries @() } | Should -Not -Throw
+        { Show-SetupDataEntriesTable -Entries @(
+                @{ tableName = 'contact' }
+                @{ tableName = 'account'; dependsOn = @('contact'); onDelete = 'deactivate' }
+            ) } | Should -Not -Throw
+    }
+
+    It 'summarizes the configured entries' {
+        Get-SetupDataConfigSummary -Entries @() | Should -Be 'Not configured'
+        Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact' }) | Should -Be '1 entry: contact -> data/contact'
+        Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact'; name = 'people'; path = 'data/people' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) |
+            Should -Be '3 entries: people, account'
     }
 }

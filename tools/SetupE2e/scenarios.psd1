@@ -297,8 +297,18 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure GitHub OIDC identity' }
-            @{ Action = 'AnswerIfPresent'; Text = 'Enable immutable GitHub OIDC subjects for'; Type = 'y'; TimeoutSeconds = 15 }
+            @{ Action = 'Select'; Text = 'Configure data' }
+            @{ Action = 'Wait'; Text = 'Configure configuration data' }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings' }
+            @{ Action = 'Select'; Text = 'GitHub OIDC subject format' }
+            @{ Action = 'Wait'; Text = 'GitHub OIDC subject format for' }
+            @{ Action = 'Select'; Text = 'Immutable subjects (recommended)' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings' }
+            @{ Action = 'Select'; Text = 'Back to setup' }
             @{ Action = 'Sleep'; Milliseconds = 1000 }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 

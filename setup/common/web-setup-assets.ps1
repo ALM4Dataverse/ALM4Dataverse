@@ -1294,6 +1294,15 @@ h3 {
   border-bottom: 2px solid var(--brand-stroke-1);
 }
 
+.field-multiline {
+  min-height: 220px;
+  padding: 10px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .field-hint {
   color: var(--neutral-foreground-3);
   font-size: 12px;
@@ -2815,6 +2824,9 @@ $script:SetupWebUiJavaScript = @'
       case 'secret':
         html += renderTextPrompt(prompt);
         break;
+      case 'multiline':
+        html += renderMultilinePrompt(prompt);
+        break;
       case 'notice':
         html += renderNoticePrompt(prompt);
         break;
@@ -2966,6 +2978,26 @@ $script:SetupWebUiJavaScript = @'
       '<form data-text-form>' +
       '<div class="field"><label for="prompt-value">' + escapeHtml(prompt.valueLabel || prompt.title || 'Value') + '</label>' +
       '<div class="field-control"><input id="prompt-value" class="field-input" ' + inputAttributes + inputValue + ' />' + resetButton + revealButton + '</div>' +
+      valueHint + errorHtml + '</div>' +
+      '<div class="prompt-actions"><button class="btn btn-primary" type="submit">Continue</button>' +
+      (prompt.allowBack ? '<button class="btn btn-ghost" type="button" data-back>Back</button>' : '') +
+      (!prompt.allowBack && prompt.cancelLabel ? '<button class="btn btn-danger" type="button" data-cancel>' + escapeHtml(prompt.cancelLabel) + '</button>' : '') +
+      '</div></form></section>';
+  }
+
+  function renderMultilinePrompt(prompt) {
+    var defaultValue = prompt.default ? String(prompt.default) : '';
+    var valueHint = '';
+    if (defaultValue) {
+      valueHint = '<span class="field-hint">The current value is pre-filled. Clear the box to keep it unchanged.</span>';
+    } else if (prompt.allowEmpty) {
+      valueHint = '<span class="field-hint">This value is optional.</span>';
+    }
+    var errorHtml = prompt.error ? '<div class="field-error">' + escapeHtml(prompt.error) + '</div>' : '';
+    return '<section class="card">' + promptHeader(prompt, 'Input') +
+      '<form data-text-form>' +
+      '<div class="field"><label for="prompt-value">' + escapeHtml(prompt.valueLabel || prompt.title || 'Value') + '</label>' +
+      '<div class="field-control"><textarea id="prompt-value" class="field-input field-multiline" rows="14" autocomplete="off" spellcheck="false">' + escapeHtml(defaultValue) + '</textarea></div>' +
       valueHint + errorHtml + '</div>' +
       '<div class="prompt-actions"><button class="btn btn-primary" type="submit">Continue</button>' +
       (prompt.allowBack ? '<button class="btn btn-ghost" type="button" data-back>Back</button>' : '') +
@@ -3243,7 +3275,7 @@ $script:SetupWebUiJavaScript = @'
 
   function focusStage(prompt) {
     var element = null;
-    if (prompt.kind === 'text' || prompt.kind === 'secret') {
+    if (prompt.kind === 'text' || prompt.kind === 'secret' || prompt.kind === 'multiline') {
       element = stage.querySelector('#prompt-value');
     } else if (prompt.kind === 'menu') {
       element = stage.querySelector('#choice-filter') || stage.querySelector('.choice');

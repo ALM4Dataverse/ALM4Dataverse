@@ -606,6 +606,16 @@ function ConvertTo-SetupPowerShellDataLiteral {
         return $(if ($Value) { '$true' } else { '$false' })
     }
 
+    if ($Value -is [scriptblock]) {
+        # Imported PSD1 scriptblocks stringify to their original data-file source,
+        # including braces. In-memory scriptblocks stringify to the body alone.
+        $scriptText = $Value.ToString().Trim()
+        if (-not ($scriptText.StartsWith('{') -and $scriptText.EndsWith('}'))) {
+            return "{$scriptText}"
+        }
+        return $scriptText
+    }
+
     if ($Value -is [System.Collections.IDictionary]) {
         if ($Value.Count -eq 0) {
             return '@{}'

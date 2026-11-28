@@ -123,6 +123,8 @@ function Invoke-AzDoBranchAwareSetup {
         BuildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'BuildValidationEnabled')
         BuildValidationBaselineRelease = ''
         BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
+        DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        DataEntriesChanged = $false
         PublishPlan = $null
     }
 
@@ -542,6 +544,61 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure data'
+            HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
+            InputSignature = {
+                @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
+            }
+            Summary = {
+                Get-SetupDataConfigSummary -Entries @($wizardState.DataEntries)
+            }
+            Action = {
+                $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'EnvironmentUrl')
+                if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                    foreach ($branchState in @($wizardState.BranchStates)) {
+                        $devEnvironment = Get-BranchSetupDevEnvironment -BranchState $branchState
+                        if ($null -ne $devEnvironment) {
+                            $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $devEnvironment -PropertyName 'Url')
+                            if (-not [string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) { break }
+                        }
+                    }
+                }
+                $availableTables = @()
+                if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                    Write-Host 'No DEV environment is available for table discovery. Type table logical names instead.' -ForegroundColor Yellow
+                }
+                else {
+                    try {
+                        $availableTables = @(Get-SetupDataverseTableList -EnvironmentUrl $dataEnvironmentUrl -TenantId $TenantId)
+                    }
+                    catch {
+                        Write-Host "Could not list tables from '$dataEnvironmentUrl': $($_.Exception.Message) Type table logical names instead." -ForegroundColor Yellow
+                    }
+                }
+                $validateFetchXml = if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                    $null
+                }
+                else {
+                    {
+                        param($FetchXml)
+                        Test-SetupDataverseFetchXml -EnvironmentUrl $dataEnvironmentUrl -TenantId $TenantId -FetchXml $FetchXml
+                    }
+                }
+                $dataResult = Invoke-SetupDataConfigurationEditor `
+                    -Entries @($wizardState.DataEntries) `
+                    -AvailableTables $availableTables `
+                    -ValidateFetchXml $validateFetchXml `
+                    -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                    -HelpRef $ALM4DataverseRef
+                if ($null -eq $dataResult) {
+                    & $requestSetupWizardBackCommand
+                    return
+                }
+                $wizardState.DataEntries = @($dataResult.Entries)
+                $wizardState.DataEntriesChanged = [bool]$wizardState.DataEntriesChanged -or [bool]$dataResult.Changed
+            }
+        },
+        [pscustomobject]@{
             Name = 'Preview changes'
             HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
             Action = {
@@ -555,6 +612,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -BranchStates @($wizardState.BranchStates) `
                     -ProviderOptions $ProviderOptions `
                     -SolutionData $wizardState.SolutionData `
+                    -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
@@ -601,6 +659,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
                         'Solution source branch'    = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                         'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
+                        'Data entries'              = [string]@($wizardState.DataEntries).Count
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                         'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count

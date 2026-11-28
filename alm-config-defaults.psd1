@@ -26,6 +26,17 @@
     powerPlatformSettings = @{}
     postDeployPowerPlatformSettings = @{}
 
+    # Configuration data exported to JSON folders, packaged by BUILD and deployed
+    # after solution import. Application repositories add entries here; the empty
+    # default keeps the feature off. See the template and configuration reference.
+    data = @()
+
+    # Maximum concurrent configuration data jobs. Entries only run in parallel
+    # when they declare dependsOn; the default dependency chain stays serial.
+    dataJobs = @{
+        maxParallel = 2
+    }
+
     # Branch release base used by BUILD SemVer and solution versions.
     # The MAJOR.MINOR pair is mapped to Dataverse solution Major.Build.
     buildVersion = @{

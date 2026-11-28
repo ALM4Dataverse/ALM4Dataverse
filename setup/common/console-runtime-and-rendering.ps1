@@ -747,7 +747,7 @@ function New-SpectreInfoGrid {
     [CmdletBinding()]
     [OutputType('Spectre.Console.Grid')]
     param(
-        [Parameter(Mandatory)][hashtable]$Values,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Values,
         [Parameter()][int]$LabelWidth = 18
     )
 

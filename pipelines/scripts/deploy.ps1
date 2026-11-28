@@ -14,6 +14,11 @@
     hook when post-deployment maps are configured. Power Platform API settings use
     the authenticated Azure identity and require tenant-scoped Power Platform RBAC.
 
+    Declarative data entries from alm-config.psd1 are upserted in configured order
+    after customizations are published, then deletion markers are processed in
+    reverse order; the postDeploy hook runs afterward. A data folder missing from
+    the artifact is skipped.
+
     Hooks defined in alm-config.psd1 are invoked at various stages of the deployment
     process to allow for custom pre- and post-deployment actions.
 .PARAMETER ArtifactsPath
@@ -53,6 +58,8 @@ Write-Host "##[section]Deploying "
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
+# Validate declarative data before staging or importing any solution.
+$null = @(Get-AlmDataEntry -Config $solutionsConfig)
 Write-Host "##[debug]Loaded configuration"
 
 $organizationSettingsContext = @{
@@ -303,6 +310,13 @@ foreach ($solution in $solutions) {
             Write-Host "##[endgroup]"
         }
     }
+}
+
+# Declarative configuration data runs after customizations are published and
+# before postDeploy hooks so hooks and post-deployment settings see the records.
+Invoke-AlmDataDeploy -Config $solutionsConfig -BaseDirectory $ArtifactsPath -AdditionalContext @{
+    ArtifactsPath = $ArtifactsPath
+    UseUnmanagedSolutions = $UseUnmanagedSolutions
 }
 
 Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
