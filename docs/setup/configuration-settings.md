@@ -5,8 +5,8 @@ settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
 `powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`.
 
 The picker combines the supported public setting catalog. Type to filter the
-list, then edit the suggested DEV value before saving. Existing configuration is
-used as the starting value when the DEV environment cannot provide metadata.
+list, then edit the value before saving. Existing settings can be edited,
+removed, or moved between the pre-deployment and post-deployment phases.
 
 Values may contain an environment-variable placeholder as a complete value or
 as part of a larger value:
@@ -29,5 +29,7 @@ maps for settings applied after the post-deployment hook. Do not put secrets in
 secrets facility.
 
 ![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
+
+![Existing setting actions](./screenshots/configuration-settings-item-menu.png)
 
 ![Searchable organization and Power Platform setting catalog](./screenshots/configuration-settings-catalog.png)

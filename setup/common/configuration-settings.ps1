@@ -138,16 +138,26 @@ function Invoke-SetupConfigurationSettingsEditor {
             return
         }
 
+        $isPostDeploy = $target.MapName -like 'postDeploy*'
+        $baseMapName = if ($isPostDeploy) {
+            $target.MapName.Substring('postDeploy'.Length, 1).ToLowerInvariant() +
+                $target.MapName.Substring('postDeploy'.Length + 1)
+        }
+        else {
+            [string]$target.MapName
+        }
+        $toggleMapName = if ($isPostDeploy) { $baseMapName } else { "postDeploy$($baseMapName.Substring(0, 1).ToUpperInvariant())$($baseMapName.Substring(1))" }
+        $toggleLabel = if ($isPostDeploy) { 'Move to before deployment' } else { 'Move to after post-deployment hook' }
         $action = Select-FromMenu `
             -Title "Manage setting: $($target.MapName): $($target.Name) = $([string]$settings[$target.MapName][$target.Name])" `
-            -Items @('Edit setting', 'Remove setting', 'Cancel') `
+            -Items @('Edit setting', 'Remove setting', $toggleLabel, 'Cancel') `
             -PromptGuidanceLines @(
                 'Edit keeps the setting in the selected deployment phase.',
                 'Remove deletes the setting from the configuration.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
-        if ($null -eq $action -or $action -eq 2) {
+        if ($null -eq $action -or $action -eq 3) {
             return
         }
 
@@ -157,8 +167,13 @@ function Invoke-SetupConfigurationSettingsEditor {
                 -DefaultValue ([string]$settings[$target.MapName][$target.Name])
             $settings[$target.MapName][$target.Name] = $value
         }
-        else {
+        elseif ($action -eq 1) {
             $settings[$target.MapName].Remove($target.Name)
+        }
+        else {
+            $value = $settings[$target.MapName][$target.Name]
+            $settings[$target.MapName].Remove($target.Name)
+            $settings[$toggleMapName][$target.Name] = $value
         }
     }
 
@@ -174,7 +189,6 @@ function Invoke-SetupConfigurationSettingsEditor {
         $rows = @($configuredRows + @('Add setting', 'Done'))
         $selection = Select-FromMenu -Title 'Manage organization and Power Platform settings' -Items $rows -PromptGuidanceLines @(
             'Settings apply before deployment unless their postDeploy map is selected.',
-            'The default is read from the DEV environment when available, then can be edited.',
             'Use $(ENV_VAR) inside a value to resolve it per environment.',
             'The environment variable must exist at deployment time; an existing empty value is allowed.'
         ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef

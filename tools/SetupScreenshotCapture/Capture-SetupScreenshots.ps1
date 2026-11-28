@@ -488,6 +488,17 @@ function Get-CaptureScene {
             WebActions = @()
         },
         [pscustomobject]@{
+            Name = 'configuration-settings-item-menu'
+            Provider = 'common'
+            ExpectedText = 'Manage setting:'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'powerPlatformSettings: PowerApps_AllowCodeApps = $true' }
+            )
+            WebWaitText = 'Manage setting:'
+        },
+        [pscustomobject]@{
             Name = 'configuration-settings-catalog'
             Provider = 'common'
             ExpectedText = 'Select a setting to add'
@@ -1970,6 +1981,12 @@ switch ($scene) {
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'configuration-settings-menu' {
+        Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'configuration-settings-item-menu' {
         Invoke-SetupConfigurationSettingsEditor `
             -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
             -HelpDocRelativePath 'docs/setup/configuration-settings.md' `

@@ -836,6 +836,25 @@ Describe 'Setup selector state transitions' {
         }
     }
 
+    It 'moves a configured setting between pre- and post-deployment maps' {
+        foreach ($answer in @(
+                '  powerPlatformSettings: PowerApps_AllowCodeApps = $true'
+                'Move to after post-deployment hook'
+                'Done'
+            )) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+
+        $result = Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef 'stable'
+
+        $result.powerPlatformSettings.Contains('PowerApps_AllowCodeApps') | Should -BeFalse
+        $result.postDeployPowerPlatformSettings.PowerApps_AllowCodeApps | Should -Be '$true'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
     It 'adds, reorders and removes solutions without changing their identity' {
         foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', 'Move a solution earlier', 'Two (two)', 'Move a solution later', 'Two (two)', 'Remove a solution', 'Two (two)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solutions = @([pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }, [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' })
