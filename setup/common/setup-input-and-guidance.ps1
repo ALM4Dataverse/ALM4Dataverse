@@ -341,6 +341,80 @@ function Select-FromMenu {
     }
 }
 
+function Read-MultilineText {
+    <#
+    .SYNOPSIS
+        Reads a multi-line value terminated by a line containing only a period.
+    .DESCRIPTION
+        Use for XML, FetchXML and other structured text that cannot fit on one line.
+        The current value is shown before input; typing only the terminator keeps it
+        when a default exists. AllowEmpty returns a blank value. Escape cancels the
+        prompt through the normal setup navigation contract.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter()][string]$DefaultValue,
+        [Parameter()][string[]]$PromptGuidanceLines,
+        [Parameter()][string]$PromptGuidanceDocRelativePath,
+        [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][switch]$AllowEmpty
+    )
+
+    Initialize-SpectreConsole
+    if ([string]::IsNullOrWhiteSpace($Prompt)) {
+        throw 'Read-MultilineText received an empty prompt label.'
+    }
+
+    while ($true) {
+        Write-SetupPromptFrame `
+            -PromptText $Prompt `
+            -PromptKind 'Multiline' `
+            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+        if (-not [string]::IsNullOrWhiteSpace($DefaultValue)) {
+            Show-SetupFilePreview -Path 'Current value' -Content $DefaultValue
+        }
+        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]Enter one line at a time. Finish with a line containing only a period (.).[/]')
+
+        $lines = [System.Collections.Generic.List[string]]::new()
+        Show-SetupStatusBarAtBottom -PromptKind 'Multiline'
+        try {
+            while ($true) {
+                $line = Invoke-SetupPromptWithEscapeNavigation -ArgumentList @('| ') -ScriptBlock {
+                    param($linePrompt)
+                    Read-Host $linePrompt
+                }
+                if ($null -eq $line) {
+                    $line = ''
+                }
+                if ($line -eq '.') {
+                    break
+                }
+                $lines.Add([string]$line)
+            }
+        }
+        finally {
+            Clear-SetupStatusBarAtBottom
+        }
+
+        $value = ($lines -join [Environment]::NewLine).Trim()
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            if (-not [string]::IsNullOrWhiteSpace($DefaultValue)) {
+                return $DefaultValue
+            }
+            if ($AllowEmpty) {
+                return ''
+            }
+            [Spectre.Console.AnsiConsole]::MarkupLine('[red]A value is required. Please try again.[/]')
+            continue
+        }
+        return $value
+    }
+}
+
 function Read-YesNo {
     # Returns a boolean with Yes as the default unless DefaultNo; Escape navigates
     # back and the status bar is cleared on prompt failure.

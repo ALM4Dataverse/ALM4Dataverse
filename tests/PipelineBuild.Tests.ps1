@@ -156,6 +156,61 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock.pacCliVersion | Should -Be '2.16.1'
     }
 
+    It 'packages declarative data folders without listing them in assets' {
+        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'config/records/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'config/records/one.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'config/records/deletions/old.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    data = @(@{ tableName = 'contoso_record'; path = 'config/records' })
+    assets = @()
+    hooks = @{}
+}
+'@
+
+        & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/one.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
+    }
+
+    It 'skips data folders that an asset covers or that were never exported' {
+        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'data/records') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'data/records/one.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    data = @(
+        @{ tableName = 'contoso_record'; path = 'data/records' }
+        @{ tableName = 'contoso_pending'; path = 'data/pending' }
+    )
+    assets = @('data')
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Not -Throw
+
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'data/records/one.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'data/pending') | Should -BeFalse
+    }
+
+    It 'rejects an invalid declarative data entry before packing' {
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    data = @(@{ tableName = 'contact'; column = @('name') })
+    assets = @()
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw '*unknown properties: column*'
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
     It 'rejects a missing extra asset' {
         Remove-Item (Join-Path $script:sourceDirectory 'data') -Recurse -Force
         { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Throw '*Asset path not found*'

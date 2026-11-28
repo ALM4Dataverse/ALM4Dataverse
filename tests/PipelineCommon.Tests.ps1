@@ -348,3 +348,377 @@ Describe 'Configuration merging' {
         Merge-AlmConfigValue -DefaultValue 'default' -OverrideValue $null | Should -Be 'default'
     }
 }
+
+Describe 'Declarative configuration data entries' {
+    It 'returns no entries when the data setting is absent or null' {
+        @(Get-AlmDataEntry -Config @{}).Count | Should -Be 0
+        @(Get-AlmDataEntry -Config @{ data = $null }).Count | Should -Be 0
+    }
+
+    It 'accepts a table name string and derives its default folder' {
+        $entry = @(Get-AlmDataEntry -Config @{ data = @('contoso_category') })[0]
+        $entry.TableName | Should -Be 'contoso_category'
+        $entry.Path | Should -Be 'data/contoso_category'
+        ($entry.IdProperties -join ',') | Should -Be 'Id'
+        $entry.MatchOn | Should -BeNullOrEmpty
+        $entry.OnDelete | Should -Be 'delete'
+        $entry.FetchXml | Should -Be ''
+    }
+
+    It 'maps simple properties to cmdlet parameters and derives a natural-key match' {
+        $entry = @(Get-AlmDataEntry -Config @{
+            data = @(@{
+                tableName       = 'contoso_setting'
+                path            = 'data/settings/'
+                columns         = @('contoso_name', 'contoso_value')
+                filterValues    = @(@{ 'contoso_name:Like' = 'App.%' })
+                excludeFilterOr = $false
+                activeOnly      = $true
+                orderBy         = 'contoso_name'
+                top             = 10
+                idProperties    = @('contoso_name')
+                noUpdateColumns = @('contoso_value')
+            })
+        })[0]
+
+        $entry.Path | Should -Be 'data/settings'
+        ($entry.ExportParameters.Columns -join ',') | Should -Be 'contoso_name,contoso_value'
+        $entry.ExportParameters.FilterValues[0]['contoso_name:Like'] | Should -Be 'App.%'
+        $entry.ExportParameters.ExcludeFilterOr | Should -BeFalse
+        $entry.ExportParameters.ActiveOnly | Should -BeTrue
+        $entry.ExportParameters.OrderBy | Should -Be 'contoso_name'
+        $entry.ExportParameters.Top | Should -Be 10
+        $entry.DeployParameters.NoUpdateColumns | Should -Be 'contoso_value'
+        @($entry.MatchOn).Count | Should -Be 1
+        ($entry.MatchOn[0] -join ',') | Should -Be 'contoso_name'
+        $entry.DeleteParameters.MatchOn[0][0] | Should -Be 'contoso_name'
+    }
+
+    It 'normalizes a nested matchOn fallback list' {
+        $entry = @(Get-AlmDataEntry -Config @{
+            data = @(@{ tableName = 'contact'; matchOn = @(@('emailaddress1'), @('firstname', 'lastname')) })
+        })[0]
+
+        @($entry.MatchOn).Count | Should -Be 2
+        ($entry.MatchOn[0] -join ',') | Should -Be 'emailaddress1'
+        ($entry.MatchOn[1] -join ',') | Should -Be 'firstname,lastname'
+    }
+
+    It 'rejects mixed flat and nested matchOn sets' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; matchOn = @('emailaddress1', @('firstname', 'lastname')) }) } } |
+            Should -Throw '*mixes nested and flat*'
+    }
+
+    It 'infers tableName from FetchXML and passes it as the query' {
+        $entry = @(Get-AlmDataEntry -Config @{
+            data = @(@{
+                path     = 'data/queues'
+                fetchXml = '<fetch><entity name="queue"><attribute name="queueid" /><filter><condition attribute="name" operator="like" value="Contoso%" /></filter></entity></fetch>'
+            })
+        })[0]
+
+        $entry.TableName | Should -Be 'queue'
+        $entry.ExportParameters.ContainsKey('FetchXml') | Should -BeTrue
+        $entry.ExportParameters.Count | Should -Be 1
+    }
+
+    It 'rejects invalid FetchXML and conflicting simple query properties' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ fetchXml = '<fetch>' }) } } | Should -Throw '*not valid XML*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ fetchXml = '<fetch><entity name="queue" /></fetch>'; columns = @('name') }) } } |
+            Should -Throw '*FetchXML controls itself*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ fetchXml = '<fetch><entity name="queue" /><entity name="account" /></fetch>' }) } } |
+            Should -Throw '*exactly one top-level <entity>*'
+    }
+
+    It 'requires the tableName to match the FetchXML entity' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'account'; fetchXml = '<fetch><entity name="queue" /></fetch>' }) } } |
+            Should -Throw '*does not match the fetchXml entity name*'
+    }
+
+    It 'rejects unknown properties, relative-path escapes and duplicate folders' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; column = @('name') }) } } |
+            Should -Throw '*unknown properties: column*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; path = '../outside' }) } } |
+            Should -Throw "*'..' segments*"
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; path = '/outside' }) } } |
+            Should -Throw '*must be relative*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'a'; path = 'data/shared' }, @{ tableName = 'b'; path = 'data/shared' }) } } |
+            Should -Throw '*also used by another entry*'
+    }
+
+    It 'rejects contradictory deploy options' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; columns = @('a'); excludeColumns = @('b') }) } } |
+            Should -Throw '*must not combine*columns*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; upsert = $true }) } } |
+            Should -Throw '*requires matchOn*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; upsert = $true; createOnly = $true; matchOn = @('a') }) } } |
+            Should -Throw "*must not combine 'upsert'*"
+    }
+
+    It 'requires identifying columns to be present in the export column list' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; columns = @('fullname'); idProperties = @('emailaddress1') }) } } |
+            Should -Throw "*columns* must include column 'emailaddress1'*"
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; columns = @('emailaddress1'); matchOn = @('fullname') }) } } |
+            Should -Throw "*columns* must include column 'fullname'*"
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; excludeColumns = @('emailaddress1'); idProperties = @('emailaddress1') }) } } |
+            Should -Throw "*excludeColumns* must not exclude column 'emailaddress1'*"
+        $entry = @(Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; columns = @('emailaddress1:Raw'); idProperties = @('emailaddress1') }) })[0]
+        $entry.ExportParameters.Columns | Should -Be 'emailaddress1:Raw'
+    }
+
+    It 'validates onDelete and deleteState' {
+        $entry = @(Get-AlmDataEntry -Config @{
+            data = @(@{ tableName = 'contoso_sla_tier'; onDelete = 'deactivate'; deleteState = @{ statecode = 1; statuscode = 'Inactive' } })
+        })[0]
+        $entry.OnDelete | Should -Be 'deactivate'
+        $entry.DeleteState.statuscode | Should -Be 'Inactive'
+
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; onDelete = 'archive' }) } } | Should -Throw '*onDelete*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; deleteState = @{ statecode = 1 } }) } } |
+            Should -Throw '*only used when*deactivate*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; onDelete = 'deactivate'; deleteState = @{} }) } } |
+            Should -Throw '*must set statecode, statuscode*'
+    }
+
+    It 'rejects reserved pass-through parameters' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; exportParameters = @{ TableName = 'account' } }) } } |
+            Should -Throw "*reserved parameter 'TableName'*"
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; deployParameters = @{ InputObject = @{} } }) } } |
+            Should -Throw "*reserved parameter 'InputObject'*"
+    }
+}
+
+Describe 'Declarative configuration data parameter resolution' {
+    It 'resolves scriptblocks at any nesting depth with the operation context' {
+        $resolved = Resolve-AlmDataParameterMap -Parameters @{
+            Columns      = @('fixed', { param($Context) "col-$($Context.Target)" })
+            FilterValues = @(@{ 'name:Like' = { param($Context) "$($Context.Target)%" } })
+        } -Context @{ Target = 'dev' } -EntryLabel "'contact'" -MapName 'exportParameters'
+
+        ($resolved.Columns -join ',') | Should -Be 'fixed,col-dev'
+        $resolved.FilterValues[0]['name:Like'] | Should -Be 'dev%'
+    }
+
+    It 'unwraps scriptblocks imported from a PSD1 file' {
+        $configPath = Join-Path $TestDrive 'data-config.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    data = @(
+        @{
+            tableName        = 'contact'
+            exportParameters = @{ Columns = { param($Context) @("col-$($Context.Target)") } }
+        }
+    )
+}
+'@
+        $entry = @(Get-AlmDataEntry -Config (Import-PowerShellDataFile -Path $configPath))[0]
+        $resolved = Resolve-AlmDataParameterMap -Parameters $entry.ExportParameters -Context @{ Target = 'dev' } -EntryLabel "'contact'" -MapName 'exportParameters'
+        ($resolved.Columns -join ',') | Should -Be 'col-dev'
+    }
+
+    It 'requires exactly one scriptblock value' {
+        { Resolve-AlmDataParameterMap -Parameters @{ Columns = { param($Context) @('a', $Context) } } -Context @{} -EntryLabel "'contact'" -MapName 'exportParameters' } |
+            Should -Throw '*must emit exactly one value; emitted 2*'
+        { Resolve-AlmDataParameterMap -Parameters @{ Columns = { param($Context) $null = $Context } } -Context @{} -EntryLabel "'contact'" -MapName 'exportParameters' } |
+            Should -Throw '*must emit exactly one value; emitted 0*'
+    }
+}
+
+Describe 'Declarative configuration data dependencies' {
+    It 'defaults the job name to the table and depends on every previous job' {
+        $entries = @(Get-AlmDataEntry -Config @{
+            data = @(
+                @{ tableName = 'first' }
+                @{ tableName = 'second' }
+                @{ tableName = 'third'; dependsOn = @('first') }
+            )
+        })
+
+        $entries[0].Name | Should -Be 'first'
+        @($entries[0].DependsOn).Count | Should -Be 0
+        $entries[1].Name | Should -Be 'second'
+        ($entries[1].DependsOn -join ',') | Should -Be 'first'
+        $entries[1].DependsOnProvided | Should -BeFalse
+        ($entries[2].DependsOn -join ',') | Should -Be 'first'
+        $entries[2].DependsOnProvided | Should -BeTrue
+    }
+
+    It 'treats an explicit empty dependency list as independent jobs' {
+        $entries = @(Get-AlmDataEntry -Config @{
+            data = @(
+                @{ tableName = 'first' }
+                @{ tableName = 'second'; dependsOn = @() }
+            )
+        })
+
+        @($entries[1].DependsOn).Count | Should -Be 0
+    }
+
+    It 'allows entries for the same table when names are unique' {
+        $entries = @(Get-AlmDataEntry -Config @{
+            data = @(
+                @{ name = 'team-pass1'; tableName = 'team'; path = 'data/teams-1' }
+                @{ name = 'team-pass2'; tableName = 'team'; path = 'data/teams-2'; dependsOn = @('team-pass1') }
+            )
+        })
+
+        $entries[0].Name | Should -Be 'team-pass1'
+        ($entries[1].DependsOn -join ',') | Should -Be 'team-pass1'
+    }
+
+    It 'rejects duplicate default job names with a naming hint' {
+        { Get-AlmDataEntry -Config @{
+            data = @(
+                @{ tableName = 'team'; path = 'data/teams-1' }
+                @{ tableName = 'team'; path = 'data/teams-2'; dependsOn = @() }
+            )
+        } } | Should -Throw "*job name 'team' is used more than once*unique 'name'*"
+    }
+
+    It 'rejects unknown, self-referencing and cyclic dependencies' {
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; dependsOn = @('missing') }) } } |
+            Should -Throw '*depends on unknown job*'
+        { Get-AlmDataEntry -Config @{ data = @(@{ tableName = 'contact'; dependsOn = @('contact') }) } } |
+            Should -Throw '*must not depend on itself*'
+        { Get-AlmDataEntry -Config @{
+            data = @(
+                @{ name = 'a'; tableName = 'a'; dependsOn = @('b') }
+                @{ name = 'b'; tableName = 'b'; dependsOn = @('a') }
+            )
+        } } | Should -Throw '*cycle*'
+    }
+
+    It 'validates dataJobs.maxParallel' {
+        (Get-AlmDataJobSetting -Config @{}).maxParallel | Should -Be 2
+        (Get-AlmDataJobSetting -Config @{ dataJobs = @{ maxParallel = 1 } }).maxParallel | Should -Be 1
+        { Get-AlmDataJobSetting -Config @{ dataJobs = @{ maxParallel = 0 } } } | Should -Throw '*between 1 and 8*'
+        { Get-AlmDataJobSetting -Config @{ dataJobs = @{ maxParallel = '2' } } } | Should -Throw '*between 1 and 8*'
+        { Get-AlmDataJobSetting -Config @{ dataJobs = @{ maxParallel = 9 } } } | Should -Throw '*between 1 and 8*'
+    }
+}
+
+Describe 'Data job scheduling' {
+    BeforeAll {
+        if (-not ('AlmDataSchedulerTestConnection' -as [type])) {
+            Add-Type -TypeDefinition @'
+public class AlmDataSchedulerTestConnection : System.IDisposable
+{
+    public AlmDataSchedulerTestConnection Clone(object ignored) { return new AlmDataSchedulerTestConnection(); }
+    public void Dispose() { }
+}
+'@
+        }
+        $script:testConnection = [AlmDataSchedulerTestConnection]::new()
+    }
+
+    It 'runs default dependency chains in list order' {
+        $events = [System.Collections.Generic.List[string]]::new()
+        $jobs = @(
+            foreach ($name in @('a', 'b', 'c')) {
+                [pscustomobject]@{
+                    Name              = $name
+                    Label             = $name
+                    DependsOn         = if ($name -eq 'c') { @('a', 'b') } else { @() }
+                    DependsOnProvided = $true
+                    ForceSequential   = $false
+                    Events            = $events
+                    Action            = { param($Task) $Task.Events.Add($Task.Name) }
+                }
+            }
+        )
+
+        Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 1 -Connection $script:testConnection
+
+        ($events -join ',') | Should -Be 'a,b,c'
+    }
+
+    It 'reverses dependency edges for the deletion phase' {
+        $events = [System.Collections.Generic.List[string]]::new()
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; Label = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = { param($Task) $Task.Events.Add($Task.Name) } }
+            [pscustomobject]@{ Name = 'b'; Label = 'b'; DependsOn = @('a'); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = { param($Task) $Task.Events.Add($Task.Name) } }
+            [pscustomobject]@{ Name = 'c'; Label = 'c'; DependsOn = @('a', 'b'); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = { param($Task) $Task.Events.Add($Task.Name) } }
+        )
+
+        Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Delete' -MaxParallel 1 -Connection $script:testConnection -ReverseDependencies
+
+        ($events -join ',') | Should -Be 'c,b,a'
+    }
+
+    It 'runs independent explicit jobs concurrently and waits for dependencies' {
+        $events = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+        $sleepingAction = {
+            param($Task)
+            $Task.Events.Enqueue("start:$($Task.Name)")
+            if ($Task.Name -ne 'c') { Start-Sleep -Milliseconds 250 }
+            $Task.Events.Enqueue("end:$($Task.Name)")
+        }
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $sleepingAction }
+            [pscustomobject]@{ Name = 'b'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $sleepingAction }
+            [pscustomobject]@{ Name = 'c'; DependsOn = @('a', 'b'); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $sleepingAction }
+        )
+
+        Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 2 -Connection $script:testConnection
+
+        $eventList = @($events.ToArray())
+        $startA = [array]::IndexOf($eventList, 'start:a')
+        $startB = [array]::IndexOf($eventList, 'start:b')
+        $endA = [array]::IndexOf($eventList, 'end:a')
+        $endB = [array]::IndexOf($eventList, 'end:b')
+        $startC = [array]::IndexOf($eventList, 'start:c')
+
+        ([Math]::Max($startA, $startB)) | Should -BeLessThan ([Math]::Min($endA, $endB))
+        $startC | Should -BeGreaterThan $endA
+        $startC | Should -BeGreaterThan $endB
+        $eventList[-1] | Should -Be 'end:c'
+    }
+
+    It 'keeps a phase sequential when any job requests it' {
+        $events = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+        $action = {
+            param($Task)
+            $Task.Events.Enqueue("start:$($Task.Name)")
+            Start-Sleep -Milliseconds 100
+            $Task.Events.Enqueue("end:$($Task.Name)")
+        }
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; Label = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $action }
+            [pscustomobject]@{ Name = 'b'; Label = 'b'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $true; Events = $events; Action = $action }
+        )
+
+        Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Delete' -MaxParallel 2 -Connection $script:testConnection
+
+        $eventList = @($events.ToArray())
+        $eventList[0] | Should -Be 'start:a'
+        $eventList[1] | Should -Be 'end:a'
+        $eventList[2] | Should -Be 'start:b'
+        $eventList[3] | Should -Be 'end:b'
+    }
+
+    It 'reports the failing job and stops remaining work' {
+        $events = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+        $jobs = @(
+            [pscustomobject]@{
+                Name              = 'fails'
+                DependsOn         = @()
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Events            = $events
+                Action            = { throw 'expected failure' }
+            }
+            [pscustomobject]@{
+                Name              = 'waits'
+                DependsOn         = @('fails')
+                DependsOnProvided = $true
+                ForceSequential   = $false
+                Events            = $events
+                Action            = { param($Task) $Task.Events.Enqueue($Task.Name) }
+            }
+        )
+
+        { Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Export' -MaxParallel 2 -Connection $script:testConnection } |
+            Should -Throw "*job 'fails' failed*expected failure*"
+        @($events.ToArray()) | Should -Not -Contain 'waits'
+    }
+}

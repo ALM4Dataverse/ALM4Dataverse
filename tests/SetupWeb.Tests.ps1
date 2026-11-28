@@ -397,6 +397,16 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts[1].error | Should -Match 'required'
     }
 
+    It 'reads multi-line text and keeps a pre-filled value when blank' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'submit'; value = "<fetch>`n  <entity name=`"contact`" />`n</fetch>" })
+        Read-SetupWebMultilineText -Prompt 'FetchXML query' | Should -Be "<fetch>`n  <entity name=`"contact`" />`n</fetch>"
+        $script:publishedPrompts[0].kind | Should -Be 'multiline'
+
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'submit'; value = '' })
+        Read-SetupWebMultilineText -Prompt 'FetchXML query' -DefaultValue '<fetch />' | Should -Be '<fetch />'
+        $script:publishedPrompts[1].default | Should -Be '<fetch />'
+    }
+
     It 'keeps secret whitespace and never publishes the entered value' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'submit'; value = ' secret value ' })
         Read-SetupWebSecretText -Prompt 'Client secret' | Should -Be ' secret value '
@@ -864,6 +874,24 @@ Describe 'Browser change review and display helpers' {
         $blocks = @(Get-SetupWebContentQueue)
         $blocks[0].files.Count | Should -Be 0
         $blocks[1].items.Count | Should -Be 0
+    }
+
+    It 'projects configuration data jobs into the editor menu' {
+        Show-SetupWebDataEntriesTable -Entries @()
+        Show-SetupWebDataEntriesTable -Entries @(
+            @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @(); onDelete = 'none' }
+            @{ tableName = 'contoso_setting'; idProperties = @('contoso_name'); onDelete = 'deactivate' }
+        )
+
+        $blocks = @(Get-SetupWebContentQueue)
+        $blocks.Count | Should -Be 2
+        $blocks[0].rows.Count | Should -Be 0
+        $blocks[1].rows[0][0] | Should -Be 'categories'
+        $blocks[1].rows[0][1] | Should -Be 'contoso_category'
+        $blocks[1].rows[0][3] | Should -Be 'Keep'
+        $blocks[1].rows[0][4] | Should -Be 'Independent'
+        $blocks[1].rows[1][3] | Should -Be 'Deactivate'
+        $blocks[1].rows[1][4] | Should -Be 'Previous entries'
     }
 
     It 'projects branch and environment tables without secrets' {

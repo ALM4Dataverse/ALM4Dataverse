@@ -73,7 +73,6 @@ release:
 | --- | --- |
 | [Configuration template](../../copy-to-your-repo/alm-config.psd1) | `alm-config.psd1` at the root |
 | [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the root |
-| [Data hook examples](../../copy-to-your-repo/data) | `data/` |
 
 The caller pipelines are generated from `alm-config.psd1`, not copied or edited by hand:
 applying the configuration writes `pipelines/BUILD.yml`, `pipelines/EXPORT.yml`,
@@ -230,16 +229,17 @@ List solutions by unique name in dependency order in `alm-config.psd1`:
         @{ name = 'ContosoCore' }
         @{ name = 'ContosoSales' }
     )
-    assets = @('data')
-    hooks = @{
-        postExport = @('data/system/export.ps1')
-        postDeploy = @('data/system/import.ps1')
-    }
+    data = @(
+        @{ tableName = 'contoso_category' }
+    )
+    assets = @()
+    hooks = @{}
 }
 ```
 
 Configure [Solution Checker](../config/alm-config.md#solution-check-pac-solution-check),
-additional assets or hooks, and unmanaged deployment only where needed.
+the [`data`](../config/alm-config.md#configuration-data) entries, additional assets or
+hooks, and unmanaged deployment only where needed.
 
 Branch environments drive the generated pipelines. Configure the `branches` map so each
 branch selects its development environment, ordered deployment environments, and

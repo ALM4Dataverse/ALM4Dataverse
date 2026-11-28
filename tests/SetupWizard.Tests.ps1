@@ -74,8 +74,16 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
         Mock Invoke-SetupWizard {
-            $script:setupWizardSteps = @($Steps | ForEach-Object { $_.Name })
-            $script:setupWizardPreviewAction = $PreviewAction
+            if ($null -eq $script:allSetupWizardSteps) {
+                $script:allSetupWizardSteps = @($Steps | ForEach-Object { $_.Name })
+            }
+            else {
+                $script:allSetupWizardSteps += @($Steps | ForEach-Object { $_.Name })
+            }
+            if (-not $ReturnToCaller) {
+                $script:setupWizardSteps = @($Steps | ForEach-Object { $_.Name })
+                $script:setupWizardPreviewAction = $PreviewAction
+            }
             foreach ($step in $Steps) {
                 try {
                     & $step.Action | Out-Null
@@ -123,6 +131,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-YesNo { $script:validationEnabled }
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
+        Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
+        Mock Invoke-SetupDataConfigurationEditor {
+            param($AvailableTables)
+            $script:dataAvailableTables = @($AvailableTables)
+            $entries = if ($script:dataEditorChanged) { @(@{ tableName = 'contact' }) } else { @() }
+            [pscustomobject]@{ Entries = @($entries); Changed = [bool]$script:dataEditorChanged }
+        }
         Mock Select-BuildValidationBaselineEnvironment { '@TEST' }
         Mock Select-DataverseEnvironment { [pscustomobject]@{ FriendlyName = 'Validation'; Endpoints = @{ WebApplication = 'https://build.example.com/' } } }
         Mock Invoke-SetupEnvironmentConfigurationWizard {
@@ -171,6 +186,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $workingRoot | Out-Null
         $script:setupWizardSteps = @()
+        $script:allSetupWizardSteps = $null
+        $script:dataEditorChanged = $false
+        $script:dataAvailableTables = @()
+        $script:previewData = '<not called>'
+        $script:publishedData = '<not called>'
         $script:branchEditorCallbacks = $null
         $script:reviewResourceChanges = @()
         $script:reviewResourceChangeNote = $null
@@ -179,6 +199,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
+                param($Data)
+                $script:previewData = $Data
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $Repository
                     Ref = $Ref
@@ -190,7 +212,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubEnvironmentConfiguration { [pscustomobject]@{ ShortName = $EnvironmentName; FriendlyName = $FriendlyName; Url = $EnvironmentUrl; Credentials = $script:credential; ServiceAccountUPN = 'service@example.com' } }
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
-            Mock Publish-GitHubBranchSetupChange { [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true } }
+            Mock Publish-GitHubBranchSetupChange {
+                param($Data)
+                $script:publishedData = $Data
+                [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
+            }
             $script:wizardParameters = @{
                 CloneRoot = $workingRoot
                 RepoOwner = 'owner'
@@ -218,6 +244,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
+                param($Data)
+                $script:previewData = $Data
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $SharedRepositoryName
                     Ref = $SharedRepositoryRef
@@ -230,7 +258,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-PowerPlatformSCCredential { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
-            Mock Publish-AzDoBranchSetupChange { [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true } }
+            Mock Publish-AzDoBranchSetupChange {
+                param($Data)
+                $script:publishedData = $Data
+                [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
+            }
             $script:wizardParameters = @{
                 MainRepoWorkingRoot = $workingRoot
                 MainRepo = [pscustomobject]@{ Name = 'repo' }
@@ -319,10 +351,40 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardSteps | Should -Not -Contain 'Preview generated workflows'
         $script:setupWizardSteps | Should -Not -Contain 'Preview generated pipelines'
         $script:setupWizardPreviewAction | Should -BeOfType [scriptblock]
+        [System.Array]::IndexOf($script:setupWizardSteps, 'Configure data') |
+            Should -BeLessThan $script:setupWizardSteps.Count
         if ($Provider -eq 'GitHub') {
-            [System.Array]::IndexOf($script:setupWizardSteps, 'Configure GitHub OIDC identity') |
+            $script:setupWizardSteps | Should -Not -Contain 'Configure GitHub OIDC identity'
+            [System.Array]::IndexOf($script:setupWizardSteps, 'Advanced') |
                 Should -BeLessThan $script:setupWizardSteps.Count
         }
+    }
+
+    It 'preserves committed data when the Configure data step is unchanged' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewData | Should -BeNullOrEmpty
+        $script:publishedData | Should -BeNullOrEmpty
+    }
+
+    It 'passes edited data through preview and apply' {
+        $script:dataEditorChanged = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataAvailableTables[0].LogicalName | Should -Be 'contact'
+        @($script:previewData).Count | Should -Be 1
+        $script:previewData[0].tableName | Should -Be 'contact'
+        @($script:publishedData).Count | Should -Be 1
+        $script:publishedData[0].tableName | Should -Be 'contact'
+    }
+
+    It 'moves the GitHub OIDC subject setting into the Advanced submenu' -Skip:($Provider -ne 'GitHub') {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        $script:setupWizardSteps | Should -Not -Contain 'Configure GitHub OIDC identity'
+        $script:allSetupWizardSteps | Should -Contain 'GitHub OIDC subject format'
     }
 
     It 'uses the editable shared repository selection for artifact previews' {

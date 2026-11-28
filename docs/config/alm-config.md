@@ -1,6 +1,6 @@
 # ALM Configuration (alm-config.psd1)
 
-The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Credentials and target-specific values belong in your CI platform's environment configuration, not in this file.
+The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Credentials and target-specific values belong in your CI platform's environment configuration, not in this file.
 
 ## Location
 
@@ -29,12 +29,15 @@ with ALM4Dataverse, so review them when upgrading.
     solutions = @(
         @{ name = 'ContosoCore' }
     )
+    data = @()
     assets = @()
     hooks = @{}
 }
 ```
 
-The supplied template additionally includes the `data` asset and example data hooks. Configure those scripts for your tables or leave their example operations commented out. An empty `solutions = @()` is supported for data-only or hook-only projects.
+An empty `solutions = @()` is supported for data-only or hook-only projects. The
+template's `data` entries are commented examples; uncomment and edit them for the tables
+you want to version.
 
 ## Settings At A Glance
 
@@ -44,8 +47,10 @@ The supplied template additionally includes the `data` asset and example data ho
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
-| `assets` | Array of paths | `@('data')` in the template. |
-| `hooks` | Hashtable of script-path arrays | Empty except the template's `postExport` and `postDeploy` data hooks. |
+| `data` | Array of table-name strings or hashtables | Empty in the template; declarative configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
+| `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
+| `assets` | Array of paths | `@()` in the template; declarative `data` folders are packaged automatically. |
+| `hooks` | Hashtable of script-path arrays | Empty in the template. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
@@ -507,20 +512,223 @@ On a mismatch, increment the solution version and rebuild. EXPORT does not run
 mapping `buildCommand` entries, so make sure version changes for generated
 solution content are made in source or are otherwise visible to EXPORT.
 
+### Configuration Data
+
+Use `data` to version small, intentional sets of configuration or reference records
+with your solutions. EXPORT writes each entry to a folder of JSON files, BUILD packages
+those folders, and DEPLOY, IMPORT and BUILD validation upsert them after solutions are
+imported. The operations use `Get-DataverseRecord`, `Set-DataverseRecordsFolder`,
+`Get-DataverseRecordsFolder`, `Set-DataverseRecord` and `Remove-DataverseRecord`, so the
+folder format remains compatible with existing hook scripts.
+
+For a task-focused guide, including migration from hooks, see
+[Version configuration data](../usage/versioning-configuration-data.md).
+
+> [!CAUTION]
+> This is not an environment backup or a general-purpose production data migration
+> service. Exported records become repository content. Choose tables and columns
+> explicitly, review privacy requirements, and never export passwords, tokens, or
+> customer data unintentionally.
+
+```powershell
+@{
+    data = @(
+        # Minimal entry: every non-system column, folder 'data/contoso_category',
+        # files named by primary Id, and deletion tracking enabled.
+        @{ tableName = 'contoso_category' }
+
+        @{
+            tableName       = 'contoso_setting'
+            path            = 'data/settings'
+            columns         = @('contoso_name', 'contoso_value', 'contoso_categoryid')
+            filterValues    = @(@{ 'contoso_name:Like' = 'App.%' })
+            activeOnly      = $true
+            idProperties    = @('contoso_name')
+            matchOn         = @('contoso_name')
+            noUpdateColumns = @('contoso_value')
+        }
+    )
+}
+```
+
+Each entry is a table logical name string or a hashtable. Entries deploy in the listed
+order, which must be dependency order: upsert referenced tables before the tables that
+look them up. Deletion markers are processed in reverse order.
+
+| Property | Phase | Behavior |
+| --- | --- | --- |
+| `name` | Both | Dependency identifier for this job. Defaults to `tableName`. Must be unique across entries; set it when multiple entries use the same table. |
+| `dependsOn` | Both | Names of other entries this job waits for. When omitted, the job waits for every entry listed before it, preserving fully serial execution. `@()` makes the job independent. |
+| `tableName` | Both | Table logical name. Required unless `fetchXml` supplies a single entity. |
+| `path` | Both | Folder relative to the repository or artifact root. Defaults to `data/<tableName>`. Must be unique and must not contain `..` segments. |
+| `columns`, `excludeColumns` | Export | Columns to export or exclude. Defaults to all non-system columns. Do not set both. |
+| `filterValues`, `excludeFilterValues`, `excludeFilterOr`, `activeOnly` | Export | Passed to `Get-DataverseRecord`. Filters accept the cmdlet's `field:Operator` syntax and grouped `and`/`or`/`not` hashtables. |
+| `orderBy`, `top` | Export | Passed to `Get-DataverseRecord`. |
+| `fetchXml` | Export | Complete FetchXML query; see [FetchXML](#fetchxml). Cannot be combined with the simple query properties above. |
+| `idProperties` | Export | Column or columns used to name JSON files. Defaults to `@('Id')`. Use a natural key when IDs differ between environments, for example `@('contoso_name')` or `@('firstname', 'lastname')`. When changed and `matchOn` is omitted, the same columns become the default `matchOn`. These columns must be exported: include them in `columns` or keep them out of `excludeColumns`. |
+| `matchOn` | Deploy | Identifies existing target records. A flat list (`@('contoso_name')`) is one match set; nested lists (`@(@('emailaddress1'), @('firstname', 'lastname'))`) are fallbacks tried in order. Defaults to `Id`, or to `idProperties` when those are not `Id`. The columns must be exported. |
+| `lookupColumns`, `ignoreProperties`, `noUpdateColumns` | Deploy | Passed to `Set-DataverseRecord`. Use `ignoreProperties` to break circular lookup assignments, then set them in a later entry. |
+| `noCreate`, `noUpdate`, `createOnly`, `upsert` | Deploy | Passed to `Set-DataverseRecord`. `upsert` requires a single `matchOn` set that is an alternate key. |
+| `onDelete` | Both | `'delete'` (default), `'deactivate'`, `'none'`, or a scriptblock. See [Removed records](#removed-records). |
+| `deleteState` | Deploy | State/status applied by `onDelete = 'deactivate'`; defaults to `@{ statecode = 1 }`. |
+| `exportParameters`, `deployParameters`, `deleteParameters` | Both | Extra cmdlet parameters; see [Advanced cmdlet parameters](#advanced-cmdlet-parameters). |
+
+EXPORT runs the entries after all solutions are exported, unpacked and versioned, and
+before the `postExport` hook. BUILD validates the entries and copies every existing
+folder into the artifact even when it is not listed in `assets`; a folder that does not
+exist yet is skipped, so you can commit the configuration before the first export.
+DEPLOY, IMPORT and BUILD validation upsert the entries after customizations are
+published, then process deletion markers, and finally run the `postDeploy` hook. A
+missing folder is skipped at deployment, so an older artifact still deploys.
+
+#### Dependencies And Parallel Jobs
+
+The scheduler applies the same dependency graph to export, upsert and deletion phases:
+
+- Without `dependsOn`, an entry waits for every entry listed before it. This is the
+  historical serial order and needs no connection cloning.
+- With `dependsOn`, an entry waits only for the named jobs. Independent entries can run
+  concurrently up to `dataJobs.maxParallel` (1 to 8; default 2). `maxParallel = 1`
+  forces sequential execution.
+- Deletion inverts the graph: an entry is processed only after every entry that depends
+  on it. The default chain therefore deletes in reverse listed order.
+- Entries with a custom `onDelete` scriptblock disable parallel execution for the
+  deletion phase so the scriptblock can use the shared setup context.
+- `name` defaults to `tableName`; duplicate names must be resolved with explicit `name`
+  values. Dependency names are case-insensitive, and cycles fail before any work starts.
+
+```powershell
+@{
+    data = @(
+        @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+        @{ name = 'products'; tableName = 'contoso_product'; dependsOn = @() }
+        @{ tableName = 'contoso_setting'; dependsOn = @('categories', 'products') }
+    )
+}
+```
+
+`contoso_category` and `contoso_product` can export/upsert concurrently;
+`contoso_setting` runs after both. Deletion removes `contoso_setting` first, then the
+two independent tables. Parallel jobs use cloned Dataverse connections and require the
+`Rnwood.Dataverse.Data.PowerShell` module to support cloning.
+
+A `files` subfolder produced by `Set-DataverseRecordsFolder` for file columns is uploaded
+automatically through `Set-DataverseRecord -FileDirectory`. Keep credentials and
+environment-specific values out of every configured folder.
+
+#### FetchXML
+
+Use `fetchXml` when you need linked entities, complex filter groups, or sorting that the
+simple query properties cannot express. Advanced Find and FetchXML Builder both produce
+compatible queries.
+
+```powershell
+@{
+    data = @(
+        @{
+            path     = 'data/contoso-queues'
+            fetchXml = @'
+<fetch>
+  <entity name="queue">
+    <attribute name="queueid" />
+    <attribute name="name" />
+    <attribute name="description" />
+    <filter type="and">
+      <condition attribute="statecode" operator="eq" value="0" />
+      <condition attribute="name" operator="like" value="Contoso%" />
+    </filter>
+    <order attribute="name" />
+  </entity>
+</fetch>
+'@
+        }
+    )
+}
+```
+
+- The `<entity>`, `<attribute>`, `<filter>`, `<link-entity>` and `<order>` elements define
+  the exported data. Request every column you reference in `idProperties`, `matchOn` or
+  `noUpdateColumns`.
+- `tableName` is inferred from the single top-level `<entity name="...">`. Set it as well
+  only if you want EXPORT to verify the value; a mismatch fails.
+- Exactly one top-level `<entity>` is supported. Use separate entries for different
+  tables.
+- Do not combine `fetchXml` with `columns`, `excludeColumns`, `filterValues`,
+  `excludeFilterValues`, `excludeFilterOr`, `activeOnly`, `orderBy` or `top`. EXPORT
+  rejects the combination rather than silently ignoring those properties.
+- Deployment does not parse the FetchXML again. It reads the exported JSON folders and
+  uses the same `matchOn`, `idProperties` and deletion rules as simple entries.
+
+#### Removed records
+
+When a record that was previously exported is no longer returned by the source query, it
+is written to the entry's `deletions` subfolder unless `onDelete = 'none'`. Deployment
+processes deletion markers in reverse entry order:
+
+| `onDelete` | Behavior |
+| --- | --- |
+| `'delete'` (default) | `Remove-DataverseRecord -IfExists` deletes matching target records. |
+| `'deactivate'` | `Set-DataverseRecord -NoCreate` applies `deleteState` to matching target records. |
+| `'none'` | No deletion markers are written or processed. |
+| Scriptblock | Receives `($Records, $Entry, $Context)` and performs custom work. `$Records` is the deletion record array and `$Context` is the deployment hook context. |
+
+Deletes may need the reverse of the upsert dependency order, which is why they run from
+the last entry to the first. Test deletion markers, repeated runs, and deactivation
+state/status combinations in a non-production environment before enabling them in
+production. Replayable operations such as `-IfExists` keep later releases safe.
+
+#### Advanced cmdlet parameters
+
+`exportParameters`, `deployParameters` and `deleteParameters` pass additional parameters
+to `Get-DataverseRecord`, `Set-DataverseRecord`, and `Remove-DataverseRecord` (or
+`Set-DataverseRecord` for deactivation). Values can be scriptblocks that receive the
+operation context and emit exactly one value. The context contains `HookType`,
+`BaseDirectory`, `Config`, and the matching hook context: export scriptblocks receive
+`SourceDirectory`, `ArtifactStagingDirectory`, `TempDirectory` and `EnvironmentName`;
+deployment scriptblocks receive `ArtifactsPath` and `UseUnmanagedSolutions`.
+
+```powershell
+@{
+    tableName        = 'team'
+    idProperties     = @('name')
+    ignoreProperties = @('administratorid')
+    exportParameters = @{
+        Links = { param($Context) Get-ContosoTeamLink -Environment $Context.EnvironmentName }
+    }
+    deployParameters = @{
+        BypassBusinessLogicExecution = @('CustomSync', 'CustomAsync')
+        Retries                      = 3
+    }
+}
+```
+
+`TableName`, `Connection` and `FetchXml` are reserved in `exportParameters`;
+`TableName`, `Connection`, `InputObject` and `Id` are reserved in `deployParameters`;
+and `TableName`, `Connection`, `InputObject`, `Id` and `IfExists` are reserved in
+`deleteParameters`. The pipeline supplies those values. Scriptblocks are trusted
+PowerShell, not a security boundary.
+
+For an end-to-end guide, see
+[Version configuration data](../usage/versioning-configuration-data.md). For custom data
+moves that configuration data cannot express, see
+[Writing hooks](../usage/writing-hooks.md) and
+[Advanced data import and export with hooks](example-hooks/data-import-export.md).
+
 ### Assets
 
 Extra folders or files to include in build artifacts, copied verbatim to the artifacts directory.
 
 ```powershell
 assets = @(
-    'data',
     'config',
     'documentation'
 )
 ```
 
 Paths are relative to the repository root and retain that layout inside the artifact.
-Every listed path must exist or the build fails.
+Every listed path must exist or the build fails. Folders configured in
+[`data`](#configuration-data) are packaged automatically and do not need an `assets`
+entry; listing a parent folder such as `data` still works and is not copied twice.
 
 > [!IMPORTANT]
 > Include every application-owned deployment hook and its supporting files in `assets`.
@@ -535,9 +743,11 @@ Scripts can use the built-in `Rnwood.Dataverse.Data.PowerShell` PowerShell modul
 
 You can also include any other PowerShell module from the [PowerShell Gallery](https://powershellgallery.com) by including it in the `scriptDependencies` section. See below.
 
-Example hooks:
+For configuration or reference records, prefer the declarative
+[`data`](#configuration-data) setting over a hook; see
+[Version configuration data](../usage/versioning-configuration-data.md). Example hooks:
 
-- [Data import and export](example-hooks/data-import-export.md) (for example config/system data)
+- [Advanced data import and export with hooks](example-hooks/data-import-export.md) (hook-driven data moves for cases the declarative setting cannot express)
 
 ```powershell
 hooks = @{
@@ -545,10 +755,10 @@ hooks = @{
     preExportSolution      = @()
     parallelExportSolution = @()
     postExportSolution     = @()
-    postExport             = @('data/system/export.ps1')
+    postExport             = @()
     preDeploy              = @()
     dataMigrations         = @()
-    postDeploy             = @('data/system/import.ps1')
+    postDeploy             = @()
     preBuild               = @()
     postBuild              = @()
 }
@@ -562,12 +772,12 @@ hooks = @{
 | `preExportSolution` | EXPORT | Before each solution's package exports begin. |
 | `parallelExportSolution` | EXPORT | Started alongside each solution's package exports. EXPORT waits for it before unpacking and comparing that solution. With sequential export, it runs synchronously before the solution is exported. |
 | `postExportSolution` | EXPORT | After each solution is unpacked and compared. With parallel export, hooks for different solutions can run concurrently with remaining exports. |
-| `postExport` | EXPORT | After all solutions are exported, unpacked and versioned, before the commit. |
+| `postExport` | EXPORT | After all solutions are exported, unpacked and versioned, and after declarative `data` entries are exported. |
 | `preBuild` | BUILD, IMPORT | Before solutions are packed. |
 | `postBuild` | BUILD, IMPORT | After solutions are packed and assets copied. |
 | `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
 | `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
-| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published and processes activated. |
+| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and declarative `data` entries are deployed. |
 
 Hooks run in their listed order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
 

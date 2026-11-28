@@ -154,8 +154,13 @@ function Invoke-GitHubBranchAwareSetup {
             BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
             UseImmutableWifSubject = $(if ($ApplyConfig) { [bool]$ProviderOptions['GitHubUseImmutableWifSubject'] } else { [bool](Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject') })
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
+            DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            DataEntriesChanged = $false
             PublishPlan = $null
         }
+        # Preview must see the committed or default subject format even when the
+        # Advanced step has not been opened in this run.
+        $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
 
         # Existing repositories do not need to visit this step when the saved mappings
         # already contain every value it would prompt for; new repositories start empty.
@@ -790,7 +795,62 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
-                Name = 'Configure GitHub OIDC identity'
+                Name = 'Configure data'
+                HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
+                InputSignature = {
+                    @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
+                }
+                Summary = {
+                    Get-SetupDataConfigSummary -Entries @($wizardState.DataEntries)
+                }
+                Action = {
+                    $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
+                    if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                        foreach ($branchState in @($wizardState.BranchStates)) {
+                            $devEnvironment = Get-BranchSetupDevEnvironment -BranchState $branchState
+                            if ($null -ne $devEnvironment) {
+                                $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $devEnvironment -PropertyName 'Url')
+                                if (-not [string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) { break }
+                            }
+                        }
+                    }
+                    $availableTables = @()
+                    if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                        Write-Host 'No DEV environment is available for table discovery. Type table logical names instead.' -ForegroundColor Yellow
+                    }
+                    else {
+                        try {
+                            $availableTables = @(Get-SetupDataverseTableList -EnvironmentUrl $dataEnvironmentUrl -TenantId $TenantId)
+                        }
+                        catch {
+                            Write-Host "Could not list tables from '$dataEnvironmentUrl': $($_.Exception.Message) Type table logical names instead." -ForegroundColor Yellow
+                        }
+                    }
+                    $validateFetchXml = if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
+                        $null
+                    }
+                    else {
+                        {
+                            param($FetchXml)
+                            Test-SetupDataverseFetchXml -EnvironmentUrl $dataEnvironmentUrl -TenantId $TenantId -FetchXml $FetchXml
+                        }
+                    }
+                    $dataResult = Invoke-SetupDataConfigurationEditor `
+                        -Entries @($wizardState.DataEntries) `
+                        -AvailableTables $availableTables `
+                        -ValidateFetchXml $validateFetchXml `
+                        -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                        -HelpRef $ALM4DataverseRef
+                    if ($null -eq $dataResult) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.DataEntries = @($dataResult.Entries)
+                    $wizardState.DataEntriesChanged = [bool]$wizardState.DataEntriesChanged -or [bool]$dataResult.Changed
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Advanced'
                 HelpDocRelativePath = 'docs/config/github-secrets.md'
                 InputSignature = {
                     $credentialParts = @(
@@ -828,28 +888,16 @@ function Invoke-GitHubBranchAwareSetup {
                     }
 
                     if (-not $hasWifCredential) {
-                        'Not required'
+                        'OIDC subjects: not required'
                     }
                     elseif ($wizardState.UseImmutableWifSubject) {
-                        'Immutable subjects'
+                        'OIDC subjects: immutable'
                     }
                     else {
-                        'Legacy subjects'
+                        'OIDC subjects: legacy'
                     }
                 }
                 Action = {
-                    $hasWifCredential = $false
-                    foreach ($branchState in @($wizardState.BranchStates)) {
-                        $environmentConfigurations = @($branchState.DevEnvironmentConfiguration) +
-                            @($branchState.DeploymentEnvironments) +
-                            @($branchState.BuildValidationEnvironmentConfiguration)
-                        foreach ($environmentConfiguration in $environmentConfigurations) {
-                            if (Test-GitHubEnvironmentConfigurationUsesWif -EnvironmentConfiguration $environmentConfiguration) {
-                                $hasWifCredential = $true
-                            }
-                        }
-                    }
-
                     # Re-deriving from the repository identity on every revisit discarded an
                     # explicit earlier choice, so only initialize until the user decides.
                     if (-not $wizardState.UseImmutableWifSubjectChosen) {
@@ -857,26 +905,47 @@ function Invoke-GitHubBranchAwareSetup {
                         $wizardState.UseImmutableWifSubjectChosen = $true
                     }
 
-                    if ($hasWifCredential -and -not $wizardState.UseImmutableWifSubject) {
-                        $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
-                        $enableImmutableSubject = Read-YesNo `
-                            -Prompt "Enable immutable GitHub OIDC subjects for '$RepoFullName'?" `
-                            -PromptGuidanceLines @(
-                                'Workload Identity Federation was selected for at least one ALM4Dataverse credential.',
-                                'Recommended: immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.',
-                                'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.',
-                                "Changelog: $immutableSubjectChangelogUrl"
-                            ) `
-                            -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                            -PromptGuidanceRef $ALM4DataverseRef `
-                            -DefaultNo
-
-                        $wizardState.UseImmutableWifSubject = [bool]$enableImmutableSubject
-                        if (-not $wizardState.UseImmutableWifSubject) {
-                            Write-Host "Keeping legacy GitHub OIDC subjects. Federated credentials will use the existing repository format." -ForegroundColor Yellow
+                    $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+                    $advancedSteps = @(
+                        [pscustomobject]@{
+                            Name = 'GitHub OIDC subject format'
+                            IsComplete = $true
+                            Summary = {
+                                if ($wizardState.UseImmutableWifSubject) { 'Immutable subjects' } else { 'Legacy subjects' }
+                            }.GetNewClosure()
+                            Action = {
+                                $selection = Select-FromMenu `
+                                    -Title "GitHub OIDC subject format for '$RepoFullName'" `
+                                    -Items @(
+                                        'Immutable subjects (recommended)'
+                                        'Legacy subjects'
+                                    ) `
+                                    -PromptGuidanceLines @(
+                                        'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
+                                        'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
+                                        'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
+                                        "Changelog: $immutableSubjectChangelogUrl"
+                                    ) `
+                                    -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                                    -PromptGuidanceRef $ALM4DataverseRef
+                                if ($null -eq $selection) { return }
+                                $wizardState.UseImmutableWifSubject = ($selection -eq 0)
+                                $wizardState.UseImmutableWifSubjectChosen = $true
+                                if (-not $wizardState.UseImmutableWifSubject) {
+                                    Write-Host 'Keeping legacy GitHub OIDC subjects. Federated credentials will use the existing repository format.' -ForegroundColor Yellow
+                                }
+                            }
                         }
-                    }
+                    )
 
+                    $null = Invoke-SetupWizard `
+                        -Title 'Advanced GitHub settings' `
+                        -Steps $advancedSteps `
+                        -ApplyAction { return $true } `
+                        -ApplyActionName 'Back to setup' `
+                        -ReturnToCaller `
+                        -HelpDocRelativePath 'docs/config/github-secrets.md' `
+                        -HelpRef $ALM4DataverseRef
                     $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
                 }
             },
@@ -894,7 +963,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -ExistingSetupState $ExistingSetupState `
                         -BranchStates @($wizardState.BranchStates) `
                         -ProviderOptions $ProviderOptions `
-                        -SolutionResult $wizardState.SolutionResult
+                        -SolutionResult $wizardState.SolutionResult `
+                        -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null })
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {
@@ -953,6 +1023,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
+                            'Data entries'            = [string]@($wizardState.DataEntries).Count
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
                             'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count

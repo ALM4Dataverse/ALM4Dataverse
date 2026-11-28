@@ -23,6 +23,7 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
 1. Read the task guide for [adding solutions, plug-ins, web resources, and Code Apps](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/adding-dataverse-components.md).
 2. Check the [ALM configuration reference](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/config/alm-config.md) and the relevant [export](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/exporting-changes.md), [build](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/building-releases.md), or [deployment](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/deploying.md) guide.
 3. Use and extend the solution list and mappings in `alm-config.psd1`. Dataverse components must be part of a solution; the `assets` setting only copies extra files into the build artifact.
+4. Use the `data` setting in `alm-config.psd1` to version configuration records. Prefer it to a custom export/import hook for simple table-to-folder copies.
 
 ## Who Owns Which Files
 
@@ -30,8 +31,9 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
   the development environment. Don't edit it by hand: make the change in Dataverse
   and export, or keep the source in this repository and map it into the solution with
   `mappings` or `codeApps`, as the components guide describes.
-- `alm-config.psd1`, `data/`, hook scripts and source projects belong to this
-  application. Edit them freely.
+- `alm-config.psd1`, `data/` folders configured under `data`, hook scripts and source
+  projects belong to this application. Edit them freely; EXPORT rewrites records in the
+  configured `data` folders.
 - Caller workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
   from `alm-config.psd1`; editing them directly is not supported and they carry a shared
   template version that stops stale files. Change `alm-config.psd1`, commit it, and

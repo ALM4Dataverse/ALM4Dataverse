@@ -184,6 +184,22 @@ branch and choose **Disable DEV environment**, then complete the setup. Saving r
 
 ## Configuration
 
+### Configuration Data Uses The Declarative `data` Setting
+
+**You'll see:** the supplied `alm-config.psd1` template no longer ships the
+`data/system/export.ps1` and `data/system/import.ps1` example hooks or lists them under
+`hooks`. BUILD packages folders configured under `data` automatically, so `assets` no
+longer needs a `data` entry for those folders.
+
+**Do this:** for simple table-to-folder copies, move each table from your hook scripts to
+a `data` entry in `alm-config.psd1` and remove the corresponding hook registration. See
+[Version configuration data](versioning-configuration-data.md) for the guide and
+[Advanced data import and export with hooks](../config/example-hooks/data-import-export.md)
+for the hook-based approach that remains supported.
+Existing hook scripts keep working: nothing changes for repositories that still register
+them and list their folders in `assets`. The JSON folder, `deletions` and `files` layout is
+compatible, so migrate one table at a time.
+
 ### `mappingFile` And Solution-Level `buildCommands` Were Removed
 
 **You'll see:** configuration validation fails and names the unsupported setting.

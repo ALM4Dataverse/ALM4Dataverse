@@ -21,7 +21,25 @@ BeforeAll {
     }
     function Set-DataverseRecord {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
-        param($TableName, $Id, $InputObject)
+        [CmdletBinding()]
+        param($TableName, $Id, [Parameter(ValueFromPipeline = $true)]$InputObject, $MatchOn, $IgnoreProperties, $NoUpdateColumns, $FileDirectory,
+            [switch]$NoCreate, [switch]$CreateOnly, [switch]$Upsert, [switch]$NoUpdate)
+
+        process { }
+        end { }
+    }
+    function Get-DataverseRecordsFolder {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        param($InputPath, [switch]$deletions)
+    }
+    function Remove-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock stub; Pester replaces the body and no Dataverse write occurs.')]
+        [CmdletBinding()]
+        param($TableName, [Parameter(ValueFromPipeline = $true)]$InputObject, $Id, $MatchOn, [switch]$IfExists)
+
+        process { }
+        end { }
     }
     function Set-DataverseOrganizationSettings {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'External Dataverse cmdlet name required by the mock contract.')]
@@ -380,5 +398,176 @@ Describe 'Deployment options' {
             Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
         }
         finally { $global:LASTEXITCODE = $savedExitCode }
+    }
+}
+
+Describe 'Declarative configuration data deployment' {
+    BeforeEach {
+        $script:savedDataUpn = $env:DATAVERSESERVICEACCOUNTUPN
+        $env:DATAVERSESERVICEACCOUNTUPN = 'default@example.com'
+        $script:dataEventLogPath = Join-Path $TestDrive "data-events-$([guid]::NewGuid().ToString('N')).jsonl"
+        $script:savedDataEventLog = $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG
+        $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG = $script:dataEventLogPath
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/categories/deletions'), (Join-Path $TestDrive 'data/settings/deletions'), (Join-Path $TestDrive 'data/teams/files'), (Join-Path $TestDrive 'data/products/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/categories/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/settings/deletions/ignored.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/teams/one.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/products/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    data = @(
+        @{ tableName = 'contoso_category'; path = 'data/categories'; matchOn = @('contoso_name') }
+        @{ tableName = 'contoso_setting'; path = 'data/settings'; onDelete = 'none' }
+        @{ tableName = 'team'; path = 'data/teams'; idProperties = @('name'); ignoreProperties = @('administratorid') }
+        @{ tableName = 'contoso_product'; path = 'data/products' }
+    )
+    hooks = @{}
+}
+'@
+        Mock Import-DataverseSolution {}
+        Mock Invoke-DataverseSolutionUpgrade {}
+        Mock Publish-DataverseCustomizations {}
+        Mock Update-SolutionCodeAppPackage {}
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'systemuser') { return @{ fullname = 'Service Account'; Id = 'user-id' } }
+            return @()
+        }
+        Mock Get-DataverseRecordsFolder {
+            if ($deletions) { return [pscustomobject]@{ Id = [guid]::NewGuid(); contoso_name = 'Removed'; name = 'Removed' } }
+            return [pscustomobject]@{ Id = [guid]::NewGuid(); contoso_name = 'Kept'; name = 'Kept' }
+        }
+        Mock Set-DataverseRecord {
+            $stateProperty = if ($null -ne $InputObject) { $InputObject.PSObject.Properties['statuscode'] } else { $null }
+            if ($null -ne $stateProperty) {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG -Value "deactivate:$($InputObject.statecode):$($InputObject.statuscode):$NoCreate"
+            }
+            else {
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG -Value "set:$TableName"
+            }
+        }
+        Mock Remove-DataverseRecord {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG -Value "remove:$TableName"
+        }
+    }
+
+    AfterEach {
+        $env:DATAVERSESERVICEACCOUNTUPN = $script:savedDataUpn
+        $env:ALM4DATAVERSE_TEST_DATA_EVENT_LOG = $script:savedDataEventLog
+    }
+
+    It 'upserts entries in order and processes deletion markers in reverse order' {
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        $events = @(Get-Content -LiteralPath $script:dataEventLogPath)
+        ($events -join ',') | Should -Be 'set:contoso_category,set:contoso_setting,set:team,set:contoso_product,remove:contoso_product,remove:contoso_category'
+        Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'contoso_category' -and $MatchOn[0][0] -eq 'contoso_name'
+        }
+        Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'team' -and $MatchOn[0][0] -eq 'name' -and
+            $IgnoreProperties -contains 'administratorid' -and ($FileDirectory -replace '\\', '/') -like '*data/teams/files'
+        }
+        Should -Invoke Remove-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'contoso_category' -and $IfExists -and $MatchOn[0][0] -eq 'contoso_name'
+        }
+    }
+
+    It 'deactivates removed records with the configured state instead of deleting them' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    data = @(
+        @{
+            tableName   = 'contoso_sla_tier'
+            path        = 'data/sla-tier'
+            onDelete    = 'deactivate'
+            deleteState = @{ statecode = 1; statuscode = 'Inactive' }
+        }
+    )
+    hooks = @{}
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/sla-tier/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/sla-tier/deletions/removed.json') -Value '{}'
+
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+        @(Get-Content -LiteralPath $script:dataEventLogPath) | Should -Contain 'deactivate:1:Inactive:True'
+    }
+
+    It 'passes deletion records to a configured onDelete scriptblock' {
+        $deleteLogPath = Join-Path $TestDrive 'delete-scriptblock.log'
+        $savedDeleteLogPath = $env:ALM4DATAVERSE_TEST_DELETE_LOG
+        $env:ALM4DATAVERSE_TEST_DELETE_LOG = $deleteLogPath
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    data = @(
+        @{
+            tableName = 'contact'
+            path      = 'data/contacts'
+            onDelete  = {
+                param($Records, $Entry, $Context)
+                Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_DELETE_LOG -Value "$($Records.Count)|$($Entry.TableName)|$($Context.HookType)|$($Context.UseUnmanagedSolutions)"
+            }
+        }
+    )
+    hooks = @{}
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/contacts/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/contacts/deletions/removed.json') -Value '{}'
+        try {
+            & $script:deployScript -ArtifactsPath $TestDrive
+            Get-Content -LiteralPath $deleteLogPath | Should -Be '1|contact|postDeploy|False'
+        }
+        finally {
+            $env:ALM4DATAVERSE_TEST_DELETE_LOG = $savedDeleteLogPath
+        }
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'honors explicit dependsOn order when parallel execution is disabled' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data/a/deletions'), (Join-Path $TestDrive 'data/b/deletions'), (Join-Path $TestDrive 'data/c/deletions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/a/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/b/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'data/c/deletions/removed.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    dataJobs = @{ maxParallel = 1 }
+    data = @(
+        @{ tableName = 'contoso_a'; path = 'data/a'; dependsOn = @() }
+        @{ tableName = 'contoso_c'; path = 'data/c'; dependsOn = @() }
+        @{ tableName = 'contoso_b'; path = 'data/b'; dependsOn = @('contoso_a', 'contoso_c') }
+    )
+    hooks = @{}
+}
+'@
+
+        & $script:deployScript -ArtifactsPath $TestDrive
+
+        $events = @(Get-Content -LiteralPath $script:dataEventLogPath)
+        ($events -join ',') | Should -Be 'set:contoso_a,set:contoso_c,set:contoso_b,remove:contoso_b,remove:contoso_a,remove:contoso_c'
+    }
+
+    It 'skips entries whose folder is not packaged yet' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = $false; versionCollisionGuard = $false }
+    data = @(@{ tableName = 'contoso_pending'; path = 'data/pending' })
+    hooks = @{}
+}
+'@
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } | Should -Not -Throw
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'contoso_pending' }
     }
 }

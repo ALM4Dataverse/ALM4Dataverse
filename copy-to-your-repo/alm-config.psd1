@@ -201,10 +201,91 @@
         versionCollisionGuard = $true
     }
 
-    # Extra folders/files to include in build artifacts (copied verbatim).
-    assets = @(
-        'data'
+    # Configuration and reference data versioned as JSON folders.
+    #
+    # EXPORT writes each entry's records, BUILD packages the folders without
+    # listing them in 'assets', and DEPLOY/IMPORT upsert them after solutions are
+    # imported. Entries deploy in the listed order; deletion markers are processed
+    # in reverse order. See the configuration reference in the shared repository.
+    data = @(
+        # Minimal form: export every non-system column and track deletions.
+        # @{ tableName = 'contoso_category' }
+
+        # Parallel form: each entry opts out of the implicit previous-entry chain.
+        # The last entry waits for both independent jobs.
+        # @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+        # @{ name = 'products'; tableName = 'contoso_product'; dependsOn = @() }
+        # @{ tableName = 'contoso_setting'; dependsOn = @('categories', 'products') }
+
+        # Common options. Omit 'path' to use 'data/<tableName>'.
+        # @{
+        #     tableName       = 'contoso_setting'
+        #     path            = 'data/settings'
+        #     columns         = @('contoso_name', 'contoso_value', 'contoso_categoryid')
+        #     filterValues    = @(@{ 'contoso_name:Like' = 'App.%' })
+        #     activeOnly      = $true
+        #     idProperties    = @('contoso_name')
+        #     matchOn         = @('contoso_name')
+        #     noUpdateColumns = @('contoso_value')
+        # }
+
+        # FetchXML is an alternative to columns/filterValues/orderBy. It controls
+        # the entity, attributes, filters, links and ordering itself, so combining
+        # it with those properties is rejected. tableName is inferred from the
+        # single top-level <entity name="..."> when omitted. Request every column
+        # used by idProperties, matchOn or noUpdateColumns.
+        # @{
+        #     path         = 'data/contoso-queues'
+        #     idProperties = @('name')
+        #     matchOn      = @('name')
+        #     fetchXml     = @'
+        # <fetch>
+        #   <entity name="queue">
+        #     <attribute name="queueid" />
+        #     <attribute name="name" />
+        #     <attribute name="description" />
+        #     <filter>
+        #       <condition attribute="name" operator="like" value="Contoso%" />
+        #     </filter>
+        #     <order attribute="name" />
+        #   </entity>
+        # </fetch>
+        # '@
+        # }
+
+        # onDelete controls removed records: 'delete' (default), 'deactivate',
+        # 'none', or a scriptblock receiving ($Records, $Entry, $Context).
+        # @{
+        #     tableName   = 'contoso_sla_tier'
+        #     onDelete    = 'deactivate'
+        #     deleteState = @{ statecode = 1; statuscode = 'Inactive' }
+        # }
+
+        # exportParameters, deployParameters and deleteParameters pass additional
+        # cmdlet parameters. Scriptblock values receive the operation context.
+        # @{
+        #     tableName        = 'team'
+        #     idProperties     = @('name')
+        #     ignoreProperties = @('administratorid')
+        #     deployParameters = @{
+        #         BypassBusinessLogicExecution = @('CustomSync', 'CustomAsync')
+        #         Retries                      = 3
+        #     }
+        # }
     )
+
+    # Configuration data job scheduling.
+    # Without dependsOn, each entry waits for every entry listed before it, so the
+    # default plan is fully serial. Add dependsOn to opt into dependency-aware
+    # parallel execution; independent jobs run concurrently up to maxParallel.
+    dataJobs = @{
+        maxParallel = 2
+    }
+
+    # Extra folders/files to include in build artifacts (copied verbatim).
+    # Declarative 'data' folders are packaged automatically; list a folder here
+    # only when it is not a data entry (for example, a custom hook's scripts).
+    assets = @()
 
     # Hook scripts executed by the pipeline scripts.
     #
@@ -258,17 +339,15 @@
         postExportSolution = @()
 
         # Called by `pipelines/scripts/export.ps1` after exporting/unpacking/version bump logic.
-        postExport = @(
-            'data/system/export.ps1'
-        )
+        # Declarative 'data' entries are exported before this hook runs.
+        postExport = @()
 
         # Called by `pipelines/scripts/deploy.ps1` before staging/importing solutions.
         preDeploy  = @()
 
         # Called by `pipelines/scripts/deploy.ps1` after publish customizations.
-        postDeploy = @(
-            'data/system/import.ps1'
-        )
+        # Declarative 'data' entries are deployed before this hook runs.
+        postDeploy = @()
 
         # Called by `pipelines/scripts/build.ps1` before packing solutions.
         preBuild   = @()

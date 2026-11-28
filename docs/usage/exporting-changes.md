@@ -73,10 +73,10 @@ with other makers sharing that environment.
 2. `preExport` hooks run.
 3. Each configured solution is exported to `solutions/<unique-name>`, including unpacked canvas-app content. Existing source is replaced by the export.
 4. Solution changes are compared with the prior source; changed solutions reserve a unique version tag, then have their versions updated in both source and Dataverse.
-5. `postExport` hooks run, including configured data exports.
+5. Declarative [`data`](versioning-configuration-data.md) entries are exported, then `postExport` hooks run.
 6. All working-tree changes are committed with the supplied message and pushed. Azure DevOps uses the requesting user's name/email; GitHub uses the triggering actor and a GitHub noreply address.
 
-No detected changes means no new commit. Data-only hook changes can create a commit without incrementing any solution version.
+No detected changes means no new commit. Data-only changes, from declarative `data` entries or hooks, can create a commit without incrementing any solution version.
 
 > [!NOTE]
 > **Advanced: triggering BUILD.** On Azure DevOps the push triggers BUILD. On GitHub,

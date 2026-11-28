@@ -56,7 +56,7 @@ Not sure which platform? Read
 
 - Zero, one, or multiple solutions per application, ordered by dependency; managed deployment by default with per-solution unmanaged options.
 - Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, and process ownership/activation.
-- PowerShell hooks for configuration data, schema migrations, organization settings, and other build/export/deployment tasks.
+- Declarative configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
 - Pinned module/PAC dependencies, cache-aware installation, and a per-build dependency lock.
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
@@ -76,13 +76,14 @@ Not sure which platform? Read
 - [Exporting changes](docs/usage/exporting-changes.md): capture maker changes and understand version increments.
 - [Building releases](docs/usage/building-releases.md): artifacts, checker reports, deployment validation, and GitHub Release cleanup.
 - [Deploying](docs/usage/deploying.md): select builds, promote, retry, redeploy, and plan recovery.
+- [Versioning configuration data](docs/usage/versioning-configuration-data.md): export, FetchXML-query, and deploy configuration records declaratively.
 - [Importing changes](docs/usage/importing-changes.md): synchronize development from source.
 - [Troubleshooting](docs/usage/troubleshooting.md): diagnose authentication, triggers, packaging, imports, and missing artifacts.
 
 ### Extend And Customize
 
 - [Writing hooks](docs/usage/writing-hooks.md): run your own PowerShell during export, build and deployment.
-- [Data import and export example](docs/config/example-hooks/data-import-export.md): move configuration records between environments.
+- [Advanced data import and export with hooks](docs/config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative setting is not enough.
 - [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
 - [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
 - [Upgrade notes](docs/usage/upgrade-notes.md): changes that need action when you move to a newer shared ref.

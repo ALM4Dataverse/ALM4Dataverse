@@ -71,7 +71,6 @@ Copy these items from a consistent ALM4Dataverse release into your application r
 | --- | --- |
 | [alm-config.psd1](../../copy-to-your-repo/alm-config.psd1) | Repository root |
 | [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the repository root |
-| [data](../../copy-to-your-repo/data) | `data/` |
 
 The caller workflows are generated from `alm-config.psd1`, not copied or edited by hand:
 applying the configuration writes BUILD, EXPORT, IMPORT and DEPLOY-<branch> into

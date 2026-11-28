@@ -336,6 +336,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$Branch,
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter()][AllowNull()][array]$Solutions,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -354,6 +355,7 @@ function Invoke-AzDoSetupArtifactGeneration {
 
     Update-AlmConfigInWorkingTree `
         -Solutions $Solutions `
+        -Data $Data `
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
@@ -427,6 +429,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter()][AllowNull()][array]$Solutions,
+        [Parameter()][AllowNull()][array]$Data,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -536,6 +539,7 @@ function Publish-AzDoBranchSetupChange {
             -Branch $ConfiguredBranch `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $Solutions `
+            -Data $Data `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `

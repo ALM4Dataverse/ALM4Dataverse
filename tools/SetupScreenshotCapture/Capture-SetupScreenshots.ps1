@@ -473,11 +473,115 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
-            Name = 'github-oidc-identity'
-            Provider = 'github'
-            ExpectedText = '[y/n]'
+            Name = 'data-configuration'
+            Provider = 'common'
+            ExpectedText = 'Add a data entry'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-add'
+            Provider = 'common'
+            ExpectedText = 'Table logical name'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+                [ordered]@{ waitText = 'Add a data entry'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Add a data entry' }
+            )
+            WebWaitText = 'Table logical name'
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-edit'
+            Provider = 'common'
+            ExpectedText = 'contoso_category'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+                [ordered]@{ waitText = 'Edit a data entry'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Edit a data entry' }
+                [ordered]@{ waitText = 'categories (contoso_category)'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'categories (contoso_category) -> data/contoso_category' }
+            )
+            WebWaitText = 'Table logical name'
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-deletion'
+            Provider = 'common'
+            ExpectedText = 'Deactivate removed target records'
             Rows = 32
             Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = "Removed records for 'contoso_setting'"
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-fetchxml'
+            Provider = 'common'
+            ExpectedText = 'FetchXML query'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = 'FetchXML query'
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-fetchxml-error'
+            Provider = 'common'
+            ExpectedText = 'FetchXML validation failed'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+                [ordered]@{ waitText = 'FetchXML query'; timeoutMs = 15000 }
+                [ordered]@{ clickRole = 'button'; name = 'Continue'; exact = $true }
+            )
+            WebWaitText = 'FetchXML validation failed'
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-text'
+            Provider = 'common'
+            ExpectedText = 'Advanced editing'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = 'Advanced editing'
+        },
+        [pscustomobject]@{
+            Name = 'data-entry-menu'
+            Provider = 'common'
+            ExpectedText = 'Table: contoso_setting'
+            Rows = 40
+            Interactions = @()
+            WebViewportHeight = 1100
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = 'Table: contoso_setting'
+        },
+        [pscustomobject]@{
+            Name = 'github-advanced-settings'
+            Provider = 'github'
+            ExpectedText = 'GitHub OIDC subject format'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-oidc-identity'
+            Provider = 'github'
+            ExpectedText = 'Immutable subjects (recommended)'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'GitHub OIDC subject format' }
+            )
+            WebWaitText = 'GitHub OIDC subject format for'
         },
         [pscustomobject]@{
             Name = 'github-deployment-environment-selection'
@@ -1639,6 +1743,24 @@ if ($captureMode -eq 'Web') {
     [Console]::Out.Flush()
 }
 
+function Invoke-CaptureDataPrompt {
+    param([Parameter(Mandatory)][scriptblock]$Action)
+
+    $dataPromptSteps = @(
+        [pscustomobject]@{
+            Name = 'Configure data'
+            Summary = '1 entry: contoso_setting -> data/contoso_setting'
+            IsComplete = $true
+            Action = $Action
+        }
+    )
+    Invoke-SetupWizard `
+        -Title 'GitHub Actions ALM4Dataverse setup' `
+        -Steps $dataPromptSteps `
+        -PreviewAction {} `
+        -ApplyAction {} | Out-Null
+}
+
 switch ($scene) {
     'setup-mode-choice' {
         Select-FromMenu `
@@ -1785,8 +1907,14 @@ switch ($scene) {
                 Action = {}
             }
             [pscustomobject]@{
-                Name = 'Configure GitHub OIDC identity'
-                Summary = 'Immutable subjects'
+                Name = 'Configure data'
+                Summary = '2 entries: categories, contoso_setting'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Advanced'
+                Summary = 'OIDC subjects: immutable'
                 IsComplete = $true
                 Action = {}
             }
@@ -1807,18 +1935,158 @@ switch ($scene) {
             -AvailableSolutions $availableSolutions `
             -InitiallySelectedSolutions @($availableSolutions[0], $availableSolutions[1]) | Out-Null
     }
+    'data-configuration' {
+        $dataEntries = @(
+            @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+            @{ tableName = 'contoso_setting'; idProperties = @('contoso_name'); onDelete = 'deactivate' }
+        )
+        Invoke-SetupDataConfigurationEditor `
+            -Entries $dataEntries `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'data-entry-deletion' {
+        Invoke-CaptureDataPrompt {
+            Read-SetupDataDeletionMode `
+                -ExistingEntry @{ tableName = 'contoso_setting'; onDelete = 'delete' } `
+                -Name 'contoso_setting' `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+    }
+    'data-entry-fetchxml' {
+        Invoke-CaptureDataPrompt {
+            $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+            Read-SetupDataFetchXml `
+                -ExistingFetchXml $sampleFetchXml `
+                -TableName 'queue' `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+    }
+    'data-entry-fetchxml-error' {
+        Invoke-CaptureDataPrompt {
+            $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+            Read-SetupDataFetchXml `
+                -ExistingFetchXml $sampleFetchXml `
+                -TableName 'queue' `
+                -ValidateFetchXml { throw 'The attribute name does not exist on the queue table.' } `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+    }
+    'data-entry-text' {
+        Invoke-CaptureDataPrompt {
+            Read-SetupDataEntryText `
+                -Entry @{ tableName = 'contoso_setting'; idProperties = @('contoso_name') } `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+    }
+    'data-entry-menu' {
+        Invoke-CaptureDataPrompt {
+            $sampleTables = @(
+                [pscustomobject]@{ LogicalName = 'contoso_category'; DisplayName = 'Category' }
+                [pscustomobject]@{ LogicalName = 'contoso_setting'; DisplayName = 'Configuration Setting' }
+            )
+            Read-SetupDataEntry `
+                -ExistingEntry @{
+                    tableName = 'contoso_setting'
+                    name = 'settings'
+                    path = 'data/settings'
+                    columns = @('contoso_name', 'contoso_value')
+                    idProperties = @('contoso_name')
+                    onDelete = 'deactivate'
+                    dependsOn = @()
+                } `
+                -OtherEntries @() `
+                -AvailableTables $sampleTables `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+    }
+    { $_ -in @('data-entry-add', 'data-entry-edit') } {
+        $dataEntries = @(
+            @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+        )
+        $availableTables = @(
+            [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Account' }
+            [pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }
+            [pscustomobject]@{ LogicalName = 'contoso_category'; DisplayName = 'Category' }
+            [pscustomobject]@{ LogicalName = 'contoso_setting'; DisplayName = 'Configuration Setting' }
+            [pscustomobject]@{ LogicalName = 'queue'; DisplayName = 'Queue' }
+            [pscustomobject]@{ LogicalName = 'team'; DisplayName = 'Team' }
+        )
+        $dataSteps = @(
+            [pscustomobject]@{
+                Name = 'Configure data'
+                Summary = '1 entry: categories -> data/contoso_category'
+                IsComplete = $true
+                Action = {
+                    Invoke-SetupDataConfigurationEditor `
+                        -Entries $dataEntries `
+                        -AvailableTables $availableTables `
+                        -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                        -HelpRef $script:ALM4DataverseRef | Out-Null
+                }
+            }
+        )
+        Invoke-SetupWizard `
+            -Title 'GitHub Actions ALM4Dataverse setup' `
+            -Steps $dataSteps `
+            -PreviewAction {} `
+            -ApplyAction {} | Out-Null
+    }
+    'github-advanced-settings' {
+        $advancedSteps = @(
+            [pscustomobject]@{
+                Name = 'GitHub OIDC subject format'
+                Summary = 'Legacy subjects'
+                IsComplete = $true
+                Action = {}
+            }
+        )
+        Invoke-SetupWizard `
+            -Title 'Advanced GitHub settings' `
+            -Steps $advancedSteps `
+            -ApplyAction { return $true } `
+            -ApplyActionName 'Back to setup' `
+            -ReturnToCaller `
+            -HelpDocRelativePath 'docs/config/github-secrets.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'github-oidc-identity' {
-        [void](Read-YesNo `
-            -Prompt "Enable immutable GitHub OIDC subjects for 'example-org/sample-app'?" `
-            -PromptGuidanceLines @(
-                'Workload Identity Federation was selected for at least one ALM4Dataverse credential.'
-                'Recommended: immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
-                'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
-                'Changelog: https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
-            ) `
-            -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-            -PromptGuidanceRef $script:ALM4DataverseRef `
-            -DefaultNo)
+        $advancedSteps = @(
+            [pscustomobject]@{
+                Name = 'GitHub OIDC subject format'
+                Summary = 'Legacy subjects'
+                IsComplete = $true
+                Action = {
+                    Select-FromMenu `
+                        -Title "GitHub OIDC subject format for 'example-org/sample-app'" `
+                        -Items @(
+                            'Immutable subjects (recommended)'
+                            'Legacy subjects'
+                        ) `
+                        -PromptGuidanceLines @(
+                            'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
+                            'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
+                            'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
+                            'Changelog: https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                        -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+                }
+            }
+        )
+        Invoke-SetupWizard `
+            -Title 'Advanced GitHub settings' `
+            -Steps $advancedSteps `
+            -ApplyAction { return $true } `
+            -ApplyActionName 'Back to setup' `
+            -ReturnToCaller `
+            -HelpDocRelativePath 'docs/config/github-secrets.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('github-menu-new-repository', 'github-menu-existing-repository', 'github-menu-unavailable-shared-repository', 'azdo-menu-new-repository', 'azdo-menu-existing-repository', 'azdo-menu-unavailable-shared-repository') } {
         $isGitHubSetup = $scene.StartsWith('github-', [StringComparison]::Ordinal)
@@ -1841,19 +2109,22 @@ switch ($scene) {
             @(
                 $branchStepName,
                 'Configure solutions',
-                'Configure GitHub OIDC identity'
+                'Configure data',
+                'Advanced'
             )
         }
         else {
             @(
                 $branchStepName,
-                'Configure solutions'
+                'Configure solutions',
+                'Configure data'
             )
         }
         $branchSummaries = if ($isExistingRepository) {
             @{
                 'Configure solutions' = 'develop: Core, Sales'
-                'Configure GitHub OIDC identity' = 'Immutable subjects'
+                'Configure data' = '2 entries: categories, contoso_setting'
+                'Advanced' = 'OIDC subjects: immutable'
             }
         }
         else {
@@ -2660,9 +2931,21 @@ function Invoke-CaptureWebScene {
 
     $sceneHost = Invoke-CaptureWebSceneHostStart -Scene $Scene -RepositoryRoot $RepositoryRoot -WorkingDirectory $WorkingDirectory
     try {
+        $viewportWidth = if ($Scene.PSObject.Properties['WebViewportWidth']) {
+            [int]$Scene.WebViewportWidth
+        }
+        else {
+            $script:CaptureWebViewportWidth
+        }
+        $viewportHeight = if ($Scene.PSObject.Properties['WebViewportHeight']) {
+            [int]$Scene.WebViewportHeight
+        }
+        else {
+            $script:CaptureWebViewportHeight
+        }
         $job = [ordered]@{
             url              = $sceneHost.Url
-            viewport         = [ordered]@{ width = $script:CaptureWebViewportWidth; height = $script:CaptureWebViewportHeight }
+            viewport         = [ordered]@{ width = $viewportWidth; height = $viewportHeight }
             deviceScaleFactor = $script:CaptureWebDeviceScaleFactor
             steps            = @(ConvertTo-CaptureWebJobStep -Scene $Scene -FramePath $OutputPath)
         }

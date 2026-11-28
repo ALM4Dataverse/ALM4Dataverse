@@ -261,7 +261,15 @@ solutions. The summary shows them in dependency order. See
 
 ![Selecting and ordering managed solutions](./screenshots/azdo-solutions-configuration.png)
 
-### 6. Preview and apply
+### 6. Configure data
+
+The optional **Configure data** step is shared with GitHub setup. It manages the
+declarative `data` value that versions configuration records with the repository. The
+current jobs are listed above the menu, tables come from the selected DEV environment,
+and advanced options such as FetchXML are edited per entry. See
+[Configure data in guided setup](data-configuration.md).
+
+### 7. Preview and apply
 
 **Preview changes** shows the generated files, the `alm-config.psd1` diff and the
 external operations that Apply will perform: pipelines and permissions, service
@@ -294,8 +302,9 @@ pipeline files without the settings editors:
 This mode selects existing resources and reads the shared repository, ref, provider
 options and branch mappings from the committed config. It does not create repositories,
 install extensions, provision Azure DevOps resources, or offer the branch, environment,
-solution, BUILD validation and OIDC editors. To change those settings, edit and commit
-`alm-config.psd1`, then run the command again. Add `-PreviewOnly` to inspect the diffs
+solution, BUILD validation or data editors. It reads the committed `data` value and
+packages its folders. To change those settings, edit and commit `alm-config.psd1`, then
+run the command again. Add `-PreviewOnly` to inspect the diffs
 without publishing:
 
 ```powershell

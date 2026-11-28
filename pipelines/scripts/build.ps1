@@ -6,6 +6,8 @@
     This script packs the solutions from the source directory into managed and unmanaged
     zip files in the artifact staging directory. It also copies any additional assets
     defined in alm-config.psd1 and creates a lock file for script dependencies.
+    Folders configured under data in alm-config.psd1 are packaged automatically; a
+    folder that has not been exported yet is skipped.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the build process
     to allow for custom pre- and post-build actions.
@@ -25,6 +27,7 @@
     Run installdependencies.ps1 first in this process. Requires PowerShell 7 for
     parallel packing/checks. Checker failures write reports before throwing;
     missing assets or unresolved installed dependency versions also fail the build.
+    Invalid data configuration fails before packing starts.
     Artifact contents include deployment scripts, configuration and exact dependency
     versions. When build.versionCollisionGuard is enabled, each solution package
     version is claimed against its content using a remote annotated Git tag; the
@@ -769,6 +772,8 @@ function Invoke-SolutionCheck {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $buildSettings = Get-AlmBuildSetting -Config $config
+# Validate declarative data before packing so configuration mistakes fail early.
+$dataEntries = @(Get-AlmDataEntry -Config $config)
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($solution in $config.solutions) {
     if (-not $solutionNames.Add([string]$solution.name)) {
@@ -1136,6 +1141,42 @@ if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count 
         } else {
             write-Host "##[error]Asset path not found: $sourcePath"
             throw "Asset path not found: $sourcePath"
+        }
+    }
+    Write-Host "##[endgroup]"
+}
+
+if ($dataEntries.Count -gt 0) {
+    Write-Host "##[group]Copying configuration data"
+    # Assets copy the same folders verbatim. Skip a data folder that an asset
+    # already includes, and merge folder contents so an asset nested inside a
+    # data folder is not replaced.
+    $assetPaths = @()
+    if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+        $assetPaths = @($config.assets | ForEach-Object { ([string]$_).Trim().Replace('\', '/').TrimEnd('/') } | Where-Object { $_ })
+    }
+    foreach ($entry in $dataEntries) {
+        $coveringAsset = @($assetPaths | Where-Object {
+            $_ -eq $entry.Path -or $entry.Path.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($coveringAsset.Count -gt 0) {
+            Write-Host "##[debug]Configuration data '$($entry.Path)' is already packaged by asset '$($coveringAsset[0])'."
+            continue
+        }
+
+        $sourcePath = Join-Path $SourceDirectory $entry.Path
+        if (-not (Test-Path -LiteralPath $sourcePath)) {
+            Write-Host "##[debug]Configuration data folder not found and not packaged: $sourcePath"
+            continue
+        }
+        if (-not (Test-Path -LiteralPath $sourcePath -PathType Container)) {
+            throw "Configuration data '$($entry.Path)' must be a folder: $sourcePath"
+        }
+
+        $destinationPath = Join-Path $ArtifactStagingDirectory $entry.Path
+        New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
+        if (@(Get-ChildItem -LiteralPath $sourcePath -Force).Count -gt 0) {
+            Copy-Item -Path (Join-Path $sourcePath '*') -Destination $destinationPath -Recurse -Force
         }
     }
     Write-Host "##[endgroup]"
