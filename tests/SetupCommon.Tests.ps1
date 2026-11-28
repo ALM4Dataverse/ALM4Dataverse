@@ -2,6 +2,15 @@
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
+    # CI does not install the Dataverse module; provide a fail-closed command
+    # so Pester can mock connection creation without a live environment.
+    function Get-DataverseConnection {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Url', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Url, $AccessToken)
+        throw 'Unexpected live connection.'
+    }
     $script:originalDisplay = $env:DISPLAY
     $script:originalWaylandDisplay = $env:WAYLAND_DISPLAY
     if (-not ('Alm4DataverseSetupAccessTokenTestRunner' -as [type])) {
@@ -4664,7 +4673,8 @@ public class AlmSetupDataTestConnection : System.IDisposable
         }
         Mock Read-Host { $script:multilineInputs.Dequeue() }
 
-        Read-MultilineText -Prompt 'FetchXML query' | Should -Be "<fetch>`n  <entity name=`"contact`" />`n</fetch>"
+        $expected = @('<fetch>', '  <entity name="contact" />', '</fetch>') -join [Environment]::NewLine
+        Read-MultilineText -Prompt 'FetchXML query' | Should -Be $expected
 
         $script:multilineInputs.Enqueue('.')
         Read-MultilineText -Prompt 'FetchXML query' -DefaultValue '<fetch />' | Should -Be '<fetch />'

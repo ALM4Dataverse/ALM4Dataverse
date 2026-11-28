@@ -467,7 +467,7 @@ Describe 'Declarative configuration data deployment' {
         }
         Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
             $TableName -eq 'team' -and $MatchOn[0][0] -eq 'name' -and
-            $IgnoreProperties -contains 'administratorid' -and $FileDirectory -like '*data/teams/files'
+            $IgnoreProperties -contains 'administratorid' -and ($FileDirectory -replace '\\', '/') -like '*data/teams/files'
         }
         Should -Invoke Remove-DataverseRecord -Times 1 -Exactly -ParameterFilter {
             $TableName -eq 'contoso_category' -and $IfExists -and $MatchOn[0][0] -eq 'contoso_name'

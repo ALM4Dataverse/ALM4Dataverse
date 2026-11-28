@@ -412,11 +412,11 @@ Describe 'Export and version changes' {
             $null -eq $TableName -and $FetchXml -like '*<entity name="queue">*'
         }
         Should -Invoke Set-DataverseRecordsFolder -Times 1 -Exactly -ParameterFilter {
-            $OutputPath -like '*data/settings' -and $withdeletions -and
+            ($OutputPath -replace '\\', '/') -like '*data/settings' -and $withdeletions -and
             ($idproperties -join ',') -eq 'contoso_name'
         }
         Should -Invoke Set-DataverseRecordsFolder -Times 1 -Exactly -ParameterFilter {
-            $OutputPath -like '*data/queues' -and -not $withdeletions
+            ($OutputPath -replace '\\', '/') -like '*data/queues' -and -not $withdeletions
         }
     }
 }
