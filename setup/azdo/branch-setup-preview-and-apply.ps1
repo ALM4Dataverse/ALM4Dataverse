@@ -156,6 +156,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][switch]$ApplyConfig
@@ -166,7 +167,8 @@ function Get-AzDoSetupArtifactsPreview {
         -Repository $SharedRepositoryName `
         -Ref $SharedRepositoryRef `
         -BranchStates $BranchStates `
-        -ProviderOptions $ProviderOptions
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings $ConfigurationSettings
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop | ForEach-Object { [string]$_.Name })
@@ -238,6 +240,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter(Mandatory)][object]$WizardState,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -255,7 +258,8 @@ function Invoke-AzDoBranchAwareSetupApply {
         -Repository $SharedRepositoryName `
         -Ref $SharedRepositoryRef `
         -BranchStates $branchStates `
-        -ProviderOptions $ProviderOptions
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings $ConfigurationSettings
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $publishResults = @()

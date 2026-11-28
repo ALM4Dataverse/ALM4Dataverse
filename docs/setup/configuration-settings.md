@@ -1,0 +1,33 @@
+# Organization and Power Platform settings
+
+Both setup applications provide one **Configure organization and Power Platform
+settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
+`powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`.
+
+The picker combines the supported public setting catalog. Type to filter the
+list, then edit the suggested DEV value before saving. Existing configuration is
+used as the starting value when the DEV environment cannot provide metadata.
+
+Values may contain an environment-variable placeholder as a complete value or
+as part of a larger value:
+
+```powershell
+organizationSettings = @{
+    isemailmonitoringallowed = '$(ALLOW_EMAIL_MONITORING)'
+    customValue = 'prefix-$(CUSTOM_SUFFIX)'
+}
+```
+
+`$(NAME)` is supported. The deployment process
+requires every referenced variable to exist. An existing variable whose value
+is empty is valid, so the same configuration can be used across environments.
+Missing variables fail deployment before the setting is applied.
+
+Use the normal maps for settings applied before deployment and the `postDeploy`
+maps for settings applied after the post-deployment hook. Do not put secrets in
+`alm-config.psd1`; store them in the provider's environment variables or
+secrets facility.
+
+![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
+
+![Searchable organization and Power Platform setting catalog](./screenshots/configuration-settings-catalog.png)

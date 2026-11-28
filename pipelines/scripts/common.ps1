@@ -386,12 +386,58 @@ function Get-AlmBuildValidationConfiguration {
     }
 }
 
+function Resolve-ConfiguredSettingValue {
+    <#
+    .SYNOPSIS
+        Expands environment-variable placeholders in one configured setting value.
+    .DESCRIPTION
+        Supports strings, arrays and nested dictionaries. Missing variables throw
+        with the setting map/name; empty variables are intentionally preserved.
+    #>
+    param(
+        $Value,
+        [Parameter(Mandatory = $true)][string]$SettingMapName,
+        [Parameter(Mandatory = $true)][string]$SettingName
+    )
+
+    if ($Value -is [string]) {
+        return [regex]::Replace($Value, '\$\((?<name>[A-Za-z_][A-Za-z0-9_]*)\)', {
+                param($match)
+                $name = $match.Groups['name'].Value
+                $environmentValue = [Environment]::GetEnvironmentVariable($name)
+                if ($null -eq $environmentValue) {
+                    throw "Environment variable '$name' required by setting '$SettingName' in '$SettingMapName' is missing."
+                }
+                return $environmentValue
+            })
+    }
+
+    if ($Value -is [System.Collections.IDictionary]) {
+        $resolved = [ordered]@{}
+        foreach ($key in $Value.Keys) {
+            $resolved[$key] = Resolve-ConfiguredSettingValue -Value $Value[$key] -SettingMapName $SettingMapName -SettingName "$SettingName.$key"
+        }
+        return $resolved
+    }
+
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        return @($Value | ForEach-Object {
+                Resolve-ConfiguredSettingValue -Value $_ -SettingMapName $SettingMapName -SettingName $SettingName
+            })
+    }
+
+    return $Value
+}
+
 function Resolve-ConfiguredSettingMap {
     <#
     .SYNOPSIS
         Resolves one configured setting map into a PowerShell object.
     .DESCRIPTION
         Scriptblock values receive the deployment context and must emit one value.
+        String values may contain $(ENV_VAR) tokens.
+        The token is replaced with the process environment value; a missing
+        environment variable is an error, while an explicitly empty value is valid.
         Imported PSD1 scriptblocks are unwrapped once before their body is evaluated.
         Invalid maps or scriptblock output stop deployment.
     .PARAMETER Settings
@@ -434,7 +480,10 @@ function Resolve-ConfiguredSettingMap {
             $value = $output[0]
         }
 
-        $resolvedSettings[$settingName] = $value
+        $resolvedSettings[$settingName] = Resolve-ConfiguredSettingValue `
+            -Value $value `
+            -SettingMapName $SettingMapName `
+            -SettingName ([string]$settingName)
     }
 
     return [PSCustomObject]$resolvedSettings

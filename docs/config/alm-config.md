@@ -514,6 +514,19 @@ solution content are made in source or are otherwise visible to EXPORT.
 
 ### Configuration Data
 
+### Organization and Power Platform settings
+
+The setup applications can manage organization-table columns, `OrgDbOrgSettings`
+and Power Platform environment-management settings through the six setting maps:
+`organizationSettings`, `postDeployOrganizationSettings`, `orgDbOrgSettings`,
+`postDeployOrgDbOrgSettings`, `powerPlatformSettings`, and
+`postDeployPowerPlatformSettings`. Values can be static, trusted scriptblocks, or
+strings containing `$(ENV_VAR)` placeholders.
+Placeholders may be embedded in a larger value. Deployment fails when a referenced
+environment variable is missing; an existing empty variable is accepted.
+
+See the task-focused [organization and Power Platform settings setup guide](../setup/configuration-settings.md).
+
 Use `data` to version small, intentional sets of configuration or reference records
 with your solutions. EXPORT writes each entry to a folder of JSON files, BUILD packages
 those folders, and DEPLOY, IMPORT and BUILD validation upsert them after solutions are

@@ -125,6 +125,7 @@ function Invoke-AzDoBranchAwareSetup {
         BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
         DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         DataEntriesChanged = $false
+        ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         PublishPlan = $null
     }
 
@@ -482,6 +483,23 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure organization and Power Platform settings'
+            HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+            InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+            Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+            Action = {
+                $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
+                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
+                    -InitialSettings $wizardState.ConfigurationSettings `
+                    -DevEnvironmentUrl $devEnvironmentUrl `
+                    -TenantId $TenantId `
+                    -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+                    -HelpRef $ALM4DataverseRef
+            }
+        },
+        [pscustomobject]@{
             Name = 'Configure solutions'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             InputSignature = {
@@ -611,6 +629,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                     -BranchStates @($wizardState.BranchStates) `
                     -ProviderOptions $ProviderOptions `
+                    -ConfigurationSettings $wizardState.ConfigurationSettings `
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -ApplyConfig:$ApplyConfig
@@ -791,6 +810,7 @@ function Invoke-AzDoBranchAwareSetup {
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -WizardState $wizardState `
             -ProviderOptions $ProviderOptions `
+            -ConfigurationSettings $wizardState.ConfigurationSettings `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult
@@ -818,6 +838,7 @@ function Invoke-AzDoBranchAwareSetup {
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -WizardState $wizardState `
             -ProviderOptions $ProviderOptions `
+            -ConfigurationSettings $wizardState.ConfigurationSettings `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult

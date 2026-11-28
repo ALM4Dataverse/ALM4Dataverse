@@ -90,6 +90,27 @@ Describe 'Branch BUILD validation settings' {
 }
 
 Describe 'Configured setting maps' {
+    It 'expands placeholders embedded in values and accepts an existing empty variable' {
+        $saved = $env:ALM_SETTING_SUFFIX
+        $env:ALM_SETTING_SUFFIX = ''
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Value = 'prefix-$(ALM_SETTING_SUFFIX)-$(ALM_SETTING_SUFFIX)'
+            } -SettingMapName 'organizationSettings' -Context @{}
+            $resolved.Value | Should -Be 'prefix--'
+        }
+        finally {
+            $env:ALM_SETTING_SUFFIX = $saved
+        }
+    }
+
+    It 'rejects a missing placeholder variable with setting context' {
+        $missingName = 'ALM_MISSING_SETTING_' + [guid]::NewGuid().ToString('N')
+        {
+            Resolve-ConfiguredSettingMap -Settings @{ Value = '$(' + $missingName + ')' } -SettingMapName 'powerPlatformSettings' -Context @{}
+        } | Should -Throw "*$missingName*powerPlatformSettings*"
+    }
+
     It 'identifies the source map when a scriptblock emits an invalid number of values' {
         $settings = @{
             ComputedValue = { 'first'; 'second' }

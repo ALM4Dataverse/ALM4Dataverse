@@ -615,6 +615,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter(Mandatory)][object]$ExistingSetupState,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data
     )
@@ -624,7 +625,8 @@ function Get-GitHubSetupArtifactsPreview {
         -Repository $Repository `
         -Ref $Ref `
         -BranchStates $BranchStates `
-        -ProviderOptions $ProviderOptions
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings $ConfigurationSettings
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $BranchStates `
@@ -684,7 +686,8 @@ function Invoke-GitHubBranchAwareSetupApply {
         [Parameter(Mandatory)][string]$SharedWorkflowReference,
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter(Mandatory)][object]$WizardState,
-        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{}
+        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
     )
 
     $branchStates = @($WizardState.BranchStates)
@@ -709,7 +712,8 @@ function Invoke-GitHubBranchAwareSetupApply {
         -Repository $SharedWorkflowRepository `
         -Ref $SharedWorkflowReference `
         -BranchStates $branchStates `
-        -ProviderOptions $ProviderOptions
+        -ProviderOptions $ProviderOptions `
+        -ConfigurationSettings $ConfigurationSettings
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
