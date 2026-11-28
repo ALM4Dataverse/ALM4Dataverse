@@ -144,45 +144,62 @@ function Get-SetupConfigurationSettingDevDefaults {
     try {
         $tokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId
         $connection = Get-DataverseConnection -Url $EnvironmentUrl -AccessToken $tokenCallback
-        $organization = Get-DataverseRecord -Connection $connection -TableName 'organization' -Columns '*' | Select-Object -First 1
-        foreach ($property in @($organization.PSObject.Properties)) {
-            $defaults.organizationSettings[[string]$property.Name] = $property.Value
+        try {
+            $organization = Get-DataverseRecord -Connection $connection -TableName 'organization' -Columns '*' | Select-Object -First 1
+            foreach ($property in @($organization.PSObject.Properties)) {
+                $defaults.organizationSettings[[string]$property.Name] = $property.Value
+            }
+        }
+        catch {
+            Write-Host "Could not read DEV organization settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
 
-        $orgDbSettings = Get-DataverseOrganizationSettings -Connection $connection -OrgDbOrgSettings
-        foreach ($property in @($orgDbSettings.PSObject.Properties)) {
-            $defaults.orgDbOrgSettings[[string]$property.Name] = $property.Value
+        $orgDbSettings = [pscustomobject]@{}
+        try {
+            $orgDbSettings = Get-DataverseOrganizationSettings -Connection $connection -OrgDbOrgSettings
+            foreach ($property in @($orgDbSettings.PSObject.Properties)) {
+                $defaults.orgDbOrgSettings[[string]$property.Name] = $property.Value
+            }
+        }
+        catch {
+            Write-Host "Could not read DEV OrgDbOrgSettings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
 
-        $whoAmI = Get-DataverseWhoAmI -Connection $connection
-        $organizationId = [string]$whoAmI.OrganizationId
-        if ([string]::IsNullOrWhiteSpace($organizationId)) {
-            throw 'Dataverse WhoAmI returned no organization ID; cannot discover Power Platform settings.'
-        }
+        $powerPlatformSettings = [pscustomobject]@{}
+        try {
+            $whoAmI = Get-DataverseWhoAmI -Connection $connection
+            $organizationId = [string]$whoAmI.OrganizationId
+            if ([string]::IsNullOrWhiteSpace($organizationId)) {
+                throw 'Dataverse WhoAmI returned no organization ID.'
+            }
 
-        $powerPlatformTokenCallback = Get-SetupAccessTokenCallback `
-            -ResourceUrl 'https://api.powerplatform.com' `
-            -TenantId $TenantId
-        $powerPlatformToken = & $powerPlatformTokenCallback 'https://api.powerplatform.com'
-        $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$organizationId'")
-        $environmentResponse = Invoke-RestMethod `
-            -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
-            -Method Get `
-            -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
-            -ErrorAction Stop
-        $environmentId = [string](@($environmentResponse.value)[0].id)
-        if ([string]::IsNullOrWhiteSpace($environmentId)) {
-            throw 'The Power Platform API did not return an environment ID for the DEV organization.'
-        }
+            $powerPlatformTokenCallback = Get-SetupAccessTokenCallback `
+                -ResourceUrl 'https://api.powerplatform.com' `
+                -TenantId $TenantId
+            $powerPlatformToken = & $powerPlatformTokenCallback 'https://api.powerplatform.com'
+            $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$organizationId'")
+            $environmentResponse = Invoke-RestMethod `
+                -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
+                -Method Get `
+                -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
+                -ErrorAction Stop
+            $environmentId = [string](@($environmentResponse.value)[0].id)
+            if ([string]::IsNullOrWhiteSpace($environmentId)) {
+                throw 'The Power Platform API did not return an environment ID for the DEV organization.'
+            }
 
-        $settingsResponse = Invoke-RestMethod `
-            -Uri "https://api.powerplatform.com/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01" `
-            -Method Get `
-            -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
-            -ErrorAction Stop
-        $powerPlatformSettings = @($settingsResponse.objectResult)[0]
-        foreach ($property in @($powerPlatformSettings.PSObject.Properties)) {
-            $defaults.powerPlatformSettings[[string]$property.Name] = $property.Value
+            $settingsResponse = Invoke-RestMethod `
+                -Uri "https://api.powerplatform.com/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01" `
+                -Method Get `
+                -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
+                -ErrorAction Stop
+            $powerPlatformSettings = @($settingsResponse.objectResult)[0]
+            foreach ($property in @($powerPlatformSettings.PSObject.Properties)) {
+                $defaults.powerPlatformSettings[[string]$property.Name] = $property.Value
+            }
+        }
+        catch {
+            Write-Host "Could not read DEV Power Platform settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
 
         $defaults.Catalog = @(
