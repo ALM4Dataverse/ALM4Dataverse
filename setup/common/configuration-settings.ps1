@@ -11,14 +11,14 @@ function Get-SetupConfigurationSettingCatalog {
     param()
 
     @(
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; Description = 'Enables custom controls in canvas apps.' }
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; Description = 'Allows email monitoring for the organization.' }
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; Description = 'Maximum records returned by a retrieval operation.' }
-        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsLockDownOfUnmanagedCustomizationEnabled'; Description = 'Controls whether unmanaged customization is locked down.' }
-        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'MaxChildBatchSize'; Description = 'Maximum number of child requests in a batch.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_AllowCodeApps'; Description = 'Controls whether code apps are allowed in the environment.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_EnableMakerOnboarding'; Description = 'Controls maker onboarding for the environment.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerPlatformGovernance_EnableManagedEnvironments'; Description = 'Controls managed-environment governance.' }
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; ValueType = 'Boolean'; Description = 'Enables custom controls in canvas apps.' }
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; ValueType = 'Boolean'; Description = 'Allows email monitoring for the organization.' }
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; ValueType = 'Integer'; Description = 'Maximum records returned by a retrieval operation.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsLockDownOfUnmanagedCustomizationEnabled'; ValueType = 'Boolean'; Description = 'Controls whether unmanaged customization is locked down.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'MaxChildBatchSize'; ValueType = 'Integer'; Description = 'Maximum number of child requests in a batch.' }
+        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_AllowCodeApps'; ValueType = 'Boolean'; Description = 'Controls whether code apps are allowed in the environment.' }
+        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_EnableMakerOnboarding'; ValueType = 'Boolean'; Description = 'Controls maker onboarding for the environment.' }
+        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerPlatformGovernance_EnableManagedEnvironments'; ValueType = 'Boolean'; Description = 'Controls managed-environment governance.' }
     )
 }
 
@@ -80,6 +80,23 @@ function Get-SetupConfigurationSettingMenuItems {
     return $menuItems
 }
 
+function Get-SetupConfigurationSettingValueGuidance {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][string]$ValueType = 'Text')
+
+    @(
+        switch ($ValueType) {
+            'Boolean' { 'Enter $true or $false.'; break }
+            'Integer' { 'Enter a whole number without quotes.'; break }
+            'Number' { 'Enter a number without quotes.'; break }
+            default { 'Enter text without surrounding quotes.' }
+        }
+        'An empty string is valid when no value is required.'
+        'Use $(ENV_VAR) as the whole value or inside text to resolve it per environment.'
+    )
+}
+
 function Get-SetupConfigurationSettingDevDefaults {
     [CmdletBinding()]
     param(
@@ -138,6 +155,13 @@ function Invoke-SetupConfigurationSettingsEditor {
             return
         }
 
+        $metadata = @($catalog | Where-Object {
+                $_.Type -eq $target.MapName -or
+                ("postDeploy$($_.Type.Substring(0, 1).ToUpperInvariant())$($_.Type.Substring(1))" -eq $target.MapName)
+            } | Where-Object { $_.Name -ieq $target.Name } | Select-Object -First 1)
+        $valueGuidance = Get-SetupConfigurationSettingValueGuidance `
+            -ValueType $(if ($metadata.Count -gt 0) { [string]$metadata[0].ValueType } else { 'Text' })
+
         $isPostDeploy = $target.MapName -like 'postDeploy*'
         $baseMapName = if ($isPostDeploy) {
             $target.MapName.Substring('postDeploy'.Length, 1).ToLowerInvariant() +
@@ -164,7 +188,9 @@ function Invoke-SetupConfigurationSettingsEditor {
         if ($action -eq 0) {
             $value = & $readTextCommand `
                 -Prompt "$($target.Name) value" `
-                -DefaultValue ([string]$settings[$target.MapName][$target.Name])
+                -DefaultValue ([string]$settings[$target.MapName][$target.Name]) `
+                -PromptGuidanceLines $valueGuidance `
+                -AllowEmpty
             $settings[$target.MapName][$target.Name] = $value
         }
         elseif ($action -eq 1) {
@@ -210,7 +236,7 @@ function Invoke-SetupConfigurationSettingsEditor {
                 Write-Host 'All catalog settings are already configured.' -ForegroundColor Yellow
                 continue
             }
-            $propertyItems = @($available | ForEach-Object { "$($_.Type): $($_.Name) - $($_.Description)" })
+            $propertyItems = @($available | ForEach-Object { "$($_.Type): $($_.Name) [$($_.ValueType)] - $($_.Description)" })
             $propertySelection = Select-FromMenu -Title 'Select a setting to add' -Items $propertyItems -PromptGuidanceLines @(
                 'Type to search the combined organization, OrgDbOrgSettings and Power Platform catalog.'
             ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
@@ -227,7 +253,11 @@ function Invoke-SetupConfigurationSettingsEditor {
             $mapName = if ($phaseSelection -eq 0) { $entry.Type } else { "postDeploy$($entry.Type.Substring(0, 1).ToUpperInvariant())$($entry.Type.Substring(1))" }
             $devValue = @($devDefaults.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
             $defaultValue = if ($devValue.Count -gt 0) { [string]$devDefaults[$devValue[0]] } else { '' }
-            $value = & $readTextCommand -Prompt "$($entry.Name) value" -DefaultValue $defaultValue
+            $value = & $readTextCommand `
+                -Prompt "$($entry.Name) value" `
+                -DefaultValue $defaultValue `
+                -PromptGuidanceLines (Get-SetupConfigurationSettingValueGuidance -ValueType $entry.ValueType) `
+                -AllowEmpty
             $settings[$mapName][$entry.Name] = $value
             continue
         }

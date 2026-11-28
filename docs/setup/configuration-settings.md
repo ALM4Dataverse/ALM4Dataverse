@@ -7,6 +7,13 @@ settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
 The picker combines the supported public setting catalog. Type to filter the
 list, then edit the value before saving. Existing settings can be edited,
 removed, or moved between the pre-deployment and post-deployment phases.
+The catalog includes organization-table, OrgDbOrgSettings, and Power Platform
+settings together with their expected value type.
+
+Enter Boolean values as `$true` or `$false`, integer and number values without
+quotes, and text values without surrounding quotes. An empty string is valid
+when no value is required. `$(ENV_VAR)` may be the whole value or part of a
+larger value; the environment variable must exist when deployment runs.
 
 Values may contain an environment-variable placeholder as a complete value or
 as part of a larger value:

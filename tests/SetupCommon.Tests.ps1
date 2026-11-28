@@ -855,6 +855,25 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'moves an OrgDbOrgSettings entry between deployment phases' {
+        foreach ($answer in @(
+                '  orgDbOrgSettings: MaxChildBatchSize = 100'
+                'Move to after post-deployment hook'
+                'Done'
+            )) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+
+        $result = Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ orgDbOrgSettings = @{ MaxChildBatchSize = '100' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef 'stable'
+
+        $result.orgDbOrgSettings.Contains('MaxChildBatchSize') | Should -BeFalse
+        $result.postDeployOrgDbOrgSettings.MaxChildBatchSize | Should -Be '100'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
     It 'adds, reorders and removes solutions without changing their identity' {
         foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', 'Move a solution earlier', 'Two (two)', 'Move a solution later', 'Two (two)', 'Remove a solution', 'Two (two)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solutions = @([pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }, [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' })
