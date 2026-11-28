@@ -129,21 +129,49 @@ function Invoke-SetupConfigurationSettingsEditor {
     $catalog = @(Get-SetupConfigurationSettingCatalog)
     $devDefaults = Get-SetupConfigurationSettingDevDefaults -EnvironmentUrl $DevEnvironmentUrl -TenantId $TenantId
     $readTextCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
+    $manageConfiguredSetting = {
+        param($target)
+
+        if ($null -eq $target -or
+            -not $settings.Contains($target.MapName) -or
+            -not $settings[$target.MapName].Contains($target.Name)) {
+            return
+        }
+
+        $action = Select-FromMenu `
+            -Title "Manage setting: $($target.MapName): $($target.Name) = $([string]$settings[$target.MapName][$target.Name])" `
+            -Items @('Edit setting', 'Remove setting', 'Cancel') `
+            -PromptGuidanceLines @(
+                'Edit keeps the setting in the selected deployment phase.',
+                'Remove deletes the setting from the configuration.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $action -or $action -eq 2) {
+            return
+        }
+
+        if ($action -eq 0) {
+            $value = & $readTextCommand `
+                -Prompt "$($target.Name) value" `
+                -DefaultValue ([string]$settings[$target.MapName][$target.Name])
+            $settings[$target.MapName][$target.Name] = $value
+        }
+        else {
+            $settings[$target.MapName].Remove($target.Name)
+        }
+    }
+
     while ($true) {
         if ($InitialEditTarget) {
-            $targetMapName = [string]$InitialEditTarget.MapName
-            $targetName = [string]$InitialEditTarget.Name
-            if ($settings.Contains($targetMapName) -and $settings[$targetMapName].Contains($targetName)) {
-                $value = & $readTextCommand -Prompt "$targetName value" -DefaultValue ([string]$settings[$targetMapName][$targetName])
-                $settings[$targetMapName][$targetName] = $value
-            }
+            & $manageConfiguredSetting $InitialEditTarget
             $InitialEditTarget = $null
             continue
         }
 
         $configuredItems = @(Get-SetupConfigurationSettingMenuItems -Settings $settings)
         $configuredRows = @($configuredItems | ForEach-Object { "  $($_.Label)" })
-        $rows = @($configuredRows + @('Add setting', 'Edit setting', 'Remove setting', 'Done'))
+        $rows = @($configuredRows + @('Add setting', 'Done'))
         $selection = Select-FromMenu -Title 'Manage organization and Power Platform settings' -Items $rows -PromptGuidanceLines @(
             'Settings apply before deployment unless their postDeploy map is selected.',
             'The default is read from the DEV environment when available, then can be edited.',
@@ -153,14 +181,12 @@ function Invoke-SetupConfigurationSettingsEditor {
         if ($null -eq $selection) { return $settings }
 
         if ($selection -lt $configuredItems.Count) {
-            $target = $configuredItems[$selection].Target
-            $value = & $readTextCommand -Prompt "$($target.Name) value" -DefaultValue ([string]$settings[$target.MapName][$target.Name])
-            $settings[$target.MapName][$target.Name] = $value
+            & $manageConfiguredSetting $configuredItems[$selection].Target
             continue
         }
 
         $selection -= $configuredItems.Count
-        if ($selection -eq 3) { return $settings }
+        if ($selection -eq 1) { return $settings }
 
         if ($selection -eq 0) {
             $available = @($catalog | Where-Object {
@@ -190,32 +216,6 @@ function Invoke-SetupConfigurationSettingsEditor {
             $value = & $readTextCommand -Prompt "$($entry.Name) value" -DefaultValue $defaultValue
             $settings[$mapName][$entry.Name] = $value
             continue
-        }
-
-        $configured = @(
-            foreach ($mapName in $settings.Keys) {
-                foreach ($name in $settings[$mapName].Keys) {
-                    "${mapName}: $name"
-                }
-            }
-        )
-        if ($configured.Count -eq 0) {
-            Write-Host 'No settings are configured yet.' -ForegroundColor Yellow
-            continue
-        }
-        $configuredSelection = Select-FromMenu -Title $(if ($selection -eq 1) { 'Select a setting to edit' } else { 'Select a setting to remove' }) -Items $configured -PromptGuidanceLines @(
-            'Settings from all supported types are shown together.'
-        ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-        if ($null -eq $configuredSelection) { continue }
-        $parts = $configured[$configuredSelection] -split ': ', 2
-        $mapName = $parts[0]
-        $name = $parts[1]
-        if ($selection -eq 2) {
-            $settings[$mapName].Remove($name)
-        }
-        else {
-            $value = & $readTextCommand -Prompt "$name value" -DefaultValue ([string]$settings[$mapName][$name])
-            $settings[$mapName][$name] = $value
         }
     }
 }
