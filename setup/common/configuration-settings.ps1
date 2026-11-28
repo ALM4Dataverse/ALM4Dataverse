@@ -16,7 +16,8 @@ function Get-SetupConfigurationSettingCatalog {
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; ValueType = 'Integer'; Description = 'Maximum records returned by a retrieval operation.' }
 
         if (-not [string]::IsNullOrWhiteSpace($script:SetupOrgDbOrgSettingsCatalogXml)) {
-            $catalogXml = [xml]$script:SetupOrgDbOrgSettingsCatalogXml
+            $catalogXmlText = $script:SetupOrgDbOrgSettingsCatalogXml.TrimStart([char]0xfeff)
+            $catalogXml = [xml]$catalogXmlText
             foreach ($setting in @($catalogXml.defaultOrgSettings.orgSetting)) {
                 if ([string]$setting.isOrganizationAttribute -eq 'true') { continue }
                 $valueType = switch ([string]$setting.settingType) {
@@ -28,7 +29,7 @@ function Get-SetupConfigurationSettingCatalog {
                     Type        = 'orgDbOrgSettings'
                     Name        = [string]$setting.name
                     ValueType   = $valueType
-                    Description = [string]$setting.description
+                    Description = ([string]$setting.description -replace '<[^>]+>', '')
                 }
             }
         }

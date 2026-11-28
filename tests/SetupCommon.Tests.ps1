@@ -12,6 +12,21 @@
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
     }
+    function Get-DataverseRecord {
+        [CmdletBinding()]
+        param($Connection, $TableName, $Columns)
+        throw 'Unexpected live organization read.'
+    }
+    function Get-DataverseOrganizationSettings {
+        [CmdletBinding()]
+        param($Connection, [switch]$OrgDbOrgSettings)
+        throw 'Unexpected live OrgDbOrgSettings read.'
+    }
+    function Get-DataverseWhoAmI {
+        [CmdletBinding()]
+        param($Connection)
+        throw 'Unexpected live WhoAmI read.'
+    }
     $script:originalDisplay = $env:DISPLAY
     $script:originalWaylandDisplay = $env:WAYLAND_DISPLAY
     if (-not ('Alm4DataverseSetupAccessTokenTestRunner' -as [type])) {
@@ -58,7 +73,7 @@ Describe 'Configuration settings menu entries' {
 Describe 'Configuration settings runtime catalog' {
     It 'includes organization table and community OrgDbOrgSettings catalog entries' {
         @(Get-SetupConfigurationSettingCatalog | Select-Object -ExpandProperty Type | Sort-Object -Unique) |
-            Should -Be @('orgDbOrgSettings', 'organizationSettings')
+            Should -Be @('organizationSettings', 'orgDbOrgSettings')
         (Get-SetupConfigurationSettingCatalog | Where-Object Name -eq 'ActivateAdditionalRefreshOfWorkflowConditions').Type |
             Should -Be 'orgDbOrgSettings'
     }
@@ -91,7 +106,7 @@ Describe 'Configuration settings runtime catalog' {
         }
         Mock Get-DataverseWhoAmI { [pscustomobject]@{ OrganizationId = 'org-id' } }
         Mock Invoke-RestMethod {
-            if ($Uri -like '*environmentmanagement/environments?*') {
+            if ($Uri -like '*environmentmanagement/environments?%24filter*') {
                 return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'environment-id' }) }
             }
 

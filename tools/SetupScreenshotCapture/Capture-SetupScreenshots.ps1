@@ -2161,6 +2161,7 @@ switch ($scene) {
         $stepNames = if ($isGitHubSetup) {
             @(
                 $branchStepName,
+                'Configure organization and Power Platform settings',
                 'Configure solutions',
                 'Configure data',
                 'Advanced'
@@ -2169,6 +2170,7 @@ switch ($scene) {
         else {
             @(
                 $branchStepName,
+                'Configure organization and Power Platform settings',
                 'Configure solutions',
                 'Configure data'
             )
