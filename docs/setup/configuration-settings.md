@@ -4,11 +4,12 @@ Both setup applications provide one **Configure organization and Power Platform
 settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
 `powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`.
 
-The picker combines the supported public setting catalog. Type to filter the
-list, then edit the value before saving. Existing settings can be edited,
-removed, or moved between the pre-deployment and post-deployment phases.
-The catalog includes organization-table, OrgDbOrgSettings, and Power Platform
-settings together with their expected value type.
+The picker combines the maintained organization-table catalog with the settings
+reported by the connected DEV environment. Type to filter the list, then edit
+the value before saving. Existing settings can be edited, removed, or moved
+between the pre-deployment and post-deployment phases. OrgDbOrgSettings and
+Power Platform entries are not fabricated from a static list: they are available
+to add only when the DEV metadata exposes them.
 
 Enter Boolean values as `$true` or `$false`, integer and number values without
 quotes, and text values without surrounding quotes. An empty string is valid

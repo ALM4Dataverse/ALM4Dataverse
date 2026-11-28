@@ -1,11 +1,11 @@
 function Get-SetupConfigurationSettingCatalog {
     <#
     .SYNOPSIS
-        Returns the shared catalog of deployable organization and Power Platform settings.
+        Returns the maintained catalog of organization table settings.
     .DESCRIPTION
-        The catalog combines public Dataverse/Power Platform setting names with
-        descriptions. The DEV value is supplied by the editor when available; catalog
-        entries remain selectable when metadata discovery is unavailable.
+        Organization settings are sourced from the documented public catalog. OrgDbOrgSettings
+        and Power Platform settings are discovered from the connected DEV environment instead
+        of being maintained as a potentially stale local list.
     #>
     [CmdletBinding()]
     param()
@@ -14,11 +14,38 @@ function Get-SetupConfigurationSettingCatalog {
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; ValueType = 'Boolean'; Description = 'Enables custom controls in canvas apps.' }
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; ValueType = 'Boolean'; Description = 'Allows email monitoring for the organization.' }
         [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; ValueType = 'Integer'; Description = 'Maximum records returned by a retrieval operation.' }
-        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsLockDownOfUnmanagedCustomizationEnabled'; ValueType = 'Boolean'; Description = 'Controls whether unmanaged customization is locked down.' }
-        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'MaxChildBatchSize'; ValueType = 'Integer'; Description = 'Maximum number of child requests in a batch.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_AllowCodeApps'; ValueType = 'Boolean'; Description = 'Controls whether code apps are allowed in the environment.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerApps_EnableMakerOnboarding'; ValueType = 'Boolean'; Description = 'Controls maker onboarding for the environment.' }
-        [pscustomobject]@{ Type = 'powerPlatformSettings'; Name = 'PowerPlatformGovernance_EnableManagedEnvironments'; ValueType = 'Boolean'; Description = 'Controls managed-environment governance.' }
+    )
+}
+
+function Get-SetupConfigurationSettingValueType {
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    if ($Value -is [bool]) { return 'Boolean' }
+    if ($Value -is [byte] -or $Value -is [int16] -or $Value -is [int32] -or $Value -is [int64]) { return 'Integer' }
+    if ($Value -is [decimal] -or $Value -is [double] -or $Value -is [single]) { return 'Number' }
+    return 'Text'
+}
+
+function Get-SetupConfigurationSettingRuntimeEntries {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][object]$Value,
+        [Parameter()][ValidateSet('orgDbOrgSettings', 'powerPlatformSettings')][string]$Type
+    )
+
+    if ($null -eq $Value) { return @() }
+    @(
+        foreach ($property in @($Value.PSObject.Properties)) {
+            if ([string]::IsNullOrWhiteSpace([string]$property.Name)) { continue }
+            if ($property.Name -in @('id', 'tenantId')) { continue }
+            [pscustomobject]@{
+                Type        = $Type
+                Name        = [string]$property.Name
+                ValueType   = Get-SetupConfigurationSettingValueType -Value $property.Value
+                Description = "Discovered from the DEV environment's $Type metadata."
+            }
+        }
     )
 }
 
@@ -104,9 +131,14 @@ function Get-SetupConfigurationSettingDevDefaults {
         [Parameter()][string]$TenantId
     )
 
-    $defaults = @{}
+    $defaults = [ordered]@{
+        organizationSettings = @{}
+        orgDbOrgSettings = @{}
+        powerPlatformSettings = @{}
+        Catalog = @(Get-SetupConfigurationSettingCatalog)
+    }
     if ([string]::IsNullOrWhiteSpace($EnvironmentUrl) -or $null -eq (Get-Command Get-DataverseConnection -ErrorAction SilentlyContinue)) {
-        return $defaults
+        return [pscustomobject]$defaults
     }
 
     try {
@@ -114,13 +146,55 @@ function Get-SetupConfigurationSettingDevDefaults {
         $connection = Get-DataverseConnection -Url $EnvironmentUrl -AccessToken $tokenCallback
         $organization = Get-DataverseRecord -Connection $connection -TableName 'organization' -Columns '*' | Select-Object -First 1
         foreach ($property in @($organization.PSObject.Properties)) {
-            $defaults[[string]$property.Name] = $property.Value
+            $defaults.organizationSettings[[string]$property.Name] = $property.Value
         }
+
+        $orgDbSettings = Get-DataverseOrganizationSettings -Connection $connection -OrgDbOrgSettings
+        foreach ($property in @($orgDbSettings.PSObject.Properties)) {
+            $defaults.orgDbOrgSettings[[string]$property.Name] = $property.Value
+        }
+
+        $whoAmI = Get-DataverseWhoAmI -Connection $connection
+        $organizationId = [string]$whoAmI.OrganizationId
+        if ([string]::IsNullOrWhiteSpace($organizationId)) {
+            throw 'Dataverse WhoAmI returned no organization ID; cannot discover Power Platform settings.'
+        }
+
+        $powerPlatformTokenCallback = Get-SetupAccessTokenCallback `
+            -ResourceUrl 'https://api.powerplatform.com' `
+            -TenantId $TenantId
+        $powerPlatformToken = & $powerPlatformTokenCallback 'https://api.powerplatform.com'
+        $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$organizationId'")
+        $environmentResponse = Invoke-RestMethod `
+            -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
+            -Method Get `
+            -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
+            -ErrorAction Stop
+        $environmentId = [string](@($environmentResponse.value)[0].id)
+        if ([string]::IsNullOrWhiteSpace($environmentId)) {
+            throw 'The Power Platform API did not return an environment ID for the DEV organization.'
+        }
+
+        $settingsResponse = Invoke-RestMethod `
+            -Uri "https://api.powerplatform.com/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01" `
+            -Method Get `
+            -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
+            -ErrorAction Stop
+        $powerPlatformSettings = @($settingsResponse.objectResult)[0]
+        foreach ($property in @($powerPlatformSettings.PSObject.Properties)) {
+            $defaults.powerPlatformSettings[[string]$property.Name] = $property.Value
+        }
+
+        $defaults.Catalog = @(
+            (Get-SetupConfigurationSettingCatalog)
+            (Get-SetupConfigurationSettingRuntimeEntries -Value $orgDbSettings -Type orgDbOrgSettings)
+            (Get-SetupConfigurationSettingRuntimeEntries -Value $powerPlatformSettings -Type powerPlatformSettings)
+        )
     }
     catch {
-        Write-Host "Could not read DEV organization settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host "Could not read DEV settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
     }
-    return $defaults
+    return [pscustomobject]$defaults
 }
 
 function Invoke-SetupConfigurationSettingsEditor {
@@ -143,8 +217,8 @@ function Invoke-SetupConfigurationSettingsEditor {
     )
 
     $settings = Get-SetupConfigurationSettingMaps -Configuration $InitialSettings
-    $catalog = @(Get-SetupConfigurationSettingCatalog)
-    $devDefaults = Get-SetupConfigurationSettingDevDefaults -EnvironmentUrl $DevEnvironmentUrl -TenantId $TenantId
+    $devMetadata = Get-SetupConfigurationSettingDevDefaults -EnvironmentUrl $DevEnvironmentUrl -TenantId $TenantId
+    $catalog = @($devMetadata.Catalog)
     $readTextCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
     $manageConfiguredSetting = {
         param($target)
@@ -251,8 +325,9 @@ function Invoke-SetupConfigurationSettingsEditor {
             ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
             if ($null -eq $phaseSelection) { continue }
             $mapName = if ($phaseSelection -eq 0) { $entry.Type } else { "postDeploy$($entry.Type.Substring(0, 1).ToUpperInvariant())$($entry.Type.Substring(1))" }
-            $devValue = @($devDefaults.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
-            $defaultValue = if ($devValue.Count -gt 0) { [string]$devDefaults[$devValue[0]] } else { '' }
+            $defaultMap = $devMetadata.($entry.Type)
+            $devValue = @($defaultMap.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
+            $defaultValue = if ($devValue.Count -gt 0) { [string]$defaultMap[$devValue[0]] } else { '' }
             $value = & $readTextCommand `
                 -Prompt "$($entry.Name) value" `
                 -DefaultValue $defaultValue `

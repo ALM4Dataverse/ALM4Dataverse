@@ -55,6 +55,65 @@ Describe 'Configuration settings menu entries' {
     }
 }
 
+Describe 'Configuration settings runtime catalog' {
+    It 'keeps the maintained catalog limited to organization table settings' {
+        @(Get-SetupConfigurationSettingCatalog | Select-Object -ExpandProperty Type | Sort-Object -Unique) |
+            Should -Be @('organizationSettings')
+    }
+
+    It 'infers value types for runtime metadata' {
+        $metadata = [pscustomobject]@{
+            Enabled = $true
+            Count = 4
+            Ratio = [decimal]'1.5'
+            Name = 'example'
+        }
+
+        $entries = @(Get-SetupConfigurationSettingRuntimeEntries -Value $metadata -Type orgDbOrgSettings)
+
+        ($entries | Where-Object Name -eq 'Enabled').ValueType | Should -Be 'Boolean'
+        ($entries | Where-Object Name -eq 'Count').ValueType | Should -Be 'Integer'
+        ($entries | Where-Object Name -eq 'Ratio').ValueType | Should -Be 'Number'
+        ($entries | Where-Object Name -eq 'Name').ValueType | Should -Be 'Text'
+        ($entries | Where-Object Name -eq 'Name').Description | Should -Match 'DEV environment'
+    }
+
+    It 'merges DEV OrgDbOrgSettings and Power Platform metadata into the catalog' {
+        Mock Get-SetupAccessTokenCallback { { param($resource) "token" } }
+        Mock Get-DataverseConnection { [pscustomobject]@{ Name = 'connection' } }
+        Mock Get-DataverseRecord {
+            [pscustomobject]@{ organizationid = 'org-id'; isemailmonitoringallowed = $true }
+        }
+        Mock Get-DataverseOrganizationSettings {
+            [pscustomobject]@{ MaxChildBatchSize = 100; IsLockDownOfUnmanagedCustomizationEnabled = $false }
+        }
+        Mock Get-DataverseWhoAmI { [pscustomobject]@{ OrganizationId = 'org-id' } }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*environmentmanagement/environments?*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'environment-id' }) }
+            }
+
+            [pscustomobject]@{
+                objectResult = @([pscustomobject]@{
+                    powerApps_AllowCodeApps = $true
+                    powerPages_AllowNonProdPublicSites = 'Disabled'
+                })
+            }
+        }
+
+        $metadata = Get-SetupConfigurationSettingDevDefaults `
+            -EnvironmentUrl 'https://dev.example.test' `
+            -TenantId 'tenant-id'
+
+        $metadata.orgDbOrgSettings.MaxChildBatchSize | Should -Be 100
+        $metadata.powerPlatformSettings.powerApps_AllowCodeApps | Should -BeTrue
+        ($metadata.Catalog | Where-Object { $_.Type -eq 'orgDbOrgSettings' -and $_.Name -eq 'MaxChildBatchSize' }).ValueType |
+            Should -Be 'Integer'
+        ($metadata.Catalog | Where-Object { $_.Type -eq 'powerPlatformSettings' -and $_.Name -eq 'powerApps_AllowCodeApps' }).ValueType |
+            Should -Be 'Boolean'
+    }
+}
+
 Describe 'Setup MSAL assembly initialization' {
     It 'prefers runtime-matched Core and Broker assets and loads them as a pair' {
         $moduleBase = Join-Path $TestDrive 'runtime-matched-dataverse-module'
