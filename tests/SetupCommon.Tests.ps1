@@ -2,6 +2,7 @@
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $repoRoot 'setup/common/configuration-settings.ps1')
     # CI does not install the Dataverse module; provide a fail-closed command
     # so Pester can mock connection creation without a live environment.
     function Get-DataverseConnection {
@@ -27,6 +28,30 @@ public static class Alm4DataverseSetupAccessTokenTestRunner
     }
 }
 '@
+    }
+}
+
+Describe 'Configuration settings menu entries' {
+    It 'lists configured settings as selectable edit targets' {
+        $settings = Get-SetupConfigurationSettingMaps -Configuration @{
+            organizationSettings = @{ isemailmonitoringallowed = '$ORG_EMAIL_MONITORING' }
+            postDeployPowerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' }
+        }
+
+        $items = @(Get-SetupConfigurationSettingMenuItems -Settings $settings)
+
+        $items.Label | Should -Be @(
+            'organizationSettings: isemailmonitoringallowed = $ORG_EMAIL_MONITORING'
+            'postDeployPowerPlatformSettings: PowerApps_AllowCodeApps = $true'
+        )
+        $items.Depth | Should -Be @(1, 1)
+        $items[0].Target.MapName | Should -Be 'organizationSettings'
+        $items[1].Target.Name | Should -Be 'PowerApps_AllowCodeApps'
+    }
+
+    It 'returns no entries when no settings are configured' {
+        @(Get-SetupConfigurationSettingMenuItems -Settings (Get-SetupConfigurationSettingMaps -Configuration @{})).Count |
+            Should -Be 0
     }
 }
 

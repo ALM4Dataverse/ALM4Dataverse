@@ -741,7 +741,9 @@ function Invoke-GitHubBranchAwareSetup {
                 HelpDocRelativePath = 'docs/setup/configuration-settings.md'
                 InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
                 Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
                 Action = {
+                    param($menuTarget)
                     $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
                         [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
                     } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
@@ -750,7 +752,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -DevEnvironmentUrl $devEnvironmentUrl `
                         -TenantId $TenantId `
                         -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                 }
             },
             [pscustomobject]@{

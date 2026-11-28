@@ -53,6 +53,33 @@ function Get-SetupConfigurationSettingsSummary {
     return "$count organization/Power Platform setting(s) configured"
 }
 
+function Get-SetupConfigurationSettingMenuItems {
+    <#
+    .SYNOPSIS
+        Creates selectable entries for configured organization and Power Platform settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Settings)
+
+    $menuItems = @()
+    foreach ($mapName in $Settings.Keys) {
+        foreach ($name in $Settings[$mapName].Keys) {
+            $value = [string]$Settings[$mapName][$name]
+            $menuItems += [pscustomobject]@{
+                Label  = "$mapName`: $name = $value"
+                Depth  = 1
+                Target = [pscustomobject]@{
+                    Kind    = 'ConfigurationSetting'
+                    MapName = [string]$mapName
+                    Name    = [string]$name
+                }
+            }
+        }
+    }
+    return $menuItems
+}
+
 function Get-SetupConfigurationSettingDevDefaults {
     [CmdletBinding()]
     param(
@@ -94,7 +121,8 @@ function Invoke-SetupConfigurationSettingsEditor {
         [Parameter()][string]$DevEnvironmentUrl,
         [Parameter()][string]$TenantId,
         [Parameter()][string]$HelpDocRelativePath,
-        [Parameter()][string]$HelpRef
+        [Parameter()][string]$HelpRef,
+        [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
     $settings = Get-SetupConfigurationSettingMaps -Configuration $InitialSettings
@@ -102,14 +130,37 @@ function Invoke-SetupConfigurationSettingsEditor {
     $devDefaults = Get-SetupConfigurationSettingDevDefaults -EnvironmentUrl $DevEnvironmentUrl -TenantId $TenantId
     $readTextCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
     while ($true) {
-        $rows = @('Add setting', 'Edit setting', 'Remove setting', 'Done')
+        if ($InitialEditTarget) {
+            $targetMapName = [string]$InitialEditTarget.MapName
+            $targetName = [string]$InitialEditTarget.Name
+            if ($settings.Contains($targetMapName) -and $settings[$targetMapName].Contains($targetName)) {
+                $value = & $readTextCommand -Prompt "$targetName value" -DefaultValue ([string]$settings[$targetMapName][$targetName])
+                $settings[$targetMapName][$targetName] = $value
+            }
+            $InitialEditTarget = $null
+            continue
+        }
+
+        $configuredItems = @(Get-SetupConfigurationSettingMenuItems -Settings $settings)
+        $configuredRows = @($configuredItems | ForEach-Object { "  $($_.Label)" })
+        $rows = @($configuredRows + @('Add setting', 'Edit setting', 'Remove setting', 'Done'))
         $selection = Select-FromMenu -Title 'Manage organization and Power Platform settings' -Items $rows -PromptGuidanceLines @(
             'Settings apply before deployment unless their postDeploy map is selected.',
             'The default is read from the DEV environment when available, then can be edited.',
             'Use $(ENV_VAR) inside a value to resolve it per environment.',
             'The environment variable must exist at deployment time; an existing empty value is allowed.'
         ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-        if ($null -eq $selection -or $selection -eq 3) { return $settings }
+        if ($null -eq $selection) { return $settings }
+
+        if ($selection -lt $configuredItems.Count) {
+            $target = $configuredItems[$selection].Target
+            $value = & $readTextCommand -Prompt "$($target.Name) value" -DefaultValue ([string]$settings[$target.MapName][$target.Name])
+            $settings[$target.MapName][$target.Name] = $value
+            continue
+        }
+
+        $selection -= $configuredItems.Count
+        if ($selection -eq 3) { return $settings }
 
         if ($selection -eq 0) {
             $available = @($catalog | Where-Object {
