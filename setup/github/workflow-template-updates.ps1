@@ -174,7 +174,8 @@ function Update-AlmConfigInRepoClone {
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter()][System.Collections.IDictionary]$SetupSettings
+        [Parameter()][System.Collections.IDictionary]$SetupSettings,
+        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -196,6 +197,9 @@ function Update-AlmConfigInRepoClone {
     }
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($SolutionCheckerConfiguration) {
+        [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -CheckerConfiguration $SolutionCheckerConfiguration -CreateIfMissing -TemplatePath $templatePath)
     }
     [void](Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath)
     $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }

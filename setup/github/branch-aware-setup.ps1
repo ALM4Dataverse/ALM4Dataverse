@@ -1113,7 +1113,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -ProviderOptions $ProviderOptions `
                         -ConfigurationSettings $wizardState.ConfigurationSettings `
                         -SolutionResult $wizardState.SolutionResult `
-                        -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null })
+                        -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
+                        -SolutionCheckerConfiguration $wizardState.SolutionCheckerConfiguration
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {

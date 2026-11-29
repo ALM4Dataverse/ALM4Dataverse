@@ -3847,6 +3847,35 @@ Describe 'Setup configuration and validation helpers' {
             Should -Throw '*Unable to inspect alm-config.psd1*'
     }
 
+    It 'round-trips typed checker settings and preserves solution mappings' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content $configPath -Value @'
+@{
+    solutionCheck = @{ enabled = $true; geo = 'Europe'; failThreshold = 'High'; ruleSet = 'Solution Checker'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 2 }
+    solutions = @(@{ name = 'Core'; mappings = @(@{ source = 'a'; destination = 'b' }); solutionCheck = @{ failThreshold = 'Medium' } })
+}
+'@
+        $configuration = Get-SolutionCheckerConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath $configPath)
+        $configuration.Global.failThreshold | Should -Be 'High'
+        $configuration.Solutions['Core'].failThreshold | Should -Be 'Medium'
+        $configuration.Solutions['Core'].ContainsKey('geo') | Should -BeFalse
+        $configuration.Solutions['Core'].ContainsKey('maxParallel') | Should -BeFalse
+        (Get-SolutionCheckerEffectiveSettings -Global $configuration.Global -Override $configuration.Solutions['Core']).geo | Should -Be 'Europe'
+
+        $configuration.Global.maxParallel = 6
+        $configuration.Solutions['Core'].failThreshold = 'Low'
+        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -CheckerConfiguration $configuration | Should -BeTrue
+        $saved = Import-PowerShellDataFile $configPath
+        $saved.solutionCheck.maxParallel | Should -Be 6
+        $saved.solutions[0].solutionCheck.failThreshold | Should -Be 'Low'
+        $saved.solutions[0].mappings[0].destination | Should -Be 'b'
+    }
+
+    It 'validates checker threshold and concurrency ranges' {
+        { Test-SolutionCheckerSettings -Settings @{ enabled = $true; geo = 'Europe'; failThreshold = 'Severe'; ruleSet = 'none'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 4 } } | Should -Throw '*failThreshold*'
+        { Test-SolutionCheckerSettings -Settings @{ enabled = $true; geo = 'Europe'; failThreshold = 'Critical'; ruleSet = 'none'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 9 } } | Should -Throw '*maxParallel*'
+    }
+
     It 'adds and updates baseline selectors without replacing other validation settings' -ForEach @(
         @{ Initial = '@{}'; HasPreserved = $false }
         @{ Initial = '@{ buildValidation = @{ other = 42 } }'; HasPreserved = $true }

@@ -159,6 +159,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -205,6 +206,7 @@ function Get-AzDoSetupArtifactsPreview {
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
             -SetupSettings $settings `
+            -SolutionCheckerConfiguration $SolutionCheckerConfiguration `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -268,6 +270,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         -ConfigurationSettings $ConfigurationSettings
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
+    $solutionCheckerConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SolutionCheckerConfiguration'
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -310,6 +313,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
                 -SetupSettings $setupSettings `
+                -SolutionCheckerConfiguration $solutionCheckerConfiguration `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 

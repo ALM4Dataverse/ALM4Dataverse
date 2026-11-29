@@ -344,6 +344,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
+        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -359,7 +360,8 @@ function Invoke-AzDoSetupArtifactGeneration {
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
-        -SetupSettings $SetupSettings | Out-Null
+        -SetupSettings $SetupSettings `
+        -SolutionCheckerConfiguration $SolutionCheckerConfiguration | Out-Null
 
     Update-AzDoBuildPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
@@ -437,6 +439,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
+        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -552,6 +555,7 @@ function Publish-AzDoBranchSetupChange {
             -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
+            -SolutionCheckerConfiguration $SolutionCheckerConfiguration `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

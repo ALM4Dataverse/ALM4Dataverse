@@ -761,6 +761,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -ConfigurationSettings $wizardState.ConfigurationSettings `
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
+                    -SolutionCheckerConfiguration $wizardState.SolutionCheckerConfiguration `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
