@@ -1106,6 +1106,23 @@ function Get-DefaultAzureCredentialAccessToken {
         if ([string]::IsNullOrWhiteSpace([string]$token.Token)) {
             throw 'DefaultAzureCredential returned no Power Platform API access token.'
         }
+
+        # Log the non-secret caller identity. The default chain can fall back to a
+        # developer credential, and the Power Platform API only accepts registered
+        # service principals; the app ID makes that distinction visible in CI logs.
+        try {
+            $tokenPayload = ([string]$token.Token).Split('.')[1].Replace('-', '+').Replace('_', '/')
+            switch ($tokenPayload.Length % 4) {
+                2 { $tokenPayload += '==' }
+                3 { $tokenPayload += '=' }
+            }
+            $tokenClaims = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($tokenPayload)) | ConvertFrom-Json
+            Write-Host "Power Platform API token caller app: '$($tokenClaims.appid)'; audience: '$($tokenClaims.aud)'."
+        }
+        catch {
+            Write-Verbose "Unable to read Power Platform API token claims: $($_.Exception.Message)"
+        }
+
         return [string]$token.Token
     }
     finally {
