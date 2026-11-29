@@ -5795,4 +5795,43 @@ Describe 'Setup deployment assets and hooks' {
         Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $path -Configuration $configuration -WhatIf | Should -BeFalse
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before.Hash
     }
+
+    It 'edits assets and a hook stage through the menus and reports the change' {
+        $stages = @(Get-SetupDeploymentHookStageName)
+        $postIndex = 1 + $stages.IndexOf('postDeploy')
+        $doneIndex = 1 + $stages.Count
+        $global:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        # Edit assets > Add > Type a path (index 1) for the asset; Edit hook postDeploy > Add > Type a path; Done.
+        foreach ($choice in @(0, 0, 1, $postIndex, 0, 1, $doneIndex)) { $global:assetMenuQueue.Enqueue($choice) }
+        $global:assetPathQueue = [System.Collections.Generic.Queue[string]]::new()
+        $global:assetPathQueue.Enqueue('scripts')
+        $global:assetPathQueue.Enqueue('scripts/post.ps1')
+        Mock Write-Section {}
+        Mock Select-FromMenu { $global:assetMenuQueue.Dequeue() }
+        Mock Read-TextWithDefault { $global:assetPathQueue.Dequeue() }
+        $configuration = [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
+
+        $result = Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $result.Configuration.Assets | Should -Be @('scripts')
+        $result.Configuration.Hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
+        $configuration.Assets.Count | Should -Be 0
+    }
+
+    It 'returns null when the editor is cancelled' {
+        Mock Write-Section {}
+        Mock Select-FromMenu { $null }
+        $configuration = [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
+
+        Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'test' | Should -BeNullOrEmpty
+    }
 }

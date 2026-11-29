@@ -246,3 +246,208 @@ function Set-AlmDeploymentAssetsAndHooksInFile {
         hooks  = $hooks
     }
 }
+
+function Get-SetupDeploymentRepositoryFile {
+    <#
+    .SYNOPSIS
+        Lists the files in the application repository for the deployment path picker.
+    .DESCRIPTION
+        Uses git ls-files so ignored build output is excluded. Returns an empty array when
+        the folder is not a git work tree, and the editor then falls back to typed paths.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git'))) {
+        return @()
+    }
+    $files = & git -C $RepositoryRoot ls-files 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        return @()
+    }
+    return @($files | Where-Object { $_ -and $_ -notmatch '^\.github/' -and $_ -notmatch '^\.azuredevops/' } | Sort-Object)
+}
+
+function Read-SetupDeploymentRepositoryPath {
+    <#
+    .SYNOPSIS
+        Prompts for a repository-relative path, offering the repository files as choices.
+    .DESCRIPTION
+        Returns the chosen path, or null when the user keeps the current value. Typed paths
+        are accepted even when they are not in the listing, so files the user is about to
+        commit can be selected. Validation happens in the caller.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][string]$CurrentValue = '',
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $files = @(Get-SetupDeploymentRepositoryFile -RepositoryRoot $RepositoryRoot)
+    $typed = 'Type a path'
+    $keep = 'Keep current value'
+    $items = [System.Collections.Generic.List[string]]::new()
+    $items.Add($keep)
+    $items.Add($typed)
+    foreach ($file in $files) { $items.Add($file) }
+
+    $selection = Select-FromMenu `
+        -Title $Title `
+        -Items $items.ToArray() `
+        -ActionItems @($keep) `
+        -ActionSectionTitle '---' `
+        -PreserveExistingContent `
+        -SkipPromptGuidance
+    if ($null -eq $selection -or $items[$selection] -eq $keep) {
+        return $null
+    }
+    if ($items[$selection] -ne $typed) {
+        return [string]$items[$selection]
+    }
+    return Read-TextWithDefault `
+        -Prompt 'Repository-relative path' `
+        -DefaultValue $CurrentValue `
+        -PromptGuidanceLines @(
+            'Use forward slashes. Paths are relative to the repository root and cannot contain .. or wildcards.',
+            'Hook paths may start with [alm] to refer to the ALM4Dataverse checkout.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+}
+
+function Invoke-SetupDeploymentAssetAndHookEditor {
+    <#
+    .SYNOPSIS
+        Edits deployment assets and lifecycle hooks in guided setup.
+    .DESCRIPTION
+        Shows one menu entry for the asset list and one per hook stage. Each entry shows its
+        current value. Hook scripts are selected from repository files and are never edited
+        inline. Returns the edited configuration with a Changed flag, or null when the user
+        cancels the whole editor. Validation is shown for the current configuration on
+        every redraw, and the caller must block apply while Error issues remain.
+    .PARAMETER Configuration
+        Object from Get-SetupDeploymentAssetAndHookConfiguration. Its Assets and Hooks are
+        copied, so cancelling leaves the caller's values untouched.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataPath = @(),
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $original = $Configuration
+    $current = [pscustomobject]@{
+        Assets = @($Configuration.Assets)
+        Hooks  = [ordered]@{}
+    }
+    foreach ($stage in $Configuration.Hooks.Keys) {
+        $current.Hooks[[string]$stage] = @($Configuration.Hooks[$stage])
+    }
+    $stages = @(Get-SetupDeploymentHookStageName)
+
+    while ($true) {
+        $issues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $RepositoryRoot -Configuration $current -DataPath $DataPath)
+        Write-Section `
+            -Message 'Configure deployment assets and hooks' `
+            -GuidanceLines @(
+                'Assets are repository files or folders copied into the build artifact.',
+                'Hooks run trusted source files at fixed lifecycle stages. Setup cannot write their code; edit the files directly.'
+            ) `
+            -GuidanceDocRelativePath $HelpDocRelativePath `
+            -GuidanceRef $HelpRef
+        Write-Host "Assets: $(@($current.Assets).Count)"
+        foreach ($stage in $stages) {
+            $count = if ($current.Hooks.Contains($stage)) { @($current.Hooks[$stage]).Count } else { 0 }
+            if ($count -gt 0) { Write-Host "  $stage : $(@($current.Hooks[$stage]) -join ', ')" }
+        }
+        foreach ($issue in $issues) {
+            Write-Host "$($issue.Severity): $($issue.Message)" -ForegroundColor Yellow
+        }
+        Write-Host ''
+
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $items.Add('Edit assets'); $actions.Add([pscustomobject]@{ Kind = 'Assets' })
+        foreach ($stage in $stages) {
+            $items.Add("Edit hook: $stage"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
+        }
+        $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title 'Configure deployment assets and hooks' `
+            -Items $items.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PreserveExistingContent `
+            -SkipPromptGuidance
+        if ($null -eq $selection) {
+            return $null
+        }
+
+        $action = $actions[$selection]
+        switch ($action.Kind) {
+            'Assets' {
+                $assetItems = [System.Collections.Generic.List[string]]::new()
+                $assetItems.Add('Add an asset')
+                $assetItems.Add('Remove an asset')
+                $assetItems.Add('Clear all assets')
+                $assetItems.Add('Back')
+                $assetSelection = Select-FromMenu -Title 'Assets' -Items $assetItems.ToArray() -ActionItems @('Back') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+                if ($null -eq $assetSelection) { continue }
+                switch ($assetItems[$assetSelection]) {
+                    'Add an asset' {
+                        $path = Read-SetupDeploymentRepositoryPath -RepositoryRoot $RepositoryRoot -Title 'Choose an asset' -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                        if ($path -and $path -notin $current.Assets) { $current.Assets = @($current.Assets) + @($path) }
+                    }
+                    'Remove an asset' {
+                        if (@($current.Assets).Count -gt 0) {
+                            $removeSelection = Select-FromMenu -Title 'Remove an asset' -Items @($current.Assets) -ActionItems @() -PreserveExistingContent -SkipPromptGuidance
+                            if ($null -ne $removeSelection) { $current.Assets = @(@($current.Assets) | Where-Object { $_ -ne $current.Assets[$removeSelection] }) }
+                        }
+                    }
+                    'Clear all assets' { $current.Assets = @() }
+                }
+            }
+            'Hook' {
+                $stage = $action.Stage
+                $existing = if ($current.Hooks.Contains($stage)) { @($current.Hooks[$stage]) } else { @() }
+                $hookItems = @('Add a script', 'Remove a script', 'Clear all scripts', 'Back')
+                $hookSelection = Select-FromMenu -Title "Hook: $stage" -Items $hookItems -ActionItems @('Back') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+                if ($null -eq $hookSelection) { continue }
+                switch ($hookItems[$hookSelection]) {
+                    'Add a script' {
+                        $path = Read-SetupDeploymentRepositoryPath -RepositoryRoot $RepositoryRoot -Title "Choose a $stage script" -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                        if ($path) { $current.Hooks[$stage] = @($existing) + @($path) }
+                    }
+                    'Remove a script' {
+                        if ($existing.Count -gt 0) {
+                            $removeSelection = Select-FromMenu -Title "Remove from $stage" -Items $existing -ActionItems @() -PreserveExistingContent -SkipPromptGuidance
+                            if ($null -ne $removeSelection) {
+                                $remaining = @($existing | Where-Object { $_ -ne $existing[$removeSelection] })
+                                if ($remaining.Count -gt 0) { $current.Hooks[$stage] = $remaining } else { $current.Hooks.Remove($stage) }
+                            }
+                        }
+                    }
+                    'Clear all scripts' { $current.Hooks.Remove($stage) }
+                }
+            }
+            'Done' {
+                $changedAssets = Get-SetupDeploymentAssetAndHookChange -Current $original -Proposed $current
+                return [pscustomobject]@{
+                    Configuration = $current
+                    Changed       = [bool]$changedAssets.HasChanges
+                    Issues        = $issues
+                }
+            }
+        }
+    }
+}
