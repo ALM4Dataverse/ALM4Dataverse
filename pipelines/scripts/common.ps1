@@ -386,43 +386,577 @@ function Get-AlmBuildValidationConfiguration {
     }
 }
 
+function Get-AlmNuGetCacheRoot {
+    <#
+    .SYNOPSIS
+        Returns the cache directory for downloaded NuGet libraries.
+    .DESCRIPTION
+        Uses ALM4DATAVERSE_NUGET_CACHE when set, otherwise
+        HOME/.alm4dataverse/tools/nuget. The tools directory is already cached by
+        the pipeline actions.
+    #>
+    if (-not [string]::IsNullOrWhiteSpace($env:ALM4DATAVERSE_NUGET_CACHE)) {
+        return $env:ALM4DATAVERSE_NUGET_CACHE
+    }
+
+    return (Join-Path (Join-Path $HOME '.alm4dataverse/tools') 'nuget')
+}
+
+function Get-AlmNuGetDependencySpec {
+    <#
+    .SYNOPSIS
+        Validates one NuGet package identifier and exact version.
+    .DESCRIPTION
+        Rejects identifiers and versions that could escape the per-package cache
+        directory. Floating selectors are intentionally unsupported so the
+        configuration and lock file always identify the downloaded bytes.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$PackageId,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $trimmedPackageId = $PackageId.Trim()
+    if ($trimmedPackageId -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$') {
+        throw "NuGet dependency '$PackageId' is invalid. Use a package identifier containing only letters, digits, '.', '_' and '-'."
+    }
+
+    $trimmedVersion = $Version.Trim()
+    if ($trimmedVersion -notmatch '^\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
+        throw "NuGet dependency '$trimmedPackageId' version '$Version' is invalid. Use an exact three-part version such as '2.3.260' or '1.0.0-beta.1'."
+    }
+
+    return [pscustomobject]@{
+        PackageId = $trimmedPackageId
+        Version = $trimmedVersion
+    }
+}
+
+function Get-AlmNuGetTargetFramework {
+    <#
+    .SYNOPSIS
+        Returns the NuGet lib target frameworks to try, in preference order.
+    .DESCRIPTION
+        Windows PowerShell loads .NET Framework assemblies; PowerShell 7 loads
+        netstandard2.0 or a modern .NET assembly. A package must contain the same
+        assembly name as its identifier in one of these folders.
+    #>
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        return @('net45', 'net461')
+    }
+
+    return @('netstandard2.0', 'net6.0', 'net8.0')
+}
+
+function Get-AlmNuGetLibraryPath {
+    <#
+    .SYNOPSIS
+        Returns the cached assembly path for a NuGet package, or $null.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$PackageId,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $spec = Get-AlmNuGetDependencySpec -PackageId $PackageId -Version $Version
+    $cacheRoot = Get-AlmNuGetCacheRoot
+    $packageRoot = Join-Path $cacheRoot $spec.PackageId
+    if (-not (Test-Path -LiteralPath $packageRoot -PathType Container)) {
+        $matchingPackageRoot = Get-ChildItem -LiteralPath $cacheRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ieq $spec.PackageId } |
+            Select-Object -First 1
+        if ($matchingPackageRoot) {
+            $packageRoot = $matchingPackageRoot.FullName
+        }
+    }
+
+    $versionRoot = Join-Path $packageRoot $spec.Version
+    if (-not (Test-Path -LiteralPath $versionRoot -PathType Container)) {
+        $matchingVersionRoot = Get-ChildItem -LiteralPath $packageRoot -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ieq $spec.Version } |
+            Select-Object -First 1
+        if ($matchingVersionRoot) {
+            $versionRoot = $matchingVersionRoot.FullName
+        }
+    }
+
+    foreach ($framework in Get-AlmNuGetTargetFramework) {
+        $frameworkDirectory = Join-Path $versionRoot "lib/$framework"
+        if (-not (Test-Path -LiteralPath $frameworkDirectory -PathType Container)) {
+            continue
+        }
+        $matchingAssembly = Get-ChildItem -LiteralPath $frameworkDirectory -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ieq "$($spec.PackageId).dll" } |
+            Select-Object -First 1
+        if ($matchingAssembly) {
+            return $matchingAssembly.FullName
+        }
+    }
+
+    return $null
+}
+
+function Install-AlmNuGetDependency {
+    <#
+    .SYNOPSIS
+        Downloads and extracts one NuGet library into the shared tool cache.
+    .DESCRIPTION
+        Downloads the flat-container package from nuget.org, extracts only the
+        package's own assembly from the first compatible lib folder, and writes it
+        atomically under the cache. Returns the cached assembly path. Existing
+        cache entries are reused without contacting nuget.org.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$PackageId,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $spec = Get-AlmNuGetDependencySpec -PackageId $PackageId -Version $Version
+    $existing = Get-AlmNuGetLibraryPath -PackageId $spec.PackageId -Version $spec.Version
+    if ($existing) {
+        Write-Host "Using cached NuGet library $($spec.PackageId) $($spec.Version) from $existing"
+        return $existing
+    }
+
+    $cacheRoot = Join-Path (Get-AlmNuGetCacheRoot) (Join-Path $spec.PackageId $spec.Version)
+    $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm-nuget-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
+
+    $lowerPackageId = $spec.PackageId.ToLowerInvariant()
+    $lowerVersion = $spec.Version.ToLowerInvariant()
+    $packageUrl = "https://api.nuget.org/v3-flatcontainer/$lowerPackageId/$lowerVersion/$lowerPackageId.$lowerVersion.nupkg"
+    $nupkgPath = Join-Path $tempRoot "$lowerPackageId.$lowerVersion.nupkg"
+
+    try {
+        Write-Host "Downloading NuGet library $($spec.PackageId) $($spec.Version) from $packageUrl"
+        try {
+            Invoke-WebRequest -Uri $packageUrl -OutFile $nupkgPath -UseBasicParsing
+        }
+        catch {
+            throw "Failed to download NuGet library '$($spec.PackageId)' version '$($spec.Version)' from '$packageUrl': $($_.Exception.Message)"
+        }
+
+        if (-not ('System.IO.Compression.ZipFile' -as [type])) {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+        }
+
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($nupkgPath)
+        try {
+            $frameworks = @(Get-AlmNuGetTargetFramework)
+            $selectedEntry = $null
+            $selectedFramework = $null
+            foreach ($framework in $frameworks) {
+                $entryPath = "lib/$framework/$($spec.PackageId).dll"
+                $selectedEntry = $archive.Entries | Where-Object { $_.FullName -ieq $entryPath } | Select-Object -First 1
+                if ($selectedEntry) {
+                    $selectedFramework = $framework
+                    break
+                }
+            }
+
+            if (-not $selectedEntry) {
+                $availableFrameworks = @(
+                    $archive.Entries | ForEach-Object {
+                        if ($_.FullName -match '^lib/(?<framework>[^/]+)/') {
+                            $Matches['framework']
+                        }
+                    } | Sort-Object -Unique
+                )
+                throw "NuGet package '$($spec.PackageId)' version '$($spec.Version)' does not contain '$($spec.PackageId).dll' in a supported framework ($($frameworks -join ', ')). Available lib frameworks: $($availableFrameworks -join ', ')."
+            }
+
+            $destinationDirectory = Join-Path $cacheRoot "lib/$selectedFramework"
+            New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
+            $destinationPath = Join-Path $destinationDirectory "$($spec.PackageId).dll"
+            $temporaryPath = "$destinationPath.$([guid]::NewGuid().ToString('N')).tmp"
+
+            $entryStream = $selectedEntry.Open()
+            try {
+                $fileStream = [System.IO.File]::Open($temporaryPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+                try {
+                    $entryStream.CopyTo($fileStream)
+                }
+                finally {
+                    $fileStream.Dispose()
+                }
+            }
+            finally {
+                $entryStream.Dispose()
+            }
+
+            try {
+                Move-Item -LiteralPath $temporaryPath -Destination $destinationPath -Force
+            }
+            finally {
+                Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host "Installed NuGet library $($spec.PackageId) $($spec.Version) to $destinationPath"
+            return $destinationPath
+        }
+        finally {
+            $archive.Dispose()
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-AlmConfiguredNuGetDependency {
+    <#
+    .SYNOPSIS
+        Installs every NuGet library declared in nugetDependencies.
+    .DESCRIPTION
+        Values must be exact versions. An absent or empty map does nothing. A
+        non-hashtable value or blank version fails installation.
+    #>
+    param(
+        [Parameter(Mandatory = $false)]$Config
+    )
+
+    if ($null -eq $Config -or $Config -isnot [System.Collections.IDictionary] -or -not $Config.Contains('nugetDependencies')) {
+        return
+    }
+
+    $dependencies = $Config['nugetDependencies']
+    if ($null -eq $dependencies) {
+        return
+    }
+    if ($dependencies -isnot [System.Collections.IDictionary]) {
+        throw "nugetDependencies must be a hashtable of package identifiers and exact versions."
+    }
+
+    foreach ($packageId in ($dependencies.Keys | Sort-Object)) {
+        $version = [string]$dependencies[$packageId]
+        if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "nugetDependencies['$packageId'] must specify an exact version."
+        }
+        Install-AlmNuGetDependency -PackageId ([string]$packageId) -Version $version | Out-Null
+    }
+}
+
+function Get-AlmNuGetDependencyVersion {
+    <#
+    .SYNOPSIS
+        Returns the configured version of one NuGet library, or a fallback.
+    #>
+    param(
+        [Parameter(Mandatory = $false)]$Config,
+        [Parameter(Mandatory = $true)][string]$PackageId,
+        [Parameter(Mandatory = $true)][string]$DefaultVersion
+    )
+
+    if ($null -ne $Config -and $Config -is [System.Collections.IDictionary] -and $Config.Contains('nugetDependencies')) {
+        $dependencies = $Config['nugetDependencies']
+        if ($null -ne $dependencies -and $dependencies -is [System.Collections.IDictionary] -and $dependencies.Contains($PackageId)) {
+            $version = [string]$dependencies[$PackageId]
+            if (-not [string]::IsNullOrWhiteSpace($version)) {
+                return $version.Trim()
+            }
+        }
+    }
+
+    return $DefaultVersion
+}
+
+function Import-AlmLiquidLibrary {
+    <#
+    .SYNOPSIS
+        Loads the DotLiquid assembly used to render filtered placeholders.
+    .DESCRIPTION
+        Reuses the already loaded assembly when present. Otherwise loads the
+        configured NuGet cache entry, downloading it on demand so local hook runs
+        and tests do not need a separate installation step.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    if ('DotLiquid.Template' -as [type]) {
+        return
+    }
+
+    $assemblyPath = Get-AlmNuGetLibraryPath -PackageId 'DotLiquid' -Version $Version
+    if (-not $assemblyPath) {
+        $assemblyPath = Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version $Version
+    }
+
+    Add-Type -Path $assemblyPath
+}
+
+function Split-AlmLiquidFilterChain {
+    <#
+    .SYNOPSIS
+        Splits a Liquid filter chain on unquoted pipe characters.
+    .DESCRIPTION
+        Returns the expression part before the first pipe followed by one entry
+        per filter. Quoted pipes and backslash-escaped characters stay inside
+        their segment, so a filter argument can contain a literal pipe.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$FilterChain
+    )
+
+    $segments = [System.Collections.Generic.List[string]]::new()
+    $segment = [System.Text.StringBuilder]::new()
+    $quote = [char]0
+    for ($index = 0; $index -lt $FilterChain.Length; $index++) {
+        $character = $FilterChain[$index]
+        if ($quote -ne [char]0) {
+            [void]$segment.Append($character)
+            if ($character -eq '\' -and $index + 1 -lt $FilterChain.Length) {
+                $index++
+                [void]$segment.Append($FilterChain[$index])
+                continue
+            }
+            if ($character -eq $quote) {
+                $quote = [char]0
+            }
+            continue
+        }
+
+        if ($character -eq "'" -or $character -eq '"') {
+            $quote = $character
+            [void]$segment.Append($character)
+            continue
+        }
+        if ($character -eq '|') {
+            $segments.Add($segment.ToString())
+            [void]$segment.Clear()
+            continue
+        }
+
+        [void]$segment.Append($character)
+    }
+
+    $segments.Add($segment.ToString())
+    return $segments
+}
+
+function Resolve-AlmLiquidFilterExpression {
+    <#
+    .SYNOPSIS
+        Renders one filtered placeholder with DotLiquid.
+    .DESCRIPTION
+        The main variable and only the environment variables referenced as
+        env.NAME or env['NAME'] in the filter chain are added to the Liquid
+        context, so a filter expression cannot enumerate the process environment.
+        Values are Liquid data; text inside them is never parsed as another
+        placeholder or template. A missing or malformed filter name is rejected
+        instead of silently rendering the unfiltered value.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]$MainVariableName,
+        [Parameter(Mandatory = $true)][string]$FilterChain,
+        [Parameter(Mandatory = $false)]$EnvironmentValue,
+        [Parameter(Mandatory = $true)][string]$OriginalContent,
+        [Parameter(Mandatory = $true)][string]$SettingMapName,
+        [Parameter(Mandatory = $true)][string]$SettingName,
+        [Parameter(Mandatory = $true)][string]$LiquidVersion
+    )
+
+    $filterSegments = @(Split-AlmLiquidFilterChain -FilterChain $FilterChain)
+    $filterNames = [System.Collections.Generic.List[string]]::new()
+    for ($segmentIndex = 1; $segmentIndex -lt $filterSegments.Count; $segmentIndex++) {
+        if ($filterSegments[$segmentIndex] -notmatch '^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\b') {
+            throw "Liquid placeholder '$($OriginalContent.Trim())' for setting '$SettingName' in '$SettingMapName' has an invalid filter chain. Each filter must start with a filter name after '|'."
+        }
+        $filterNames.Add($Matches['name'])
+    }
+
+    if ($null -eq $EnvironmentValue -and -not $filterNames.Contains('default')) {
+        throw "Environment variable '$MainVariableName' required by setting '$SettingName' in '$SettingMapName' is missing. Add a default filter to make it optional."
+    }
+
+    $environment = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    if ($null -ne $EnvironmentValue) {
+        $environment[$MainVariableName] = $EnvironmentValue
+    }
+
+    $environmentVariablePattern = '\benv(?:\.(?<dot>[A-Za-z_][A-Za-z0-9_]*)|\[\s*(?<quote>[''"])(?<bracket>[A-Za-z_][A-Za-z0-9_]*)\k<quote>\s*\])'
+    foreach ($match in [regex]::Matches($FilterChain, $environmentVariablePattern)) {
+        $name = if ($match.Groups['dot'].Success) { $match.Groups['dot'].Value } else { $match.Groups['bracket'].Value }
+        if (-not $environment.ContainsKey($name)) {
+            $referencedValue = [Environment]::GetEnvironmentVariable($name)
+            if ($null -ne $referencedValue) {
+                $environment[$name] = $referencedValue
+            }
+        }
+    }
+
+    Import-AlmLiquidLibrary -Version $LiquidVersion
+
+    foreach ($filterName in $filterNames) {
+        $methodName = ($filterName -split '_' | ForEach-Object {
+                if ($_.Length -gt 0) {
+                    $_.Substring(0, 1).ToUpperInvariant() + $_.Substring(1)
+                }
+            }) -join ''
+        $filterMethod = [DotLiquid.StandardFilters].GetMethods() | Where-Object { $_.Name -ceq $methodName } | Select-Object -First 1
+        if (-not $filterMethod) {
+            throw "Liquid placeholder '$($OriginalContent.Trim())' for setting '$SettingName' in '$SettingMapName' uses unsupported filter '$filterName'. Use a standard DotLiquid filter such as url_encode, upcase, replace, append or default."
+        }
+    }
+
+    $expression = "{{ env.$MainVariableName $FilterChain }}"
+    try {
+        $template = [DotLiquid.Template]::Parse($expression)
+        $root = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+        $root['env'] = [DotLiquid.Hash]::FromDictionary($environment)
+        $renderParameters = [DotLiquid.RenderParameters]::new([System.Globalization.CultureInfo]::InvariantCulture)
+        $renderParameters.LocalVariables = [DotLiquid.Hash]::FromDictionary($root)
+        $renderParameters.RethrowErrors = $true
+        return $template.Render($renderParameters)
+    }
+    catch {
+        throw "Liquid placeholder '$($OriginalContent.Trim())' for setting '$SettingName' in '$SettingMapName' is invalid: $($_.Exception.Message)"
+    }
+}
+
+function Resolve-AlmEnvironmentPlaceholder {
+    <#
+    .SYNOPSIS
+        Expands simple and filtered environment placeholders in one string.
+    .DESCRIPTION
+        Scans balanced $(...) tokens so quoted filter arguments can contain
+        parentheses and nested $(...) tokens. $(NAME) keeps the original strict
+        behavior: the variable must exist and its value is inserted unchanged.
+        $(NAME | filters) renders env.NAME through DotLiquid; a missing variable
+        is allowed only when the filter chain contains default. Nested $(...)
+        tokens inside the filter chain are expanded before rendering. Content
+        that is not a placeholder is left literal.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][AllowEmptyString()][string]$Value,
+        [Parameter(Mandatory = $true)][string]$SettingMapName,
+        [Parameter(Mandatory = $true)][string]$SettingName,
+        [Parameter(Mandatory = $true)][string]$LiquidVersion
+    )
+
+    $builder = [System.Text.StringBuilder]::new()
+    $index = 0
+    while ($index -lt $Value.Length) {
+        $tokenStart = $Value.IndexOf('$(', $index, [System.StringComparison]::Ordinal)
+        if ($tokenStart -lt 0) {
+            [void]$builder.Append($Value, $index, $Value.Length - $index)
+            break
+        }
+
+        [void]$builder.Append($Value, $index, $tokenStart - $index)
+        $contentStart = $tokenStart + 2
+        $quote = [char]0
+        $parenthesisDepth = 0
+        $closeIndex = -1
+
+        for ($characterIndex = $contentStart; $characterIndex -lt $Value.Length; $characterIndex++) {
+            $character = $Value[$characterIndex]
+            if ($quote -ne [char]0) {
+                if ($character -eq '\') {
+                    $characterIndex++
+                    continue
+                }
+                if ($character -eq $quote) {
+                    $quote = [char]0
+                }
+                continue
+            }
+
+            if ($character -eq "'" -or $character -eq '"') {
+                $quote = $character
+                continue
+            }
+            if ($character -eq '(') {
+                $parenthesisDepth++
+                continue
+            }
+            if ($character -eq ')') {
+                if ($parenthesisDepth -eq 0) {
+                    $closeIndex = $characterIndex
+                    break
+                }
+                $parenthesisDepth--
+            }
+        }
+
+        if ($closeIndex -lt 0) {
+            [void]$builder.Append($Value, $tokenStart, $Value.Length - $tokenStart)
+            break
+        }
+
+        $content = $Value.Substring($contentStart, $closeIndex - $contentStart)
+        $placeholderMatch = [regex]::Match($content, '^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?<filter>\|.*)?$', [System.Text.RegularExpressions.RegexOptions]::Singleline)
+        if (-not $placeholderMatch.Success) {
+            # Preserve behavior for text that only resembles a placeholder and
+            # still allow a nested valid token inside it to resolve.
+            [void]$builder.Append('$(')
+            $index = $contentStart
+            continue
+        }
+
+        $name = $placeholderMatch.Groups['name'].Value
+        $environmentValue = [Environment]::GetEnvironmentVariable($name)
+        if (-not $placeholderMatch.Groups['filter'].Success) {
+            if ($null -eq $environmentValue) {
+                throw "Environment variable '$name' required by setting '$SettingName' in '$SettingMapName' is missing."
+            }
+            [void]$builder.Append($environmentValue)
+        }
+        else {
+            $filterChain = $placeholderMatch.Groups['filter'].Value
+            $resolvedFilterChain = Resolve-AlmEnvironmentPlaceholder -Value $filterChain -SettingMapName $SettingMapName -SettingName $SettingName -LiquidVersion $LiquidVersion
+            [void]$builder.Append((Resolve-AlmLiquidFilterExpression `
+                        -MainVariableName $name `
+                        -FilterChain $resolvedFilterChain `
+                        -EnvironmentValue $environmentValue `
+                        -OriginalContent $content `
+                        -SettingMapName $SettingMapName `
+                        -SettingName $SettingName `
+                        -LiquidVersion $LiquidVersion))
+        }
+
+        $index = $closeIndex + 1
+    }
+
+    return $builder.ToString()
+}
+
 function Resolve-ConfiguredSettingValue {
     <#
     .SYNOPSIS
         Expands environment-variable placeholders in one configured setting value.
     .DESCRIPTION
-        Supports strings, arrays and nested dictionaries. Missing variables throw
-        with the setting map/name; empty variables are intentionally preserved.
+        Supports strings, arrays and nested dictionaries. $(NAME) keeps the
+        original strict behavior. $(NAME | filter) renders Liquid filters such as
+        url_encode or default; nested $(...) tokens and env.NAME references can
+        supply filter arguments. Missing variables throw with the setting map/name;
+        empty variables are intentionally preserved.
+    .PARAMETER LiquidVersion
+        DotLiquid version used for filtered placeholders. Defaults to the bundled
+        configuration version; callers with a merged configuration should resolve
+        it with Get-AlmNuGetDependencyVersion.
     #>
     param(
         $Value,
         [Parameter(Mandatory = $true)][string]$SettingMapName,
-        [Parameter(Mandatory = $true)][string]$SettingName
+        [Parameter(Mandatory = $true)][string]$SettingName,
+        [Parameter(Mandatory = $false)][string]$LiquidVersion = '2.3.260'
     )
 
     if ($Value -is [string]) {
-        return [regex]::Replace($Value, '\$\((?<name>[A-Za-z_][A-Za-z0-9_]*)\)', {
-                param($match)
-                $name = $match.Groups['name'].Value
-                $environmentValue = [Environment]::GetEnvironmentVariable($name)
-                if ($null -eq $environmentValue) {
-                    throw "Environment variable '$name' required by setting '$SettingName' in '$SettingMapName' is missing."
-                }
-                return $environmentValue
-            })
+        return Resolve-AlmEnvironmentPlaceholder -Value $Value -SettingMapName $SettingMapName -SettingName $SettingName -LiquidVersion $LiquidVersion
     }
 
     if ($Value -is [System.Collections.IDictionary]) {
         $resolved = [ordered]@{}
         foreach ($key in $Value.Keys) {
-            $resolved[$key] = Resolve-ConfiguredSettingValue -Value $Value[$key] -SettingMapName $SettingMapName -SettingName "$SettingName.$key"
+            $resolved[$key] = Resolve-ConfiguredSettingValue -Value $Value[$key] -SettingMapName $SettingMapName -SettingName "$SettingName.$key" -LiquidVersion $LiquidVersion
         }
         return $resolved
     }
 
     if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
         return @($Value | ForEach-Object {
-                Resolve-ConfiguredSettingValue -Value $_ -SettingMapName $SettingMapName -SettingName $SettingName
+                Resolve-ConfiguredSettingValue -Value $_ -SettingMapName $SettingMapName -SettingName $SettingName -LiquidVersion $LiquidVersion
             })
     }
 
@@ -435,9 +969,12 @@ function Resolve-ConfiguredSettingMap {
         Resolves one configured setting map into a PowerShell object.
     .DESCRIPTION
         Scriptblock values receive the deployment context and must emit one value.
-        String values may contain $(ENV_VAR) tokens.
-        The token is replaced with the process environment value; a missing
-        environment variable is an error, while an explicitly empty value is valid.
+        String values may contain $(ENV_VAR) placeholders or $(ENV_VAR | filter)
+        Liquid filters. The simple token is replaced with the process environment
+        value; a missing environment variable is an error, while an explicitly
+        empty value is valid. The filtered form uses the DotLiquid version from
+        Context.Config.nugetDependencies, or the bundled default when no
+        configuration is supplied.
         Imported PSD1 scriptblocks are unwrapped once before their body is evaluated.
         Invalid maps or scriptblock output stop deployment.
     .PARAMETER Settings
@@ -446,6 +983,7 @@ function Resolve-ConfiguredSettingMap {
         Configuration key used to identify scriptblock failures.
     .PARAMETER Context
         Deployment context supplied as the scriptblock's positional argument.
+        Its Config entry supplies the configured DotLiquid version.
     #>
     param(
         $Settings,
@@ -467,6 +1005,11 @@ function Resolve-ConfiguredSettingMap {
     }
 
     $resolvedSettings = [ordered]@{}
+    $liquidVersion = '2.3.260'
+    if ($Context.ContainsKey('Config')) {
+        $liquidVersion = Get-AlmNuGetDependencyVersion -Config $Context['Config'] -PackageId 'DotLiquid' -DefaultVersion $liquidVersion
+    }
+
     foreach ($settingName in $Settings.Keys) {
         $value = $Settings[$settingName]
         if ($value -is [scriptblock]) {
@@ -483,7 +1026,8 @@ function Resolve-ConfiguredSettingMap {
         $resolvedSettings[$settingName] = Resolve-ConfiguredSettingValue `
             -Value $value `
             -SettingMapName $SettingMapName `
-            -SettingName ([string]$settingName)
+            -SettingName ([string]$settingName) `
+            -LiquidVersion $liquidVersion
     }
 
     return [PSCustomObject]$resolvedSettings

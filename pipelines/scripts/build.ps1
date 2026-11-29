@@ -1214,6 +1214,7 @@ Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path
 # selectors, so deployments can reproduce the build's dependency selection.
 $lockConfig = @{
     scriptDependencies = $config.scriptDependencies.Clone()
+    nugetDependencies = if ($config.ContainsKey('nugetDependencies') -and $config.nugetDependencies -is [hashtable]) { $config.nugetDependencies.Clone() } else { @{} }
     pacCliVersion = [string]$config.pacCliVersion
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {

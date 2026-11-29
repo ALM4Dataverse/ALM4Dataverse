@@ -153,6 +153,7 @@ Describe 'Build artifacts and solution-check helpers' {
         $lock = Get-Content (Join-Path $script:artifactDirectory 'scriptDependencies.lock.json') -Raw | ConvertFrom-Json -AsHashtable
         $lock.scriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '3.0.4-preview.1'
         $lock.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
+        $lock.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
         $lock.pacCliVersion | Should -Be '2.16.1'
     }
 

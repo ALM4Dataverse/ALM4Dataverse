@@ -43,6 +43,17 @@ Describe 'Dependency cache resolution' {
         ConvertTo-VersionSpecifier -Value ' PRERELEASE ' | Should -Be prerelease
     }
 
+    It 'includes NuGet library versions in the tools cache key' {
+        & $script:cacheScript -BaseDirectory $script:cacheDirectory
+        $firstOutput = Get-Content $env:GITHUB_OUTPUT -Raw
+        Remove-Item $env:GITHUB_OUTPUT
+        Set-Content (Join-Path $script:cacheDirectory 'alm-config.psd1') -Value "@{ scriptDependencies = @{ TestModule = ' PRERELEASE ' }; pacCliVersion = ' 2.7.4 '; nugetDependencies = @{ DotLiquid = '9.9.9' } }"
+        & $script:cacheScript -BaseDirectory $script:cacheDirectory
+        $secondOutput = Get-Content $env:GITHUB_OUTPUT -Raw
+        ($firstOutput -split "`r?`n" | Where-Object { $_ -like 'pac_cache_key=*' }) |
+            Should -Not -Be ($secondOutput -split "`r?`n" | Where-Object { $_ -like 'pac_cache_key=*' })
+    }
+
     It 'prints outputs when not running in GitHub Actions' {
         $env:GITHUB_OUTPUT = ''
         Mock Write-Host {}

@@ -7,7 +7,8 @@
     specifiers.
 
     Caching is based on the requested specifiers (including floating values like
-    '' / latest and 'prerelease').
+    '' / latest and 'prerelease') and configured NuGet library versions. The PAC
+    cache path holds PAC and downloaded NuGet libraries.
 
     Output variables are written to GITHUB_OUTPUT:
     - module_cache_enabled (true/false)
@@ -104,6 +105,9 @@ if (Test-Path $lockPath) {
     if ($lockData.ContainsKey('pacCliVersion')) {
         $config.pacCliVersion = $lockData.pacCliVersion
     }
+    if ($lockData.ContainsKey('nugetDependencies')) {
+        $config.nugetDependencies = $lockData.nugetDependencies
+    }
 
     Write-Host "Resolved cache versions from lock file '$lockPath'."
 }
@@ -145,9 +149,22 @@ $pacSpec = ConvertTo-VersionSpecifier -Value $pacVersion
 $pacCacheEnabled = $true
 $pacCacheKey = ''
 if ($pacCacheEnabled) {
-    $pacStamp = "Microsoft.PowerApps.CLI.Tool=$pacSpec"
+    $toolStampParts = [System.Collections.Generic.List[string]]::new()
+    $toolStampParts.Add("Microsoft.PowerApps.CLI.Tool=$pacSpec")
+
+    if ($config.ContainsKey('nugetDependencies') -and $null -ne $config.nugetDependencies) {
+        if ($config.nugetDependencies -isnot [hashtable]) {
+            throw "nugetDependencies must be a hashtable of package identifiers and exact versions."
+        }
+        foreach ($packageId in ($config.nugetDependencies.Keys | Sort-Object)) {
+            $packageVersion = ConvertTo-VersionSpecifier -Value ([string]$config.nugetDependencies[$packageId])
+            $toolStampParts.Add("NuGet:$($packageId.ToLowerInvariant())=$packageVersion")
+        }
+    }
+
+    $pacStamp = $toolStampParts -join ';'
     $pacCacheKey = "alm4dataverse-$runnerOs-paccli-$(Get-HashHex -Value $pacStamp)"
-    Write-Host "PAC CLI cache enabled with key: $pacCacheKey"
+    Write-Host "PAC CLI and NuGet cache enabled with key: $pacCacheKey"
 }
 else {
     Write-Host "PAC CLI cache disabled."

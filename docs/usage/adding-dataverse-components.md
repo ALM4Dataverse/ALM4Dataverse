@@ -19,11 +19,11 @@ organizationSettings = @{
 }
 
 orgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $false
+    IsLockdownOfUnmanagedCustomizationEnabled = $false
 }
 
 postDeployOrgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $true
+    IsLockdownOfUnmanagedCustomizationEnabled = $true
 }
 
 powerPlatformSettings = @{

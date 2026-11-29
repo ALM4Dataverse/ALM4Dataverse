@@ -4,13 +4,18 @@ Both setup applications provide one **Configure organization and Power Platform
 settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
 `powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`.
 
-The picker combines the maintained organization-table catalog with the settings
-reported by the connected DEV environment. Type to filter the list, then edit
-the value before saving. Existing settings can be edited, removed, or moved
-between the pre-deployment and post-deployment phases. OrgDbOrgSettings entries
-come from the maintained community catalog and are supplemented with settings
-reported by DEV; Power Platform entries are available to add only when DEV
-metadata exposes them.
+The picker combines a maintained catalog with the settings reported by the
+connected DEV environment. The maintained catalog maps the community
+OrgDbOrgSettings XML, including its organization-attribute entries, and adds
+organization-table columns and newer OrgDbOrgSettings that were validated against
+current environments. Entries that current environments reject are excluded; a
+setting that still depends on an environment capability, such as Email
+Engagement, stays listed and the platform reports its own constraint when it is
+applied. At runtime, every writable organization-table column and every setting
+reported by DEV are added to the picker. Type to filter the list, then edit the
+value before saving. Existing settings can be edited, removed, or moved between
+the pre-deployment and post-deployment phases. Power Platform entries are
+available to add only when DEV metadata exposes them.
 
 Enter Boolean values as `$true` or `$false`, integer and number values without
 quotes, and text values without surrounding quotes. An empty string is valid
@@ -31,6 +36,30 @@ organizationSettings = @{
 requires every referenced variable to exist. An existing variable whose value
 is empty is valid, so the same configuration can be used across environments.
 Missing variables fail deployment before the setting is applied.
+
+Use a filtered placeholder to transform the value, for example to URL-encode a
+link or make a variable optional:
+
+```powershell
+organizationSettings = @{
+    yammernetworkpermalink = '$(YAMMER_LINK | url_encode)'
+    optionalValue = '$(OPTIONAL_VALUE | default: ''fallback'')'
+}
+```
+
+The filter syntax uses [DotLiquid](https://github.com/dotliquid/dotliquid)
+filters. Multiple filters chain with `|`, such as
+`$(NAME | strip | downcase)`. Filter arguments can use nested placeholders or
+`env.` variables, for example
+`$(NAME | replace: '$(OLD)', '$(NEW)')` or
+`$(NAME | append: env.SUFFIX)`. The `replace`, `replace_first` and `remove`
+filters use a .NET regular expression for their first argument; escape
+metacharacters or pass the value through `env.NAME` when it is literal. A missing
+variable still fails unless the chain contains `default`. Only standard DotLiquid
+filters are accepted; an unknown filter fails deployment. The filtered value is
+inserted literally; it is not expanded again as another placeholder or template.
+Prefer `env.NAME` when a nested value may contain the quote character used around
+the filter argument.
 
 Use the normal maps for settings applied before deployment and the `postDeploy`
 maps for settings applied after the post-deployment hook. Do not put secrets in

@@ -56,6 +56,7 @@ you want to version.
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
 | `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.4'`. |
+| `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps`. |
 | `importTimeoutSeconds` | Number of seconds | `10800` per import. |
@@ -214,11 +215,11 @@ organizationSettings = @{
 }
 
 orgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $false
+    IsLockdownOfUnmanagedCustomizationEnabled = $false
 }
 
 postDeployOrgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $true
+    IsLockdownOfUnmanagedCustomizationEnabled = $true
 }
 
 powerPlatformSettings = @{
@@ -233,8 +234,11 @@ target feature's documentation.
 Microsoft lists organization-table columns in the [Organization table reference](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/organization)
 and describes supported setting updates in [Read and update environment settings](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/organization-table).
 For OrgDbOrgSettings, setup uses the [community-maintained settings XML](https://github.com/seanmcne/OrgDbOrgSettings/blob/master/mspfedyn_/OrgDbOrgSettings/Solution/WebResources/mspfedyn_/OrgDbOrgSettings/Settings.xml)
-as its maintained catalog and supplements it with the current property set from
-the DEV environment at runtime. Use Microsoft's [environment database settings guidance](https://learn.microsoft.com/en-us/power-platform/admin/environment-database-settings)
+as its maintained catalog, maps its organization-attribute entries to
+`organizationSettings`, adds newer settings validated against current
+environments, and excludes entries that current environments reject. Setup also
+supplements the catalog with the writable property set from the DEV environment
+at runtime. Use Microsoft's [environment database settings guidance](https://learn.microsoft.com/en-us/power-platform/admin/environment-database-settings)
 as an additional reference. The third-party list may not include newer settings;
 verify each name and its type against current feature guidance before using it.
 
@@ -254,6 +258,46 @@ validation because all three use the standard deployment script. This can change
 validation environment and must be considered when choosing settings and targets.
 The configuration examples above show the setting-map shapes and the scope of each
 setting type.
+
+#### Placeholder filters
+
+Filtered placeholders keep the simple token as their first value and add a Liquid
+filter chain:
+
+```powershell
+organizationSettings = @{
+    yammernetworkpermalink = '$(YAMMER_LINK | url_encode)'
+    maxuploadfilesize = '$(MAX_UPLOAD_SIZE)'
+    customValue = 'prefix-$(NAME | strip | downcase)'
+}
+```
+
+The standard DotLiquid filters include `url_encode`, `url_decode`, `upcase`,
+`downcase`, `strip`, `replace`, `append`, `prepend`, `default` and `base64_encode`.
+Filter arguments can use a nested placeholder or an `env.` variable:
+
+```powershell
+organizationSettings = @{
+    value = '$(NAME | replace: ''-'', ''_'')'
+    valueWithSuffix = '$(NAME | append: env.SUFFIX)'
+    optionalValue = '$(OPTIONAL | default: ''fallback'')'
+}
+```
+
+A nested `$(...)` token is expanded before the filter runs. Values are data: an
+environment variable whose value contains `$(...)` or `{{ ... }}` is inserted
+literally and is not expanded or rendered again. DotLiquid's `replace`,
+`replace_first` and `remove` filters treat their first argument as a .NET regular
+expression; escape regular-expression metacharacters or use `env.NAME` for such
+values. When a nested value is placed inside quotes in the filter chain, it must
+not contain the surrounding quote character; prefer `env.NAME` for such values.
+
+The simple form fails deployment when the variable is missing. The filtered form
+also fails unless the chain contains `default`, which makes the variable optional
+and replaces a missing or empty value. Only standard DotLiquid filters are
+accepted; an unknown filter name fails deployment instead of silently doing
+nothing. DotLiquid is configured through `nugetDependencies`; the default
+downloads version `2.3.260` from nuget.org.
 
 ### BUILD SemVer
 
@@ -524,9 +568,16 @@ and Power Platform environment-management settings through the six setting maps:
 `organizationSettings`, `postDeployOrganizationSettings`, `orgDbOrgSettings`,
 `postDeployOrgDbOrgSettings`, `powerPlatformSettings`, and
 `postDeployPowerPlatformSettings`. Values can be static, trusted scriptblocks, or
-strings containing `$(ENV_VAR)` placeholders.
-Placeholders may be embedded in a larger value. Deployment fails when a referenced
-environment variable is missing; an existing empty variable is accepted.
+strings containing `$(ENV_VAR)` or `$(ENV_VAR | filter)` placeholders.
+Placeholders may be embedded in a larger value. The simple form inserts the variable
+unchanged and fails when it is missing. The filtered form renders the variable with
+[DotLiquid](https://github.com/dotliquid/dotliquid) filters, for example
+`$(YAMMER_LINK | url_encode)` or `$(NAME | strip | downcase)`. Filter arguments can
+contain nested `$(OTHER)` placeholders or Liquid `env.OTHER` references. A missing
+variable still fails unless the filter chain contains `default`, such as
+`$(OPTIONAL | default: 'fallback')`. Deployment fails when a referenced environment
+variable is missing; an existing empty variable is accepted by the simple form and
+is replaced by `default` in the filtered form.
 
 See the task-focused [organization and Power Platform settings setup guide](../setup/configuration-settings.md).
 
@@ -884,8 +935,33 @@ The build writes the exact loaded module versions and installed PAC version to `
 > [!NOTE]
 > **Advanced: reproducibility and caching.** Packages must still be obtainable from their
 > feeds. The lock does not freeze the hosted runner image or all external services/tools.
-> GitHub actions cache modules and PAC by operating system and version specifications;
-> cache hits are an optimization, not a substitute for the lock or installation step.
+> GitHub actions cache modules and the tools directory (PAC and NuGet libraries) by
+> operating system and version specifications; cache hits are an optimization, not a
+> substitute for the lock or installation step.
+
+### NuGet Dependencies
+
+Libraries used by deployment runtime helpers are declared as exact NuGet package
+versions:
+
+```powershell
+nugetDependencies = @{
+    DotLiquid = '2.3.260'
+}
+```
+
+`installdependencies.ps1` downloads each package from the NuGet flat container and
+extracts its same-named assembly from the first compatible `lib` folder
+(`netstandard2.0` for PowerShell 7, `net45` for Windows PowerShell) under
+`HOME/.alm4dataverse/tools/nuget`. The cache and the `scriptDependencies.lock.json`
+artifact record these exact versions, and the tools cache key includes them.
+`DotLiquid` is required only when a setting uses a filtered placeholder; the
+resolver downloads it on demand when a local run has not installed it.
+
+Versions must be exact; floating selectors and wildcards are rejected. The
+downloaded assembly is loaded by the deployment process, so only add packages you
+trust and keep the versions pinned. A package must contain an assembly named after
+its package identifier.
 
 ### PAC CLI Version
 

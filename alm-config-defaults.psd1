@@ -12,6 +12,14 @@
     # Supports: '' (latest stable), 'prerelease', or an exact version.
     pacCliVersion = '2.16.1'
 
+    # NuGet libraries downloaded from nuget.org and cached under
+    # HOME/.alm4dataverse/tools/nuget. Values must be exact versions; BUILD records
+    # them in scriptDependencies.lock.json. DotLiquid renders $(NAME | filter)
+    # placeholders in configured setting values.
+    nugetDependencies = @{
+        DotLiquid = '2.3.260'
+    }
+
     # Node.js version required for BUILD/IMPORT when a solution configures codeApps.
     # Set a major version to use an installed compatible release or download the latest stable patch.
     nodeVersion = '26'

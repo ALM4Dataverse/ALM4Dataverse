@@ -184,6 +184,20 @@ branch and choose **Disable DEV environment**, then complete the setup. Saving r
 
 ## Configuration
 
+### Filtered Placeholders Download DotLiquid
+
+**You'll see:** dependency installation downloads the `DotLiquid` NuGet package from
+nuget.org the first time and caches it under `HOME/.alm4dataverse/tools/nuget`.
+Configured setting values can use `$(NAME | filter)`, for example
+`$(YAMMER_LINK | url_encode)`, in addition to the existing `$(NAME)` form. The
+default is version `2.3.260` in `nugetDependencies`.
+
+**Do this:** allow the dependency installation step to reach nuget.org. No
+configuration change is required unless you pin a different version or add another
+NuGet library to `nugetDependencies`. Versions must be exact. See
+[NuGet dependencies](../config/alm-config.md#nuget-dependencies) and
+[placeholder filters](../config/alm-config.md#placeholder-filters).
+
 ### Configuration Data Uses The Declarative `data` Setting
 
 **You'll see:** the supplied `alm-config.psd1` template no longer ships the

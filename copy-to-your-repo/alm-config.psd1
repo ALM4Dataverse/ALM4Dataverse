@@ -119,7 +119,7 @@
     # Schema names are normalized to the lowercase logical names required by the Dataverse settings cmdlet.
     # Use supported settings: https://learn.microsoft.com/en-us/power-apps/developer/data-platform/organization-table
     # Values may be static or trusted scriptblocks emitting exactly one value.
-    # Strings may contain $(ENV_VAR) placeholders.
+    # Strings may contain $(ENV_VAR) or $(ENV_VAR | filter) placeholders.
     # The variable must exist at deployment time; an existing empty value is valid.
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions }.
     organizationSettings = @{}
@@ -128,22 +128,23 @@
     # Example: @{ IsCustomControlsInCanvasAppsEnabled = $false }
     # Schema names are normalized to the lowercase logical names required by the Dataverse settings cmdlet.
     # Values may be static or trusted scriptblocks emitting exactly one value.
-    # Strings may contain $(ENV_VAR) placeholders.
+    # Strings may contain $(ENV_VAR) or $(ENV_VAR | filter) placeholders.
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions }.
     postDeployOrganizationSettings = @{}
 
     # OrgDbOrgSettings entries applied before deployment.
-    # Example: @{ IsLockDownOfUnmanagedCustomizationEnabled = $false }
+    # Example: @{ IsLockdownOfUnmanagedCustomizationEnabled = $false }
     # Setting names and types: https://github.com/seanmcne/OrgDbOrgSettings/blob/master/mspfedyn_/OrgDbOrgSettings/Solution/WebResources/mspfedyn_/OrgDbOrgSettings/Settings.xml
+    # The setup settings picker also offers newer settings and the writable organization-table columns from DEV.
     # Values may be static or trusted scriptblocks emitting exactly one value.
-    # Strings may contain $(ENV_VAR) placeholders.
+    # Strings may contain $(ENV_VAR) or $(ENV_VAR | filter) placeholders.
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions }.
     orgDbOrgSettings = @{}
 
     # OrgDbOrgSettings entries applied after the postDeploy hook.
-    # Example: @{ IsLockDownOfUnmanagedCustomizationEnabled = $true }
+    # Example: @{ IsLockdownOfUnmanagedCustomizationEnabled = $true }
     # Values may be static or trusted scriptblocks emitting exactly one value.
-    # Strings may contain $(ENV_VAR) placeholders.
+    # Strings may contain $(ENV_VAR) or $(ENV_VAR | filter) placeholders.
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions }.
     postDeployOrgDbOrgSettings = @{}
 
@@ -158,7 +159,7 @@
     # https://learn.microsoft.com/en-us/rest/api/power-platform/environmentmanagement/environment-management-settings
     # https://learn.microsoft.com/en-us/dotnet/api/microsoft.powerplatform.management.models.environmentmanagementsetting?view=power-platform-latest
     # Values may be static or trusted scriptblocks emitting exactly one value.
-    # Strings may contain $(ENV_VAR) placeholders.
+    # Strings may contain $(ENV_VAR) or $(ENV_VAR | filter) placeholders.
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions; EnvironmentId }.
     powerPlatformSettings = @{}
 
@@ -375,6 +376,13 @@
         # Example:
         # 'PnP.PowerShell' = '1.12.0'
     }
+
+    # NuGet libraries used by the deployment runtime, downloaded from nuget.org and
+    # cached under HOME/.alm4dataverse/tools/nuget. Values must be exact versions.
+    # DotLiquid renders $(NAME | filter) placeholders such as url_encode and default.
+    # nugetDependencies = @{
+    #     DotLiquid = '2.3.260'
+    # }
 
     # Power Apps CLI version used by pipeline scripts.
     # Optional override. Defaults from ALM4Dataverse are used when omitted.

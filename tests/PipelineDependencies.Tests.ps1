@@ -9,6 +9,15 @@ public static class AlmDependencyImportCapture
 }
 '@
     }
+
+    # Seed the NuGet cache with the default library so dependency-installation
+    # tests do not download packages or consume their Invoke-WebRequest mocks.
+    $script:nugetCache = Join-Path $TestDrive 'nuget-cache'
+    $framework = @(Get-AlmNuGetTargetFramework)[0]
+    $assemblyDirectory = Join-Path $script:nugetCache "DotLiquid/2.3.260/lib/$framework"
+    New-Item -ItemType Directory -Path $assemblyDirectory -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $assemblyDirectory 'DotLiquid.dll') -Value 'test fixture'
+
     function dotnet {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($Verb, $Operation, $PackageName)
@@ -44,9 +53,11 @@ Describe 'Dependency installation' {
             PATH = $env:PATH
             GITHUB_PATH = $env:GITHUB_PATH
             TF_BUILD = $env:TF_BUILD
+            ALM4DATAVERSE_NUGET_CACHE = $env:ALM4DATAVERSE_NUGET_CACHE
         }
         $script:savedHome = $HOME
         $script:savedExitCode = $global:LASTEXITCODE
+        $env:ALM4DATAVERSE_NUGET_CACHE = $script:nugetCache
         $script:dependencyDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:dependencyDirectory -Force | Out-Null
         $env:GITHUB_PATH = Join-Path $script:dependencyDirectory 'github-path.txt'

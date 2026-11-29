@@ -1,40 +1,115 @@
+# The community OrgDbOrgSettings XML retains settings that current platform versions
+# reject, and an environment can still contain them from earlier overrides or tools.
+# Exclude these names from maintained and runtime catalog entries; re-validate the
+# list when the community catalog or target platform version changes.
+$script:SetupUnsupportedOrgDbOrgSettings = @(
+    'AuditRetentionPeriod'
+    'ClearSystemUserPrincipalsWhenDisable'
+    'SolutionExportExtendedTimeout'
+    'TDSListenerInitialized'
+    'TotalRecordThreshholdSwitchToMultiplelineTVF'
+    'VisibleRecordThreshholdSwitchToMultiplelineTVF'
+)
+
+function Merge-SetupConfigurationSettingCatalog {
+    <#
+    .SYNOPSIS
+        Merges catalog entries and removes case-insensitive type/name duplicates.
+    .DESCRIPTION
+        Earlier entries win, so a maintained entry with a description and value type
+        keeps its metadata when a runtime entry describes the same setting.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Array])]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object[]]$Catalog,
+        [Parameter()][AllowNull()][object[]]$Additional
+    )
+
+    $byKey = [ordered]@{}
+    foreach ($entry in @($Catalog) + @($Additional)) {
+        if ($null -eq $entry) { continue }
+        $key = "$($entry.Type)|$($entry.Name)".ToLowerInvariant()
+        if (-not $byKey.Contains($key)) {
+            $byKey[$key] = $entry
+        }
+    }
+    return @($byKey.Values)
+}
+
 function Get-SetupConfigurationSettingCatalog {
     <#
     .SYNOPSIS
         Returns the maintained catalog of organization table and OrgDbOrgSettings entries.
     .DESCRIPTION
-        Organization settings are sourced from the documented public catalog and OrgDbOrgSettings
-        entries are sourced from the community XML catalog. Power Platform settings are discovered
-        from the connected DEV environment instead of being maintained as a potentially stale list.
+        Organization-table entries combine the organization attributes from the community
+        OrgDbOrgSettings XML with organization-table settings the XML doesn't list.
+        OrgDbOrgSettings entries combine the community XML with newer settings that were
+        validated against current environments after the community list was last updated.
+        Power Platform settings are discovered from the connected DEV environment instead
+        of being maintained as a potentially stale list.
     #>
     [CmdletBinding()]
     [OutputType([System.Array])]
+    [OutputType([object[]])]
     param()
 
-    @(
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; ValueType = 'Boolean'; Description = 'Enables custom controls in canvas apps.' }
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; ValueType = 'Boolean'; Description = 'Allows email monitoring for the organization.' }
-        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxrecordsforretrieval'; ValueType = 'Integer'; Description = 'Maximum records returned by a retrieval operation.' }
+    $entries = @(
+        # Organization-table columns not covered by the community XML. Names are the
+        # lowercase logical names the settings cmdlet resolves.
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'iscustomcontrolsincanvasappsenabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables custom controls in canvas apps.' }
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'isemailmonitoringallowed'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Allows email monitoring for the organization when Email Engagement is available.' }
+        [pscustomobject]@{ Type = 'organizationSettings'; Name = 'maxuploadfilesize'; ValueType = 'Integer'; DefaultValue = $null; Description = 'Maximum size in bytes of a file that can be uploaded.' }
 
-        if (-not [string]::IsNullOrWhiteSpace($script:SetupOrgDbOrgSettingsCatalogXml)) {
-            $catalogXmlText = $script:SetupOrgDbOrgSettingsCatalogXml.TrimStart([char]0xfeff)
-            $catalogXml = [xml]$catalogXmlText
-            foreach ($setting in @($catalogXml.defaultOrgSettings.orgSetting)) {
-                if ([string]$setting.isOrganizationAttribute -eq 'true') { continue }
-                $valueType = switch ([string]$setting.settingType) {
-                    'Boolean' { 'Boolean' }
-                    'Number' { 'Number' }
-                    default { 'Text' }
-                }
-                [pscustomobject]@{
-                    Type        = 'orgDbOrgSettings'
-                    Name        = [string]$setting.name
-                    ValueType   = $valueType
-                    Description = ([string]$setting.description -replace '<[^>]+>', '')
-                }
+        # OrgDbOrgSettings introduced after the community XML was last updated. Keep
+        # these in sync with the current environment when validating the catalog.
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'AllowAccessToTDSEndpoint'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Allows user-level access control for the TDS endpoint. Enable the TDS endpoint first.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'BlockDeleteManagedAttributeMap'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Blocks deletion of out-of-the-box attribute maps.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'CreateOnlyNonEmptyAddressRecordsForEligibleEntities'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Stops creating empty address records for accounts, contacts and leads.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'EnableDeleteAddressRecords'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables deletion of address records.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'EnableSecurityOnAttachment'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables security on the attachment entity.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'EnableSystemUserDelete'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables deletion of disabled users.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'EnableWorkIQ'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Turns on Dataverse intelligence for agents.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsDVCopilotForTextDataEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables Dataverse Copilot features for text data.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsExcelToExistingTableWithAssistedMappingEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables AI-assisted mapping when importing Excel data into an existing table.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsFabricVirtualTableEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables Dataverse virtual tables backed by Fabric OneLake data.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsLinkToFabricEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Links Dataverse tables with a Microsoft Fabric workspace.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsLockdownOfUnmanagedCustomizationEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Blocks unmanaged customizations in the environment.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsMCPEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Allows MCP clients to interact with the Dataverse MCP server.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsMCPPreviewEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables non-Copilot Studio MCP clients for the Dataverse MCP server.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsRetentionEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables retention policies for the environment.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'IsShadowLakeEnabled'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Enables Shadow Lake integration for the environment.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'SearchAndCopilotIndexMode'; ValueType = 'Integer'; DefaultValue = $null; Description = 'Controls Dataverse search and Copilot indexing: 0 search off/Copilot on, 1 both on, 2 both off, 3 search on/Copilot off.' }
+        [pscustomobject]@{ Type = 'orgDbOrgSettings'; Name = 'ShowDataInM365Copilot'; ValueType = 'Boolean'; DefaultValue = $null; Description = 'Allows environment data availability in Microsoft 365 Copilot.' }
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($script:SetupOrgDbOrgSettingsCatalogXml)) {
+        $catalogXmlText = $script:SetupOrgDbOrgSettingsCatalogXml.TrimStart([char]0xfeff)
+        $catalogXml = [xml]$catalogXmlText
+        foreach ($setting in @($catalogXml.defaultOrgSettings.orgSetting)) {
+            $valueType = switch ([string]$setting.settingType) {
+                'Boolean' { 'Boolean' }
+                'Number' { 'Number' }
+                'Double' { 'Number' }
+                'String' { 'Text' }
+                default { 'Text' }
+            }
+            $description = [System.Net.WebUtility]::HtmlDecode((([string]$setting.description) -replace '<[^>]+>', '')).Trim()
+            $isOrganizationAttribute = [string]$setting.isOrganizationAttribute -eq 'true'
+            if (-not $isOrganizationAttribute -and [string]$setting.name -in $script:SetupUnsupportedOrgDbOrgSettings) { continue }
+            $entries += [pscustomobject]@{
+                # Organization attributes use the lowercase logical names the settings cmdlet resolves.
+                Type         = if ($isOrganizationAttribute) { 'organizationSettings' } else { 'orgDbOrgSettings' }
+                Name         = if ($isOrganizationAttribute) { ([string]$setting.name).ToLowerInvariant() } else { [string]$setting.name }
+                ValueType    = $valueType
+                DefaultValue = [string]$setting.defaultValue
+                Description  = $description
             }
         }
-    )
+    }
+
+    return @(Merge-SetupConfigurationSettingCatalog -Catalog $entries | Sort-Object Type, Name)
 }
 
 function Get-SetupConfigurationSettingValueType {
@@ -63,11 +138,80 @@ function Get-SetupConfigurationSettingRuntimeEntries {
         foreach ($property in @($Value.PSObject.Properties)) {
             if ([string]::IsNullOrWhiteSpace([string]$property.Name)) { continue }
             if ($property.Name -in @('id', 'tenantId')) { continue }
+            if ($Type -eq 'orgDbOrgSettings' -and [string]$property.Name -in $script:SetupUnsupportedOrgDbOrgSettings) { continue }
             [pscustomobject]@{
-                Type        = $Type
-                Name        = [string]$property.Name
-                ValueType   = Get-SetupConfigurationSettingValueType -Value $property.Value
-                Description = "Discovered from the DEV environment's $Type metadata."
+                Type         = $Type
+                Name         = [string]$property.Name
+                ValueType    = Get-SetupConfigurationSettingValueType -Value $property.Value
+                DefaultValue = if ($null -eq $property.Value) { $null } else { [string]$property.Value }
+                Description  = "Discovered from the DEV environment's $Type metadata."
+            }
+        }
+    )
+}
+
+function Get-SetupConfigurationSettingOrganizationEntries {
+    <#
+    .SYNOPSIS
+        Returns runtime organization-table catalog entries for writable columns.
+    .DESCRIPTION
+        Filters organization attribute metadata to simple, updatable columns so every
+        runtime entry can be applied by the settings cmdlet. Display and schema names
+        are used for guidance, and the DEV value becomes the suggested default.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns runtime catalog entries for organization settings.')]
+    [CmdletBinding()]
+    [OutputType([System.Array])]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object[]]$AttributeMetadata,
+        [Parameter()][AllowNull()][object]$Values
+    )
+
+    if ($null -eq $AttributeMetadata -or @($AttributeMetadata).Count -eq 0) { return @() }
+
+    $valueMap = @{}
+    if ($null -ne $Values) {
+        foreach ($property in @($Values.PSObject.Properties)) {
+            $valueMap[([string]$property.Name).ToLowerInvariant()] = $property.Value
+        }
+    }
+
+    @(
+        foreach ($attribute in @($AttributeMetadata)) {
+            if ($attribute.IsValidForUpdate -ne $true) { continue }
+            if ($attribute.IsPrimaryId -eq $true) { continue }
+            if ($attribute.IsLogical -eq $true) { continue }
+
+            $valueType = switch ([string]$attribute.AttributeType) {
+                'Boolean' { 'Boolean'; break }
+                'Integer' { 'Integer'; break }
+                'BigInt' { 'Integer'; break }
+                'Picklist' { 'Integer'; break }
+                'Decimal' { 'Number'; break }
+                'Double' { 'Number'; break }
+                'Money' { 'Number'; break }
+                'String' { 'Text'; break }
+                'Memo' { 'Text'; break }
+                default { $null }
+            }
+            if ($null -eq $valueType) { continue }
+
+            $name = ([string]$attribute.LogicalName).ToLowerInvariant()
+            $description = [string]$attribute.Description.UserLocalizedLabel.Label
+            if ([string]::IsNullOrWhiteSpace($description)) {
+                $description = [string]$attribute.DisplayName.UserLocalizedLabel.Label
+            }
+            if ([string]::IsNullOrWhiteSpace($description)) {
+                $description = "Organization-table column '$name'."
+            }
+
+            [pscustomobject]@{
+                Type         = 'organizationSettings'
+                Name         = $name
+                ValueType    = $valueType
+                DefaultValue = if ($valueMap.ContainsKey($name) -and $null -ne $valueMap[$name]) { [string]$valueMap[$name] } else { $null }
+                Description  = $description
             }
         }
     )
@@ -150,6 +294,7 @@ function Get-SetupConfigurationSettingValueGuidance {
         }
         'An empty string is valid when no value is required.'
         'Use $(ENV_VAR) as the whole value or inside text to resolve it per environment.'
+        'Add a Liquid filter for transforms, for example $(LINK | url_encode) or $(OPTIONAL | default: ''fallback'').'
     )
 }
 
@@ -172,18 +317,30 @@ function Get-SetupConfigurationSettingDevDefaults {
         return [pscustomobject]$defaults
     }
 
+    $runtimeEntries = @()
     try {
         $tokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId
         $connection = Get-DataverseConnection -Url $EnvironmentUrl -AccessToken $tokenCallback
+
+        $organization = $null
+        $organizationAttributes = @()
         try {
-            $organization = Get-DataverseRecord -Connection $connection -TableName 'organization' -Columns '*' | Select-Object -First 1
+            $organization = Get-DataverseOrganizationSettings -Connection $connection
             foreach ($property in @($organization.PSObject.Properties)) {
+                if ($property.Name -in @('Id', 'TableName')) { continue }
                 $defaults.organizationSettings[[string]$property.Name] = $property.Value
             }
         }
         catch {
             Write-Host "Could not read DEV organization settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
+        try {
+            $organizationAttributes = @(Get-DataverseAttributeMetadata -Connection $connection -EntityName 'organization' -UseMetadataCache)
+        }
+        catch {
+            Write-Host "Could not read DEV organization metadata from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+        $runtimeEntries += @(Get-SetupConfigurationSettingOrganizationEntries -AttributeMetadata $organizationAttributes -Values $organization)
 
         $orgDbSettings = [pscustomobject]@{}
         try {
@@ -191,6 +348,7 @@ function Get-SetupConfigurationSettingDevDefaults {
             foreach ($property in @($orgDbSettings.PSObject.Properties)) {
                 $defaults.orgDbOrgSettings[[string]$property.Name] = $property.Value
             }
+            $runtimeEntries += @(Get-SetupConfigurationSettingRuntimeEntries -Value $orgDbSettings -Type orgDbOrgSettings)
         }
         catch {
             Write-Host "Could not read DEV OrgDbOrgSettings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
@@ -228,20 +386,13 @@ function Get-SetupConfigurationSettingDevDefaults {
             foreach ($property in @($powerPlatformSettings.PSObject.Properties)) {
                 $defaults.powerPlatformSettings[[string]$property.Name] = $property.Value
             }
+            $runtimeEntries += @(Get-SetupConfigurationSettingRuntimeEntries -Value $powerPlatformSettings -Type powerPlatformSettings)
         }
         catch {
             Write-Host "Could not read DEV Power Platform settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
         }
 
-        $catalogByName = @{}
-        foreach ($entry in @(
-                (Get-SetupConfigurationSettingCatalog)
-                (Get-SetupConfigurationSettingRuntimeEntries -Value $orgDbSettings -Type orgDbOrgSettings)
-                (Get-SetupConfigurationSettingRuntimeEntries -Value $powerPlatformSettings -Type powerPlatformSettings)
-            )) {
-            $catalogByName["$($entry.Type)|$($entry.Name)".ToLowerInvariant()] = $entry
-        }
-        $defaults.Catalog = @($catalogByName.Values)
+        $defaults.Catalog = @(Merge-SetupConfigurationSettingCatalog -Catalog $defaults.Catalog -Additional $runtimeEntries)
     }
     catch {
         Write-Host "Could not read DEV settings from '$EnvironmentUrl': $($_.Exception.Message)" -ForegroundColor Yellow
@@ -256,7 +407,7 @@ function Invoke-SetupConfigurationSettingsEditor {
     .DESCRIPTION
         The property picker is searchable and shows catalog metadata in guidance.
         Existing values are the DEV defaults when available; values can contain
-        $(ENV_VAR) placeholders for per-environment values.
+        $(ENV_VAR) or $(ENV_VAR | filter) placeholders for per-environment values.
     #>
     [CmdletBinding()]
     param(
@@ -342,7 +493,8 @@ function Invoke-SetupConfigurationSettingsEditor {
         $selection = Select-FromMenu -Title 'Manage organization and Power Platform settings' -Items $rows -PromptGuidanceLines @(
             'Settings apply before deployment unless their postDeploy map is selected.',
             'Use $(ENV_VAR) inside a value to resolve it per environment.',
-            'The environment variable must exist at deployment time; an existing empty value is allowed.'
+            'Add a Liquid filter for transforms, for example $(LINK | url_encode).',
+            'The environment variable must exist at deployment time; an existing empty value is allowed unless a default filter is used.'
         ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
         if ($null -eq $selection) { return $settings }
 
@@ -356,7 +508,8 @@ function Invoke-SetupConfigurationSettingsEditor {
 
         if ($selection -eq 0) {
             $available = @($catalog | Where-Object {
-                    -not $settings[$_.Type].Contains($_.Name)
+                    $postDeployMapName = "postDeploy$($_.Type.Substring(0, 1).ToUpperInvariant())$($_.Type.Substring(1))"
+                    -not ($settings[$_.Type].Contains($_.Name) -or $settings[$postDeployMapName].Contains($_.Name))
                 })
             if ($available.Count -eq 0) {
                 Write-Host 'All catalog settings are already configured.' -ForegroundColor Yellow
@@ -379,7 +532,15 @@ function Invoke-SetupConfigurationSettingsEditor {
             $mapName = if ($phaseSelection -eq 0) { $entry.Type } else { "postDeploy$($entry.Type.Substring(0, 1).ToUpperInvariant())$($entry.Type.Substring(1))" }
             $defaultMap = $devMetadata.($entry.Type)
             $devValue = @($defaultMap.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
-            $defaultValue = if ($devValue.Count -gt 0) { [string]$defaultMap[$devValue[0]] } else { '' }
+            $defaultValue = if ($devValue.Count -gt 0) {
+                [string]$defaultMap[$devValue[0]]
+            }
+            elseif ($null -ne $entry.DefaultValue) {
+                [string]$entry.DefaultValue
+            }
+            else {
+                ''
+            }
             $value = & $readTextCommand `
                 -Prompt "$($entry.Name) value" `
                 -DefaultValue $defaultValue `
