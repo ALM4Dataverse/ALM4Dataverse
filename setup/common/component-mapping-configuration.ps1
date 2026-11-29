@@ -227,23 +227,25 @@ function Get-SetupSolutionComponentCandidate {
                         })
                 }
             }
+        }
 
-            # Plugin Package was added after the original solutioncomponent type catalog;
-            # query its solution lookup directly when the component feed does not expose it.
-            if (@($candidates | Where-Object { $_.SolutionId -eq $solutionId -and $_.Kind -eq 'Plug-in package' }).Count -eq 0) {
-                $pluginPackages = @(Get-DataverseRecord -Connection $Connection -TableName 'pluginpackage' -Columns @('pluginpackageid', 'name', 'uniquename', 'version') -FilterValues @{ solutionid = $solutionId })
-                foreach ($package in $pluginPackages) {
-                    $packageId = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'pluginpackageid')
-                    $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'uniquename')
-                    if ([string]::IsNullOrWhiteSpace($packageName)) { $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'name') }
-                    if ([string]::IsNullOrWhiteSpace($packageName)) { continue }
-                    $candidates.Add([pscustomobject]@{
-                            Id = $packageId; SolutionId = $solutionId; SolutionName = $solutionName
-                            Kind = 'Plug-in package'; Name = $packageName; DisplayName = $packageName
-                            Destination = "pluginpackages\$packageName\package\$packageName.nupkg"
-                            MatchTokens = @($packageName); ComponentType = 10039; IsMapped = $false; Mapping = $null
-                        })
-                }
+        # Plugin Package was added after the original solutioncomponent type catalog;
+        # query its solution lookup directly when the component feed does not expose it.
+        # This must run per solution, not per component: an empty component feed is
+        # exactly when the fallback is needed.
+        if (@($candidates | Where-Object { $_.SolutionId -eq $solutionId -and $_.Kind -eq 'Plug-in package' }).Count -eq 0) {
+            $pluginPackages = @(Get-DataverseRecord -Connection $Connection -TableName 'pluginpackage' -Columns @('pluginpackageid', 'name', 'uniquename', 'version') -FilterValues @{ solutionid = $solutionId })
+            foreach ($package in $pluginPackages) {
+                $packageId = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'pluginpackageid')
+                $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'uniquename')
+                if ([string]::IsNullOrWhiteSpace($packageName)) { $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'name') }
+                if ([string]::IsNullOrWhiteSpace($packageName)) { continue }
+                $candidates.Add([pscustomobject]@{
+                        Id = $packageId; SolutionId = $solutionId; SolutionName = $solutionName
+                        Kind = 'Plug-in package'; Name = $packageName; DisplayName = $packageName
+                        Destination = "pluginpackages\$packageName\package\$packageName.nupkg"
+                        MatchTokens = @($packageName); ComponentType = 10039; IsMapped = $false; Mapping = $null
+                    })
             }
         }
     }
@@ -672,15 +674,55 @@ function Test-SetupComponentCandidateMapping {
     foreach ($mapping in $mappings) {
         $destination = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'destination')
         $source = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'source')
-        $combined = "$destination|$source".Replace('\', '/').ToLowerInvariant()
         foreach ($token in @($Candidate.MatchTokens)) {
-            $normalizedToken = [string]$token
-            if (-not [string]::IsNullOrWhiteSpace($normalizedToken) -and $combined.Contains($normalizedToken.Replace('\', '/').ToLowerInvariant())) {
+            if ((Test-SetupComponentMappingTokenMatch -PathText $destination -Token ([string]$token)) -or
+                (Test-SetupComponentMappingTokenMatch -PathText $source -Token ([string]$token))) {
                 return [pscustomobject]@{ IsMapped = $true; Value = $mapping }
             }
         }
     }
     return [pscustomobject]@{ IsMapped = $false; Value = $null }
+}
+
+function Test-SetupComponentMappingTokenMatch {
+    <#
+    .SYNOPSIS
+        Tests whether one discovery token identifies a configured mapping path.
+    .DESCRIPTION
+        Tokens come from component names, so they must match whole path segments
+        rather than substrings. A bare token matches a segment exactly or as the file
+        stem, so 'Contoso' matches 'PluginAssemblies/Contoso.dll' but not
+        'PluginAssemblies/ContosoOther.dll'. A token containing separators is a web
+        resource prefix and must sit on segment boundaries.
+    .PARAMETER PathText
+        Configured mapping source or destination.
+    .PARAMETER Token
+        Candidate match token.
+    .OUTPUTS
+        System.Boolean
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$PathText,
+        [Parameter()][AllowEmptyString()][string]$Token
+    )
+
+    $normalizedToken = $Token.Replace('\', '/').Trim('/').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalizedToken)) { return $false }
+    $normalizedPath = $PathText.Replace('\', '/').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalizedPath)) { return $false }
+
+    if ($normalizedToken.Contains('/')) {
+        return [regex]::IsMatch($normalizedPath, '(^|/)' + [regex]::Escape($normalizedToken) + '(/|$)')
+    }
+
+    foreach ($segment in $normalizedPath.Split('/', [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($segment -eq $normalizedToken -or $segment.StartsWith($normalizedToken + '.')) {
+            return $true
+        }
+    }
+    return $false
 }
 
 function Get-SetupComponentMappingStatus {
@@ -937,6 +979,22 @@ function Read-SetupComponentMapping {
     }
     $source = Read-SetupComponentSourcePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title "$kind '$componentName'" -InitialRelativePath $defaultSource -AllowFiles:($mappingType -eq 'FileToFile') -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
     if ($null -eq $source) { return $null }
+    if ([string]::IsNullOrWhiteSpace($source)) {
+        Write-Host 'The repository root cannot be a mapping source; choose a folder or file inside it.' -ForegroundColor Yellow
+        return $null
+    }
+    # The pipeline requires a file for FileToFile and a directory for the other types.
+    $sourceFullPath = Join-Path $RepositoryRoot $source
+    if ($mappingType -eq 'FileToFile') {
+        if (-not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf)) {
+            Write-Host "FileToFile mapping source '$source' must be a file." -ForegroundColor Yellow
+            return $null
+        }
+    }
+    elseif (-not (Test-Path -LiteralPath $sourceFullPath -PathType Container)) {
+        Write-Host "Mapping source '$source' must be a folder for a $mappingType mapping." -ForegroundColor Yellow
+        return $null
+    }
 
     $defaultDestination = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'destination')
     if ([string]::IsNullOrWhiteSpace($defaultDestination) -and $Candidate) { $defaultDestination = [string]$Candidate.Destination }

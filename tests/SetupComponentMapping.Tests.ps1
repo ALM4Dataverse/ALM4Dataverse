@@ -271,6 +271,23 @@ Describe 'Dataverse solution component candidates' {
 
         @(Get-SetupSolutionComponentCandidate -Connection ([pscustomobject]@{}) -SolutionRecords $records).Count | Should -Be 0
     }
+
+    It 'discovers plug-in packages when the solution component feed is empty' {
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solutioncomponent' { return @() }
+                'pluginpackage' { return [pscustomobject]@{ pluginpackageid = 'package-id'; uniquename = 'Contoso.Plugins'; name = 'Contoso Plugins' } }
+                default { return $null }
+            }
+        }
+        $records = @([pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Contoso' })
+
+        $candidates = @(Get-SetupSolutionComponentCandidate -Connection ([pscustomobject]@{}) -SolutionRecords $records)
+
+        $candidates.Count | Should -Be 1
+        $candidates[0].Kind | Should -Be 'Plug-in package'
+        $candidates[0].Name | Should -Be 'Contoso.Plugins'
+    }
 }
 
 Describe 'Component mapping status and configuration persistence' {
@@ -341,6 +358,18 @@ Describe 'Component mapping status and configuration persistence' {
 
         (Test-SetupComponentCandidateMapping -Candidate $plugin -Solution $solution -RepositoryRoot $root).IsMapped | Should -BeTrue
         (Test-SetupComponentCandidateMapping -Candidate $unrelated -Solution $solution -RepositoryRoot $root).IsMapped | Should -BeFalse
+
+        $assembly = [pscustomobject]@{ Kind = 'Plug-in assembly'; SolutionName = 'Contoso'; MatchTokens = @('Contoso') }
+        $stemMatch = @{ name = 'Contoso'; mappings = @(@{ type = 'FileToFile'; source = 'plugins/Contoso.dll'; destination = 'PluginAssemblies/Contoso.dll' }) }
+        $stemOnly = @{ name = 'Contoso'; mappings = @(@{ type = 'FileToFile'; source = 'plugins/ContosoOther.dll'; destination = 'PluginAssemblies/ContosoOther.dll' }) }
+        $bundle = [pscustomobject]@{ Kind = 'Web resource bundle'; SolutionName = 'Contoso'; MatchTokens = @('contoso_/portal') }
+        $bundleMatch = @{ name = 'Contoso'; mappings = @(@{ type = 'Folder'; source = 'webresources/portals'; destination = 'WebResources/contoso_/portal' }) }
+        $bundlePrefix = @{ name = 'Contoso'; mappings = @(@{ type = 'Folder'; source = 'webresources/portals'; destination = 'WebResources/contoso_/portalLegacy' }) }
+
+        (Test-SetupComponentCandidateMapping -Candidate $assembly -Solution $stemMatch -RepositoryRoot $root).IsMapped | Should -BeTrue
+        (Test-SetupComponentCandidateMapping -Candidate $assembly -Solution $stemOnly -RepositoryRoot $root).IsMapped | Should -BeFalse
+        (Test-SetupComponentCandidateMapping -Candidate $bundle -Solution $bundleMatch -RepositoryRoot $root).IsMapped | Should -BeTrue
+        (Test-SetupComponentCandidateMapping -Candidate $bundle -Solution $bundlePrefix -RepositoryRoot $root).IsMapped | Should -BeFalse
         @(Get-SetupComponentMappingStatus -Candidates @() -SolutionEntries @($solution) -RepositoryRoot $root).Count | Should -Be 0
     }
 
@@ -479,6 +508,28 @@ Describe 'Component mapping prompt flows' {
         Mock Read-SetupComponentBuildCommand { @{ executable='npm'; arguments=@('run','build') } }
         $updated = Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -ExistingMapping @{ type='Folder'; source='webresources/old'; destination='WebResources/old' } -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $updated.buildCommand.executable | Should -Be 'npm'
+    }
+
+    It 'rejects an empty mapping source and a folder selected for FileToFile' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'plugins/Sample') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'plugins/Sample/Sample.dll') -Value 'binary'
+
+        $script:componentMenuChoices.Enqueue(1)
+        Mock Read-SetupComponentSourcePath { '' }
+        Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable | Should -BeNullOrEmpty
+
+        $script:componentMenuChoices.Enqueue(0)
+        Mock Read-SetupComponentSourcePath { 'plugins/Sample' }
+        Mock Read-TextWithDefault { 'PluginAssemblies/Sample.dll' }
+        Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable | Should -BeNullOrEmpty
+
+        $script:componentMenuChoices.Enqueue(0)
+        Mock Read-SetupComponentSourcePath { 'plugins/Sample/Sample.dll' }
+        Mock Read-TextWithDefault { 'PluginAssemblies/Sample.dll' }
+        $fileMapping = Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+        $fileMapping.type | Should -Be 'FileToFile'
+        $fileMapping.source | Should -Be 'plugins/Sample/Sample.dll'
     }
 
     It 'offers a BUILD command for a folder mapping without an npm project' {
