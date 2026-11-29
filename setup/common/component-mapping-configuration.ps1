@@ -331,6 +331,11 @@ function Get-SetupComponentRelativePath {
     if ([System.IO.Path]::IsPathRooted($Path) -or $Path -split '[/\\]' -contains '..') {
         throw "Repository path '$Path' must be relative and cannot contain '..' segments."
     }
+    if (@($Path -split '[/\\]') -contains '.git') {
+        # Publication restores preserved sources into the live work root, so allowing
+        # .git here could overwrite Git metadata.
+        throw "Repository path '$Path' cannot target Git metadata."
+    }
     $relative = [System.IO.Path]::GetRelativePath($root, $resolved).Replace('\', '/')
     if ($relative -eq '.') {
         return ''
@@ -975,6 +980,12 @@ function Read-SetupComponentMapping {
             'Plug-in assembly' { 'plugins' }
             'Web resource bundle' { 'webresources' }
             default { '' }
+        }
+        # The browser resolves its initial path before rendering, and the usual case is
+        # that the first component's folder does not exist yet.
+        if (-not [string]::IsNullOrWhiteSpace($defaultSource) -and
+            -not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $defaultSource) -PathType Container)) {
+            $defaultSource = ''
         }
     }
     $source = Read-SetupComponentSourcePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title "$kind '$componentName'" -InitialRelativePath $defaultSource -AllowFiles:($mappingType -eq 'FileToFile') -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef

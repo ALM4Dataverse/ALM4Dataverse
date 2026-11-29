@@ -38,6 +38,8 @@ Describe 'Component mapping discovery and repository browser' {
         Get-SetupComponentRelativePath -RepositoryRoot $root -Path 'plugins/Example' | Should -Be 'plugins/Example'
         Get-SetupComponentRelativePath -RepositoryRoot $root -Path '' | Should -Be ''
         { Get-SetupComponentRelativePath -RepositoryRoot $root -Path '../outside' } | Should -Throw '*must remain inside*'
+        { Get-SetupComponentRelativePath -RepositoryRoot $root -Path '.git/config' } | Should -Throw '*Git metadata*'
+        { Get-SetupComponentRelativePath -RepositoryRoot $root -Path 'plugins/.GIT/hooks' } | Should -Throw '*Git metadata*'
     }
 
     It 'adds the first mapping and Code App without a null array entry' {
@@ -404,8 +406,11 @@ Describe 'Component mapping status and configuration persistence' {
         New-Item -ItemType Directory -Path $outside -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $outside 'secret.txt') -Value 'secret'
         $solutions = @(@{
-                mappings = @(@{ type = 'Folder'; source = '../outside'; destination = 'WebResources/outside' })
-                codeApps = @('../outside')
+                mappings = @(
+                    @{ type = 'Folder'; source = '../outside'; destination = 'WebResources/outside' }
+                    @{ type = 'Folder'; source = '.git/hooks'; destination = 'WebResources/hooks' }
+                )
+                codeApps = @('../outside', '.git')
             })
 
         $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root -Solutions $solutions -Verbose 4>$null
@@ -508,6 +513,26 @@ Describe 'Component mapping prompt flows' {
         Mock Read-SetupComponentBuildCommand { @{ executable='npm'; arguments=@('run','build') } }
         $updated = Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -ExistingMapping @{ type='Folder'; source='webresources/old'; destination='WebResources/old' } -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $updated.buildCommand.executable | Should -Be 'npm'
+    }
+
+    It 'starts the source browser at the repository root when the default folder is absent' {
+        $root = Join-Path $TestDrive 'repo-defaults'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $script:capturedInitialPaths = [System.Collections.Generic.List[string]]::new()
+        Mock Read-SetupComponentSourcePath {
+            $script:capturedInitialPaths.Add([string]$InitialRelativePath)
+            return $null
+        }
+        $candidate = [pscustomobject]@{ Kind = 'Plug-in assembly'; DisplayName = 'Contoso'; Destination = 'PluginAssemblies/Contoso.dll' }
+
+        $script:componentMenuChoices.Enqueue(0)
+        Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -Candidate $candidate -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable | Should -BeNullOrEmpty
+        $script:capturedInitialPaths[0] | Should -Be ''
+
+        New-Item -ItemType Directory -Path (Join-Path $root 'plugins') -Force | Out-Null
+        $script:componentMenuChoices.Enqueue(0)
+        Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -Candidate $candidate -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable | Should -BeNullOrEmpty
+        $script:capturedInitialPaths[1] | Should -Be 'plugins'
     }
 
     It 'rejects an empty mapping source and a folder selected for FileToFile' {
