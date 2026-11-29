@@ -293,6 +293,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -313,6 +314,7 @@ function Invoke-GitHubSetupArtifactGeneration {
     Update-AlmConfigInRepoClone `
         -Solutions $Solutions `
         -Data $Data `
+        -AssetsAndHooks $AssetsAndHooks `
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
@@ -395,6 +397,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -506,6 +509,7 @@ function Publish-GitHubBranchSetupChange {
             -PromotionMode $PromotionMode `
             -Solutions $Solutions `
             -Data $Data `
+            -AssetsAndHooks $AssetsAndHooks `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `
@@ -628,7 +632,8 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -665,6 +670,7 @@ function Get-GitHubSetupArtifactsPreview {
             -PromotionMode $PromotionMode `
             -Solutions $solutions `
             -Data $Data `
+            -AssetsAndHooks $AssetsAndHooks `
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
@@ -738,6 +744,13 @@ function Invoke-GitHubBranchAwareSetupApply {
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
+    $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    if ($null -ne $assetsAndHooks) {
+        $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
+        if ($assetAndHookErrors.Count -gt 0) {
+            throw "Assets and hooks have $($assetAndHookErrors.Count) error(s); fix them before applying: $($assetAndHookErrors[0].Message)"
+        }
+    }
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -765,6 +778,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -PromotionMode $PromotionMode `
                 -Solutions $solutions `
                 -Data $data `
+                -AssetsAndHooks $assetsAndHooks `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

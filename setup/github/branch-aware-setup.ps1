@@ -156,6 +156,8 @@ function Invoke-GitHubBranchAwareSetup {
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
+            AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            AssetsAndHooksChanged = $false
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             # Checker rows are explicit global overrides read from the same config as
             # the other editors. The configured flag keeps the BUILD-validation default
@@ -1018,6 +1020,43 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure assets and hooks'
+                HelpDocRelativePath = 'docs/config/alm-config.md'
+                InputSignature = {
+                    $configuration = $wizardState.AssetsAndHooks
+                    @(
+                        @($configuration.Assets) -join ','
+                        @($configuration.Hooks.Keys | Sort-Object | ForEach-Object { "$_=$(@($configuration.Hooks[$_]) -join ',')" })
+                    ) -join ';'
+                }
+                Summary = {
+                    $configuration = $wizardState.AssetsAndHooks
+                    $hookCount = @($configuration.Hooks.Keys).Count
+                    "Assets: $(@($configuration.Assets).Count); hook stages: $hookCount"
+                }
+                Action = {
+                    $repositoryRoot = $CloneRoot
+                    $editResult = Invoke-SetupDeploymentAssetAndHookEditor `
+                        -RepositoryRoot $repositoryRoot `
+                        -Configuration $wizardState.AssetsAndHooks `
+                        -HelpDocRelativePath 'docs/config/alm-config.md' `
+                        -HelpRef $ALM4DataverseRef
+                    if ($null -eq $editResult) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.AssetsAndHooks = $editResult.Configuration
+                    $wizardState.AssetsAndHooksChanged = [bool]$wizardState.AssetsAndHooksChanged -or [bool]$editResult.Changed
+                    $assetAndHookIssues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $repositoryRoot -Configuration $wizardState.AssetsAndHooks)
+                    foreach ($assetAndHookIssue in $assetAndHookIssues) {
+                        Write-Host "$($assetAndHookIssue.Severity): $($assetAndHookIssue.Message)" -ForegroundColor Yellow
+                    }
+                    if (@($assetAndHookIssues | Where-Object { $_.Severity -eq 'Error' }).Count -gt 0) {
+                        Write-Host 'Fix the assets and hooks above before continuing; setup will not apply them.' -ForegroundColor Yellow
+                    }
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Advanced'
                 HelpDocRelativePath = 'docs/config/github-secrets.md'
                 InputSignature = {
@@ -1134,7 +1173,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -ConfigurationSettings $wizardState.ConfigurationSettings `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
-                        -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null })
+                        -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
+                        -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null })
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {
@@ -1195,6 +1235,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                             'Data entries'            = [string]@($wizardState.DataEntries).Count
+                            'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
                             'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
