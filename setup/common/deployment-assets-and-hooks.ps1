@@ -376,9 +376,10 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        $items.Add('Edit assets'); $actions.Add([pscustomobject]@{ Kind = 'Assets' })
+        $items.Add("Edit assets ($(@($current.Assets).Count) configured)"); $actions.Add([pscustomobject]@{ Kind = 'Assets' })
         foreach ($stage in $stages) {
-            $items.Add("Edit hook: $stage"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
+            $stageValue = if ($current.Hooks.Contains($stage) -and @($current.Hooks[$stage]).Count -gt 0) { @($current.Hooks[$stage]) -join ', ' } else { 'not set' }
+            $items.Add("Edit hook: $stage ($stageValue)"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
         }
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
