@@ -563,7 +563,10 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
 
                     & git -C $WorkRoot rebase $forkSyncState.UpstreamRef 2>&1 | Out-Host
                     if ($LASTEXITCODE -ne 0) {
-                        throw "Git rebase failed - resolve conflicts manually in '$RepositoryFullName'."
+                        # The user cannot resolve conflicts in this disposable work root, and
+                        # an in-progress rebase would break Retry, so restore it before failing.
+                        & git -C $WorkRoot rebase --abort 2>&1 | Out-Host
+                        throw "Git rebase failed because '$RepositoryFullName' and '$Reference' changed the same lines. Choose the reset update strategy to force-align '$RepositoryFullName' with '$Reference', or leave it unchanged, then run setup again."
                     }
 
                     $rebasePushOutput = @(& git -C $WorkRoot push --force-with-lease origin $DefaultBranch 2>&1)

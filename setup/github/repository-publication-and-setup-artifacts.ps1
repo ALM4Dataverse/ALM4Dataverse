@@ -405,6 +405,7 @@ function Publish-GitHubBranchSetupChange {
 
     Push-Location $RepoRoot
     $previousErrorActionPreference = $ErrorActionPreference
+    $sourcePreservationRoot = $null
     try {
         $ErrorActionPreference = 'Continue'
         & git fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1 | Out-Null
@@ -412,8 +413,12 @@ function Publish-GitHubBranchSetupChange {
             throw 'Failed to refresh remote branches before publishing.'
         }
 
+        # Snapshot mapped source folders before resetting so edits to tracked files
+        # survive too, not only files added while setup was running.
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
+        Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
 
         & git ls-remote --exit-code --heads origin $ConfiguredBranch 2>&1 | Out-Null
         $targetBranchExistsOnOrigin = ($LASTEXITCODE -eq 0)
@@ -510,6 +515,7 @@ function Publish-GitHubBranchSetupChange {
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
     }
     finally {
+        Remove-SetupConfiguredSourcePreservation -PreservationRoot $sourcePreservationRoot
         $ErrorActionPreference = $previousErrorActionPreference
         Pop-Location
     }
@@ -632,7 +638,13 @@ function Get-GitHubSetupArtifactsPreview {
         -BranchStates $BranchStates `
         -RemovedBranchNames (Get-GitHubSetupRemovedBranchName -BranchStates $BranchStates -ExistingSetupState $ExistingSetupState -DefaultBranch $DefaultBranch)
     $solutions = if ($SolutionResult) { @($SolutionResult.Solutions) } else { $null }
-    $previewRelativePaths = @(Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop | ForEach-Object { [string]$_.Name })
+    $previewRelativePaths = @(
+        Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
+            ForEach-Object { [string]$_.Name }
+        Get-ChildItem -LiteralPath $RepoRoot -Force -ErrorAction Stop |
+            Where-Object { $_.Name -notin @('.git', 'alm-config.psd1') } |
+            ForEach-Object { [string]$_.Name }
+    ) | Sort-Object -Unique
     if ('alm-config.psd1' -notin $previewRelativePaths) {
         $previewRelativePaths += 'alm-config.psd1'
     }

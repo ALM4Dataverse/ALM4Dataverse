@@ -473,6 +473,69 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'component-mapping-menu'
+            Provider = 'common'
+            ExpectedText = 'Refresh repository and solution components'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-main-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure plug-ins, Code Apps and web resources'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-source-location'
+            Provider = 'common'
+            ExpectedText = 'Browse files already in the repository'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-type'
+            Provider = 'common'
+            ExpectedText = 'Folder - map a source folder'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-destination'
+            Provider = 'common'
+            ExpectedText = 'Solution package destination'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-build-command'
+            Provider = 'common'
+            ExpectedText = 'Configure a BUILD command for this mapping?'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-code-app-publish-method'
+            Provider = 'common'
+            ExpectedText = 'Patch the solution package before import'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-edit'
+            Provider = 'common'
+            ExpectedText = 'Edit a configured mapping'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-browser'
+            Provider = 'common'
+            ExpectedText = 'Refresh folder list from disk'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'data-configuration'
             Provider = 'common'
             ExpectedText = 'Add a data entry'
@@ -540,7 +603,7 @@ function Get-CaptureScene {
                 [ordered]@{ waitText = 'categories (contoso_category)'; timeoutMs = 15000 }
                 [ordered]@{ clickText = 'categories (contoso_category) -> data/contoso_category' }
             )
-            WebWaitText = 'Table logical name'
+            WebWaitText = 'Table: contoso_category'
         },
         [pscustomobject]@{
             Name = 'data-entry-deletion'
@@ -1969,6 +2032,90 @@ switch ($scene) {
         Select-OrderedSolution `
             -AvailableSolutions $availableSolutions `
             -InitiallySelectedSolutions @($availableSolutions[0], $availableSolutions[1]) | Out-Null
+    }
+    'component-mapping-menu' {
+        $solution = @{ name = 'ContosoApp'; mappings = @(@{ type = 'Folder'; source = 'webresources/contoso'; destination = 'WebResources\Contoso' }); codeApps = @('code-apps/portal') }
+        $candidate = [pscustomobject]@{ Kind = 'Code App'; SolutionName = 'ContosoApp'; DisplayName = 'Customer Portal'; MatchTokens = @('Customer Portal') }
+        Invoke-SetupComponentMappingEditor `
+            -SolutionEntries @($solution) `
+            -Candidates @($candidate) `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-main-menu' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure plug-ins, Code Apps and web resources'
+                Summary = '1 unmapped: 1 code app'
+                Warning = '1 suitable solution component is not mapped.'
+                IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Configure data'; Summary = 'Not configured'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'component-mapping-source-location' {
+        Select-FromMenu -Title "Locate source files for Code App 'Customer Portal'" -Items @(
+            'Browse files already in the repository'
+            'I will add files to the repository now, then refresh'
+            'Enter a repository-relative path manually'
+            'Skip this mapping for now'
+        ) -PromptGuidanceLines @(
+            'Setup works in a temporary clone of the selected repository.'
+            'Add files now, then refresh the folder browser without leaving setup.'
+        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-type' {
+        Select-FromMenu -Title 'Mapping type for Web resource bundle' -Items @(
+            'FileToFile - one source file to one solution file'
+            'Folder - map a source folder'
+            'FileToPath - map matching files into a solution folder'
+        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-destination' {
+        Read-TextWithDefault -Prompt 'Solution package destination' -DefaultValue 'WebResources\contoso_/portal' -PromptGuidanceLines @(
+            'Use the path from the unpacked solution, relative to solutions/<name>.'
+            'Folder mappings target a folder; FileToFile mappings target a file.'
+        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-build-command' {
+        Read-YesNo -Prompt 'Configure a BUILD command for this mapping?' -PromptGuidanceLines @(
+            'The command runs before BUILD packs the solution.'
+            'EXPORT never runs mapping build commands.'
+        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-code-app-publish-method' {
+        Select-FromMenu -Title "Publish method for Code App 'Customer Portal'" -Items @(
+            'Patch the solution package before import (recommended)'
+            'Use PAC code push after import'
+        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-edit' {
+        $solution = @{ name = 'ContosoApp'; mappings = @(@{ type = 'Folder'; source = 'webresources/contoso'; destination = 'WebResources\Contoso' }); codeApps = @() }
+        Invoke-SetupComponentMappingEditor `
+            -SolutionEntries @($solution) `
+            -Candidates @() `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-browser' {
+        $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
+        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'code-apps/portal') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-apps/portal/power.config.json') -Value '{"appDisplayName":"Customer Portal"}'
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-apps/portal/package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-apps/portal/package-lock.json') -Value '{}'
+        Select-SetupRepositoryPath `
+            -RepositoryRoot $captureRepositoryRoot `
+            -InitialRelativePath 'code-apps' `
+            -Title 'Select Code App project folder' `
+            -RepositoryBranch '' `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'data-configuration' {
         $dataEntries = @(

@@ -828,6 +828,17 @@ h3 {
   background: var(--neutral-background-1);
 }
 
+.step-card.is-warning {
+  border-color: var(--warning-border);
+  background: var(--warning-background);
+}
+
+.step-card.is-warning .step-index,
+.step-card.is-warning .step-badge {
+  background: var(--warning-background);
+  color: var(--warning-foreground);
+}
+
 .step-card.is-locked,
 .step-card.is-blocked {
   color: var(--neutral-foreground-disabled);
@@ -3189,6 +3200,7 @@ $script:SetupWebUiJavaScript = @'
       var classes = 'step-card';
       if (step.complete) { classes += ' is-complete'; }
       if (step.active) { classes += ' is-active'; }
+      if (step.status === 'warning') { classes += ' is-warning'; }
       if (step.status === 'locked') { classes += ' is-locked'; }
       if (step.status === 'blocked') { classes += ' is-blocked'; }
       var subitems = asArray(step.subItems);
@@ -3198,7 +3210,7 @@ $script:SetupWebUiJavaScript = @'
         : '';
       return '<article class="' + classes + '" aria-labelledby="step-title-' + step.index + '">' +
         '<button class="step-card-main" type="button" data-wizard-step="' + step.index + '">' +
-        '<span class="step-index">' + (step.complete ? icon('check') : escapeHtml(String(step.index + 1).padStart(2, '0'))) + '</span>' +
+        '<span class="step-index">' + (step.status === 'warning' ? icon('warning') : step.complete ? icon('check') : escapeHtml(String(step.index + 1).padStart(2, '0'))) + '</span>' +
         '<span class="step-main"><span class="step-title-row"><span class="step-title" id="step-title-' + step.index + '">' + escapeHtml(step.name) + '</span>' +
         '<span class="step-badge">' + escapeHtml(step.statusLabel) + '</span></span>' +
         (step.summary ? '<span class="step-summary">' + escapeHtml(step.summary) + '</span>' : '') +

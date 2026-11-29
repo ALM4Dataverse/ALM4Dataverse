@@ -1,0 +1,1256 @@
+function Get-SetupComponentSolutionName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Solution)
+
+    foreach ($propertyName in @('name', 'UniqueName', 'uniquename', 'FriendlyName', 'friendlyname')) {
+        $value = [string](Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName $propertyName)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            return $value
+        }
+    }
+
+    if ($Solution -is [string] -and -not [string]::IsNullOrWhiteSpace($Solution)) {
+        return $Solution
+    }
+
+    return ''
+}
+
+function Get-SetupComponentSolutionId {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Solution)
+
+    foreach ($propertyName in @('solutionid', 'SolutionId', 'solutionId')) {
+        $value = [string](Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName $propertyName)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            return $value.Trim('{}')
+        }
+    }
+
+    return ''
+}
+
+function ConvertTo-SetupSolutionConfigEntry {
+    <#
+    .SYNOPSIS
+        Converts selected Dataverse solution records into editable config entries.
+    .DESCRIPTION
+        Keeps existing mappings, Code App paths and custom solution settings when a
+        solution selection is refreshed. Dataverse discovery metadata is retained in
+        the returned object only and is ignored by the config writer.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$SelectedSolutions = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$ExistingSolutions = @()
+    )
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($selectedSolution in @($SelectedSolutions)) {
+        $solutionName = Get-SetupComponentSolutionName -Solution $selectedSolution
+        if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            continue
+        }
+
+        $existing = @($ExistingSolutions | Where-Object {
+                (Get-SetupComponentSolutionName -Solution $_) -ieq $solutionName
+            } | Select-Object -First 1)
+        $entry = if ($existing.Count -gt 0) {
+            Copy-SetupDataValue -Value $existing[0]
+        }
+        else {
+            @{}
+        }
+
+        $entry['name'] = $solutionName
+        if (-not $entry.ContainsKey('deployUnmanaged')) {
+            $entry['deployUnmanaged'] = $false
+        }
+        $solutionId = Get-SetupComponentSolutionId -Solution $selectedSolution
+        if (-not [string]::IsNullOrWhiteSpace($solutionId)) {
+            $entry['_solutionId'] = $solutionId
+        }
+        $friendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSolution -PropertyName 'friendlyname')
+        if ([string]::IsNullOrWhiteSpace($friendlyName)) {
+            $friendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSolution -PropertyName 'FriendlyName')
+        }
+        if (-not [string]::IsNullOrWhiteSpace($friendlyName)) {
+            $entry['_friendlyName'] = $friendlyName
+        }
+        $entries.Add($entry)
+    }
+
+    return @($entries.ToArray())
+}
+
+function Get-SetupSolutionComponentCandidate {
+    <#
+    .SYNOPSIS
+        Discovers plug-in assemblies, Code Apps and complex web resources.
+    .DESCRIPTION
+        Uses solutioncomponent root records and resolves only the component tables
+        needed by the setup editor. Web resources are grouped by their repository-like
+        path prefix so a bundle can be mapped with one Folder directive. Components
+        that are not represented by the current Dataverse version are ignored rather
+        than guessed from unrelated metadata.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionRecords = @()
+    )
+
+    $candidates = [System.Collections.Generic.List[object]]::new()
+    $webResourceDetails = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($solution in @($SolutionRecords)) {
+        $solutionId = Get-SetupComponentSolutionId -Solution $solution
+        $solutionName = Get-SetupComponentSolutionName -Solution $solution
+        if ([string]::IsNullOrWhiteSpace($solutionId) -or [string]::IsNullOrWhiteSpace($solutionName)) {
+            continue
+        }
+
+        $components = @(Get-DataverseRecord -Connection $Connection -TableName 'solutioncomponent' -Columns @('componenttype', 'objectid', 'rootsolutioncomponentid') -FilterValues @{ solutionid = $solutionId })
+        foreach ($component in $components) {
+            $componentTypeValue = Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'componenttype'
+            $objectId = [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'objectid')
+            if ($null -eq $componentTypeValue -or [string]::IsNullOrWhiteSpace($objectId)) {
+                continue
+            }
+
+            $componentType = [int]$componentTypeValue
+            switch ($componentType) {
+                10039 {
+                    $package = Get-DataverseRecord -Connection $Connection -TableName 'pluginpackage' -Columns @('pluginpackageid', 'name', 'uniquename', 'version') -FilterValues @{ pluginpackageid = $objectId } | Select-Object -First 1
+                    if ($null -eq $package) {
+                        continue
+                    }
+                    $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'uniquename')
+                    if ([string]::IsNullOrWhiteSpace($packageName)) {
+                        $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'name')
+                    }
+                    if ([string]::IsNullOrWhiteSpace($packageName)) {
+                        continue
+                    }
+                    $candidates.Add([pscustomobject]@{
+                            Id            = $objectId
+                            SolutionId    = $solutionId
+                            SolutionName  = $solutionName
+                            Kind          = 'Plug-in package'
+                            Name          = $packageName
+                            DisplayName   = $packageName
+                            Destination   = "pluginpackages\$packageName\package\$packageName.nupkg"
+                            MatchTokens   = @($packageName)
+                            ComponentType = $componentType
+                            IsMapped      = $false
+                            Mapping       = $null
+                        })
+                }
+                91 {
+                    $assembly = Get-DataverseRecord -Connection $Connection -TableName 'pluginassembly' -Columns @('pluginassemblyid', 'name', 'version', 'packageid') -FilterValues @{ pluginassemblyid = $objectId } | Select-Object -First 1
+                    if ($null -eq $assembly) {
+                        continue
+                    }
+                    $assemblyName = [string](Get-OptionalObjectPropertyValue -InputObject $assembly -PropertyName 'name')
+                    if ([string]::IsNullOrWhiteSpace($assemblyName)) {
+                        continue
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $assembly -PropertyName 'packageid'))) { continue }
+                    $kind = 'Plug-in assembly'
+                    $destination = "PluginAssemblies\$assemblyName.dll"
+                    $candidates.Add([pscustomobject]@{
+                            Id                 = $objectId
+                            SolutionId         = $solutionId
+                            SolutionName       = $solutionName
+                            Kind               = $kind
+                            Name               = $assemblyName
+                            DisplayName        = $assemblyName
+                            Destination        = $destination
+                            MatchTokens        = @($assemblyName)
+                            ComponentType      = $componentType
+                            IsMapped            = $false
+                            Mapping             = $null
+                        })
+                }
+                300 {
+                    $canvasApp = Get-DataverseRecord -Connection $Connection -TableName 'canvasapp' -Columns @('canvasappid', 'name', 'displayname', 'canvasapptype') -FilterValues @{ canvasappid = $objectId } | Select-Object -First 1
+                    if ($null -eq $canvasApp -or [int](Get-OptionalObjectPropertyValue -InputObject $canvasApp -PropertyName 'canvasapptype') -ne 4) {
+                        continue
+                    }
+                    $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $canvasApp -PropertyName 'displayname')
+                    $schemaName = [string](Get-OptionalObjectPropertyValue -InputObject $canvasApp -PropertyName 'name')
+                    if ([string]::IsNullOrWhiteSpace($displayName)) {
+                        $displayName = $schemaName
+                    }
+                    if ([string]::IsNullOrWhiteSpace($displayName)) {
+                        continue
+                    }
+                    $candidates.Add([pscustomobject]@{
+                            Id                 = $objectId
+                            SolutionId         = $solutionId
+                            SolutionName       = $solutionName
+                            Kind               = 'Code App'
+                            Name               = $schemaName
+                            DisplayName        = $displayName
+                            Destination        = ''
+                            MatchTokens        = @($displayName, $schemaName)
+                            ComponentType      = $componentType
+                            IsMapped            = $false
+                            Mapping             = $null
+                        })
+                }
+                61 {
+                    $webResource = Get-DataverseRecord -Connection $Connection -TableName 'webresource' -Columns @('webresourceid', 'name', 'displayname', 'webresourcetype') -FilterValues @{ webresourceid = $objectId } | Select-Object -First 1
+                    if ($null -eq $webResource) {
+                        continue
+                    }
+                    $resourceName = [string](Get-OptionalObjectPropertyValue -InputObject $webResource -PropertyName 'name')
+                    $resourceType = [int](Get-OptionalObjectPropertyValue -InputObject $webResource -PropertyName 'webresourcetype')
+                    if ([string]::IsNullOrWhiteSpace($resourceName) -or $resourceType -notin @(1, 2, 3)) {
+                        continue
+                    }
+                    $normalizedName = $resourceName.Replace('\', '/')
+                    $slashIndex = $normalizedName.LastIndexOf('/')
+                    $groupName = if ($slashIndex -gt 0) { $normalizedName.Substring(0, $slashIndex) } else { $normalizedName }
+                    $webResourceDetails.Add([pscustomobject]@{
+                            Id           = $objectId
+                            SolutionId   = $solutionId
+                            SolutionName = $solutionName
+                            Name         = $normalizedName
+                            GroupName    = $groupName
+                            DisplayName  = [string](Get-OptionalObjectPropertyValue -InputObject $webResource -PropertyName 'displayname')
+                            ResourceType = $resourceType
+                        })
+                }
+            }
+        }
+
+        # Plugin Package was added after the original solutioncomponent type catalog;
+        # query its solution lookup directly when the component feed does not expose it.
+        # This must run per solution, not per component: an empty component feed is
+        # exactly when the fallback is needed.
+        if (@($candidates | Where-Object { $_.SolutionId -eq $solutionId -and $_.Kind -eq 'Plug-in package' }).Count -eq 0) {
+            $pluginPackages = @(Get-DataverseRecord -Connection $Connection -TableName 'pluginpackage' -Columns @('pluginpackageid', 'name', 'uniquename', 'version') -FilterValues @{ solutionid = $solutionId })
+            foreach ($package in $pluginPackages) {
+                $packageId = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'pluginpackageid')
+                $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'uniquename')
+                if ([string]::IsNullOrWhiteSpace($packageName)) { $packageName = [string](Get-OptionalObjectPropertyValue -InputObject $package -PropertyName 'name') }
+                if ([string]::IsNullOrWhiteSpace($packageName)) { continue }
+                $candidates.Add([pscustomobject]@{
+                        Id = $packageId; SolutionId = $solutionId; SolutionName = $solutionName
+                        Kind = 'Plug-in package'; Name = $packageName; DisplayName = $packageName
+                        Destination = "pluginpackages\$packageName\package\$packageName.nupkg"
+                        MatchTokens = @($packageName); ComponentType = 10039; IsMapped = $false; Mapping = $null
+                    })
+            }
+        }
+    }
+
+    foreach ($group in @($webResourceDetails | Group-Object { "$($_.SolutionId)|$($_.GroupName)" })) {
+        $items = @($group.Group)
+        if ($items.Count -eq 0) {
+            continue
+        }
+        $first = $items[0]
+        $matchTokens = @($items | ForEach-Object { $_.Name; $_.GroupName } | Select-Object -Unique)
+        $candidates.Add([pscustomobject]@{
+                Id                 = ($items | ForEach-Object { $_.Id } | Sort-Object) -join ','
+                SolutionId         = [string]$first.SolutionId
+                SolutionName       = [string]$first.SolutionName
+                Kind               = 'Web resource bundle'
+                Name               = [string]$first.GroupName
+                DisplayName        = "$(if ([string]::IsNullOrWhiteSpace([string]$first.DisplayName)) { $first.GroupName } else { $first.DisplayName }) ($($items.Count) resource$(if ($items.Count -eq 1) { '' } else { 's' }))"
+                Destination        = "WebResources\$($first.GroupName.Replace('/', '\'))"
+                MatchTokens        = $matchTokens
+                ComponentType      = 61
+                IsMapped            = $false
+                Mapping             = $null
+            })
+    }
+
+    return @($candidates.ToArray() | Sort-Object SolutionName, Kind, Name)
+}
+
+function Get-SetupSolutionComponentCandidateFromEnvironment {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionRecords = @()
+    )
+
+    $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl
+    if ([string]::IsNullOrWhiteSpace($normalizedUrl)) {
+        throw 'A Dataverse environment URL is required to discover solution components.'
+    }
+    if (@($SolutionRecords).Count -eq 0) {
+        return @()
+    }
+
+    $accessTokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $normalizedUrl -TenantId $TenantId
+    $connection = Invoke-WithSpectreStatus -Status 'Connecting to discover solution components...' -ScriptBlock {
+        Get-DataverseConnection -Url $normalizedUrl -AccessToken $accessTokenCallback
+    }
+    if (-not $connection) {
+        throw "Failed to connect to Dataverse environment '$normalizedUrl'."
+    }
+
+    try {
+        return @(Invoke-WithSpectreStatus -Status 'Discovering plug-ins, Code Apps and web resources...' -ScriptBlock {
+                Get-SetupSolutionComponentCandidate -Connection $connection -SolutionRecords $SolutionRecords
+            })
+    }
+    finally {
+        if ($connection -is [System.IDisposable]) {
+            $connection.Dispose()
+        }
+    }
+}
+
+function Get-SetupComponentRelativePath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Path
+    )
+
+    $root = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    $resolved = [System.IO.Path]::GetFullPath((Join-Path $root $Path))
+    $prefix = $root.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $resolved.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+        -not $resolved.Equals($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Repository path '$Path' must remain inside '$RepositoryRoot'."
+    }
+
+    if ([System.IO.Path]::IsPathRooted($Path) -or $Path -split '[/\\]' -contains '..') {
+        throw "Repository path '$Path' must be relative and cannot contain '..' segments."
+    }
+    if (@($Path -split '[/\\]') -contains '.git') {
+        # Publication restores preserved sources into the live work root, so allowing
+        # .git here could overwrite Git metadata.
+        throw "Repository path '$Path' cannot target Git metadata."
+    }
+    $relative = [System.IO.Path]::GetRelativePath($root, $resolved).Replace('\', '/')
+    if ($relative -eq '.') {
+        return ''
+    }
+    return $relative.Trim('/')
+}
+
+function Get-SetupConfiguredSourcePath {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Solutions = @())
+
+    $paths = [System.Collections.Generic.List[string]]::new()
+    foreach ($solution in @($Solutions)) {
+        foreach ($mapping in @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'mappings'))) {
+            $source = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'source')
+            if (-not [string]::IsNullOrWhiteSpace($source) -and $source -notmatch '%[^%]+%' -and -not [System.IO.Path]::IsPathRooted($source)) {
+                $paths.Add($source.Replace('\', '/'))
+            }
+        }
+        foreach ($codeApp in @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeApps'))) {
+            $path = [string]$codeApp
+            if (-not [string]::IsNullOrWhiteSpace($path) -and -not [System.IO.Path]::IsPathRooted($path)) {
+                $paths.Add($path.Replace('\', '/'))
+            }
+        }
+    }
+    return @($paths.ToArray() | Sort-Object -Unique)
+}
+
+function Save-SetupConfiguredSourcePath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @()
+    )
+
+    $sourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions)
+    if ($sourcePaths.Count -eq 0) { return $null }
+    $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))
+    New-Item -ItemType Directory -Path $preservationRoot -Force | Out-Null
+    try {
+        foreach ($configuredPath in $sourcePaths) {
+            # Hand-edited configuration can hold traversal values; never copy from
+            # outside the checkout or write them back outside it.
+            try {
+                $relativePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $configuredPath
+            }
+            catch {
+                Write-Verbose "Skipping configured source path '$configuredPath': $($_.Exception.Message)"
+                continue
+            }
+            if ([string]::IsNullOrWhiteSpace($relativePath)) { continue }
+            $sourcePath = Join-Path $RepositoryRoot $relativePath
+            if (-not (Test-Path -LiteralPath $sourcePath)) { continue }
+            $destinationPath = Join-Path $preservationRoot $relativePath
+            New-Item -ItemType Directory -Path (Split-Path -Parent $destinationPath) -Force | Out-Null
+            Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Recurse -Force
+        }
+        return $preservationRoot
+    }
+    catch {
+        if (Test-Path -LiteralPath $preservationRoot) { Remove-Item -LiteralPath $preservationRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        throw
+    }
+}
+
+function Restore-SetupConfiguredSourcePath {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowNull()][string]$PreservationRoot
+    )
+    if ([string]::IsNullOrWhiteSpace($PreservationRoot) -or -not (Test-Path -LiteralPath $PreservationRoot -PathType Container)) { return }
+    $copyTree = {
+        param([string]$SourcePath, [string]$DestinationPath)
+        New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null
+        foreach ($item in @(Get-ChildItem -LiteralPath $SourcePath -Force)) {
+            $targetPath = Join-Path $DestinationPath $item.Name
+            if ($item.PSIsContainer) {
+                & $copyTree $item.FullName $targetPath
+            }
+            else {
+                Copy-Item -LiteralPath $item.FullName -Destination $targetPath -Force
+            }
+        }
+    }
+    & $copyTree $PreservationRoot $RepositoryRoot
+}
+
+function Remove-SetupConfiguredSourcePreservation {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param([Parameter()][AllowNull()][string]$PreservationRoot)
+    if (-not [string]::IsNullOrWhiteSpace($PreservationRoot) -and (Test-Path -LiteralPath $PreservationRoot)) {
+        if ($PSCmdlet.ShouldProcess($PreservationRoot, 'Remove preserved setup source files')) {
+            Remove-Item -LiteralPath $PreservationRoot -Recurse -Force -ErrorAction Stop
+        }
+    }
+}
+
+function Get-SetupRepositoryPathEntry {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyString()][string]$RelativePath = ''
+    )
+
+    $currentRelativePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $RelativePath
+    $currentPath = if ([string]::IsNullOrWhiteSpace($currentRelativePath)) { $RepositoryRoot } else { Join-Path $RepositoryRoot $currentRelativePath }
+    if (-not (Test-Path -LiteralPath $currentPath -PathType Container)) {
+        throw "Repository folder '$currentRelativePath' does not exist."
+    }
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in @(Get-ChildItem -LiteralPath $currentPath -Force | Sort-Object @{ Expression = { -not $_.PSIsContainer } }, Name)) {
+        if ($item.Name -eq '.git' -or $item.Name -eq 'node_modules') {
+            continue
+        }
+        $relativeItemPath = if ([string]::IsNullOrWhiteSpace($currentRelativePath)) { $item.Name } else { "$currentRelativePath/$($item.Name)" }
+        $markers = [System.Collections.Generic.List[string]]::new()
+        if ($item.PSIsContainer) {
+            if (@(Get-ChildItem -LiteralPath $item.FullName -Filter '*.csproj' -File -ErrorAction SilentlyContinue).Count -gt 0) { $markers.Add('project') }
+            if (Test-Path -LiteralPath (Join-Path $item.FullName 'power.config.json')) { $markers.Add('Code App') }
+            if (Test-Path -LiteralPath (Join-Path $item.FullName 'package.json')) { $markers.Add('npm') }
+        }
+        $entries.Add([pscustomobject]@{
+                Name         = [string]$item.Name
+                RelativePath = $relativeItemPath.Replace('\', '/')
+                IsDirectory  = [bool]$item.PSIsContainer
+                Markers      = @($markers)
+            })
+    }
+
+    return @($entries.ToArray())
+}
+
+function Sync-SetupRepositoryWorkingTreeFromRemote {
+    <#
+    .SYNOPSIS
+        Fast-forwards the setup working tree before rescanning repository paths.
+    .DESCRIPTION
+        Refuses to merge over local changes. A disk-only refresh remains available
+        when the user has placed files in the setup working tree without committing.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$Branch = 'main'
+    )
+
+    if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot '.git'))) {
+        throw "Repository refresh is unavailable because '$RepositoryRoot' is not a Git working tree."
+    }
+    $status = @(& git -C $RepositoryRoot status --porcelain 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not inspect repository changes before refresh: $($status -join ' ')"
+    }
+    if ($status.Count -gt 0) {
+        throw 'The setup working tree has local changes. Use disk refresh, or commit/publish those changes before refreshing from the remote.'
+    }
+
+    $fetchOutput = @(& git -C $RepositoryRoot fetch origin $Branch 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not fetch branch '$Branch': $($fetchOutput -join ' ')"
+    }
+    $mergeOutput = @(& git -C $RepositoryRoot merge --ff-only "origin/$Branch" 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not fast-forward branch '$Branch': $($mergeOutput -join ' ')"
+    }
+}
+
+function Select-SetupRepositoryPath {
+    <#
+    .SYNOPSIS
+        Browses folders/files below the setup repository root.
+    .DESCRIPTION
+        The menu deliberately refreshes the live filesystem on every loop. Users can
+        add files in another window, choose disk refresh, and continue without leaving
+        setup. Remote refresh is separate and refuses to overwrite local changes.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][switch]$AllowFiles,
+        [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    $currentPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $InitialRelativePath
+    while ($true) {
+            $entries = @(Get-SetupRepositoryPathEntry -RepositoryRoot $RepositoryRoot -RelativePath $currentPath)
+        $labels = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+
+        $selectLabel = if ([string]::IsNullOrWhiteSpace($currentPath)) { 'Select repository root' } else { "Select current folder: $currentPath" }
+        $labels.Add($selectLabel)
+        $actions.Add([pscustomobject]@{ Kind = 'Select'; Path = $currentPath })
+
+        foreach ($entry in $entries) {
+            if (-not $entry.IsDirectory -and -not $AllowFiles) {
+                continue
+            }
+            $kind = if ($entry.IsDirectory) { 'Folder' } else { 'File' }
+            $markerText = if (@($entry.Markers).Count -gt 0) { " [$(@($entry.Markers) -join ', ')]" } else { '' }
+            $labels.Add("${kind}: $($entry.Name)$markerText")
+            $actions.Add([pscustomobject]@{ Kind = if ($entry.IsDirectory) { 'Enter' } else { 'Select' }; Path = $entry.RelativePath })
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($currentPath)) {
+            $parentPath = Split-Path -Path $currentPath -Parent
+            if ([string]::IsNullOrWhiteSpace($parentPath)) { $parentPath = '' }
+            $labels.Add("Up to $(if ([string]::IsNullOrWhiteSpace($parentPath)) { 'repository root' } else { $parentPath })")
+            $actions.Add([pscustomobject]@{ Kind = 'Enter'; Path = $parentPath.Replace('\', '/') })
+        }
+        $labels.Add('Refresh folder list from disk')
+        $actions.Add([pscustomobject]@{ Kind = 'Refresh' })
+        if (-not [string]::IsNullOrWhiteSpace($RepositoryBranch)) {
+            $labels.Add("Fetch '$RepositoryBranch' from remote and refresh")
+            $actions.Add([pscustomobject]@{ Kind = 'RemoteRefresh' })
+        }
+        $labels.Add('Enter a repository-relative path')
+        $actions.Add([pscustomobject]@{ Kind = 'Manual' })
+        $labels.Add('Back')
+        $actions.Add([pscustomobject]@{ Kind = 'Back' })
+
+        $selected = Select-FromMenu `
+            -Title "$Title - $(if ([string]::IsNullOrWhiteSpace($currentPath)) { 'repository root' } else { $currentPath })" `
+            -Items $labels.ToArray() `
+            -PromptGuidanceLines @(
+                'Choose a folder or file below the application repository.',
+                'Refresh from disk after adding files while setup is open.',
+                'Remote refresh is fast-forward only and never overwrites local changes.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selected) {
+            return $null
+        }
+
+        $action = $actions[$selected]
+        switch ($action.Kind) {
+            'Select' { return [string]$action.Path }
+            'Enter' { $currentPath = [string]$action.Path }
+            'Refresh' { continue }
+            'RemoteRefresh' {
+                try {
+                    Sync-SetupRepositoryWorkingTreeFromRemote -RepositoryRoot $RepositoryRoot -Branch $RepositoryBranch
+                    Write-Host "Fetched '$RepositoryBranch' and refreshed the repository browser." -ForegroundColor Green
+                }
+                catch {
+                    Write-Host "Remote refresh failed: $($_.Exception.Message)" -ForegroundColor Yellow
+                }
+            }
+            'Manual' {
+                $manualPath = Read-TextWithDefault `
+                    -Prompt 'Repository-relative path' `
+                    -DefaultValue $currentPath `
+                    -PromptGuidanceLines @('Use / separators and do not use absolute paths or .. segments.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                try {
+                    $normalizedManualPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $manualPath.Trim()
+                    $manualFullPath = Join-Path $RepositoryRoot $normalizedManualPath
+                    if (-not (Test-Path -LiteralPath $manualFullPath)) {
+                        throw "Path '$normalizedManualPath' does not exist in the repository."
+                    }
+                    if ((Test-Path -LiteralPath $manualFullPath -PathType Leaf) -and -not $AllowFiles) {
+                        throw 'Select a folder, not a file, for this component.'
+                    }
+                    return $normalizedManualPath
+                }
+                catch {
+                    Write-Host "Path was not accepted: $($_.Exception.Message)" -ForegroundColor Yellow
+                }
+            }
+            'Back' { return $null }
+        }
+    }
+}
+
+function Get-SetupComponentMappingItem {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @()
+    )
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    for ($solutionIndex = 0; $solutionIndex -lt @($SolutionEntries).Count; $solutionIndex++) {
+        $solution = $SolutionEntries[$solutionIndex]
+        $solutionName = Get-SetupComponentSolutionName -Solution $solution
+        $mappings = @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'mappings') | Where-Object { $null -ne $_ })
+        for ($mappingIndex = 0; $mappingIndex -lt $mappings.Count; $mappingIndex++) {
+            if ($null -eq $mappings[$mappingIndex]) { continue }
+            $items.Add([pscustomobject]@{ Kind = 'Mapping'; SolutionIndex = $solutionIndex; ItemIndex = $mappingIndex; SolutionName = $solutionName; Value = $mappings[$mappingIndex] })
+        }
+        $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeApps') | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) })
+        for ($codeAppIndex = 0; $codeAppIndex -lt $codeApps.Count; $codeAppIndex++) {
+            $items.Add([pscustomobject]@{ Kind = 'Code App'; SolutionIndex = $solutionIndex; ItemIndex = $codeAppIndex; SolutionName = $solutionName; Value = [string]$codeApps[$codeAppIndex] })
+        }
+    }
+    return @($items.ToArray())
+}
+
+function Test-SetupComponentCandidateMapping {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)]$Candidate,
+        [Parameter(Mandatory)]$Solution,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    if ($Candidate.Kind -eq 'Code App') {
+        foreach ($configuredPath in @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeApps')) {
+            $path = [string]$configuredPath
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            $fullPath = Join-Path $RepositoryRoot $path
+            $powerConfigPath = Join-Path $fullPath 'power.config.json'
+            if (-not (Test-Path -LiteralPath $powerConfigPath -PathType Leaf)) { continue }
+            try {
+                $powerConfig = Get-Content -LiteralPath $powerConfigPath -Raw | ConvertFrom-Json
+            }
+            catch {
+                continue
+            }
+            if ([string]$powerConfig.appDisplayName -ieq [string]$Candidate.DisplayName) {
+                return [pscustomobject]@{ IsMapped = $true; Value = $path }
+            }
+        }
+        return [pscustomobject]@{ IsMapped = $false; Value = $null }
+    }
+
+    $mappings = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'mappings')
+    foreach ($mapping in $mappings) {
+        $destination = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'destination')
+        $source = [string](Get-OptionalObjectPropertyValue -InputObject $mapping -PropertyName 'source')
+        foreach ($token in @($Candidate.MatchTokens)) {
+            if ((Test-SetupComponentMappingTokenMatch -PathText $destination -Token ([string]$token)) -or
+                (Test-SetupComponentMappingTokenMatch -PathText $source -Token ([string]$token))) {
+                return [pscustomobject]@{ IsMapped = $true; Value = $mapping }
+            }
+        }
+    }
+    return [pscustomobject]@{ IsMapped = $false; Value = $null }
+}
+
+function Test-SetupComponentMappingTokenMatch {
+    <#
+    .SYNOPSIS
+        Tests whether one discovery token identifies a configured mapping path.
+    .DESCRIPTION
+        Tokens come from component names, so they must match whole path segments
+        rather than substrings. A bare token matches a segment exactly or as the file
+        stem, so 'Contoso' matches 'PluginAssemblies/Contoso.dll' but not
+        'PluginAssemblies/ContosoOther.dll'. A token containing separators is a web
+        resource prefix and must sit on segment boundaries.
+    .PARAMETER PathText
+        Configured mapping source or destination.
+    .PARAMETER Token
+        Candidate match token.
+    .OUTPUTS
+        System.Boolean
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$PathText,
+        [Parameter()][AllowEmptyString()][string]$Token
+    )
+
+    $normalizedToken = $Token.Replace('\', '/').Trim('/').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalizedToken)) { return $false }
+    $normalizedPath = $PathText.Replace('\', '/').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalizedPath)) { return $false }
+
+    if ($normalizedToken.Contains('/')) {
+        return [regex]::IsMatch($normalizedPath, '(^|/)' + [regex]::Escape($normalizedToken) + '(/|$)')
+    }
+
+    foreach ($segment in $normalizedPath.Split('/', [System.StringSplitOptions]::RemoveEmptyEntries)) {
+        if ($segment -eq $normalizedToken -or $segment.StartsWith($normalizedToken + '.')) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-SetupComponentMappingStatus {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Candidates = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @(),
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    foreach ($candidate in @($Candidates)) {
+        $solution = @($SolutionEntries | Where-Object { (Get-SetupComponentSolutionName -Solution $_) -ieq [string]$candidate.SolutionName } | Select-Object -First 1)
+        $mapping = if ($solution.Count -gt 0) { Test-SetupComponentCandidateMapping -Candidate $candidate -Solution $solution[0] -RepositoryRoot $RepositoryRoot } else { [pscustomobject]@{ IsMapped = $false; Value = $null } }
+        [pscustomobject]@{
+            Candidate = $candidate
+            IsMapped  = [bool]$mapping.IsMapped
+            Mapping   = $mapping.Value
+        }
+    }
+}
+
+function Get-SetupComponentMappingInputSignature {
+    <#
+    .SYNOPSIS
+        Builds the wizard input signature for the component-mapping step.
+    .DESCRIPTION
+        Returns the selected solution names joined with ';'. Solution data is absent
+        until the solutions step runs, and the entrypoints enable
+        Set-StrictMode -Version Latest, so this must not dereference a null value.
+    .PARAMETER SolutionData
+        Provider solution selection result, or null before solutions are configured.
+    .OUTPUTS
+        System.String
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$SolutionData)
+
+    $solutions = @(Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'Solutions' |
+            Where-Object { $null -ne $_ })
+    return (@($solutions | ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') }) -join ';')
+}
+
+function Get-SetupComponentMappingSummary {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$SolutionData,
+        [Parameter()][AllowEmptyCollection()][object[]]$Candidates = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @(),
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    if ($null -eq $SolutionData) {
+        return 'Configure solutions first'
+    }
+    $statuses = @(Get-SetupComponentMappingStatus -Candidates $Candidates -SolutionEntries $SolutionEntries -RepositoryRoot $RepositoryRoot)
+    if ($statuses.Count -eq 0) {
+        return 'None detected (optional)'
+    }
+    $unmapped = @($statuses | Where-Object { -not $_.IsMapped })
+    if ($unmapped.Count -gt 0) {
+        $kinds = @($unmapped | Group-Object { $_.Candidate.Kind } | ForEach-Object { "$($_.Count) $($_.Name.ToLowerInvariant())" })
+        return "$($unmapped.Count) unmapped: $($kinds -join ', ')"
+    }
+    return "$($statuses.Count) mapped component$(if ($statuses.Count -eq 1) { '' } else { 's' })"
+}
+
+function Get-SetupComponentMappingWarning {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$SolutionData,
+        [Parameter()][AllowEmptyCollection()][object[]]$Candidates = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @(),
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    if ($null -eq $SolutionData) { return '' }
+    $statuses = @(Get-SetupComponentMappingStatus -Candidates $Candidates -SolutionEntries $SolutionEntries -RepositoryRoot $RepositoryRoot)
+    $unmapped = @($statuses | Where-Object { -not $_.IsMapped })
+    if ($unmapped.Count -eq 0) { return '' }
+    return "$($unmapped.Count) suitable solution component$(if ($unmapped.Count -eq 1) { '' } else { 's' }) is not mapped."
+}
+
+function Show-SetupComponentMappingTable {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Statuses = @()
+    )
+
+    $rows = @(
+        foreach ($status in @($Statuses)) {
+            $candidate = $status.Candidate
+            , @(
+                [string]$candidate.SolutionName
+                [string]$candidate.DisplayName
+                [string]$candidate.Kind
+                $(if ($status.IsMapped) { 'Mapped' } else { 'Unmapped' })
+                # Code App entries are stored as a project path string; mappings are objects.
+                $(if ($status.Mapping -is [string]) { [string]$status.Mapping } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'source') } else { '<not mapped>' })
+                $(if ($status.Mapping -is [string]) { [string]$candidate.Destination } elseif ($status.Mapping) { [string](Get-OptionalObjectPropertyValue -InputObject $status.Mapping -PropertyName 'destination') } else { [string]$candidate.Destination })
+            )
+        }
+    )
+    if ($null -ne (Get-SetupWebHost)) {
+        Add-SetupWebContentBlock -Block ([ordered]@{
+                type    = 'table'
+                heading = 'Solution component mappings'
+                columns = @('Solution', 'Component', 'Kind', 'Status', 'Source', 'Destination')
+                rows    = $rows
+            })
+        return
+    }
+
+    if (@($Statuses).Count -eq 0) {
+        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No plug-ins, Code Apps or complex web resources were discovered.[/]')
+        return
+    }
+    $table = New-SpectreTable -Columns @('Solution', 'Component', 'Kind', 'Status', 'Source', 'Destination')
+    foreach ($row in $rows) {
+        Add-SpectreTableRow -Table $table -Cells $row
+    }
+    [Spectre.Console.AnsiConsole]::Write($table)
+}
+
+function Read-SetupComponentSourcePath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
+        [Parameter()][switch]$AllowFiles,
+        [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    $locationChoice = Select-FromMenu `
+        -Title "Locate source files for $Title" `
+        -Items @(
+            'Browse files already in the repository'
+            'I will add files to the repository now, then refresh'
+            'Enter a repository-relative path manually'
+            'Skip this mapping for now'
+        ) `
+        -PromptGuidanceLines @(
+            'Setup works in a temporary clone of the selected repository.',
+            'You can add files there or push them to the configured branch, then refresh the browser.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    if ($null -eq $locationChoice -or $locationChoice -eq 3) {
+        return $null
+    }
+
+    if ($locationChoice -eq 1) {
+        Write-Host "Add the files below the setup repository working folder: $RepositoryRoot" -ForegroundColor Yellow
+        Wait-ForUserAcknowledgement -Message 'Add the files now, then continue to refresh the repository browser.'
+    }
+    if ($locationChoice -eq 2) {
+        $manualPath = Read-TextWithDefault -Prompt 'Repository-relative source path' -DefaultValue $InitialRelativePath -AllowEmpty -PromptGuidanceLines @(
+                'Use a relative path below the repository root. The path must exist before applying setup.'
+            ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        if ([string]::IsNullOrWhiteSpace($manualPath)) { return $null }
+        try {
+            $normalizedPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $manualPath.Trim()
+            $fullPath = Join-Path $RepositoryRoot $normalizedPath
+            if (-not (Test-Path -LiteralPath $fullPath)) {
+                throw "Path '$normalizedPath' does not exist in the repository."
+            }
+            if ((Test-Path -LiteralPath $fullPath -PathType Leaf) -and -not $AllowFiles) {
+                throw 'Select a folder, not a file, for this component.'
+            }
+            return $normalizedPath
+        }
+        catch {
+            # A typo must not abort the optional step; report it and let the user retry.
+            Write-Host "Path was not accepted: $($_.Exception.Message)" -ForegroundColor Yellow
+            return $null
+        }
+    }
+
+    return Select-SetupRepositoryPath -RepositoryRoot $RepositoryRoot -InitialRelativePath $InitialRelativePath -Title $Title -AllowFiles:$AllowFiles -RepositoryBranch $RepositoryBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+}
+
+function Read-SetupComponentBuildCommand {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()]$ExistingCommand,
+        [Parameter(Mandatory)][string]$DefaultWorkingDirectory,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $hasCommand = Read-YesNo -Prompt 'Configure a BUILD command for this mapping?' -PromptGuidanceLines @(
+        'The command runs before BUILD packs the solution. EXPORT never runs mapping build commands.'
+    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -DefaultNo:($null -eq $ExistingCommand)
+    if (-not $hasCommand) { return $null }
+    $existingExecutable = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'executable')
+    $existingArguments = @((Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'arguments')) -join ', '
+    $existingWorkingDirectory = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'workingDirectory')
+    $executable = Read-TextWithDefault -Prompt 'Build executable' -DefaultValue $(if ($existingExecutable) { $existingExecutable } else { 'dotnet' }) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    $argumentsText = Read-TextWithDefault -Prompt 'Build arguments (comma-separated)' -DefaultValue $existingArguments -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    $workingDirectory = Read-TextWithDefault -Prompt 'Build working directory' -DefaultValue $(if ($existingWorkingDirectory) { $existingWorkingDirectory } else { $DefaultWorkingDirectory }) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    $command = [ordered]@{
+        executable = $executable.Trim()
+        arguments = @($argumentsText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        workingDirectory = $workingDirectory.Trim()
+    }
+    if ($ExistingCommand -and $null -ne (Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'name')) {
+        $command['name'] = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'name')
+    }
+    return $command
+}
+
+function Read-SetupComponentMapping {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RepositoryBranch,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][AllowNull()]$Candidate,
+        [Parameter()][AllowNull()]$ExistingMapping,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    if ([string]::IsNullOrWhiteSpace($SolutionName)) {
+        throw 'SolutionName is required to configure a component mapping.'
+    }
+
+    $existingType = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'type')
+    $kind = if ($Candidate) { [string]$Candidate.Kind } else { 'Custom mapping' }
+    $componentName = if ($Candidate -and -not [string]::IsNullOrWhiteSpace([string]$Candidate.DisplayName)) { [string]$Candidate.DisplayName } else { $kind }
+    $mappingType = if ($existingType) { $existingType } elseif ($kind -eq 'Web resource bundle') { 'Folder' } else { 'FileToFile' }
+    if ($null -eq $ExistingMapping) {
+        $typeChoice = Select-FromMenu -Title "Mapping type for $kind" -Items @('FileToFile - one source file to one solution file', 'Folder - map a source folder', 'FileToPath - map matching files into a solution folder') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        if ($null -eq $typeChoice) { return $null }
+        $mappingType = @('FileToFile', 'Folder', 'FileToPath')[$typeChoice]
+    }
+
+    $defaultSource = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'source')
+    if ([string]::IsNullOrWhiteSpace($defaultSource) -and $Candidate) {
+        $defaultSource = switch ($kind) {
+            'Plug-in package' { 'plugins' }
+            'Plug-in assembly' { 'plugins' }
+            'Web resource bundle' { 'webresources' }
+            default { '' }
+        }
+        # The browser resolves its initial path before rendering, and the usual case is
+        # that the first component's folder does not exist yet.
+        if (-not [string]::IsNullOrWhiteSpace($defaultSource) -and
+            -not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $defaultSource) -PathType Container)) {
+            $defaultSource = ''
+        }
+    }
+    $source = Read-SetupComponentSourcePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title "$kind '$componentName'" -InitialRelativePath $defaultSource -AllowFiles:($mappingType -eq 'FileToFile') -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+    if ($null -eq $source) { return $null }
+    if ([string]::IsNullOrWhiteSpace($source)) {
+        Write-Host 'The repository root cannot be a mapping source; choose a folder or file inside it.' -ForegroundColor Yellow
+        return $null
+    }
+    # The pipeline requires a file for FileToFile and a directory for the other types.
+    $sourceFullPath = Join-Path $RepositoryRoot $source
+    if ($mappingType -eq 'FileToFile') {
+        if (-not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf)) {
+            Write-Host "FileToFile mapping source '$source' must be a file." -ForegroundColor Yellow
+            return $null
+        }
+    }
+    elseif (-not (Test-Path -LiteralPath $sourceFullPath -PathType Container)) {
+        Write-Host "Mapping source '$source' must be a folder for a $mappingType mapping." -ForegroundColor Yellow
+        return $null
+    }
+
+    $defaultDestination = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'destination')
+    if ([string]::IsNullOrWhiteSpace($defaultDestination) -and $Candidate) { $defaultDestination = [string]$Candidate.Destination }
+    $destination = Read-TextWithDefault -Prompt 'Solution package destination' -DefaultValue $defaultDestination -PromptGuidanceLines @(
+        'Use the path from the unpacked solution, relative to solutions/<name>.',
+        'For Folder use a folder. For FileToFile use a file name. For FileToPath use a destination folder.'
+    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    if ([string]::IsNullOrWhiteSpace($destination)) {
+        if ($Candidate -and -not [string]::IsNullOrWhiteSpace([string]$Candidate.Destination)) {
+            $destination = [string]$Candidate.Destination
+        }
+        else {
+            throw 'A solution package destination is required.'
+        }
+    }
+
+    $sourceFolder = if (Test-Path -LiteralPath (Join-Path -Path $RepositoryRoot -ChildPath $source) -PathType Container) { $source } else { Split-Path -Path $source -Parent }
+    if ([string]::IsNullOrWhiteSpace($sourceFolder)) { $sourceFolder = '.' }
+    # The mapping contract allows buildCommand on every type, and non-npm sources such as
+    # .NET plug-in folders also need a BUILD step, so always offer it.
+    $buildCommand = Read-SetupComponentBuildCommand -ExistingCommand (Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'buildCommand') -DefaultWorkingDirectory $sourceFolder -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+
+    $mapping = [ordered]@{ type = $mappingType; source = $source; destination = $destination }
+    if ($null -ne $buildCommand) { $mapping['buildCommand'] = $buildCommand }
+    return $mapping
+}
+
+function Read-SetupCodeAppPath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RepositoryBranch,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $path = Read-SetupComponentSourcePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title $Title -InitialRelativePath $InitialRelativePath -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+    if ($null -eq $path) { return $null }
+    $fullPath = Join-Path $RepositoryRoot $path
+    foreach ($requiredFile in @('power.config.json', 'package.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $fullPath $requiredFile) -PathType Leaf)) {
+            throw "Code App folder '$path' must contain '$requiredFile'."
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $fullPath 'package-lock.json') -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $fullPath 'npm-shrinkwrap.json') -PathType Leaf)) {
+        throw "Code App folder '$path' must contain package-lock.json or npm-shrinkwrap.json."
+    }
+    return $path
+}
+
+function Add-SetupComponentMappingToSolution {
+    param([Parameter(Mandatory)]$Solution, [Parameter(Mandatory)]$Mapping)
+    # A missing property yields $null, and @($null) has one element, which would write a
+    # $null entry into alm-config.psd1 that later build stages reject.
+    $mappings = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'mappings' | Where-Object { $null -ne $_ })
+    $Solution['mappings'] = @($mappings) + @($Mapping)
+}
+
+function Add-SetupCodeAppToSolution {
+    param([Parameter(Mandatory)]$Solution, [Parameter(Mandatory)][string]$Path)
+    $codeApps = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeApps' | Where-Object { $null -ne $_ })
+    if (@($codeApps | Where-Object { [string]$_ -ieq $Path }).Count -eq 0) {
+        $Solution['codeApps'] = @($codeApps) + @($Path)
+    }
+}
+
+function Invoke-SetupComponentMappingEditor {
+    <#
+    .SYNOPSIS
+        Edits optional mappings and Code App paths for selected solutions.
+    .DESCRIPTION
+        Returns a component mapping result with editable solution entries and the
+        latest discovery candidates. The editor never writes alm-config.psd1; the
+        provider publication path persists the returned entries atomically with the
+        rest of setup generation.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$Candidates = @(),
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][scriptblock]$RefreshDiscovery,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $currentSolutions = @($SolutionEntries | ForEach-Object { Copy-SetupDataValue -Value $_ })
+    $currentCandidates = @($Candidates)
+    $changed = $false
+
+    # A wrong folder or missing project file must return the user to the menu rather than
+    # aborting the whole optional step.
+    $readCodeAppPath = {
+        param([string]$Title, [string]$InitialRelativePath)
+        try {
+            return Read-SetupCodeAppPath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title $Title -InitialRelativePath $InitialRelativePath -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+        }
+        catch {
+            Write-Host "$($_.Exception.Message) The Code App stays unchanged; choose the folder again when it is ready." -ForegroundColor Yellow
+            return $null
+        }
+    }
+    $readCodeAppPublishMethod = {
+        param([string]$Title, [string]$CurrentMethod)
+        $methodArguments = @{
+            Title                         = $Title
+            Items                         = @('Patch the solution package before import (recommended)', 'Use PAC code push after import')
+            PromptGuidanceDocRelativePath = $HelpDocRelativePath
+            PromptGuidanceRef             = $HelpRef
+        }
+        if (-not [string]::IsNullOrWhiteSpace($CurrentMethod)) {
+            $currentLabel = if ($CurrentMethod -eq 'pac') { 'PAC code push after import' } else { 'patch the solution package before import' }
+            $methodArguments['PromptGuidanceLines'] = @("Current method: $currentLabel.")
+        }
+        return Select-FromMenu @methodArguments
+    }
+
+    while ($true) {
+        Write-Section -Message 'Configure plug-ins, Code Apps and web resources' -GuidanceLines @(
+            'This optional step maps source-controlled files into the selected solutions.',
+            'A warning remains on the main menu when a suitable discovered component is not mapped.',
+            'Use Refresh when files or solution components are added while setup is running.'
+        ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
+        $statuses = @(Get-SetupComponentMappingStatus -Candidates $currentCandidates -SolutionEntries $currentSolutions -RepositoryRoot $RepositoryRoot)
+        Show-SetupComponentMappingTable -Statuses $statuses
+        Write-Host ''
+
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        foreach ($status in @($statuses | Where-Object { -not $_.IsMapped })) {
+            $items.Add("Map $($status.Candidate.Kind): $($status.Candidate.DisplayName) ($($status.Candidate.SolutionName))")
+            $actions.Add([pscustomobject]@{ Kind = 'MapCandidate'; Candidate = $status.Candidate })
+        }
+        $items.Add('Add a custom plug-in or web resource mapping')
+        $actions.Add([pscustomobject]@{ Kind = 'AddMapping' })
+        $items.Add('Add a Code App')
+        $actions.Add([pscustomobject]@{ Kind = 'AddCodeApp' })
+        $configuredItems = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions)
+        if ($configuredItems.Count -gt 0) {
+            $items.Add('Edit a configured mapping')
+            $actions.Add([pscustomobject]@{ Kind = 'Edit' })
+            $items.Add('Remove a configured mapping')
+            $actions.Add([pscustomobject]@{ Kind = 'Remove' })
+        }
+        $items.Add('Refresh repository and solution components')
+        $actions.Add([pscustomobject]@{ Kind = 'Refresh' })
+        $items.Add('Done')
+        $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu -Title 'Manage component mappings' -Items $items.ToArray() -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+        if ($null -eq $selection) {
+            # Back closes the optional step the same way Done does. Returning $null would
+            # discard every mapping added in this pass, which users read as data loss.
+            return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
+        }
+        $action = $actions[$selection]
+        switch ($action.Kind) {
+            'MapCandidate' {
+                $candidate = $action.Candidate
+                $solution = @($currentSolutions | Where-Object { (Get-SetupComponentSolutionName -Solution $_) -ieq [string]$candidate.SolutionName } | Select-Object -First 1)
+                if ($solution.Count -eq 0) { throw "Selected solution '$($candidate.SolutionName)' is not available for mapping." }
+                if ($candidate.Kind -eq 'Code App') {
+                    $path = & $readCodeAppPath -Title "Code App '$($candidate.DisplayName)'" -InitialRelativePath ''
+                    if ($null -ne $path) {
+                        Add-SetupCodeAppToSolution -Solution $solution[0] -Path $path
+                        $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $solution[0] -PropertyName 'codeAppPublishMethod')
+                        $publishMethod = & $readCodeAppPublishMethod -Title "Publish method for Code App '$($candidate.DisplayName)'" -CurrentMethod $currentMethod
+                        if ($null -ne $publishMethod) { $solution[0]['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod] }
+                        $changed = $true
+                    }
+                }
+                else {
+                    $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName $candidate.SolutionName -Candidate $candidate -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                    if ($null -ne $mapping) { Add-SetupComponentMappingToSolution -Solution $solution[0] -Mapping $mapping; $changed = $true }
+                }
+            }
+            'AddMapping' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before adding a mapping.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the new mapping' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName (Get-SetupComponentSolutionName -Solution $currentSolutions[$solutionIndex]) -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -ne $mapping) { Add-SetupComponentMappingToSolution -Solution $currentSolutions[$solutionIndex] -Mapping $mapping; $changed = $true }
+            }
+            'AddCodeApp' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before adding a Code App.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the Code App' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = & $readCodeAppPath -Title 'Code App' -InitialRelativePath ''
+                if ($null -ne $path) {
+                    Add-SetupCodeAppToSolution -Solution $currentSolutions[$solutionIndex] -Path $path
+                    $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $currentSolutions[$solutionIndex] -PropertyName 'codeAppPublishMethod')
+                    $publishMethod = & $readCodeAppPublishMethod -Title 'Code App publish method' -CurrentMethod $currentMethod
+                    if ($null -ne $publishMethod) { $currentSolutions[$solutionIndex]['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod] }
+                    $changed = $true
+                }
+            }
+            'Edit' {
+                $labels = @($configuredItems | ForEach-Object {
+                        if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" }
+                    })
+                $editIndex = Select-FromMenu -Title 'Select a configured component' -Items $labels
+                if ($null -eq $editIndex) { continue }
+                $item = $configuredItems[$editIndex]
+                $solution = $currentSolutions[$item.SolutionIndex]
+                if ($item.Kind -eq 'Code App') {
+                    $path = & $readCodeAppPath -Title "Code App '$($item.Value)'" -InitialRelativePath ([string]$item.Value)
+                    if ($null -ne $path) {
+                        $codeApps = @($solution.codeApps); $codeApps[$item.ItemIndex] = $path; $solution['codeApps'] = $codeApps; $changed = $true
+                        $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeAppPublishMethod')
+                        $publishMethod = & $readCodeAppPublishMethod -Title 'Code App publish method' -CurrentMethod $currentMethod
+                        if ($null -ne $publishMethod) { $solution['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod]; $changed = $true }
+                    }
+                }
+                else {
+                    $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName $item.SolutionName -ExistingMapping $item.Value -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                    if ($null -ne $mapping) { $mappings = @($solution.mappings); $mappings[$item.ItemIndex] = $mapping; $solution['mappings'] = $mappings; $changed = $true }
+                }
+            }
+            'Remove' {
+                $labels = @($configuredItems | ForEach-Object { if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" } })
+                $removeIndex = Select-FromMenu -Title 'Select a configured component to remove' -Items $labels
+                if ($null -eq $removeIndex) { continue }
+                $item = $configuredItems[$removeIndex]
+                $solution = $currentSolutions[$item.SolutionIndex]
+                $confirm = Read-YesNo -Prompt "Remove this $($item.Kind) from the setup configuration?" -DefaultNo
+                if (-not $confirm) { continue }
+                if ($item.Kind -eq 'Code App') { $solution['codeApps'] = @($solution.codeApps | Where-Object { $_ -ne $item.Value }) } else { $solution['mappings'] = @($solution.mappings | Where-Object { $_ -ne $item.Value }) }
+                $changed = $true
+            }
+            'Refresh' {
+                if ($RefreshDiscovery) {
+                    $refreshResult = & $RefreshDiscovery
+                    if ($refreshResult -and $refreshResult.PSObject.Properties.Name -contains 'Candidates') { $currentCandidates = @($refreshResult.Candidates) }
+                }
+                Write-Host 'Repository and solution component discovery refreshed.' -ForegroundColor Green
+            }
+            'Done' {
+                return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
+            }
+        }
+    }
+}

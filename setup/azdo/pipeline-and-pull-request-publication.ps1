@@ -442,6 +442,7 @@ function Publish-AzDoBranchSetupChange {
 
     Push-Location $RepoRoot
     $previousErrorActionPreference = $ErrorActionPreference
+    $sourcePreservationRoot = $null
     try {
         $ErrorActionPreference = 'Continue'
         & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1 | Out-Null
@@ -449,8 +450,12 @@ function Publish-AzDoBranchSetupChange {
             throw 'Failed to refresh remote branches before publishing.'
         }
 
+        # Snapshot mapped source folders before resetting so edits to tracked files
+        # survive too, not only files added while setup was running.
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
+        Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
 
         & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" -c credential.interactive=never ls-remote --exit-code --heads origin $ConfiguredBranch 2>&1 | Out-Null
         $targetBranchExistsOnOrigin = ($LASTEXITCODE -eq 0)
@@ -570,6 +575,7 @@ function Publish-AzDoBranchSetupChange {
         return $publishResult
     }
     finally {
+        Remove-SetupConfiguredSourcePreservation -PreservationRoot $sourcePreservationRoot
         $ErrorActionPreference = $previousErrorActionPreference
         Pop-Location
     }

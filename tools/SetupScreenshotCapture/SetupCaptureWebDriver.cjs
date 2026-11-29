@@ -92,7 +92,7 @@ async function runStep(page, step) {
   }
   if (step.screenshot) {
     fs.mkdirSync(path.dirname(step.screenshot), { recursive: true });
-    await page.screenshot({ path: step.screenshot });
+    await page.screenshot({ path: step.screenshot, fullPage: true });
     return;
   }
   if (step.clickText) {
@@ -118,7 +118,7 @@ async function runStep(page, step) {
       if (step.framePattern) {
         const framePath = step.framePattern.replace('%02d', String(index).padStart(2, '0'));
         fs.mkdirSync(path.dirname(framePath), { recursive: true });
-        await page.screenshot({ path: framePath });
+        await page.screenshot({ path: framePath, fullPage: true });
       }
     }
     return;
@@ -166,7 +166,7 @@ async function main() {
       const failurePath = path.join(path.dirname(jobPath), 'capture-failure.png');
       const pages = browser.contexts().flatMap((context) => context.pages());
       if (pages.length) {
-        await pages[0].screenshot({ path: failurePath });
+        await pages[0].screenshot({ path: failurePath, fullPage: true });
         const bodyText = await pages[0].evaluate(() => document.body ? document.body.innerText : '');
         fs.writeFileSync(path.join(path.dirname(jobPath), 'capture-failure.txt'), bodyText, 'utf8');
       }

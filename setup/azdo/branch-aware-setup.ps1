@@ -126,6 +126,8 @@ function Invoke-AzDoBranchAwareSetup {
         DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         DataEntriesChanged = $false
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        ComponentCandidates = @()
+        ComponentMappingsChanged = $false
         PublishPlan = $null
     }
 
@@ -554,6 +556,19 @@ function Invoke-AzDoBranchAwareSetup {
                     $wizardState.SolutionData = Invoke-WithErrorHandling -OperationName 'Selecting Dataverse solutions' -ScriptBlock {
                         Get-DataverseSolutionsSelection -ExistingConfigPath $existingConfigTempPath -ExistingEnvironmentUrl $solutionSourceBranchState.DevEnvironmentConfiguration.Url
                     }
+                    $wizardState.ComponentCandidates = @()
+                    $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'SolutionRecords'))
+                    $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'EnvironmentUrl')
+                    if ($solutionRecords.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
+                        try {
+                            $wizardState.ComponentCandidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
+                                    -EnvironmentUrl $solutionEnvironmentUrl `
+                                    -SolutionRecords $solutionRecords)
+                        }
+                        catch {
+                            Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
+                        }
+                    }
                 }
                 finally {
                     if ($existingConfigTempPath -and (Test-Path -LiteralPath $existingConfigTempPath)) {
@@ -562,6 +577,74 @@ function Invoke-AzDoBranchAwareSetup {
                 }
 
                 $wizardState.SolutionSourceBranch = $solutionSourceBranchState.BranchName
+            }
+        },
+        [pscustomobject]@{
+            Name = 'Configure plug-ins, Code Apps and web resources'
+            HelpDocRelativePath = 'docs/config/alm-config.md'
+            IsOptional = $true
+            InputSignature = {
+                Get-SetupComponentMappingInputSignature -SolutionData $wizardState.SolutionData
+            }
+            Summary = {
+                $solutionEntries = @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')
+                Get-SetupComponentMappingSummary `
+                    -SolutionData $wizardState.SolutionData `
+                    -Candidates @($wizardState.ComponentCandidates) `
+                    -SolutionEntries $solutionEntries `
+                    -RepositoryRoot $MainRepoWorkingRoot
+            }
+            Warning = {
+                $solutionEntries = @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')
+                Get-SetupComponentMappingWarning `
+                    -SolutionData $wizardState.SolutionData `
+                    -Candidates @($wizardState.ComponentCandidates) `
+                    -SolutionEntries $solutionEntries `
+                    -RepositoryRoot $MainRepoWorkingRoot
+            }
+            Action = {
+                if ($null -eq $wizardState.SolutionData) {
+                    Write-Host 'Configure solutions first so setup can identify components to map.' -ForegroundColor Yellow
+                    return
+                }
+                $configuredMappingItems = @(Get-SetupComponentMappingItem -SolutionEntries @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')))
+                if (@($wizardState.ComponentCandidates).Count -eq 0 -and $configuredMappingItems.Count -eq 0) {
+                    Write-Host 'No suitable solution components were discovered. Refresh after adding or exporting the files, or review the selected solutions first.' -ForegroundColor Yellow
+                    return
+                }
+                $refreshDiscovery = {
+                    $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'SolutionRecords'))
+                    if ($solutionRecords.Count -eq 0) {
+                        return [pscustomobject]@{ Candidates = @() }
+                    }
+                    $solutionEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'EnvironmentUrl')
+                    try {
+                        if ([string]::IsNullOrWhiteSpace($solutionEnvironmentUrl)) {
+                            return [pscustomobject]@{ Candidates = @($wizardState.ComponentCandidates) }
+                        }
+                        return [pscustomobject]@{
+                            Candidates = @(Get-SetupSolutionComponentCandidateFromEnvironment `
+                                    -EnvironmentUrl $solutionEnvironmentUrl `
+                                    -SolutionRecords $solutionRecords)
+                        }
+                    }
+                    catch {
+                        Write-Host "Could not refresh solution components: $($_.Exception.Message)" -ForegroundColor Yellow
+                        return [pscustomobject]@{ Candidates = @($wizardState.ComponentCandidates) }
+                    }
+                }.GetNewClosure()
+                $mappingResult = Invoke-SetupComponentMappingEditor `
+                    -SolutionEntries @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')) `
+                    -Candidates @($wizardState.ComponentCandidates) `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -RepositoryBranch $DefaultBranch `
+                    -RefreshDiscovery $refreshDiscovery `
+                    -HelpDocRelativePath 'docs/config/alm-config.md' `
+                    -HelpRef $ALM4DataverseRef
+                if ($null -eq $mappingResult) { return }
+                $wizardState.SolutionData.Solutions = @($mappingResult.SolutionEntries)
+                $wizardState.ComponentCandidates = @($mappingResult.Candidates)
+                $wizardState.ComponentMappingsChanged = [bool]$wizardState.ComponentMappingsChanged -or [bool]$mappingResult.Changed
             }
         },
         [pscustomobject]@{

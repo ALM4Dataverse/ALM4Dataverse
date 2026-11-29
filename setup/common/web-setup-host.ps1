@@ -2411,7 +2411,19 @@ function Get-SetupWebWizardStepView {
         ([string]$summaryText -replace '\s+', ' ').Trim()
     }
 
-    $status = if ($isLocked -or $isBlocked) {
+    $warningText = ''
+    if ($properties -contains 'Warning' -and $Step.Warning) {
+        $warningValue = $Step.Warning
+        if ($warningValue -is [scriptblock]) {
+            $warningValue = & $warningValue
+        }
+        $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
+    }
+
+    $status = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+        'warning'
+    }
+    elseif ($isLocked -or $isBlocked) {
         'blocked'
     }
     elseif ($Complete) {
@@ -2423,7 +2435,10 @@ function Get-SetupWebWizardStepView {
     else {
         'pending'
     }
-    $statusLabel = if ($isLocked) {
+    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+        'Action recommended'
+    }
+    elseif ($isLocked) {
         'Locked'
     }
     elseif ($isBlocked) {
@@ -2450,6 +2465,7 @@ function Get-SetupWebWizardStepView {
         available   = $isAvailable
         status      = $status
         statusLabel = $statusLabel
+        warning     = $warningText
         subItems    = @($subItemViews)
     }
 }
@@ -2698,16 +2714,38 @@ function Invoke-SetupWebWizard {
     }
 
     $furthestStepIndex = -1
-    while (($furthestStepIndex + 1) -lt $Steps.Count -and $completedSteps[$furthestStepIndex + 1]) {
-        $furthestStepIndex++
+    while (($furthestStepIndex + 1) -lt $Steps.Count) {
+        $nextIndex = $furthestStepIndex + 1
+        $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+        if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+            $furthestStepIndex++
+            continue
+        }
+        break
     }
 
     $notice = $null
     $noticeTone = 'info'
     try {
         while ($true) {
-            $allStepsCompleted = -not ($completedSteps -contains $false)
-            $nextStepIndex = [Array]::IndexOf($completedSteps, $false)
+            $requiredStepIndexes = @(
+                for ($requiredIndex = 0; $requiredIndex -lt $Steps.Count; $requiredIndex++) {
+                    $requiredProperties = @($Steps[$requiredIndex].PSObject.Properties.Name)
+                    if ($requiredProperties -notcontains 'IsOptional' -or -not [bool]$Steps[$requiredIndex].IsOptional) {
+                        $requiredIndex
+                    }
+                }
+            )
+            $allStepsCompleted = @($requiredStepIndexes | Where-Object { -not $completedSteps[$_] }).Count -eq 0
+            $nextStepIndex = -1
+            for ($candidateStepIndex = 0; $candidateStepIndex -lt $Steps.Count; $candidateStepIndex++) {
+                $candidateProperties = @($Steps[$candidateStepIndex].PSObject.Properties.Name)
+                if (-not $completedSteps[$candidateStepIndex] -and
+                    ($candidateProperties -notcontains 'IsOptional' -or -not [bool]$Steps[$candidateStepIndex].IsOptional)) {
+                    $nextStepIndex = $candidateStepIndex
+                    break
+                }
+            }
             $currentStepIndex = if ($allStepsCompleted) { $applyActionIndex } else { $nextStepIndex }
 
             $actions = @()
@@ -2868,6 +2906,9 @@ function Invoke-SetupWebWizard {
                         }
 
                         $laterStepProperties = @($Steps[$laterStepIndex].PSObject.Properties.Name)
+                        if ($laterStepProperties -contains 'IsOptional' -and [bool]$Steps[$laterStepIndex].IsOptional) {
+                            continue
+                        }
                         if ($laterStepProperties -contains 'InputSignature' -and $completedSteps[$laterStepIndex]) {
                             $currentSignature = Get-SetupWizardStepInputSignature -Step $Steps[$laterStepIndex]
                             if ($currentSignature -ceq [string]$completedStepSignatures[$laterStepIndex]) {
@@ -2880,8 +2921,14 @@ function Invoke-SetupWebWizard {
                     }
 
                     $furthestStepIndex = -1
-                    while (($furthestStepIndex + 1) -lt $Steps.Count -and $completedSteps[$furthestStepIndex + 1]) {
-                        $furthestStepIndex++
+                    while (($furthestStepIndex + 1) -lt $Steps.Count) {
+                        $nextIndex = $furthestStepIndex + 1
+                        $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+                        if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                            $furthestStepIndex++
+                            continue
+                        }
+                        break
                     }
                 }
                 'selectEntry' {
@@ -2953,6 +3000,9 @@ function Invoke-SetupWebWizard {
                         }
 
                         $laterStepProperties = @($Steps[$laterStepIndex].PSObject.Properties.Name)
+                        if ($laterStepProperties -contains 'IsOptional' -and [bool]$Steps[$laterStepIndex].IsOptional) {
+                            continue
+                        }
                         if ($laterStepProperties -contains 'InputSignature' -and $completedSteps[$laterStepIndex]) {
                             $currentSignature = Get-SetupWizardStepInputSignature -Step $Steps[$laterStepIndex]
                             if ($currentSignature -ceq [string]$completedStepSignatures[$laterStepIndex]) {
@@ -2965,8 +3015,14 @@ function Invoke-SetupWebWizard {
                     }
 
                     $furthestStepIndex = -1
-                    while (($furthestStepIndex + 1) -lt $Steps.Count -and $completedSteps[$furthestStepIndex + 1]) {
-                        $furthestStepIndex++
+                    while (($furthestStepIndex + 1) -lt $Steps.Count) {
+                        $nextIndex = $furthestStepIndex + 1
+                        $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+                        if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                            $furthestStepIndex++
+                            continue
+                        }
+                        break
                     }
                 }
                 'preview' {

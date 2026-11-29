@@ -394,6 +394,57 @@ code.
 The service account is a real Dataverse user used to own and activate processes, not the
 application user used to authenticate.
 
+### Guided component mappings
+
+Interactive GitHub and Azure DevOps setup includes an optional **Configure plug-ins,
+Code Apps and web resources** step immediately after solution selection. Setup queries
+the selected DEV environment for plug-in packages and assemblies, Code Apps, and code
+web resources. Web resources that share a path prefix are shown as one bundle so a
+folder mapping can cover a built application.
+
+The step is optional and never blocks publication. The main setup menu shows an amber
+warning when a discovered component is not represented by a `mappings` or `codeApps`
+entry. Select the step to review the component table, map an individual component, add
+a custom mapping, edit or remove an existing entry, or refresh discovery.
+
+The source-path browser is rooted at the temporary repository working tree used by
+setup. It is deliberately live: **Refresh folder list from disk** rescans files added
+while setup is open, and **Fetch `<branch>` from remote and refresh** fast-forwards a
+clean checkout after files were committed and pushed from another window. Remote
+refresh refuses to overwrite local changes. A path can also be entered manually, but
+the source must exist below the repository root before Apply.
+
+The generated configuration uses the existing runtime contracts:
+
+```powershell
+solutions = @(
+    @{
+        name = 'ContosoPlugins'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll'
+                destination = 'PluginAssemblies\Contoso.Plugin.dll'
+                buildCommand = @{
+                    executable = 'dotnet'
+                    arguments = @('build', 'plugins/Contoso.Plugin/Contoso.Plugin.csproj', '--configuration', 'Release')
+                }
+            }
+        )
+    }
+    @{
+        name = 'ContosoApp'
+        codeApps = @('code-apps/customer-portal')
+        codeAppPublishMethod = 'solution'
+    }
+)
+```
+
+Use the editor to change individual fields or remove an entry. The setup writer
+preserves unrelated root and per-solution properties and replaces only the selected
+solution component settings. The runtime still validates mapping paths during BUILD
+and EXPORT, and validates Code App metadata and safe build output during BUILD/IMPORT.
+
 > [!NOTE]
 > **Advanced: per-solution process owners.** Supply the selected key in the runner
 > environment; deployment uppercases it before reading it. For example,

@@ -58,7 +58,7 @@ function Get-DataverseSolutionsSelection {
 
         if (-not $allSolutions -or $allSolutions.Count -eq 0) {
             Write-Host "No unmanaged solutions found in the environment." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); EnvironmentUrl = $devEnvUrl }
+            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl }
         }
 
         # Filter out system solutions and prepare for selection
@@ -69,7 +69,7 @@ function Get-DataverseSolutionsSelection {
 
         if (-not $userSolutions -or $userSolutions.Count -eq 0) {
             Write-Host "No user-created solutions found in the environment." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); EnvironmentUrl = $devEnvUrl }
+            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl }
         }
 
         $selectedSolutions = @()
@@ -99,7 +99,7 @@ function Get-DataverseSolutionsSelection {
 
         if ($selectedSolutions.Count -eq 0) {
             Write-Host "No solutions selected." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
+            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
         }
 
         Write-Host "Final selection:"
@@ -109,14 +109,32 @@ function Get-DataverseSolutionsSelection {
 
         # Convert to the format needed for alm-config.psd1
         $configSolutions = @()
+        $existingConfigSolutions = @()
+        if ($ExistingConfigPath -and (Test-Path -LiteralPath $ExistingConfigPath)) {
+            try {
+                $existingConfigSolutions = @((Import-PowerShellDataFile -Path $ExistingConfigPath).solutions)
+            }
+            catch {
+                $existingConfigSolutions = @()
+            }
+        }
         foreach ($sol in $selectedSolutions) {
-            $configSolutions += @{
-                name            = $sol.uniquename
-                deployUnmanaged = $false
+            $existingConfigSolution = @($existingConfigSolutions | Where-Object { [string]$_.name -ieq [string]$sol.uniquename } | Select-Object -First 1)
+            if ($existingConfigSolution.Count -gt 0) {
+                $configSolution = Copy-SetupDataValue -Value $existingConfigSolution[0]
+                $configSolution['name'] = $sol.uniquename
+                if (-not $configSolution.ContainsKey('deployUnmanaged')) { $configSolution['deployUnmanaged'] = $false }
+                $configSolutions += $configSolution
+            }
+            else {
+                $configSolutions += @{
+                    name            = $sol.uniquename
+                    deployUnmanaged = $false
+                }
             }
         }
 
-        return [pscustomobject]@{ Solutions = $configSolutions; EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
+        return [pscustomobject]@{ Solutions = $configSolutions; SolutionRecords = @($selectedSolutions); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
 
     }
     catch {

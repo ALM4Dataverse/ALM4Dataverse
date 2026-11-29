@@ -171,7 +171,13 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
-    $previewRelativePaths = @(Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop | ForEach-Object { [string]$_.Name })
+    $previewRelativePaths = @(
+        Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
+            ForEach-Object { [string]$_.Name }
+        Get-ChildItem -LiteralPath $RepoRoot -Force -ErrorAction Stop |
+            Where-Object { $_.Name -notin @('.git', 'alm-config.psd1') } |
+            ForEach-Object { [string]$_.Name }
+    ) | Sort-Object -Unique
     if ('alm-config.psd1' -notin $previewRelativePaths) {
         $previewRelativePaths += 'alm-config.psd1'
     }
