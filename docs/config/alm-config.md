@@ -955,8 +955,10 @@ extracts its same-named assembly from the first compatible `lib` folder
 (`netstandard2.0` for PowerShell 7, `net45` for Windows PowerShell) under
 `HOME/.alm4dataverse/tools/nuget`. The cache and the `scriptDependencies.lock.json`
 artifact record these exact versions, and the tools cache key includes them.
-`DotLiquid` is required only when a setting uses a filtered placeholder; the
-resolver downloads it on demand when a local run has not installed it.
+`DotLiquid` is installed by the dependency step for filtered placeholders; the
+resolver can also download it on demand when a local run has not installed it.
+Because the default map includes `DotLiquid`, dependency installation prepares it
+even when a repository does not use a filtered placeholder.
 
 Versions must be exact; floating selectors and wildcards are rejected. The
 downloaded assembly is loaded by the deployment process, so only add packages you
