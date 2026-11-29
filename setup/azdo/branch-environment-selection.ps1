@@ -302,7 +302,8 @@ function Get-DataverseEnvironmentsSelection {
         [Parameter()][array]$ExistingServiceAccounts,
         [Parameter()][string]$TenantId,
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
-        [Parameter()][string]$InitialEditEnvironmentName
+        [Parameter()][string]$InitialEditEnvironmentName,
+        [Parameter()][switch]$InitialAddEnvironment
     )
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
@@ -357,6 +358,7 @@ function Get-DataverseEnvironmentsSelection {
     $selectedEnvironments = @(Select-ConfiguredDeploymentEnvironment `
         -InitialEnvironments $selectedEnvironments `
         -InitialEditEnvironmentName $InitialEditEnvironmentName `
+        -InitialAddEnvironment:$InitialAddEnvironment `
         -Heading $resolvedHeading `
         -Title 'Manage deployment environments' `
         -GuidanceLines @(
@@ -421,9 +423,9 @@ function Get-DataverseEnvironmentsSelection {
                     'Select the Dataverse environment that this deployment stage should target.',
                     'The branch DEV environment cannot be selected as a deployment target.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                 -HelpRef $ALM4DataverseRef
         } `
         -EditEnvironmentScriptBlock {
@@ -488,9 +490,9 @@ function Get-DataverseEnvironmentsSelection {
                     'Choose the Dataverse target for this deployment stage.',
                     'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                 -HelpRef $ALM4DataverseRef
         })
 
@@ -561,9 +563,9 @@ function Get-DataverseEnvironmentsSelection {
                     'Resolve the Dataverse target for this existing deployment stage.',
                     'Complete credentials and service-account ownership before continuing.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef `
-                -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                 -HelpRef $ALM4DataverseRef
             if ($null -eq $completedEnvironment) {
                 throw "Configuration for deployment environment '$($selectedEnvironment.ShortName)' is incomplete."

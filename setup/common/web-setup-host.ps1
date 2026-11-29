@@ -2388,6 +2388,7 @@ function Get-SetupWebWizardStepView {
             id    = $entryId
             label = $subLabel
             depth = $subDepth
+            icon  = [string](Get-OptionalObjectPropertyValue -InputObject $subItem -PropertyName 'Icon')
         }
     }
 
@@ -2436,7 +2437,7 @@ function Get-SetupWebWizardStepView {
         'pending'
     }
     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
-        'Action recommended'
+        if ($warningText -match '^Recommended') { 'Recommended' } else { 'Action recommended' }
     }
     elseif ($isLocked) {
         'Locked'

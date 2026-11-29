@@ -100,7 +100,7 @@ if (-not $ALM4DataverseRef) {
     }
 }
 
-$script:SetupDefaultHelpDocRelativePath = 'docs/setup/github-setup.md'
+$script:SetupDefaultHelpDocRelativePath = 'docs/setup/automated-setup.md'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -463,7 +463,7 @@ else {
         -ShowProductBrand `
         -Items @('Set up a new application repository', 'Configure an existing repository') `
         -PromptGuidanceLines @('Choose whether this run should create a new application repository or configure one that already exists.') `
-        -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $setupModeChoice) {
         return
@@ -475,7 +475,7 @@ $authenticationStepName = if ($ApplyConfig) { 'Authenticate with GitHub' } else 
 $startupSteps = @(
     [pscustomobject]@{
         Name = $authenticationStepName
-        HelpDocRelativePath = 'docs/setup/github-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md'
         LockAfterCompletion = $true
         Action = {
             $script:githubAuthentication = Initialize-GitHubSetupAuthentication -TenantId $TenantId -ApplyConfig:$ApplyConfig
@@ -484,7 +484,7 @@ $startupSteps = @(
     }
     [pscustomobject]@{
         Name = 'Select and inspect application repository'
-        HelpDocRelativePath = 'docs/setup/github-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md'
         LockAfterCompletion = $true
         Action = {
             $script:githubRepositoryContext = Initialize-GitHubApplicationRepositoryContext `
@@ -506,7 +506,7 @@ try {
         Invoke-SetupWizard `
             -Title 'GitHub setup prerequisites' `
             -Steps $startupSteps `
-            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $ALM4DataverseRef | Out-Null
     }
 }
@@ -732,7 +732,7 @@ $refreshSharedWorkflowRepositoryUpdateState = {
 & $refreshSharedWorkflowRepositoryUpdateState
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Select shared workflow repository'
-    HelpDocRelativePath = 'docs/setup/github-setup.md'
+    HelpDocRelativePath = 'docs/setup/automated-setup.md'
     Summary = {
         if ([string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError)) {
             "$($script:sharedWorkflowRepositoryState.Repository) ($($script:sharedWorkflowRepositoryState.Reference))"
@@ -759,7 +759,7 @@ $initialSetupSteps += [pscustomobject]@{
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
-    HelpDocRelativePath = 'docs/setup/github-setup.md'
+    HelpDocRelativePath = 'docs/setup/automated-setup.md'
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
@@ -822,7 +822,7 @@ $initialSetupSteps += [pscustomobject]@{
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $selection) {
             Request-SetupWizardBack

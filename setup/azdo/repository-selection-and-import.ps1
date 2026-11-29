@@ -572,7 +572,7 @@ function Invoke-AzDoSharedRepositorySync {
                                 "Choose how to reconcile '$RepositoryName' with upstream ALM4Dataverse template history.",
                                 'Rebase preserves local commits, reset force-aligns to upstream, and leave unchanged keeps current state.'
                             ) `
-                            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                             -PromptGuidanceRef $ALM4DataverseRef
 
                         $effectiveStrategy = switch ($divergedSelection) {
@@ -868,7 +868,7 @@ function Initialize-AzDoProjectAndRepository {
                 'Avoid phase-specific project names so the setup can grow with the team.',
                 'Use Create a new project only when no existing project should own this ALM setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
     }
 

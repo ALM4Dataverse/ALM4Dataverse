@@ -218,7 +218,7 @@ function Select-AzDoMainRepository {
             -PromptGuidanceLines @(
                 'Choose the primary application repository where your solutions and other assets will be stored.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
     }
     if ($null -eq $selectedIndex) {
@@ -466,7 +466,7 @@ function Select-AzDoSharedRepository {
             'Choose the shared repository that will store reusable ALM4Dataverse templates for this project.',
             'Use the existing shared repository when one is already referenced by your main repo to keep template source consistent.'
         ) `
-        -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $selection) {
         throw 'No shared repository selected.'
@@ -493,7 +493,7 @@ function Select-AzDoSharedRepository {
                 'Creating the shared repository is an immediate write; it is not deferred until Apply.',
                 'Choose No to enter a different repository name.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if (-not $confirmCreation) {
             continue

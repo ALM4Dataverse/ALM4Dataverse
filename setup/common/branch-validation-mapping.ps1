@@ -199,28 +199,36 @@ function Select-BranchEnvironmentMapping {
     $focusedBranchIndex = -1
     $focusedEditAction = ''
     $focusedEnvironmentName = ''
+    $focusedDeploymentMode = ''
     $targetKind = ''
     if ($null -ne $InitialEditTarget) {
         $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Kind')
-        $targetBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'BranchName')
-        $focusedEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'EnvironmentName')
-        for ($branchIndex = 0; $branchIndex -lt $branchMappings.Count; $branchIndex++) {
-            if ([string]$branchMappings[$branchIndex].BranchName -ieq $targetBranchName) {
-                $focusedBranchIndex = $branchIndex
-                break
+        if ($targetKind -ne 'AddBranch') {
+            $targetBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'BranchName')
+            $focusedEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'EnvironmentName')
+            for ($branchIndex = 0; $branchIndex -lt $branchMappings.Count; $branchIndex++) {
+                if ([string]$branchMappings[$branchIndex].BranchName -ieq $targetBranchName) {
+                    $focusedBranchIndex = $branchIndex
+                    break
+                }
             }
-        }
 
-        if ($focusedBranchIndex -lt 0) {
-            throw "Branch '$targetBranchName' is no longer configured."
-        }
+            if ($focusedBranchIndex -lt 0) {
+                throw "Branch '$targetBranchName' is no longer configured."
+            }
 
-        $focusedEditAction = switch ($targetKind) {
-            'Branch' { '' }
-            'DevEnvironment' { 'Edit DEV environment' }
-            'DeploymentEnvironment' { 'Edit deployment environments' }
-            'BuildValidation' { 'Edit BUILD validation' }
-            default { throw "Unsupported branch configuration target '$targetKind'." }
+            $focusedEditAction = switch ($targetKind) {
+                'Branch' { '' }
+                'DevEnvironment' { 'Edit DEV environment' }
+                'DeploymentEnvironment' { 'Edit deployment environments' }
+                'AddDeploymentEnvironment' { 'Edit deployment environments' }
+                'BuildValidation' { 'Edit BUILD validation' }
+                default { throw "Unsupported branch configuration target '$targetKind'." }
+            }
+            if ($targetKind -eq 'AddDeploymentEnvironment') {
+                $focusedEnvironmentName = ''
+                $focusedDeploymentMode = 'Add'
+            }
         }
     }
 
@@ -233,7 +241,7 @@ function Select-BranchEnvironmentMapping {
                     'Use a branch edit menu to configure DEV, ordered deployment targets, and BUILD validation.',
                     'Each deployment target should belong to only one branch to avoid ambiguous promotion paths.'
                 ) `
-                -GuidanceDocRelativePath 'docs/setup/github-setup.md' `
+                -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -GuidanceRef $Ref
 
             Show-BranchEnvironmentMappingTable -BranchMappings $branchMappings
@@ -260,7 +268,7 @@ function Select-BranchEnvironmentMapping {
             $selectedMenuItem = $menuItems[$selection]
         }
         else {
-            $selectedMenuItem = 'Edit a branch mapping'
+            $selectedMenuItem = if ($targetKind -eq 'AddBranch') { 'Add a branch mapping' } else { 'Edit a branch mapping' }
         }
 
         switch ($selectedMenuItem) {
@@ -309,6 +317,10 @@ function Select-BranchEnvironmentMapping {
                     $buildValidationSettings = & $EditBuildValidationScriptBlock @($branchMappings) $newBranchMapping
                     [void](Set-BranchBuildValidationMapping -BranchMapping $newBranchMapping -BuildValidationSettings $buildValidationSettings)
                     $branchMappings[$newBranchIndex] = $newBranchMapping
+                }
+
+                if ($targetKind -eq 'AddBranch') {
+                    return @($branchMappings)
                 }
             }
             'Remove a branch mapping' {
@@ -364,7 +376,7 @@ function Select-BranchEnvironmentMapping {
                 $mappingMenuItems += 'Done'
 
                 while ($true) {
-                    $isFocusedEnvironmentEdit = $null -ne $InitialEditTarget -and $targetKind -ne 'Branch'
+                    $isFocusedEnvironmentEdit = $null -ne $InitialEditTarget -and $targetKind -notin @('Branch', 'AddBranch')
                     if ($isFocusedEnvironmentEdit) {
                         $mappingAction = [Array]::IndexOf($mappingMenuItems, $focusedEditAction)
                         if ($mappingAction -lt 0) {
@@ -432,8 +444,8 @@ function Select-BranchEnvironmentMapping {
                             $branchMappings[$editIndex] = $currentMapping
                         }
                         'Edit deployment environments' {
-                            if ($targetKind -eq 'DeploymentEnvironment') {
-                                $updatedDeploymentEnvironments = @(& $EditDeploymentEnvironmentsScriptBlock @($branchMappings) $currentMapping $focusedEnvironmentName)
+                            if ($isFocusedEnvironmentEdit) {
+                                $updatedDeploymentEnvironments = @(& $EditDeploymentEnvironmentsScriptBlock @($branchMappings) $currentMapping $focusedEnvironmentName $focusedDeploymentMode)
                             }
                             else {
                                 $updatedDeploymentEnvironments = @(& $EditDeploymentEnvironmentsScriptBlock @($branchMappings) $currentMapping)

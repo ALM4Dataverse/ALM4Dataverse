@@ -548,6 +548,48 @@ function Get-SetupDataConfigSummary {
     return "$count entries: $($firstNames -join ', ')"
 }
 
+function Get-SetupDataMenuItems {
+    <#
+    .SYNOPSIS
+        Creates selectable entries for configured data jobs and adding another job.
+    .DESCRIPTION
+        Lists each data entry in configuration order and always appends an Add data
+        entry action. Selecting an entry opens its focused editor; the Add action
+        starts the data editor at its add flow.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured data entries collection.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+
+    $menuItems = @()
+    foreach ($entry in @($Entries)) {
+        if ($null -eq $entry) {
+            continue
+        }
+
+        $menuItems += [pscustomobject]@{
+            Label  = Get-SetupDataEntryLabel -Entry $entry
+            Depth  = 1
+            Icon   = 'data'
+            Target = [pscustomobject]@{
+                Kind  = 'DataEntry'
+                Label = Get-SetupDataEntryLabel -Entry $entry
+            }
+        }
+    }
+
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add a data entry'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{
+            Kind = 'AddDataEntry'
+        }
+    }
+    return @($menuItems)
+}
+
 function Get-SetupDataRemovalLabel {
     param($Entry)
 
@@ -1336,6 +1378,11 @@ function Invoke-SetupDataConfigurationEditor {
     .PARAMETER ValidateFetchXml
         Optional callback that executes a FetchXML query against the DEV environment.
         The FetchXML editor shows its error and lets the user edit again or continue.
+    .PARAMETER InitialEditTarget
+        A data menu subitem target. AddDataEntry starts the add flow; DataEntry opens
+        the entry with the matching Label. After that focused action the editor returns
+        its result instead of showing its own menu, so a step subitem is a one-click
+        edit from the setup map.
     #>
     [CmdletBinding()]
     param(
@@ -1343,13 +1390,35 @@ function Invoke-SetupDataConfigurationEditor {
         [Parameter()][AllowEmptyCollection()][object[]]$AvailableTables = @(),
         [Parameter()][scriptblock]$ValidateFetchXml,
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
-        [Parameter(Mandatory)][string]$HelpRef
+        [Parameter(Mandatory)][string]$HelpRef,
+        [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
     $current = @($Entries | ForEach-Object { Copy-SetupDataValue -Value $_ })
     $changed = $false
+    $pendingTarget = $InitialEditTarget
 
     while ($true) {
+        $focusedAction = ''
+        $focusedEntryIndex = -1
+        if ($null -ne $pendingTarget) {
+            $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
+            if ($targetKind -eq 'AddDataEntry') {
+                $focusedAction = 'Add'
+            }
+            elseif ($targetKind -eq 'DataEntry') {
+                $targetLabel = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Label')
+                for ($entryIndex = 0; $entryIndex -lt $current.Count; $entryIndex++) {
+                    if ((Get-SetupDataEntryLabel -Entry $current[$entryIndex]) -eq $targetLabel) {
+                        $focusedEntryIndex = $entryIndex
+                        $focusedAction = 'Edit'
+                        break
+                    }
+                }
+            }
+            $pendingTarget = $null
+        }
+
         Write-Section `
             -Message 'Configure configuration data' `
             -GuidanceLines @(
@@ -1373,18 +1442,24 @@ function Invoke-SetupDataConfigurationEditor {
         }
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
-        $selection = Select-FromMenu `
-            -Title 'Configure configuration data' `
-            -Items $items.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
-            -PreserveExistingContent `
-            -SkipPromptGuidance
-        if ($null -eq $selection) {
-            return $null
+        $selection = $null
+        if (-not [string]::IsNullOrWhiteSpace($focusedAction)) {
+            $action = $focusedAction
         }
+        else {
+            $selection = Select-FromMenu `
+                -Title 'Configure configuration data' `
+                -Items $items.ToArray() `
+                -ActionItems @('Done') `
+                -ActionSectionTitle '---' `
+                -PreserveExistingContent `
+                -SkipPromptGuidance
+            if ($null -eq $selection) {
+                return $null
+            }
 
-        $action = $actions[$selection].Kind
+            $action = $actions[$selection].Kind
+        }
         switch ($action) {
             'Add' {
                 $newEntry = Read-SetupDataEntry `
@@ -1407,12 +1482,15 @@ function Invoke-SetupDataConfigurationEditor {
                 }
             }
             'Edit' {
-                $entryIndex = Select-SetupDataEntryIndex `
-                    -Entries @($current) `
-                    -Title 'Select the data entry to edit' `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
-                if ($null -eq $entryIndex) { continue }
+                $entryIndex = $focusedEntryIndex
+                if ($entryIndex -lt 0) {
+                    $entryIndex = Select-SetupDataEntryIndex `
+                        -Entries @($current) `
+                        -Title 'Select the data entry to edit' `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                    if ($null -eq $entryIndex) { continue }
+                }
                 $otherEntries = @($current | Where-Object { $_ -ne $current[$entryIndex] })
                 $editedEntry = Read-SetupDataEntry `
                     -ExistingEntry $current[$entryIndex] `
@@ -1547,6 +1625,10 @@ function Invoke-SetupDataConfigurationEditor {
                     Write-Host "Fix the data configuration before continuing: $($_.Exception.Message)" -ForegroundColor Red
                 }
             }
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($focusedAction)) {
+            return [pscustomobject]@{ Entries = @($current); Changed = $changed }
         }
     }
 }

@@ -1137,7 +1137,7 @@ function Initialize-AzDoAuthentication {
                 'Choose whether to reuse an existing Azure login context or authenticate with a different identity.',
                 'Use an identity with permissions to administer Azure DevOps resources and Dataverse setup prerequisites.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $azureAuthChoice) {
             throw "No Azure authentication option selected."

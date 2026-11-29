@@ -5,14 +5,17 @@ function Select-OrderedSolution {
     .DESCRIPTION
         Objects need friendlyname and uniquename. Adds exclude already-selected
         unique names; initial selections are accepted as supplied. Moves are manual,
-        not dependency resolution. Done or a null management selection returns the
-        current objects in order; a wizard back exception still propagates.
+        not dependency resolution. InitialAction can start at the add action so a
+        solution step subitem opens the add picker directly. Done or a null management
+        selection returns the current objects in order; a wizard back exception still
+        propagates.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][array]$AvailableSolutions,
-        [Parameter()][array]$InitiallySelectedSolutions
+        [Parameter()][array]$InitiallySelectedSolutions,
+        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = ''
     )
 
     $selectedSolutions = @()
@@ -20,6 +23,7 @@ function Select-OrderedSolution {
         $selectedSolutions += @($InitiallySelectedSolutions)
     }
 
+    $pendingAction = $InitialAction
     while ($true) {
         Write-Section `
             -Message 'Configure solution order' `
@@ -94,13 +98,19 @@ function Select-OrderedSolution {
             $menuItems += 'Done'
         }
 
-        $selection = Select-FromMenu `
-            -Title 'Manage solutions' `
-            -Items $menuItems `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
-            -PreserveExistingContent `
-            -SkipPromptGuidance
+        if ($pendingAction -eq 'Add') {
+            $selection = 0
+            $pendingAction = ''
+        }
+        else {
+            $selection = Select-FromMenu `
+                -Title 'Manage solutions' `
+                -Items $menuItems `
+                -ActionItems @('Done') `
+                -ActionSectionTitle '---' `
+                -PreserveExistingContent `
+                -SkipPromptGuidance
+        }
 
         if ($null -eq $selection) {
             return @($selectedSolutions)

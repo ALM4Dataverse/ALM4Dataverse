@@ -145,7 +145,7 @@ function Invoke-AzDoBranchAwareSetup {
     $branchSetupSteps = @(
         [pscustomobject]@{
             Name = 'Configure branches, dev and deployment envs'
-            HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsComplete = $branchStepIsComplete
             SubItems = {
                 Get-SetupBranchMenuItem -BranchStates @($wizardState.BranchStates)
@@ -175,7 +175,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -EnvironmentConfigurations $existingEnvironmentConfigurations `
                     -InitialBranchMappings $currentBranchMappings `
                     -Title 'Manage deployment branches' `
-                    -DocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                    -DocRelativePath 'docs/setup/automated-setup.md' `
                     -Ref $ALM4DataverseRef `
                     -InitialEditTarget $initialEditTarget `
                     -IsNewRepository:$IsNewRepository `
@@ -215,9 +215,9 @@ function Invoke-AzDoBranchAwareSetup {
                                     'Choose the branch-specific Dataverse environment used for development and solution discovery.',
                                     'Credentials and service-account ownership are configured in separate steps.'
                                 ) `
-                                -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                 -PromptGuidanceRef $ALM4DataverseRef `
-                                -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                 -HelpRef $ALM4DataverseRef
                         }
 
@@ -234,8 +234,9 @@ function Invoke-AzDoBranchAwareSetup {
                         return $updatedDevConfiguration
                     } `
                     -EditDeploymentEnvironmentsScriptBlock {
-                        param($allMappings, $mappingToEdit, $environmentNameToEdit)
+                        param($allMappings, $mappingToEdit, $environmentNameToEdit, $deploymentMode)
                         $initialEditEnvironmentName = $environmentNameToEdit
+                        $initialAddEnvironment = $deploymentMode -eq 'Add'
 
                         Write-Section `
                             -Message "Deployment environments for branch '$($mappingToEdit.BranchName)'"
@@ -255,6 +256,7 @@ function Invoke-AzDoBranchAwareSetup {
                                 -ProjectName $SelectedProject.Name `
                                 -InitialEnvironments @($mappingToEdit.Environments) `
                                 -InitialEditEnvironmentName $initialEditEnvironmentName `
+                                -InitialAddEnvironment:$initialAddEnvironment `
                                 -ExistingCredentials $credentialsCache `
                                 -ExistingServiceAccounts $serviceAccountsCache `
                                 -TenantId $TenantId `
@@ -374,7 +376,7 @@ function Invoke-AzDoBranchAwareSetup {
                                 ) `
                                 -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
                                 -PromptGuidanceRef $ALM4DataverseRef `
-                                -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                 -HelpRef $ALM4DataverseRef
                         }
                         if ($null -eq $buildValidationConfiguration) {
@@ -487,6 +489,7 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Configure organization and Power Platform settings'
             HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+            IsOptional = $true
             InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
             Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
             SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
@@ -507,6 +510,7 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Configure solutions'
             HelpDocRelativePath = 'docs/config/alm-config.md'
+            IsOptional = $true
             InputSignature = {
                 @($wizardState.BranchStates | ForEach-Object {
                     "$($_.BranchName)|$([string](Get-OptionalObjectPropertyValue -InputObject $_.DevEnvironmentConfiguration -PropertyName 'Url'))"
@@ -517,7 +521,19 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -SourceBranch $wizardState.SolutionSourceBranch
             }
+            SubItems = {
+                Get-SetupSolutionMenuItems -SolutionData $wizardState.SolutionData
+            }
+            Warning = {
+                if ($null -eq $wizardState.SolutionData -or @($wizardState.SolutionData.Solutions).Count -eq 0) {
+                    'Recommended: add at least one solution.'
+                }
+            }
             Action = {
+                param($menuTarget)
+                $initialSolutionAction = if (
+                    [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind') -eq 'AddSolution'
+                ) { 'Add' } else { '' }
                 Write-Section `
                     -Message 'Configure solutions'
                 $solutionCandidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
@@ -554,7 +570,10 @@ function Invoke-AzDoBranchAwareSetup {
                     }
 
                     $wizardState.SolutionData = Invoke-WithErrorHandling -OperationName 'Selecting Dataverse solutions' -ScriptBlock {
-                        Get-DataverseSolutionsSelection -ExistingConfigPath $existingConfigTempPath -ExistingEnvironmentUrl $solutionSourceBranchState.DevEnvironmentConfiguration.Url
+                        Get-DataverseSolutionsSelection `
+                            -ExistingConfigPath $existingConfigTempPath `
+                            -ExistingEnvironmentUrl $solutionSourceBranchState.DevEnvironmentConfiguration.Url `
+                            -InitialAction $initialSolutionAction
                     }
                     $wizardState.ComponentCandidates = @()
                     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'SolutionRecords'))
@@ -602,7 +621,12 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionEntries $solutionEntries `
                     -RepositoryRoot $MainRepoWorkingRoot
             }
+            SubItems = {
+                $solutionEntries = @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')
+                Get-SetupComponentMappingMenuItems -SolutionEntries $solutionEntries
+            }
             Action = {
+                param($menuTarget)
                 if ($null -eq $wizardState.SolutionData) {
                     Write-Host 'Configure solutions first so setup can identify components to map.' -ForegroundColor Yellow
                     return
@@ -640,7 +664,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -RepositoryBranch $DefaultBranch `
                     -RefreshDiscovery $refreshDiscovery `
                     -HelpDocRelativePath 'docs/config/alm-config.md' `
-                    -HelpRef $ALM4DataverseRef
+                    -HelpRef $ALM4DataverseRef `
+                    -InitialEditTarget $menuTarget
                 if ($null -eq $mappingResult) { return }
                 $wizardState.SolutionData.Solutions = @($mappingResult.SolutionEntries)
                 $wizardState.ComponentCandidates = @($mappingResult.Candidates)
@@ -650,13 +675,18 @@ function Invoke-AzDoBranchAwareSetup {
         [pscustomobject]@{
             Name = 'Configure data'
             HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
+            IsOptional = $true
             InputSignature = {
                 @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
             }
             Summary = {
                 Get-SetupDataConfigSummary -Entries @($wizardState.DataEntries)
             }
+            SubItems = {
+                Get-SetupDataMenuItems -Entries @($wizardState.DataEntries)
+            }
             Action = {
+                param($menuTarget)
                 $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'EnvironmentUrl')
                 if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
                     foreach ($branchState in @($wizardState.BranchStates)) {
@@ -693,7 +723,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -AvailableTables $availableTables `
                     -ValidateFetchXml $validateFetchXml `
                     -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
-                    -HelpRef $ALM4DataverseRef
+                    -HelpRef $ALM4DataverseRef `
+                    -InitialEditTarget $menuTarget
                 if ($null -eq $dataResult) {
                     & $requestSetupWizardBackCommand
                     return
@@ -704,7 +735,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Preview changes'
-            HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
             Action = {
                 $artifactPreview = Get-AzDoSetupArtifactsPreview `
                     -RepoRoot $MainRepoWorkingRoot `
@@ -818,7 +849,7 @@ function Invoke-AzDoBranchAwareSetup {
     }
     $publicationPlanStep = [pscustomobject]@{
         Name = 'Choose publication method'
-        HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md'
         InputSignature = {
             @($wizardState.BranchStates | ForEach-Object { [string]$_.BranchName }) -join ';'
         }
@@ -846,13 +877,13 @@ function Invoke-AzDoBranchAwareSetup {
                 -DefaultCommitMessage $defaultCommitMessage `
                 -DefaultPullRequestDescription $defaultPullRequestDescription `
                 -ExistingPlan $wizardState.PublishPlan `
-                -DocRelativePath 'docs/setup/azdo-automated-setup.md' `
+                -DocRelativePath 'docs/setup/automated-setup.md' `
                 -Ref $ALM4DataverseRef
         }
     }
     $setupSteps = @($PrerequisiteSteps) +
-        @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
-        @($publicationPlanStep)
+        @($publicationPlanStep) +
+        @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' })
     if ($ApplyConfig) {
         $setupSteps = @($PrerequisiteSteps) + @($publicationPlanStep)
     }
@@ -909,7 +940,7 @@ function Invoke-AzDoBranchAwareSetup {
         -Steps $setupSteps `
         -PreviewAction $previewStep.Action `
         -PreviewActionName $previewStep.Name `
-        -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+        -HelpDocRelativePath 'docs/setup/automated-setup.md' `
         -HelpRef $ALM4DataverseRef `
         -PreApplyAction $PreApplyAction `
         -ApplyAction {

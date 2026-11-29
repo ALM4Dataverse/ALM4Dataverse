@@ -177,7 +177,7 @@ function Invoke-GitHubBranchAwareSetup {
         $branchSetupSteps = @(
             [pscustomobject]@{
                 Name = 'Configure branches, dev and deployment envs'
-                HelpDocRelativePath = 'docs/setup/github-setup.md'
+                HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 IsComplete = $branchStepIsComplete
                 SubItems = {
                     Get-SetupBranchMenuItem -BranchStates @($wizardState.BranchStates)
@@ -206,7 +206,7 @@ function Invoke-GitHubBranchAwareSetup {
                         Select-BranchEnvironmentMapping `
                             -InitialBranchMappings $currentBranchMappings `
                             -Title 'Manage deployment branches' `
-                            -DocRelativePath 'docs/setup/github-setup.md' `
+                            -DocRelativePath 'docs/setup/automated-setup.md' `
                             -Ref $ALM4DataverseRef `
                             -InitialEditTarget $initialEditTarget `
                             -IsNewRepository:$IsNewRepository `
@@ -255,9 +255,9 @@ function Invoke-GitHubBranchAwareSetup {
                                         'Choose the branch-specific Dataverse environment used for development and solution discovery.',
                                         'Credentials and service-account ownership are configured in separate steps.'
                                     ) `
-                                    -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+                                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                     -PromptGuidanceRef $ALM4DataverseRef `
-                                    -HelpDocRelativePath 'docs/setup/github-setup.md' `
+                                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                     -HelpRef $ALM4DataverseRef
                                 if ($null -eq $updatedDevConfiguration) {
                                     return $currentDevConfiguration
@@ -273,8 +273,9 @@ function Invoke-GitHubBranchAwareSetup {
                                 return $updatedDevConfiguration
                             } `
                             -EditDeploymentEnvironmentsScriptBlock {
-                                param($allMappings, $mappingToEdit, $environmentNameToEdit)
+                                param($allMappings, $mappingToEdit, $environmentNameToEdit, $deploymentMode)
 
+                                $initialAddEnvironment = $deploymentMode -eq 'Add'
                                 $branchName = [string]$mappingToEdit.BranchName
                                 $excludedDevUrl = if ($mappingToEdit.DevEnvironmentConfiguration) {
                                     $mappingToEdit.DevEnvironmentConfiguration.Url
@@ -288,13 +289,14 @@ function Invoke-GitHubBranchAwareSetup {
                                 $selectedDeploymentEnvironments = @(Select-ConfiguredDeploymentEnvironment `
                                     -InitialEnvironments @($mappingToEdit.Environments) `
                                     -InitialEditEnvironmentName $environmentNameToEdit `
+                                    -InitialAddEnvironment:$initialAddEnvironment `
                                     -Heading "Target deployment environments for branch '$branchName'" `
                                     -Title "Manage deployment environments for branch '$branchName'" `
                                     -GuidanceLines @(
                                         "Select the Dataverse targets branch '$branchName' should promote through.",
                                         'Order defines promotion flow: first environment is the first stage, and each later stage depends on the previous one.'
                                     ) `
-                                    -DocRelativePath 'docs/setup/github-setup.md' `
+                                    -DocRelativePath 'docs/setup/automated-setup.md' `
                                     -Ref $ALM4DataverseRef `
                                     -AddEnvironmentScriptBlock {
                                         param($currentSelections)
@@ -352,9 +354,9 @@ function Invoke-GitHubBranchAwareSetup {
                                                 "Select the Dataverse target that branch '$branchName' should promote through.",
                                                 'The branch DEV environment cannot be selected as a deployment target.'
                                             ) `
-                                            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+                                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                             -PromptGuidanceRef $ALM4DataverseRef `
-                                            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+                                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                             -HelpRef $ALM4DataverseRef
                                         if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
                                             $cachedCredentials += $environmentConfiguration.Credentials
@@ -427,9 +429,9 @@ function Invoke-GitHubBranchAwareSetup {
                                                 'Choose the Dataverse target for this deployment stage.',
                                                 'Changing the target invalidates credentials and service-account ownership selected for the previous environment.'
                                             ) `
-                                            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+                                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                                             -PromptGuidanceRef $ALM4DataverseRef `
-                                            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+                                            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                             -HelpRef $ALM4DataverseRef
                                         if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
                                             $cachedCredentials += $environmentConfiguration.Credentials
@@ -552,7 +554,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     ) `
                                     -PromptGuidanceDocRelativePath 'docs/usage/building-releases.md' `
                                     -PromptGuidanceRef $ALM4DataverseRef `
-                                    -HelpDocRelativePath 'docs/setup/github-setup.md' `
+                                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                     -HelpRef $ALM4DataverseRef
                                 if ($null -eq $buildValidationConfiguration) {
                                     if ([bool]$mappingToEdit.BuildValidationEnabled) {
@@ -741,6 +743,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure organization and Power Platform settings'
                 HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+                IsOptional = $true
                 InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
                 Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
                 SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
@@ -761,6 +764,7 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure solutions'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
+                IsOptional = $true
                 InputSignature = {
                     @($wizardState.BranchStates | ForEach-Object {
                         "$($_.BranchName)|$([string](Get-OptionalObjectPropertyValue -InputObject $_.DevEnvironmentConfiguration -PropertyName 'Url'))"
@@ -771,7 +775,19 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -SourceBranch $wizardState.SolutionSourceBranch
                 }
+                SubItems = {
+                    Get-SetupSolutionMenuItems -SolutionData $wizardState.SolutionResult
+                }
+                Warning = {
+                    if ($null -eq $wizardState.SolutionResult -or @($wizardState.SolutionResult.Solutions).Count -eq 0) {
+                        'Recommended: add at least one solution.'
+                    }
+                }
                 Action = {
+                    param($menuTarget)
+                    $initialSolutionAction = if (
+                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind') -eq 'AddSolution'
+                    ) { 'Add' } else { '' }
                     Write-Section `
                         -Message 'Configure solutions'
 
@@ -813,7 +829,8 @@ function Invoke-GitHubBranchAwareSetup {
                         Get-DataverseSolutionsSelection `
                             -ExistingConfigPath $existingConfigPath `
                             -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
-                            -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration
+                            -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
+                            -InitialAction $initialSolutionAction
                     }
                     $wizardState.ComponentCandidates = @()
                     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
@@ -854,7 +871,12 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionEntries $solutionEntries `
                         -RepositoryRoot $CloneRoot
                 }
+                SubItems = {
+                    $solutionEntries = if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions) } else { @() }
+                    Get-SetupComponentMappingMenuItems -SolutionEntries $solutionEntries
+                }
                 Action = {
+                    param($menuTarget)
                     if ($null -eq $wizardState.SolutionResult) {
                         Write-Host 'Configure solutions first so setup can identify components to map.' -ForegroundColor Yellow
                         return
@@ -893,7 +915,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -RepositoryBranch $DefaultBranch `
                         -RefreshDiscovery $refreshDiscovery `
                         -HelpDocRelativePath 'docs/config/alm-config.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                     if ($null -eq $mappingResult) { return }
                     $wizardState.SolutionResult.Solutions = @($mappingResult.SolutionEntries)
                     $wizardState.ComponentCandidates = @($mappingResult.Candidates)
@@ -903,13 +926,18 @@ function Invoke-GitHubBranchAwareSetup {
             [pscustomobject]@{
                 Name = 'Configure data'
                 HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
+                IsOptional = $true
                 InputSignature = {
                     @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
                 }
                 Summary = {
                     Get-SetupDataConfigSummary -Entries @($wizardState.DataEntries)
                 }
+                SubItems = {
+                    Get-SetupDataMenuItems -Entries @($wizardState.DataEntries)
+                }
                 Action = {
+                    param($menuTarget)
                     $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'EnvironmentUrl')
                     if ([string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) {
                         foreach ($branchState in @($wizardState.BranchStates)) {
@@ -946,7 +974,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -AvailableTables $availableTables `
                         -ValidateFetchXml $validateFetchXml `
                         -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                     if ($null -eq $dataResult) {
                         & $requestSetupWizardBackCommand
                         return
@@ -1057,7 +1086,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Preview changes'
-                HelpDocRelativePath = 'docs/setup/github-setup.md'
+                HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 Action = {
                     $artifactPreview = Get-GitHubSetupArtifactsPreview `
                         -RepoRoot $CloneRoot `
@@ -1182,7 +1211,7 @@ function Invoke-GitHubBranchAwareSetup {
         }
         $publicationPlanStep = [pscustomobject]@{
             Name = 'Choose publication method'
-            HelpDocRelativePath = 'docs/setup/github-setup.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
             InputSignature = {
                 @($wizardState.BranchStates | ForEach-Object { [string]$_.BranchName }) -join ';'
             }
@@ -1210,7 +1239,7 @@ function Invoke-GitHubBranchAwareSetup {
                     -DefaultCommitMessage $defaultCommitMessage `
                     -DefaultPullRequestDescription $defaultPullRequestDescription `
                     -ExistingPlan $wizardState.PublishPlan `
-                    -DocRelativePath 'docs/setup/github-setup.md' `
+                    -DocRelativePath 'docs/setup/automated-setup.md' `
                     -Ref $ALM4DataverseRef
 
                 if ($wizardState.PublishPlan.Mode -eq 'PullRequest') {
@@ -1220,8 +1249,8 @@ function Invoke-GitHubBranchAwareSetup {
             }
         }
         $setupSteps = @($PrerequisiteSteps) +
-            @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
-            @($publicationPlanStep)
+            @($publicationPlanStep) +
+            @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' })
         if ($ApplyConfig) {
             $setupSteps = @($PrerequisiteSteps) + @($publicationPlanStep)
         }
@@ -1277,7 +1306,7 @@ function Invoke-GitHubBranchAwareSetup {
             -Steps $setupSteps `
             -PreviewAction $previewStep.Action `
             -PreviewActionName $previewStep.Name `
-            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $ALM4DataverseRef `
             -PreApplyAction $PreApplyAction `
             -ApplyAction {

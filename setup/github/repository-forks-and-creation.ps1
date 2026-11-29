@@ -491,7 +491,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
                 $divergedSelection = Select-FromMenu -Title "Shared workflow repository '$RepositoryFullName' has diverged from upstream. Choose how to update it." -Items $divergedMenuItems -PromptGuidanceLines @(
                     'Choose how to reconcile divergence between your shared repository and upstream templates.',
                     'Rebase preserves local commits, reset force-aligns to upstream, and leave keeps the current state.'
-                ) -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+                ) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
 
                 $effectiveStrategy = switch ($divergedSelection) {
                     0 { 'Rebase' }
@@ -825,7 +825,7 @@ function Initialize-GitHubSharedWorkflowFork {
             -PromptGuidanceLines @(
                 'Choose or create a repository that will host the reusable ALM4Dataverse workflow templates.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $selection) {
             throw "No shared workflow repository selected."
@@ -870,7 +870,7 @@ function Initialize-GitHubSharedWorkflowFork {
         )
         $creationModeSelection = Select-FromMenu -Title "How should '$selectedSharedRepositoryFullName' be created?" -Items $creationModeItems -PromptGuidanceLines @(
             'Choose whether the shared workflow repository should be public (fork style) or private.'
-        ) -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+        ) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $creationModeSelection) {
             throw 'No shared workflow repository type selected.'
         }
@@ -882,7 +882,7 @@ function Initialize-GitHubSharedWorkflowFork {
                 'Creating the shared workflow repository is an immediate write; it is not deferred until Apply.',
                 'Choose No to return to the repository selection menu without creating anything.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if (-not $confirmCreation) {
             Request-SetupWizardBack
@@ -1009,7 +1009,7 @@ function New-GitHubRepositoryInteractive {
     $visibilitySelection = Select-FromMenu -Title "Select repository visibility" -Items $visibilityItems -PromptGuidanceLines @(
         'Choose whether the new repository should be private or public.',
         'Private is recommended unless you intentionally want public visibility.'
-    ) -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+    ) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $visibilitySelection) {
         throw "No repository visibility selected."
     }

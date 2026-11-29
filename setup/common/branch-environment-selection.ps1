@@ -123,6 +123,9 @@ function Select-ConfiguredDeploymentEnvironment {
     .PARAMETER InitialEditEnvironmentName
         Opens the edit callback directly for the matching short or friendly name, then
         returns the updated list.
+    .PARAMETER InitialAddEnvironment
+        Runs the add callback immediately and returns the updated list without showing
+        the management menu, so a deployment subitem can start the add flow.
     .DESCRIPTION
         Initial objects are retained, not deep-cloned. Move earlier and later reorder
         existing entries without reopening their detail editor, so promotion order can
@@ -137,6 +140,7 @@ function Select-ConfiguredDeploymentEnvironment {
         [Parameter(Mandatory)][scriptblock]$AddEnvironmentScriptBlock,
         [Parameter()][scriptblock]$EditEnvironmentScriptBlock,
         [Parameter()][string]$InitialEditEnvironmentName,
+        [Parameter()][switch]$InitialAddEnvironment,
         [Parameter()][string]$Heading = 'Target Deployment Environments',
         [Parameter()][string]$Title = 'Manage deployment environments',
         [Parameter()][string[]]$GuidanceLines,
@@ -156,6 +160,14 @@ function Select-ConfiguredDeploymentEnvironment {
         $url = if ([string]::IsNullOrWhiteSpace($Environment.Url)) { '<not set>' } else { [string]$Environment.Url }
         "$shortName - $friendlyName ($url)"
     }.GetNewClosure()
+
+    if ($InitialAddEnvironment) {
+        $newEnvironment = & $AddEnvironmentScriptBlock @($selectedEnvironments)
+        if ($null -ne $newEnvironment) {
+            $selectedEnvironments += $newEnvironment
+        }
+        return @($selectedEnvironments)
+    }
 
     while ($true) {
         $effectiveGuidanceLines = if ($GuidanceLines -and @($GuidanceLines).Count -gt 0) {
@@ -933,10 +945,11 @@ function Get-SetupBranchMenuItem {
         Emits each configured branch followed by its DEV environment, BUILD validation
         and deployment targets, in that order, as indented menu entries with targets for
         focused editing. A branch without DEV gets a selectable 'DEV: Not configured' row
-        that opens the enable step. ExistingDevEnvironment is discovery metadata and is
-        used only when a record omits DevEnvironmentConfiguration, so a saved decision to
-        have no DEV environment is not shown as configured. Deployment targets keep
-        configured order.
+        that opens the enable step. Each branch ends with an Add a deployment environment
+        row, and the list ends with Add a branch mapping. ExistingDevEnvironment is
+        discovery metadata and is used only when a record omits
+        DevEnvironmentConfiguration, so a saved decision to have no DEV environment is
+        not shown as configured. Deployment targets keep configured order.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -958,6 +971,7 @@ function Get-SetupBranchMenuItem {
         $menuItems += [pscustomobject]@{
             Label  = $branchName
             Depth  = 1
+            Icon   = 'branch'
             Target = [pscustomobject]@{
                 Kind       = 'Branch'
                 BranchName = $branchName
@@ -1071,6 +1085,25 @@ function Get-SetupBranchMenuItem {
                 }
             }
         }
+
+        $menuItems += [pscustomobject]@{
+            Label  = 'Add a deployment environment'
+            Depth  = 2
+            Icon   = 'plus'
+            Target = [pscustomobject]@{
+                Kind       = 'AddDeploymentEnvironment'
+                BranchName = $branchName
+            }
+        }
+    }
+
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add a branch mapping'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{
+            Kind = 'AddBranch'
+        }
     }
 
     return @($menuItems)
@@ -1175,4 +1208,62 @@ function Get-SetupSolutionMenuSummary {
         $solutionSummary = $solutionSummary.Substring(0, 97).TrimEnd() + '...'
     }
     return $solutionSummary
+}
+
+function Get-SetupSolutionMenuItems {
+    <#
+    .SYNOPSIS
+        Creates selectable entries for selected solutions and adding another solution.
+    .DESCRIPTION
+        Lists each configured solution in dependency order and always appends an
+        Add solution entry. Selecting a solution opens the ordered solution editor;
+        the Add entry starts that editor at its add action.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured solutions collection.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object]$SolutionData
+    )
+
+    $menuItems = @()
+    foreach ($solution in @(Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'Solutions')) {
+        if ($null -eq $solution) {
+            continue
+        }
+
+        $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'name')
+        if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'UniqueName')
+        }
+        if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'uniquename')
+        }
+        if ([string]::IsNullOrWhiteSpace($solutionName) -and $solution -is [string]) {
+            $solutionName = [string]$solution
+        }
+        if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            continue
+        }
+
+        $menuItems += [pscustomobject]@{
+            Label  = $solutionName
+            Depth  = 1
+            Icon   = 'solution'
+            Target = [pscustomobject]@{
+                Kind         = 'Solution'
+                SolutionName = $solutionName
+            }
+        }
+    }
+
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add solution'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{
+            Kind = 'AddSolution'
+        }
+    }
+    return @($menuItems)
 }

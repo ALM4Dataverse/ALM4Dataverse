@@ -345,8 +345,11 @@ function Get-SetupSingleBranchPublishPlan {
         Setup publishes the generated files for every configured branch in a single
         change on the selected target branch. The default branch is offered first;
         branch choice and mode each prompt once, so guided setup no longer plans a
-        separate publication per branch. ExistingPlan seeds the mode choice and
-        editable defaults. Cancellation throws; this helper prompts only.
+        separate publication per branch. When no branches are configured yet, the
+        default branch is used without a branch prompt because guided setup asks for
+        the publication method before a new repository has chosen its branches.
+        ExistingPlan seeds the mode choice and editable defaults. Cancellation throws;
+        this helper prompts only.
     #>
     [CmdletBinding()]
     param(
@@ -361,29 +364,35 @@ function Get-SetupSingleBranchPublishPlan {
         [Parameter()][string]$Ref
     )
 
-    $configuredBranchNames = @($BranchStates | ForEach-Object { [string]$_.BranchName })
-    if (@($configuredBranchNames).Count -eq 0) {
-        throw 'No configured branches are available to publish.'
+    $configuredBranchNames = @($BranchStates |
+            ForEach-Object { [string]$_.BranchName } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            Select-Object -Unique)
+    if ($configuredBranchNames.Count -eq 0) {
+        $configuredBranchNames = @($DefaultBranch)
     }
 
     $orderedBranchNames = @([string]$DefaultBranch) + @($configuredBranchNames | Where-Object { $_ -ine $DefaultBranch })
-    $branchMenuItems = @($orderedBranchNames | ForEach-Object {
-        if ($_ -ieq $DefaultBranch) { "Commit to '$_' (default branch)" } else { "Commit to '$_'" }
-    })
-    $branchSelection = Select-FromMenu `
-        -Title "Which branch should receive the $ProviderName changes?" `
-        -Items $branchMenuItems `
-        -PromptGuidanceLines @(
-            'Generated caller files for every configured branch are committed to the selected branch in a single change.',
-            'Use a pull request when the selected branch is protected or review is required.'
-        ) `
-        -PromptGuidanceDocRelativePath $DocRelativePath `
-        -PromptGuidanceRef $Ref
-    if ($null -eq $branchSelection) {
-        throw 'No publication branch selected.'
-    }
+    $targetBranch = [string]$orderedBranchNames[0]
+    if ($orderedBranchNames.Count -gt 1) {
+        $branchMenuItems = @($orderedBranchNames | ForEach-Object {
+            if ($_ -ieq $DefaultBranch) { "Commit to '$_' (default branch)" } else { "Commit to '$_'" }
+        })
+        $branchSelection = Select-FromMenu `
+            -Title "Which branch should receive the $ProviderName changes?" `
+            -Items $branchMenuItems `
+            -PromptGuidanceLines @(
+                'Generated caller files for every configured branch are committed to the selected branch in a single change.',
+                'Use a pull request when the selected branch is protected or review is required.'
+            ) `
+            -PromptGuidanceDocRelativePath $DocRelativePath `
+            -PromptGuidanceRef $Ref
+        if ($null -eq $branchSelection) {
+            throw 'No publication branch selected.'
+        }
 
-    $targetBranch = [string]$orderedBranchNames[$branchSelection]
+        $targetBranch = [string]$orderedBranchNames[$branchSelection]
+    }
     return Get-BranchTargetedRepoChangePublishPlan `
         -ProviderName $ProviderName `
         -RepositoryName $RepositoryName `

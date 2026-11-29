@@ -6,7 +6,9 @@ Apps, and grouped or bundled web resources into the selected solutions.
 
 The step is optional: it never blocks **Preview changes** or **Apply changes**. The
 main setup menu shows an amber warning when discovery finds a suitable component that
-is not represented by a `mappings` or `codeApps` entry.
+is not represented by a `mappings` or `codeApps` entry. Each configured mapping or Code
+App appears as a selectable subitem with a mapping or Code App icon, and **Add a
+mapping** and **Add a Code App** start those add flows directly from the setup map.
 
 ## Menu and prompt sequence
 

@@ -84,6 +84,25 @@ $script:SetupWebUiHtml = @'
       <path d="M6.5 3a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zm7 0a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zM6.5 13.5a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5z" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <path d="M6.5 6.5v7M13.5 6.5v1A3.5 3.5 0 0 1 10 11H6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
     </symbol>
+    <symbol id="icon-settings" viewBox="0 0 20 20">
+      <path d="M10 7.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zm0 1.5a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2z" fill="currentColor"/>
+      <path d="M8.7 2.5h2.6l.35 1.7c.42.13.82.31 1.19.55l1.62-.67 1.84 1.84-.67 1.62c.24.37.42.77.55 1.19l1.7.35v2.6l-1.7.35c-.13.42-.31.82-.55 1.19l.67 1.62-1.84 1.84-1.62-.67c-.37.24-.77.42-1.19.55l-.35 1.7H8.7l-.35-1.7a6.6 6.6 0 0 1-1.19-.55l-1.62.67-1.84-1.84.67-1.62a6.6 6.6 0 0 1-.55-1.19l-1.7-.35v-2.6l1.7-.35c.13-.42.31-.82.55-1.19l-.67-1.62 1.84-1.84 1.62.67c.37-.24.77-.42 1.19-.55zM9.4 4l-.28 1.38-.62.2c-.35.11-.68.27-.99.47l-.54.35-1.31-.54-.74.74.54 1.31-.35.54c-.2.31-.36.64-.47.99l-.2.62L3.06 10l1.38.28.2.62c.11.35.27.68.47.99l.35.54-.54 1.31.74.74 1.31-.54.54.35c.31.2.64.36.99.47l.62.2.28 1.38h1.2l.28-1.38.62-.2c.35-.11.68-.27.99-.47l.54-.35 1.31.54.74-.74-.54-1.31.35-.54c.2-.31.36-.64.47-.99l.2-.62 1.38-.28v-1.2l-1.38-.28-.2-.62a5.1 5.1 0 0 0-.47-.99l-.35-.54.54-1.31-.74-.74-1.31.54-.54-.35a5.1 5.1 0 0 0-.99-.47l-.62-.2L10.6 4z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-solution" viewBox="0 0 20 20">
+      <path d="m10 2.2 7 3.9v7.8l-7 3.9-7-3.9V6.1zm0 1.73L4.5 6.98 10 9.95l5.5-2.97zM4.2 8.2v5.05l5.05 2.81v-5.05zm6.55 7.86 5.05-2.81V8.2l-5.05 2.81z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-data" viewBox="0 0 20 20">
+      <path d="M10 2.5c3.31 0 6 1.01 6 2.25v10.5c0 1.24-2.69 2.25-6 2.25s-6-1.01-6-2.25V4.75C4 3.51 6.69 2.5 10 2.5zm0 1.5c-2.68 0-4.5.72-4.5 1.25S7.32 6.5 10 6.5s4.5-.72 4.5-1.25S12.68 4 10 4zm4.5 3.1c-1.05.53-2.6.9-4.5.9s-3.45-.37-4.5-.9v2.65c0 .53 1.82 1.25 4.5 1.25s4.5-.72 4.5-1.25zm0 4.5c-1.05.53-2.6.9-4.5.9s-3.45-.37-4.5-.9v3.15c0 .53 1.82 1.25 4.5 1.25s4.5-.72 4.5-1.25z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-plus" viewBox="0 0 20 20">
+      <path d="M9.25 3.25h1.5v6h6v1.5h-6v6h-1.5v-6h-6v-1.5h6z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-mapping" viewBox="0 0 20 20">
+      <path d="M7.2 4.1 5.8 5.5l3.2 3.2H3.5v2h5.5l-3.2 3.2 1.4 1.4 5.6-5.6zm5.6 1.4-1.4 1.4 1.4 1.4H15v4H7.5v2H17v-8h-.3z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-codeapp" viewBox="0 0 20 20">
+      <path d="M7.4 5.2 2.6 10l4.8 4.8 1.4-1.4L5.4 10l3.4-3.4zm5.2 0-1.4 1.4 3.4 3.4-3.4 3.4 1.4 1.4 4.8-4.8zM11.2 3.4 8.8 16.6l-1.9-.4 2.4-13.2z" fill="currentColor"/>
+    </symbol>
     <symbol id="icon-chevron" viewBox="0 0 20 20">
       <path d="M7.5 4.5 13 10l-5.5 5.5-1.06-1.06L10.88 10 6.44 5.56z" fill="currentColor"/>
     </symbol>
@@ -3171,9 +3190,10 @@ $script:SetupWebUiJavaScript = @'
     var hasChildren = node.children.length > 0;
     var classes = 'subitem-row' + (hasChildren ? ' is-parent' : ' is-child');
     var style = extraIndent ? ' style="padding-left:' + (8 + extraIndent * 14) + 'px"' : '';
+    var typeIcon = item.icon || 'branch';
     var lead = parts.kindClass
       ? '<span class="subitem-kind ' + parts.kindClass + '" aria-label="' + escapeAttribute(parts.kindLabel) + '">' + escapeHtml(parts.kind) + '</span>'
-      : '<span class="subitem-branch-icon" aria-hidden="true">' + icon('branch') + '</span>';
+      : '<span class="subitem-branch-icon" aria-hidden="true">' + icon(typeIcon) + '</span>';
     var count = hasChildren
       ? '<span class="subitem-count">' + node.children.length + (node.children.length === 1 ? ' target' : ' targets') + '</span>'
       : '';
@@ -3228,8 +3248,7 @@ $script:SetupWebUiJavaScript = @'
     }).join('');
 
     var dashboardLink = state && state.app ? '' : '';
-    stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><div><p class="eyebrow">Guided setup</p><h1>' + escapeHtml(wizard.title) + '</h1>' +
-      '<p class="lede">Pick any unlocked step card. Completed cards stay editable, and the apply action unlocks when every step is complete.</p></div>' +
+    stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><div><p class="eyebrow">Guided setup</p><h1>' + escapeHtml(wizard.title) + '</h1></div>' +
       '<div class="wizard-progress"><div class="wizard-progress-label"><span>' + escapeHtml(String(progress.completed || 0)) + ' of ' + escapeHtml(String(progress.total || 0)) + ' steps</span><span>' + escapeHtml(String(Math.round(progress.percent || 0))) + '%</span></div>' +
       '<div class="progress-track"><div class="progress-fill" style="width:' + escapeAttribute(Math.max(0, Math.min(100, progress.percent || 0))) + '%"></div></div></div></div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +

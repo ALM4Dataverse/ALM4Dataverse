@@ -21,7 +21,7 @@ creates everything else.
 | Choose when | Recommended: any computer or Azure Cloud Shell can run it | Running PowerShell locally is restricted, or you want to create each resource yourself |
 
 The automated route is the default. Its prerequisites and guided steps are in
-[Azure DevOps automated setup](../setup/azdo-automated-setup.md); the manual route's
+[Azure DevOps automated setup](../setup/automated-setup.md); the manual route's
 prerequisites and steps are in
 [Azure DevOps manual setup](../setup/azdo-manual-setup.md).
 
@@ -41,10 +41,10 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu
 instead; Azure Cloud Shell uses it automatically because it cannot show the browser page.
 
-You can also run setup in [Azure Cloud Shell](../setup/azdo-automated-setup.md#run-in-azure-cloud-shell);
+You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
 choose PowerShell and use the one-line bootstrap there.
 
-Follow the [guided setup steps](../setup/azdo-automated-setup.md#guided-setup). For a
+Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a
 first deployment, use the ALM4Dataverse extension (workload identity federation needs
 it), choose your solutions in dependency order, your test environment first, and skip
 BUILD validation; you can enable it later (see

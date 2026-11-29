@@ -68,7 +68,7 @@ function New-AzDoProject {
     $procIndex = Select-FromMenu -Title "Select a process (template) for the new project" -Items $processNames -PromptGuidanceLines @(
         'Choose the process template for work items, boards, and backlog behavior in the new project.',
         'Pick the template that best matches your team''s delivery process.'
-    ) -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+    ) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
     if ($null -ne $procIndex) {
         $selectedProcessName = $processNames[$procIndex]
     }

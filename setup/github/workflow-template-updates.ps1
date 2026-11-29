@@ -387,7 +387,7 @@ name: BUILD
 # Also supports manual runs and repository_dispatch from EXPORT.
 # Packs Dataverse solutions into deployable artifacts and tags the source commit.
 #
-# See docs/usage/building-releases.md and docs/setup/github-setup.md
+# See docs/usage/building-releases.md and docs/setup/automated-setup.md
 
 run-name: `${{ format('{0}-{1}-{2}-{3}', github.event.repository.name, (github.event_name == 'repository_dispatch' && github.event.client_payload.branch) || github.ref_name, (github.event_name == 'repository_dispatch' && github.event.client_payload.exported_at) || github.event.head_commit.timestamp || github.event.repository.updated_at || github.run_id, github.run_number) }}
 
@@ -451,7 +451,7 @@ name: EXPORT
 # Manually triggered: exports Dataverse solutions from your development environment
 # and commits the unpacked changes back to this branch.
 #
-# See docs/usage/exporting-changes.md and docs/setup/github-setup.md
+# See docs/usage/exporting-changes.md and docs/setup/automated-setup.md
 
 run-name: Export `${{ github.ref_name }} by @`${{ github.actor }}
 
@@ -548,7 +548,7 @@ name: IMPORT
 # Manually triggered: builds the current source and deploys it as unmanaged
 # solutions into your development Dataverse environment.
 #
-# See docs/usage/importing-changes.md and docs/setup/github-setup.md
+# See docs/usage/importing-changes.md and docs/setup/automated-setup.md
 
 run-name: Import `${{ github.ref_name }} by @`${{ github.actor }}
 

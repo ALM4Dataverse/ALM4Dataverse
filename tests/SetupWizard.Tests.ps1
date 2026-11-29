@@ -473,6 +473,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             [System.Array]::IndexOf($script:setupWizardSteps, 'Select shared repository') |
                 Should -BeLessThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Define shared repository update strategy'))
         }
+
+        $script:setupWizardSteps | Should -Contain 'Choose publication method'
+        [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
+            Should -BeGreaterThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Define shared repository update strategy'))
+        [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
+            Should -BeLessThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Configure branches, dev and deployment envs'))
     }
 
     It 'requires mutable state when GitHub shared workflow configuration is empty' -Skip:($Provider -ne 'GitHub') {
@@ -892,6 +898,41 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $result = & $Wizard @script:wizardParameters
         $result.BranchStates.Count | Should -Be 2
         $result.SolutionSourceBranch | Should -Be release
+    }
+
+    It 'makes settings, solutions and data optional with direct add subitems' {
+        Mock Invoke-SetupWizard {
+            $steps = @($Steps)
+            $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
+            $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure organization and Power Platform settings' })[0]
+            $script:optionalSolutionsStep = @($steps | Where-Object { $_.Name -eq 'Configure solutions' })[0]
+            $script:optionalComponentStep = @($steps | Where-Object { $_.Name -eq 'Configure plug-ins, Code Apps and web resources' })[0]
+            $script:optionalDataStep = @($steps | Where-Object { $_.Name -eq 'Configure data' })[0]
+            $script:optionalSubItemLabels = [ordered]@{
+                Branch    = @(& $script:optionalBranchStep.SubItems | ForEach-Object { $_.Label })
+                Settings  = @(& $script:optionalSettingsStep.SubItems | ForEach-Object { $_.Label })
+                Solutions = @(& $script:optionalSolutionsStep.SubItems | ForEach-Object { $_.Label })
+                Component = @(& $script:optionalComponentStep.SubItems | ForEach-Object { $_.Label })
+                Data      = @(& $script:optionalDataStep.SubItems | ForEach-Object { $_.Label })
+            }
+            $script:optionalSolutionWarning = @(& $script:optionalSolutionsStep.Warning) -join ' '
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:optionalSettingsStep.IsOptional | Should -BeTrue
+        $script:optionalSolutionsStep.IsOptional | Should -BeTrue
+        $script:optionalComponentStep.IsOptional | Should -BeTrue
+        $script:optionalDataStep.IsOptional | Should -BeTrue
+        $script:optionalSubItemLabels.Branch | Should -Contain 'Add a branch mapping'
+        $script:optionalSubItemLabels.Branch | Should -Contain 'Add a deployment environment'
+        $script:optionalSubItemLabels.Settings | Should -Contain 'Add setting'
+        $script:optionalSubItemLabels.Solutions | Should -Contain 'Add solution'
+        $script:optionalSubItemLabels.Component | Should -Contain 'Add a mapping'
+        $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
+        $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
+        $script:optionalSolutionWarning | Should -Match '^Recommended'
     }
 
     It 'keeps per-branch environment settings inside the branch and environment step' {
