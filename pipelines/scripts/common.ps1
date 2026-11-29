@@ -1109,7 +1109,12 @@ function Get-DefaultAzureCredentialAccessToken {
         return [string]$token.Token
     }
     finally {
-        $credential.Dispose()
+        # Azure.Identity versions differ in whether DefaultAzureCredential exposes
+        # IDisposable; call Dispose only when the loaded type implements it.
+        $disposableCredential = $credential -as [System.IDisposable]
+        if ($null -ne $disposableCredential) {
+            $disposableCredential.Dispose()
+        }
     }
 }
 
