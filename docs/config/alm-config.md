@@ -165,8 +165,10 @@ guidance and preview:
 - **Setup-managed**: provider, shared-source metadata, provider options, branches,
   solutions, data, and the six guided organization/Power Platform setting maps.
 - **Preserved-but-not-editable**: supported runtime options such as `assets`,
-  `hooks`, `build`, `export`, `solutionCheck`, dependency/version settings, and
-  solution `mappings`. Edit these manually and rerun setup or `-ApplyConfig`.
+  `hooks`, `build`, `export`, the advanced members of `solutionCheck`, dependency/
+  version settings, and solution `mappings`. Edit these manually and rerun setup
+  or `-ApplyConfig`. Setup manages `solutionCheck.enabled` when BUILD validation
+  is configured.
 - **Unsupported**: unknown keys. Setup reports them so they are not mistaken for
   guided configuration, but preserves their source text and value.
 

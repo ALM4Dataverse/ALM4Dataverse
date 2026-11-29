@@ -3301,7 +3301,7 @@ Describe 'Setup configuration and validation helpers' {
     It 'reports managed, preserved and unsupported configuration ownership without executing values' {
         $configuration = [ordered]@{
             provider = 'GitHub'
-            solutionCheck = @{ enabled = $true }
+            solutionCheck = @{ enabled = $true; ruleSet = 'Solution Checker' }
             solutions = @(@{ name = 'Example'; mappings = @(@{ type = 'Folder' }) })
             customSetting = 'preserve me'
         }
@@ -3309,7 +3309,9 @@ Describe 'Setup configuration and validation helpers' {
         $ownership = @(Get-AlmConfigSetupOwnership -Configuration $configuration)
 
         ($ownership | Where-Object Path -eq 'provider').Status | Should -Be Managed
-        ($ownership | Where-Object Path -eq 'solutionCheck').Ownership | Should -Be 'Preserved-but-not-editable'
+        ($ownership | Where-Object Path -eq 'solutionCheck').Ownership | Should -Be 'Partially setup-managed'
+        ($ownership | Where-Object Path -eq 'solutionCheck.enabled').Ownership | Should -Be 'Setup-managed'
+        ($ownership | Where-Object Path -eq 'solutionCheck.ruleSet').Ownership | Should -Be 'Preserved-but-not-editable'
         ($ownership | Where-Object Path -eq 'solutions[Example].mappings').Status | Should -Be Preserved
         ($ownership | Where-Object Path -eq 'customSetting').Status | Should -Be Unsupported
         Get-AlmConfigSetupOwnershipSummary -Ownership $ownership | Should -Be '2 preserved manual setting(s); 1 unsupported setting(s)'

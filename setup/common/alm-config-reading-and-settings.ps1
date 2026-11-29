@@ -51,9 +51,14 @@ function Get-AlmConfigSetupOwnership {
     $ownership = @()
     foreach ($key in @($Configuration.Keys | Sort-Object)) {
         $keyName = [string]$key
+        $partiallyManaged = $keyName -iin @('solutionCheck', 'buildValidation')
         if ($managedKeys -contains $keyName) {
             $status = 'Managed'
             $description = 'Setup may edit this setting.'
+        }
+        elseif ($partiallyManaged) {
+            $status = 'PartiallyManaged'
+            $description = 'Setup edits a documented member and preserves the other members.'
         }
         elseif ($supportedKeys -contains $keyName) {
             $status = 'Preserved'
@@ -70,10 +75,26 @@ function Get-AlmConfigSetupOwnership {
             Status      = $status
             Ownership   = switch ($status) {
                 'Managed' { 'Setup-managed' }
+                'PartiallyManaged' { 'Partially setup-managed' }
                 'Preserved' { 'Preserved-but-not-editable' }
                 default { 'Unsupported' }
             }
             Description = $description
+        }
+
+        if ($partiallyManaged -and $Configuration[$key] -is [System.Collections.IDictionary]) {
+            $managedMember = if ($keyName -ieq 'solutionCheck') { 'enabled' } else { 'baselineRelease' }
+            foreach ($member in $Configuration[$key].Keys) {
+                $memberPath = "$keyName.$member"
+                $memberStatus = if ([string]$member -ieq $managedMember) { 'Managed' } else { 'Preserved' }
+                $ownership += [pscustomobject]@{
+                    Path        = $memberPath
+                    Key         = [string]$member
+                    Status      = $memberStatus
+                    Ownership   = if ($memberStatus -eq 'Managed') { 'Setup-managed' } else { 'Preserved-but-not-editable' }
+                    Description = if ($memberStatus -eq 'Managed') { 'Setup may edit this setting.' } else { 'Supported configuration; edit it manually because setup does not expose it.' }
+                }
+            }
         }
 
         if ($keyName -ieq 'solutions' -and $Configuration[$key] -is [array]) {
