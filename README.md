@@ -86,7 +86,7 @@ Not sure which platform? Read
 - [Advanced data import and export with hooks](docs/config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative setting is not enough.
 - [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
 - [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
-- [Upgrade notes](docs/usage/upgrade-notes.md): changes that need action when you move to a newer shared ref.
+- [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared ref.
 
 ### Reference
 
