@@ -97,7 +97,9 @@ Describe 'Branch BUILD validation settings' {
 Describe 'Configured setting maps' {
     BeforeAll {
         $script:savedNuGetCache = $env:ALM4DATAVERSE_NUGET_CACHE
-        $env:ALM4DATAVERSE_NUGET_CACHE = Join-Path $TestDrive 'nuget-cache'
+        # Load from the real user cache, not $TestDrive: Windows locks a loaded
+        # assembly, so Pester cannot delete the test drive when the DLL lives there.
+        $env:ALM4DATAVERSE_NUGET_CACHE = Join-Path (Join-Path $HOME '.alm4dataverse/tools') 'nuget'
         if (-not ('DotLiquid.Template' -as [type])) {
             Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version '2.3.260' | Out-Null
         }
