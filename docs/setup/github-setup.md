@@ -138,6 +138,12 @@ strategy there; setup records it and performs the update only when you choose **
 changes**. Apply uses the selected strategy without prompting again. If a check fails, the
 step shows the reason and lets you retry.
 
+If **Rebase** cannot apply cleanly, setup aborts the rebase before reporting the failure
+so **Retry** and later attempts start from a clean work root. Choose **Fast-forward** when
+it is offered; otherwise **Reset** force-aligns the shared repository to the running ref.
+Rebasing an older application branch onto a shared repository that already contains newer
+shared commits is the usual cause of this conflict.
+
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)
 
 ![Choosing a shared workflow repository update strategy](./screenshots/github-shared-repository-update.png)
@@ -374,3 +380,9 @@ and files under `data/` are preserved. Review the resulting diff; other workflow
 customizations can be overwritten. See
 [re-running setup](../usage/updating.md#re-run-setup-carefully). GitHub cannot reveal
 existing secret values, so map relocated secrets explicitly.
+
+## Component mappings
+
+Use the shared [guided component mapping guide](component-mappings.md) for the complete
+menu and prompt sequence, full-height screenshots, refresh behavior, and generated
+configuration. The same screens are used by Azure DevOps setup.

@@ -286,14 +286,37 @@ function Set-AlmConfigSolutionsInFile {
                     break
                 }
             }
+            $incomingOwnedProperties = @('mappings', 'codeApps', 'codeAppPublishMethod') | Where-Object {
+                $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
+            }
+            $writtenOwnedProperties = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             if ($existingSolutionIndex -ge 0 -and $existingSolutionIndex -lt $existingSolutionAsts.Count) {
-                # Setup owns name/deployUnmanaged and retires the old external-mapping
-                # and solution-wide command keys; inline mappings/custom keys survive.
+                # Setup owns name/deployUnmanaged and the component mapping properties.
+                # Other inline/custom properties survive without reserialization.
                 foreach ($property in $existingSolutionAsts[$existingSolutionIndex].KeyValuePairs) {
                     $propertyName = [string]$property.Item1.SafeGetValue()
                     if ($propertyName -in @('name', 'deployUnmanaged', 'mappingFile', 'buildCommands')) { continue }
+                    if ($incomingOwnedProperties -contains $propertyName) {
+                        $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                        if ($propertyName -in @('mappings', 'codeApps')) {
+                            $ownedValue = @($ownedValue)
+                        }
+                        $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
+                        $solutionsArray += "            $($property.Item1.Extent.Text) = $serializedValue`n"
+                        [void]$writtenOwnedProperties.Add($propertyName)
+                        continue
+                    }
                     $solutionsArray += "            $($property.Item1.Extent.Text) = $($property.Item2.Extent.Text)`n"
                 }
+            }
+            foreach ($propertyName in $incomingOwnedProperties) {
+                if ($writtenOwnedProperties.Contains($propertyName)) { continue }
+                $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                if ($propertyName -in @('mappings', 'codeApps')) {
+                    $ownedValue = @($ownedValue)
+                }
+                $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
+                $solutionsArray += "            $propertyName = $serializedValue`n"
             }
             $solutionsArray += "        }`n"
         }

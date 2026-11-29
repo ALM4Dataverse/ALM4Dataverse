@@ -359,3 +359,9 @@ replaces others; see
   require manual template changes.
 - Entra apps created by setup are named `<project> - <environment> deployment`; you can
   rename them later.
+
+## Component mappings
+
+Use the shared [guided component mapping guide](component-mappings.md) for the complete
+menu and prompt sequence, full-height screenshots, refresh behavior, and generated
+configuration. The same screens are used by GitHub setup.

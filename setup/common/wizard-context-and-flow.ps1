@@ -530,8 +530,14 @@ function Invoke-SetupWizard {
             }
         }
         $furthestStepIndex = -1
-        while (($furthestStepIndex + 1) -lt $Steps.Count -and $completedSteps[$furthestStepIndex + 1]) {
-            $furthestStepIndex++
+        while (($furthestStepIndex + 1) -lt $Steps.Count) {
+            $nextIndex = $furthestStepIndex + 1
+            $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+            if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                $furthestStepIndex++
+                continue
+            }
+            break
         }
         $requireSequentialSteps = $IsNewRepository -or $RequireSequentialSteps
         $currentStepIndex = 0
@@ -548,7 +554,6 @@ function Invoke-SetupWizard {
                 for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
                     # Spectre's menu search re-parses escaped brackets when it highlights
                     # a match, so the status marker must not look like markup.
-                    $completionLabel = if ($completedSteps[$stepIndex]) { '✓' } else { '•' }
                     $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
                     $subItems = @()
                     if ($stepProperties -contains 'SubItems') {
@@ -583,6 +588,16 @@ function Invoke-SetupWizard {
                         $summaryText = if ($completedSteps[$stepIndex]) { 'Complete' } else { 'Not configured' }
                     }
 
+                    $warningText = ''
+                    if ($stepProperties -contains 'Warning' -and $Steps[$stepIndex].Warning) {
+                        $warningValue = $Steps[$stepIndex].Warning
+                        if ($warningValue -is [scriptblock]) {
+                            $warningValue = & $warningValue
+                        }
+                        $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
+                    }
+                    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }
+
                     $lockedAfterCompletion = (
                         $stepProperties -contains 'LockAfterCompletion' -and
                         [bool]$Steps[$stepIndex].LockAfterCompletion -and
@@ -594,12 +609,15 @@ function Invoke-SetupWizard {
                         ($requireSequentialSteps -and $stepIndex -gt ($furthestStepIndex + 1))
                     )
                     $stepMenuItem = if ($subItems.Count -gt 0) {
-                        "$completionLabel $($stepNames[$stepIndex])"
+                        "$statusLabel $($stepNames[$stepIndex])"
                     }
                     else {
-                        "$completionLabel $($stepNames[$stepIndex]) - $summaryText"
+                        "$statusLabel $($stepNames[$stepIndex]) - $summaryText"
                     }
                     $stepMenuItems += $stepMenuItem
+                    if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+                        $subItemStyles[$stepMenuItem] = 'yellow'
+                    }
                     if ($isStepUnavailable) {
                         $dimMenuItems += $stepMenuItem
                     }
@@ -649,7 +667,15 @@ function Invoke-SetupWizard {
                     }
                 }
 
-                $allStepsCompleted = -not ($completedSteps -contains $false)
+                $requiredStepIndexes = @(
+                    for ($requiredIndex = 0; $requiredIndex -lt $Steps.Count; $requiredIndex++) {
+                        $requiredProperties = @($Steps[$requiredIndex].PSObject.Properties.Name)
+                        if ($requiredProperties -notcontains 'IsOptional' -or -not [bool]$Steps[$requiredIndex].IsOptional) {
+                            $requiredIndex
+                        }
+                    }
+                )
+                $allStepsCompleted = @($requiredStepIndexes | Where-Object { -not $completedSteps[$_] }).Count -eq 0
                 $applyMenuLabel = if ($allStepsCompleted) {
                     "$ApplyActionName - Ready"
                 }
@@ -673,7 +699,15 @@ function Invoke-SetupWizard {
                 if (-not $ReturnToCaller) {
                     $actionMenuItems += $exitActionName
                 }
-                $nextStepIndex = [Array]::IndexOf($completedSteps, $false)
+                $nextStepIndex = -1
+                for ($candidateStepIndex = 0; $candidateStepIndex -lt $Steps.Count; $candidateStepIndex++) {
+                    $candidateProperties = @($Steps[$candidateStepIndex].PSObject.Properties.Name)
+                    if (-not $completedSteps[$candidateStepIndex] -and
+                        ($candidateProperties -notcontains 'IsOptional' -or -not [bool]$Steps[$candidateStepIndex].IsOptional)) {
+                        $nextStepIndex = $candidateStepIndex
+                        break
+                    }
+                }
                 if ($allStepsCompleted) {
                     $menuItems = @($applyMenuLabel)
                     $menuStepIndexes = @($applyActionIndex)
@@ -930,6 +964,9 @@ function Invoke-SetupWizard {
                     # of the edited step, so retain it. Steps without a signature keep the
                     # conservative invalidate-everything-after behavior.
                     $laterStepProperties = @($Steps[$laterStepIndex].PSObject.Properties.Name)
+                    if ($laterStepProperties -contains 'IsOptional' -and [bool]$Steps[$laterStepIndex].IsOptional) {
+                        continue
+                    }
                     if ($laterStepProperties -contains 'InputSignature' -and $completedSteps[$laterStepIndex]) {
                         $currentSignature = Get-SetupWizardStepInputSignature -Step $Steps[$laterStepIndex]
                         if ($currentSignature -ceq [string]$completedStepSignatures[$laterStepIndex]) {
@@ -944,8 +981,14 @@ function Invoke-SetupWizard {
                 # Auto-completed and locked steps count toward sequential progress even
                 # when the user never selects them, so the next editable step stays reachable.
                 $furthestStepIndex = -1
-                while (($furthestStepIndex + 1) -lt $Steps.Count -and $completedSteps[$furthestStepIndex + 1]) {
-                    $furthestStepIndex++
+                while (($furthestStepIndex + 1) -lt $Steps.Count) {
+                    $nextIndex = $furthestStepIndex + 1
+                    $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+                    if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                        $furthestStepIndex++
+                        continue
+                    }
+                    break
                 }
             }
         }

@@ -451,7 +451,7 @@ function Get-DataverseSolutionsSelection {
 
     if (-not $allSolutions -or $allSolutions.Count -eq 0) {
         Write-Host "No unmanaged solutions found in the environment." -ForegroundColor Yellow
-        return [pscustomobject]@{ Solutions = @(); EnvironmentUrl = $devEnvUrl; ReuseExistingConfiguration = $reuseExistingConfiguration }
+        return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl; ReuseExistingConfiguration = $reuseExistingConfiguration }
     }
 
     $userSolutions = @($allSolutions | Where-Object {
@@ -461,14 +461,16 @@ function Get-DataverseSolutionsSelection {
 
     if ($userSolutions.Count -eq 0) {
         Write-Host "No user-created solutions found." -ForegroundColor Yellow
-        return [pscustomobject]@{ Solutions = @(); EnvironmentUrl = $devEnvUrl; ReuseExistingConfiguration = $reuseExistingConfiguration }
+        return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl; ReuseExistingConfiguration = $reuseExistingConfiguration }
     }
 
     # Pre-populate from existing alm-config.psd1 if available
     $selectedSolutions = @()
+    $existingConfigSolutions = @()
     if ($ExistingConfigPath -and (Test-Path -LiteralPath $ExistingConfigPath)) {
         try {
             $existingConfig = Import-PowerShellDataFile -Path $ExistingConfigPath
+            $existingConfigSolutions = @($existingConfig.solutions)
             if ($existingConfig.solutions) {
                 foreach ($existing in $existingConfig.solutions) {
                     $match = $userSolutions | Where-Object { $_.uniquename -eq $existing.name } | Select-Object -First 1
@@ -488,10 +490,21 @@ function Get-DataverseSolutionsSelection {
     # Convert to alm-config.psd1 format
     $configSolutions = @()
     foreach ($sol in $selectedSolutions) {
-        $configSolutions += @{ name = $sol.uniquename; deployUnmanaged = $false }
+        $existingConfigSolution = @($existingConfigSolutions | Where-Object { [string]$_.name -ieq [string]$sol.uniquename } | Select-Object -First 1)
+        if ($existingConfigSolution.Count -gt 0) {
+            $configSolution = Copy-SetupDataValue -Value $existingConfigSolution[0]
+            $configSolution['name'] = $sol.uniquename
+            if (-not $configSolution.ContainsKey('deployUnmanaged')) {
+                $configSolution['deployUnmanaged'] = $false
+            }
+            $configSolutions += $configSolution
+        }
+        else {
+            $configSolutions += @{ name = $sol.uniquename; deployUnmanaged = $false }
+        }
     }
 
-    return [pscustomobject]@{ Solutions = $configSolutions; EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName; ReuseExistingConfiguration = $reuseExistingConfiguration }
+    return [pscustomobject]@{ Solutions = $configSolutions; SolutionRecords = @($selectedSolutions); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName; ReuseExistingConfiguration = $reuseExistingConfiguration }
 }
 
 function Get-GitHubEnvironmentConfiguration {
