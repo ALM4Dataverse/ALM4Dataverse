@@ -69,7 +69,7 @@ you want to version.
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
-| `solutionCheck` | Hashtable | Disabled; full settings below. |
+| `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
 
 ## Configuration Sections
 
@@ -463,8 +463,8 @@ Each entry has these properties:
   `%variable%` references are also supported.
 - `buildCommand` (optional): Command to run before packing this mapping's
   source during BUILD. EXPORT does not run build commands. It uses `executable`,
-  an `arguments` array, optional `workingDirectory`, and optional `parallel`
-  (default `$true`).
+  an `arguments` array, optional `workingDirectory`, optional `parallel`
+  (default `$true`), and an optional `name` used in build logs.
 
 Source paths are checked after build commands run. The mapping array's order is
 preserved in the generated mapping XML and therefore determines precedence
