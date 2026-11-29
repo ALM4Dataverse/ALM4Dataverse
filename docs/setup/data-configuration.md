@@ -1,13 +1,15 @@
 # Configure Data In Guided Setup
 
-Both the [GitHub](github-setup.md) and [Azure DevOps](azdo-automated-setup.md) guided
-setup wizards include the same optional **Configure data** step. Use it to build the
+Both provider choices in [automated setup](automated-setup.md) include the same optional
+**Configure data** step. Use it to build the
 declarative `data` value in `alm-config.psd1` without hand-editing PowerShell until you
 need an advanced option.
 
 The step appears after **Configure solutions**. It reads the committed `data` value when
 it opens, so existing entries are retained unless you remove or change them. Closing the
-step without changes leaves the committed value in place.
+step without changes leaves the committed value in place. Each configured job appears as
+a selectable subitem with a data icon on the setup map, and **Add a data entry** starts
+the add flow directly from that map.
 
 For the task guide and the complete property rules, see
 [Version configuration data](../usage/versioning-configuration-data.md) and

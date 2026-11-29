@@ -3,7 +3,7 @@
 Use this checklist when adding or changing a development, validation, or deployment
 environment. The [GitHub secrets and variables reference](../config/github-secrets.md)
 contains the complete names, formats, aliases, precedence, and OIDC subjects.
-For initial installation, start with [GitHub setup](github-setup.md).
+For initial installation, start with [GitHub setup](automated-setup.md).
 
 ## 1. Choose The Environment Name
 

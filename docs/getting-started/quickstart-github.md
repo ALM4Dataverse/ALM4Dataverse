@@ -22,7 +22,7 @@ creates everything else.
 | Choose when | Recommended: any computer or Azure Cloud Shell can run it | Running PowerShell locally is restricted, or you want to create each resource yourself |
 
 The automated route is the default. Its prerequisites and guided steps are in
-[GitHub automated setup](../setup/github-setup.md); the manual route's prerequisites and
+[GitHub automated setup](../setup/automated-setup.md); the manual route's prerequisites and
 steps are in [GitHub manual setup](../setup/github-manual-setup.md).
 
 New to the vocabulary? The [glossary](../concepts/glossary.md) explains the terms used
@@ -41,10 +41,10 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu
 instead; Azure Cloud Shell uses it automatically because it cannot show the browser page.
 
-You can also run setup in [Azure Cloud Shell](../setup/github-setup.md#run-in-azure-cloud-shell);
+You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
 choose PowerShell and use the one-line bootstrap there.
 
-Follow the [guided setup steps](../setup/github-setup.md#guided-setup). For a first
+Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
 deployment, choose your solutions in dependency order, your test environment first, a
 workload identity federated application identity, and skip BUILD validation; you can
 enable it later (see [BUILD validation](../usage/building-releases.md#build-validation)).

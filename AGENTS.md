@@ -61,9 +61,8 @@ UX changes, and fixes whose only action is updating the ref in the release notes
 not restate values that live in `alm-config-defaults.psd1`.
 
 When a change affects guided setup steps, prompts, navigation, previews, or generated
-artifacts, update the affected step-by-step guide(s) in the same change:
-[GitHub setup](docs/setup/github-setup.md) and/or
-[Azure DevOps setup](docs/setup/azdo-automated-setup.md). Keep every user-visible step
+artifacts, update the affected step-by-step guide in the same change:
+[Automated Setup](docs/setup/automated-setup.md). Keep every user-visible step
 documented. Capture screenshots from the current setup implementation; never use
 illustrative, reconstructed, or mock screenshots. For text-only output, include
 verbatim output captured from the current setup helpers or preview generators rather

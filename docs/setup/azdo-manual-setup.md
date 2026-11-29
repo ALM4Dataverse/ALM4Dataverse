@@ -1,10 +1,10 @@
 # Azure DevOps Manual Setup
 
 Use this guide to create the Azure DevOps resources yourself. The
-[automated setup](azdo-automated-setup.md) performs the same steps interactively. Both
+[automated setup](automated-setup.md) performs the same steps interactively. Both
 routes generate the caller pipelines automatically from `alm-config.psd1` at the end;
 this guide covers the resource creation only. For GitHub, use
-[GitHub automated setup](github-setup.md).
+[GitHub automated setup](automated-setup.md).
 
 ## Before You Start
 

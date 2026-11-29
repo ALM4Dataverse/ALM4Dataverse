@@ -15,7 +15,7 @@ post access tokens, client secrets, connection strings, or exported personal dat
 | GitHub environment unavailable or approval absent | Check repository visibility and plan support. Manual promotion does not remove the supplied jobs' dependence on GitHub environments. |
 
 References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-permissions),
-[GitHub prerequisites](../setup/github-setup.md), and [timeouts](../config/alm-config.md).
+[GitHub prerequisites](../setup/automated-setup.md), and [timeouts](../config/alm-config.md).
 
 ## Authentication And Target Settings
 

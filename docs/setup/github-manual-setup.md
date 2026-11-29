@@ -1,7 +1,7 @@
 # GitHub Actions Manual Setup
 
 Use this guide to create the GitHub and Dataverse resources yourself. The
-[automated setup](github-setup.md) performs the same steps interactively. Both routes
+[automated setup](automated-setup.md) performs the same steps interactively. Both routes
 generate the caller workflows automatically from `alm-config.psd1` at the end; this guide
 covers the resource creation only. For Azure DevOps, use
 [Azure DevOps manual setup](azdo-manual-setup.md).

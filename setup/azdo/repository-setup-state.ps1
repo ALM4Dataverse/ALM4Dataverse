@@ -12,8 +12,14 @@ function Get-DataverseSolutionsSelection {
     [CmdletBinding()]
     param(
         [Parameter()][string]$ExistingConfigPath,
-        [Parameter()][string]$ExistingEnvironmentUrl
+        [Parameter()][string]$ExistingEnvironmentUrl,
+        [Parameter()][AllowNull()][object]$ExistingEnvironmentConfiguration,
+        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = ''
     )
+
+    if ([string]::IsNullOrWhiteSpace($ExistingEnvironmentUrl) -and $null -ne $ExistingEnvironmentConfiguration) {
+        $ExistingEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironmentConfiguration -PropertyName 'Url')
+    }
 
     try {
         # Select environment using the helper function
@@ -95,7 +101,10 @@ function Get-DataverseSolutionsSelection {
         }
 
 
-        $selectedSolutions = @(Select-OrderedSolution -AvailableSolutions $userSolutions -InitiallySelectedSolutions $selectedSolutions)
+        $selectedSolutions = @(Select-OrderedSolution `
+                -AvailableSolutions $userSolutions `
+                -InitiallySelectedSolutions $selectedSolutions `
+                -InitialAction $InitialAction)
 
         if ($selectedSolutions.Count -eq 0) {
             Write-Host "No solutions selected." -ForegroundColor Yellow

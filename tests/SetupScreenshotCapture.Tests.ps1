@@ -94,7 +94,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 92
+        $scenes.Count | Should -Be 94
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -379,10 +379,10 @@ Describe 'Setup screenshot capture infrastructure' {
         $parseErrors.Count | Should -Be 0
         $harness.Contains("C:\repo\quoted''s path") | Should -BeTrue
         $harness.Contains("'branch-strategy'") | Should -BeTrue
-        $harness | Should -Match 'docs/setup/github-setup.md'
+        $harness | Should -Match 'docs/setup/automated-setup.md'
 
         $azdoHarness = Get-CaptureHarness -RepositoryRoot 'C:\repo' -Provider 'azdo' -SceneName 'branch-strategy'
-        $azdoHarness | Should -Match 'docs/setup/azdo-automated-setup.md'
+        $azdoHarness | Should -Match 'docs/setup/automated-setup.md'
     }
 
     It 'finds packages already available in the global NuGet cache' {
@@ -796,7 +796,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 92
+        $listedScenes.Count | Should -Be 94
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'setup-mode-choice'

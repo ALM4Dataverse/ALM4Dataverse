@@ -392,16 +392,19 @@ function Get-DataverseSolutionsSelection {
         Discovers and orders user-created unmanaged solutions from a selected DEV environment.
     .DESCRIPTION
         ExistingConfigPath preselects still-available names in configured order.
-        Returns Solutions entries with name/deployUnmanaged=false, EnvironmentUrl and
-        ReuseExistingConfiguration; normal selections also include EnvironmentFriendlyName.
-        No eligible solutions returns an empty list, not a cancelled selection.
-        Uses the enclosing TenantId; environment cancellation or connection failure throws.
+        InitialAction can start at the add action so a solution step subitem opens
+        the add picker directly. Returns Solutions entries with
+        name/deployUnmanaged=false, EnvironmentUrl and ReuseExistingConfiguration;
+        normal selections also include EnvironmentFriendlyName. No eligible solutions
+        returns an empty list, not a cancelled selection. Uses the enclosing TenantId;
+        environment cancellation or connection failure throws.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][string]$ExistingConfigPath,
         [Parameter()][string]$ExistingEnvironmentUrl,
-        [Parameter()][object]$ExistingEnvironmentConfiguration
+        [Parameter()][object]$ExistingEnvironmentConfiguration,
+        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = ''
     )
 
     $existingEnvironmentSummary = Get-GitHubExistingEnvironmentSelectionSummary -ExistingEnvironment $ExistingEnvironmentConfiguration
@@ -485,7 +488,10 @@ function Get-DataverseSolutionsSelection {
         catch { Write-Verbose 'Could not preselect solutions from the existing configuration; continuing with manual selection.' }
     }
 
-    $selectedSolutions = @(Select-OrderedSolution -AvailableSolutions $userSolutions -InitiallySelectedSolutions $selectedSolutions)
+    $selectedSolutions = @(Select-OrderedSolution `
+            -AvailableSolutions $userSolutions `
+            -InitiallySelectedSolutions $selectedSolutions `
+            -InitialAction $InitialAction)
 
     # Convert to alm-config.psd1 format
     $configSolutions = @()

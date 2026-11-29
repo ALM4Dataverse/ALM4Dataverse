@@ -115,8 +115,8 @@ and [GitHub environment protection rules](https://docs.github.com/en/actions/ref
 Yes. Both automated setup scripts can run in [Azure Cloud Shell](https://shell.azure.com).
 Cloud Shell cannot show the browser setup, so setup uses the console menu automatically.
 Choose **PowerShell** and use the one-line bootstrap in
-[GitHub automated setup](setup/github-setup.md#run-in-azure-cloud-shell) or
-[Azure DevOps automated setup](setup/azdo-automated-setup.md#run-in-azure-cloud-shell).
+[GitHub automated setup](setup/automated-setup.md#run-in-azure-cloud-shell) or
+[Azure DevOps automated setup](setup/automated-setup.md#run-in-azure-cloud-shell).
 Any other machine can use `-Console` when the browser page is not reachable.
 
 ## Why should I use this instead of Power Platform Pipelines?

@@ -2,7 +2,7 @@
 
 This is the canonical reference for credentials and target-specific values used by
 the GitHub Actions integration. Follow the [configuration checklist](../setup/github-variables.md)
-when adding an environment, and the [setup guide](../setup/github-setup.md) for initial setup.
+when adding an environment, and the [setup guide](../setup/automated-setup.md) for initial setup.
 
 Make three separate choices: how the app authenticates (WIF or client secret), where
 values are stored (environment or repository values), and how promotion is
@@ -525,7 +525,7 @@ a legacy alias.
 
 ## References
 
-- [GitHub Setup Guide](../setup/github-setup.md)
+- [GitHub Setup Guide](../setup/automated-setup.md)
 - [Workload identity federation overview](https://learn.microsoft.com/en-us/entra/workload-id/workload-identity-federation)
 - [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
 - [Connection references overview](https://learn.microsoft.com/en-us/power-apps/maker/data-platform/create-connection-reference)

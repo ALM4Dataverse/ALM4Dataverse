@@ -1,8 +1,11 @@
 # Organization and Power Platform settings
 
-Both setup applications provide one **Configure organization and Power Platform
+Both setup applications provide one optional **Configure organization and Power Platform
 settings** step. It manages `organizationSettings`, `orgDbOrgSettings`,
-`powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`.
+`powerPlatformSettings`, and their `postDeploy` counterparts in `alm-config.psd1`. You do
+not have to visit the step before applying; each configured setting appears as a
+selectable subitem on the setup map, and **Add setting** starts the picker directly from
+that map.
 
 The picker combines a maintained catalog with the settings reported by the
 connected DEV environment. The maintained catalog maps the community

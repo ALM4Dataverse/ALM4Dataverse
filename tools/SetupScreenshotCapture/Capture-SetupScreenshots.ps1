@@ -250,6 +250,26 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'publication-method-branch'
+            Provider = 'common'
+            ExpectedText = 'Which branch should receive'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'publication-method-mode'
+            Provider = 'common'
+            ExpectedText = 'How should the repository changes'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Which branch should receive'; Input = "`r" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = "Commit to 'main' (default branch)" }
+            )
+            WebWaitText = 'How should the repository changes'
+        },
+        [pscustomobject]@{
             Name = 'github-menu-new-repository'
             Provider = 'common'
             ExpectedText = 'main'
@@ -1329,8 +1349,8 @@ $captureSection = {{SECTION}}
 $script:ALM4DataverseRef = 'stable'
 $script:ALM4DataverseVersion = 'v0.0.0'
 $script:SetupDefaultHelpDocRelativePath = switch ($provider) {
-    'github' { 'docs/setup/github-setup.md' }
-    'azdo' { 'docs/setup/azdo-automated-setup.md' }
+    'github' { 'docs/setup/automated-setup.md' }
+    'azdo' { 'docs/setup/automated-setup.md' }
     default { 'docs/config/alm-config.md' }
 }
 
@@ -1787,7 +1807,7 @@ $devEnvironmentEditor = {
         }.GetNewClosure() `
         -SelectCredentialsAction { $credential } `
         -SelectServiceAccountAction { $serviceAccount } `
-        -HelpDocRelativePath $(if ($provider -eq 'github') { 'docs/setup/github-setup.md' } else { 'docs/setup/azdo-automated-setup.md' }) `
+        -HelpDocRelativePath $(if ($provider -eq 'github') { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
         -HelpRef $script:ALM4DataverseRef
     if ($null -eq $environmentConfiguration) {
         return $null
@@ -1868,7 +1888,7 @@ switch ($scene) {
             -PromptGuidanceLines @(
                 'Choose whether this run should create a new application repository or configure one that already exists.'
                 ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
     'azdo-authentication' {
@@ -1915,7 +1935,7 @@ switch ($scene) {
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs now so the preview uses the updated template source.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-shared-repository-update' {
@@ -1930,7 +1950,7 @@ switch ($scene) {
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-authentication' {
@@ -1944,7 +1964,7 @@ switch ($scene) {
                 'Choose whether to continue with the currently authenticated GitHub account or switch to another one.'
                 'Use the account that should own or manage workflow and repository settings for this setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-application-repository' {
@@ -1958,7 +1978,7 @@ switch ($scene) {
                 'Choose the application repository that will store your solutions, ALM configuration, and caller workflows.'
                 'You do not need a separate repository for the shared workflow templates unless you maintain a fork.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-shared-workflow-repository' {
@@ -1972,7 +1992,7 @@ switch ($scene) {
             -PromptGuidanceLines @(
                 'Choose or create a repository that will host the reusable ALM4Dataverse workflow templates.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'azdo-apply-changes' {
@@ -2288,6 +2308,21 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/config/github-secrets.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    { $_ -in @('publication-method-branch', 'publication-method-mode') } {
+        $publicationBranchStates = @(
+            [pscustomobject]@{ BranchName = 'main' }
+            [pscustomobject]@{ BranchName = 'develop' }
+        )
+        Get-SetupSingleBranchPublishPlan `
+            -ProviderName 'repository' `
+            -RepositoryName 'example-org/contoso-crm' `
+            -DefaultBranch 'main' `
+            -BranchStates $publicationBranchStates `
+            -DefaultCommitMessage 'Add ALM4Dataverse GitHub Actions workflows for all configured branches' `
+            -DefaultPullRequestDescription 'This pull request adds the ALM4Dataverse GitHub Actions workflows and repository configuration for all configured branches.' `
+            -DocRelativePath 'docs/setup/automated-setup.md' `
+            -Ref $script:ALM4DataverseRef | Out-Null
+    }
     { $_ -in @('github-menu-new-repository', 'github-menu-existing-repository', 'github-menu-unavailable-shared-repository', 'azdo-menu-new-repository', 'azdo-menu-existing-repository', 'azdo-menu-unavailable-shared-repository') } {
         $isGitHubSetup = $scene.StartsWith('github-', [StringComparison]::Ordinal)
         $isSharedRepositoryUnavailable = $scene -like '*unavailable-shared-repository'
@@ -2310,6 +2345,7 @@ switch ($scene) {
                 $branchStepName,
                 'Configure organization and Power Platform settings',
                 'Configure solutions',
+                'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Advanced'
             )
@@ -2319,18 +2355,55 @@ switch ($scene) {
                 $branchStepName,
                 'Configure organization and Power Platform settings',
                 'Configure solutions',
+                'Configure plug-ins, Code Apps and web resources',
                 'Configure data'
             )
         }
         $branchSummaries = if ($isExistingRepository) {
             @{
                 'Configure solutions' = 'develop: Core, Sales'
+                'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Advanced' = 'OIDC subjects: immutable'
             }
         }
         else {
             @{}
+        }
+        $sampleSettings = if ($isExistingRepository) {
+            Get-SetupConfigurationSettingMaps -Configuration @{
+                organizationSettings = @{ isemailmonitoringallowed = '$ORG_EMAIL_MONITORING' }
+                powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' }
+            }
+        }
+        else {
+            Get-SetupConfigurationSettingMaps -Configuration @{}
+        }
+        $sampleSolutionData = if ($isExistingRepository) {
+            [pscustomobject]@{
+                Solutions = @(
+                    @{ name = 'Core' }
+                    @{ name = 'Sales' }
+                )
+            }
+        }
+        else {
+            [pscustomobject]@{ Solutions = @() }
+        }
+        $sampleDataEntries = if ($isExistingRepository) {
+            @(
+                @{ tableName = 'contoso_category' }
+                @{ tableName = 'contoso_setting' }
+            )
+        }
+        else {
+            @()
+        }
+        $sampleMappingSolutions = if ($isExistingRepository) {
+            @(@{ name = 'Core'; mappings = @(@{ type = 'Folder'; source = 'webresources/core'; destination = 'WebResources/Core' }); codeApps = @() })
+        }
+        else {
+            @($sampleSolutionData.Solutions)
         }
         $sharedRepositoryStep = [pscustomobject]@{
             Name = if ($isGitHubSetup) { 'Select shared workflow repository' } else { 'Select shared repository' }
@@ -2365,6 +2438,12 @@ switch ($scene) {
             Action = {}
             IsComplete = -not $isSharedRepositoryUnavailable
         }
+        $publicationStep = [pscustomobject]@{
+            Name = 'Choose publication method'
+            Summary = 'main: direct commit for all branches'
+            Action = {}
+            IsComplete = $true
+        }
         $branchSteps = @(
             foreach ($stepName in $stepNames) {
                 $stepSummary = if ($branchSummaries.ContainsKey($stepName)) {
@@ -2388,10 +2467,41 @@ switch ($scene) {
                         -NotePropertyName 'IsComplete' `
                         -NotePropertyValue (Test-BranchEnvironmentConfigurationComplete -BranchStates @($branchStates))
                 }
+                elseif ($stepName -eq 'Configure organization and Power Platform settings') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupConfigurationSettingMenuItems -Settings $sampleSettings)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure solutions') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupSolutionMenuItems -SolutionData $sampleSolutionData)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                    if (-not $isExistingRepository) {
+                        Add-Member -InputObject $step -NotePropertyName 'Warning' -NotePropertyValue 'Recommended: add at least one solution.'
+                    }
+                }
+                elseif ($stepName -eq 'Configure plug-ins, Code Apps and web resources') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupComponentMappingMenuItems -SolutionEntries $sampleMappingSolutions)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure data') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupDataMenuItems -Entries $sampleDataEntries)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
                 $step
             }
         )
-        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + $branchSteps
+        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep, $publicationStep) + $branchSteps
         Invoke-SetupWizard `
             -Title $setupTitle `
             -Steps $setupSteps `
@@ -2441,7 +2551,7 @@ switch ($scene) {
                 'Each file is listed with its add, modify, or delete status.'
                 'Select a file to view its diff, then choose Done reviewing to return.'
             ) `
-            -PromptGuidanceDocRelativePath $(if ($isGitHubReview) { 'docs/setup/github-setup.md' } else { 'docs/setup/azdo-automated-setup.md' }) `
+            -PromptGuidanceDocRelativePath $(if ($isGitHubReview) { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
             -PromptGuidanceRef $script:ALM4DataverseRef
         if ($null -ne $selection -and $selection -ge 0 -and $selection -lt $fileChanges.Count) {
             Show-SetupSideBySideDiff -Title 'Repository file changes' -FileChanges @($fileChanges[$selection])
@@ -2659,7 +2769,7 @@ switch ($scene) {
             -SelectTargetNameAction { 'TEST' } `
             -SelectCredentialsAction { $credential } `
             -SelectServiceAccountAction { $serviceAccount } `
-            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $script:ALM4DataverseRef
     }
     'deployment-environment-plan' {

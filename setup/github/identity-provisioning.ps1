@@ -861,7 +861,7 @@ function Initialize-GitHubSetupAuthentication {
                 'Choose whether to continue with the currently authenticated GitHub account or switch to another one.',
                 'Use the account that should own or manage workflow and repository settings for this setup.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $ghChoice) {
             throw 'No GitHub authentication option selected.'
@@ -948,7 +948,7 @@ function Initialize-GitHubSetupAuthentication {
                     'Choose whether to reuse an existing Azure login context or sign in with a different identity.',
                     'Select an identity that can manage app registrations and Dataverse users in the target tenant.'
                 ) `
-                -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
             if ($null -eq $azureAuthChoice) {
                 throw 'No Azure authentication option selected.'

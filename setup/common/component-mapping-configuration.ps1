@@ -629,6 +629,7 @@ function Get-SetupComponentMappingItem {
         [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @()
     )
 
+    $SolutionEntries = @($SolutionEntries | Where-Object { $null -ne $_ })
     $items = [System.Collections.Generic.List[object]]::new()
     for ($solutionIndex = 0; $solutionIndex -lt @($SolutionEntries).Count; $solutionIndex++) {
         $solution = $SolutionEntries[$solutionIndex]
@@ -644,6 +645,58 @@ function Get-SetupComponentMappingItem {
         }
     }
     return @($items.ToArray())
+}
+
+function Get-SetupComponentMappingMenuItems {
+    <#
+    .SYNOPSIS
+        Creates selectable entries for configured component mappings and add actions.
+    .DESCRIPTION
+        Lists each configured mapping or Code App with a type icon, then appends the
+        custom mapping and Code App add actions. Selecting an entry opens its focused
+        editor; each add entry starts the matching add flow directly.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured component mappings collection.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionEntries = @()
+    )
+
+    $SolutionEntries = @($SolutionEntries | Where-Object { $null -ne $_ })
+    $menuItems = @()
+    foreach ($item in @(Get-SetupComponentMappingItem -SolutionEntries $SolutionEntries)) {
+        $label = if ($item.Kind -eq 'Code App') {
+            "Code App: $($item.Value) ($($item.SolutionName))"
+        }
+        else {
+            "Mapping: $($item.Value.source) -> $($item.Value.destination) ($($item.SolutionName))"
+        }
+        $menuItems += [pscustomobject]@{
+            Label  = $label
+            Depth  = 1
+            Icon   = if ($item.Kind -eq 'Code App') { 'codeapp' } else { 'mapping' }
+            Target = [pscustomobject]@{
+                Kind         = $item.Kind
+                SolutionName = $item.SolutionName
+                ItemIndex    = $item.ItemIndex
+            }
+        }
+    }
+
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add a mapping'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{ Kind = 'AddMapping' }
+    }
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add a Code App'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{ Kind = 'AddCodeApp' }
+    }
+    return @($menuItems)
 }
 
 function Test-SetupComponentCandidateMapping {
@@ -1082,9 +1135,10 @@ function Invoke-SetupComponentMappingEditor {
         Edits optional mappings and Code App paths for selected solutions.
     .DESCRIPTION
         Returns a component mapping result with editable solution entries and the
-        latest discovery candidates. The editor never writes alm-config.psd1; the
-        provider publication path persists the returned entries atomically with the
-        rest of setup generation.
+        latest discovery candidates. InitialEditTarget opens one configured item or
+        starts one add action, then returns the result so a setup subitem is a direct
+        edit. The editor never writes alm-config.psd1; the provider publication path
+        persists the returned entries atomically with the rest of setup generation.
     #>
     [CmdletBinding()]
     [OutputType([object])]
@@ -1095,12 +1149,14 @@ function Invoke-SetupComponentMappingEditor {
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][scriptblock]$RefreshDiscovery,
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
-        [Parameter(Mandatory)][string]$HelpRef
+        [Parameter(Mandatory)][string]$HelpRef,
+        [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
     $currentSolutions = @($SolutionEntries | ForEach-Object { Copy-SetupDataValue -Value $_ })
     $currentCandidates = @($Candidates)
     $changed = $false
+    $pendingTarget = $InitialEditTarget
 
     # A wrong folder or missing project file must return the user to the menu rather than
     # aborting the whole optional step.
@@ -1130,6 +1186,30 @@ function Invoke-SetupComponentMappingEditor {
     }
 
     while ($true) {
+        $focusedAction = $null
+        $focusedEditItem = $null
+        if ($null -ne $pendingTarget) {
+            $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
+            if ($targetKind -in @('AddMapping', 'AddCodeApp')) {
+                $focusedAction = [pscustomobject]@{ Kind = $targetKind }
+            }
+            elseif ($targetKind -in @('Mapping', 'Code App')) {
+                $targetSolutionName = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'SolutionName')
+                $targetItemIndex = [int](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'ItemIndex')
+                $focusedEditItem = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions) |
+                    Where-Object {
+                        $_.Kind -eq $targetKind -and
+                        [string]$_.SolutionName -eq $targetSolutionName -and
+                        [int]$_.ItemIndex -eq $targetItemIndex
+                    } |
+                    Select-Object -First 1
+                if ($null -ne $focusedEditItem) {
+                    $focusedAction = [pscustomobject]@{ Kind = 'Edit' }
+                }
+            }
+            $pendingTarget = $null
+        }
+
         Write-Section -Message 'Configure plug-ins, Code Apps and web resources' -GuidanceLines @(
             'This optional step maps source-controlled files into the selected solutions.',
             'A warning remains on the main menu when a suitable discovered component is not mapped.',
@@ -1161,13 +1241,18 @@ function Invoke-SetupComponentMappingEditor {
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
-        $selection = Select-FromMenu -Title 'Manage component mappings' -Items $items.ToArray() -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
-        if ($null -eq $selection) {
-            # Back closes the optional step the same way Done does. Returning $null would
-            # discard every mapping added in this pass, which users read as data loss.
-            return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
+        if ($null -ne $focusedAction) {
+            $action = $focusedAction
         }
-        $action = $actions[$selection]
+        else {
+            $selection = Select-FromMenu -Title 'Manage component mappings' -Items $items.ToArray() -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+            if ($null -eq $selection) {
+                # Back closes the optional step the same way Done does. Returning $null would
+                # discard every mapping added in this pass, which users read as data loss.
+                return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
+            }
+            $action = $actions[$selection]
+        }
         switch ($action.Kind) {
             'MapCandidate' {
                 $candidate = $action.Candidate
@@ -1209,12 +1294,17 @@ function Invoke-SetupComponentMappingEditor {
                 }
             }
             'Edit' {
-                $labels = @($configuredItems | ForEach-Object {
-                        if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" }
-                    })
-                $editIndex = Select-FromMenu -Title 'Select a configured component' -Items $labels
-                if ($null -eq $editIndex) { continue }
-                $item = $configuredItems[$editIndex]
+                if ($null -ne $focusedEditItem) {
+                    $item = $focusedEditItem
+                }
+                else {
+                    $labels = @($configuredItems | ForEach-Object {
+                            if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" }
+                        })
+                    $editIndex = Select-FromMenu -Title 'Select a configured component' -Items $labels
+                    if ($null -eq $editIndex) { continue }
+                    $item = $configuredItems[$editIndex]
+                }
                 $solution = $currentSolutions[$item.SolutionIndex]
                 if ($item.Kind -eq 'Code App') {
                     $path = & $readCodeAppPath -Title "Code App '$($item.Value)'" -InitialRelativePath ([string]$item.Value)
@@ -1251,6 +1341,10 @@ function Invoke-SetupComponentMappingEditor {
             'Done' {
                 return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
             }
+        }
+
+        if ($null -ne $focusedAction) {
+            return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
         }
     }
 }

@@ -101,7 +101,7 @@ if (-not $ALM4DataverseRef) {
     }
 }
 
-$script:SetupDefaultHelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+$script:SetupDefaultHelpDocRelativePath = 'docs/setup/automated-setup.md'
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -139,7 +139,7 @@ $headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResour
 # Release preparation embeds the ordered helper source into this installer.
 # Version numbers and the ALM4Dataverse ref are injected during release.
 
-# Keep the user-facing setup steps aligned with docs/setup/azdo-automated-setup.md.
+# Keep the user-facing setup steps aligned with docs/setup/automated-setup.md.
 
 # Dot-sourced helper fragments share this script's state; release preparation embeds
 # the same source so the published installer remains a single file.
@@ -294,7 +294,7 @@ else {
         -ShowProductBrand `
         -Items @('Set up a new application repository', 'Configure an existing repository') `
         -PromptGuidanceLines @('Choose whether this run should create a new application repository or configure one that already exists.') `
-        -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
         -PromptGuidanceRef $ALM4DataverseRef
     if ($null -eq $setupModeChoice) {
         return
@@ -412,7 +412,7 @@ else {
 $startupSteps = @(
     [pscustomobject]@{
         Name = 'Authenticate with Azure DevOps'
-        HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md'
         LockAfterCompletion = $true
         Action = {
             $authentication = Initialize-AzDoAuthentication -TenantId $TenantId
@@ -436,7 +436,7 @@ $startupSteps = @(
     }
     [pscustomobject]@{
         Name = 'Select project and application repository'
-        HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+        HelpDocRelativePath = 'docs/setup/automated-setup.md'
         LockAfterCompletion = $true
         Action = {
             $script:initialization = Initialize-AzDoProjectAndRepository `
@@ -479,7 +479,7 @@ try {
         Invoke-SetupWizard `
             -Title 'Azure DevOps setup prerequisites' `
             -Steps $startupSteps `
-            -HelpDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $ALM4DataverseRef | Out-Null
     }
 }
@@ -649,7 +649,7 @@ $refreshSharedRepositoryUpdateState = {
 
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Select shared repository'
-    HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+    HelpDocRelativePath = 'docs/setup/automated-setup.md'
     Summary = {
         if ([string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)) {
             "$($script:sharedRepositoryState.Name) ($($script:sharedRepositoryState.Ref))"
@@ -686,7 +686,7 @@ $initialSetupSteps += [pscustomobject]@{
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
-    HelpDocRelativePath = 'docs/setup/azdo-automated-setup.md'
+    HelpDocRelativePath = 'docs/setup/automated-setup.md'
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
@@ -751,7 +751,7 @@ $initialSetupSteps += [pscustomobject]@{
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs now so the preview uses the updated template source.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/azdo-automated-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $selection) {
             Request-SetupWizardBack

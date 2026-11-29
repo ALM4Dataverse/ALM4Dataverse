@@ -66,15 +66,20 @@ Describe 'Configuration settings menu entries' {
         $items.Label | Should -Be @(
             'organizationSettings: isemailmonitoringallowed = $ORG_EMAIL_MONITORING'
             'postDeployPowerPlatformSettings: PowerApps_AllowCodeApps = $true'
+            'Add setting'
         )
-        $items.Depth | Should -Be @(1, 1)
+        $items.Depth | Should -Be @(1, 1, 1)
+        $items.Icon | Should -Be @('settings', 'settings', 'plus')
         $items[0].Target.MapName | Should -Be 'organizationSettings'
         $items[1].Target.Name | Should -Be 'PowerApps_AllowCodeApps'
+        $items[2].Target.Kind | Should -Be 'AddConfigurationSetting'
     }
 
-    It 'returns no entries when no settings are configured' {
-        @(Get-SetupConfigurationSettingMenuItems -Settings (Get-SetupConfigurationSettingMaps -Configuration @{})).Count |
-            Should -Be 0
+    It 'returns only the add entry when no settings are configured' {
+        $items = @(Get-SetupConfigurationSettingMenuItems -Settings (Get-SetupConfigurationSettingMaps -Configuration @{}))
+        $items.Count | Should -Be 1
+        $items[0].Label | Should -Be 'Add setting'
+        $items[0].Target.Kind | Should -Be 'AddConfigurationSetting'
     }
 }
 
@@ -1024,6 +1029,23 @@ Describe 'Setup selector state transitions' {
         }
     }
 
+    It 'opens the add setting picker from a subitem' {
+        $catalogEntry = @(Get-SetupConfigurationSettingCatalog |
+                Where-Object { $_.Type -eq 'organizationSettings' } |
+                Select-Object -First 1)[0]
+        $script:menuAnswers.Enqueue("$($catalogEntry.Type): $($catalogEntry.Name) [$($catalogEntry.ValueType)] - $($catalogEntry.Description)")
+        $script:menuAnswers.Enqueue('Before deployment')
+
+        $result = Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{} `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddConfigurationSetting' })
+
+        $result[$catalogEntry.Type].Contains($catalogEntry.Name) | Should -BeTrue
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
     It 'moves a configured setting between pre- and post-deployment maps' {
         foreach ($answer in @(
                 '  powerPlatformSettings: PowerApps_AllowCodeApps = $true'
@@ -1075,6 +1097,20 @@ Describe 'Setup selector state transitions' {
         foreach ($answer in @('Clear list', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
         @(Select-OrderedSolution -AvailableSolutions @($solution) -InitiallySelectedSolutions @($solution)).Count | Should -Be 0
+    }
+
+    It 'starts at the add solution picker when a subitem requests it' {
+        foreach ($answer in @('One (one)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        $solutions = @(
+            [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+            [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' }
+        )
+
+        $selected = @(Select-OrderedSolution -AvailableSolutions $solutions -InitialAction Add)
+
+        $selected.Count | Should -Be 1
+        $selected[0].uniquename | Should -Be 'one'
+        $script:menuAnswers.Count | Should -Be 0
     }
 
     It 'summarizes solutions as browser text when a web host is active' {
@@ -1156,6 +1192,51 @@ Describe 'Setup selector state transitions' {
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
             $Object -eq 'Branch name is required.'
         }
+    }
+
+    It 'adds a branch directly from a setup subitem' {
+        $script:textAnswers.Enqueue('release')
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @() `
+            -BranchOnly `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddBranch' }))
+
+        @($result.BranchName) | Should -Be @('release')
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'adds a deployment environment directly from a setup subitem' {
+        $initial = [pscustomobject]@{ BranchName = 'main'; Environments = @() }
+        $script:deploymentMode = ''
+        $addEnvironment = {
+            $script:deploymentMode = [string]$args[3]
+            @([pscustomobject]@{ ShortName = 'QA'; FriendlyName = 'Quality'; Url = 'https://qa.example.com' })
+        }
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @($initial) `
+            -BranchOnly `
+            -EditDeploymentEnvironmentsScriptBlock $addEnvironment `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddDeploymentEnvironment'; BranchName = 'main' }))
+
+        $script:deploymentMode | Should -Be 'Add'
+        $result[0].Environments[0].ShortName | Should -Be 'QA'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'starts at the add callback when a deployment subitem requests it' {
+        $script:addCalls = 0
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @() `
+            -InitialAddEnvironment `
+            -AddEnvironmentScriptBlock {
+                $script:addCalls++
+                [pscustomobject]@{ ShortName = 'TEST'; FriendlyName = 'Test'; Url = 'https://test.example.com' }
+            })
+
+        $result[0].ShortName | Should -Be 'TEST'
+        $script:addCalls | Should -Be 1
     }
 
     It 'shows the selected branch setup before opening its edit menu' {
@@ -2099,20 +2180,23 @@ Describe 'Setup menu branch items' {
             'DEV: Not configured'
             'BUILD validation: Disabled'
             'Deployment: PROD - Production (https://prod.example.com) - WIF - Prod deployment - deploy@example.com'
+            'Add a deployment environment'
             'develop'
             'DEV: Dev-develop - Development (https://dev.example.com) - WIF - Dev app - dev@example.com'
             'BUILD validation: Build-develop - Validation (https://build.example.com) - WIF - Build app - build@example.com - baseline @PROD'
             'Deployment: TEST - Testing (https://test.example.com) - Secret - Test app - test@example.com'
+            'Add a deployment environment'
+            'Add a branch mapping'
         )
         ($items.Label -join "`n") | Should -Not -Match 'must-not-be-displayed'
-        $items.Depth | Should -Be @(1, 2, 2, 2, 1, 2, 2, 2)
-        $items.Target.Kind | Should -Be @('Branch', 'DevEnvironment', 'BuildValidation', 'DeploymentEnvironment', 'Branch', 'DevEnvironment', 'BuildValidation', 'DeploymentEnvironment')
+        $items.Depth | Should -Be @(1, 2, 2, 2, 2, 1, 2, 2, 2, 2, 1)
+        $items.Target.Kind | Should -Be @('Branch', 'DevEnvironment', 'BuildValidation', 'DeploymentEnvironment', 'AddDeploymentEnvironment', 'Branch', 'DevEnvironment', 'BuildValidation', 'DeploymentEnvironment', 'AddDeploymentEnvironment', 'AddBranch')
         $items[1].Target.EnvironmentName | Should -Be ''
         $items[2].Target.EnvironmentName | Should -Be ''
         $items[3].Target.EnvironmentName | Should -Be PROD
-        $items[7].Target.EnvironmentName | Should -Be TEST
-        $items[6].Target.EnvironmentName | Should -Be 'Build-develop'
-        @(Get-SetupBranchMenuItem -BranchStates @()).Count | Should -Be 0
+        $items[8].Target.EnvironmentName | Should -Be TEST
+        $items[7].Target.EnvironmentName | Should -Be 'Build-develop'
+        @(Get-SetupBranchMenuItem -BranchStates @()).Count | Should -Be 1
         $emptyBranchItems = @(Get-SetupBranchMenuItem -BranchStates @(
             [pscustomobject]@{
                 BranchName = 'main'
@@ -2120,13 +2204,17 @@ Describe 'Setup menu branch items' {
                 BuildValidationEnabled = $false
             }
         ))
-        $emptyBranchItems.Count | Should -Be 3
+        $emptyBranchItems.Count | Should -Be 5
         $emptyBranchItems[0].Label | Should -Be main
         $emptyBranchItems[0].Depth | Should -Be 1
         $emptyBranchItems[1].Label | Should -Be 'DEV: Not configured'
         $emptyBranchItems[1].Depth | Should -Be 2
         $emptyBranchItems[2].Label | Should -Be 'BUILD validation: Disabled'
         $emptyBranchItems[2].Depth | Should -Be 2
+        $emptyBranchItems[3].Label | Should -Be 'Add a deployment environment'
+        $emptyBranchItems[3].Target.Kind | Should -Be 'AddDeploymentEnvironment'
+        $emptyBranchItems[4].Label | Should -Be 'Add a branch mapping'
+        $emptyBranchItems[4].Target.Kind | Should -Be 'AddBranch'
     }
 
     It 'shows an unconfigured DEV row when DEV was declined' {
@@ -2147,6 +2235,8 @@ Describe 'Setup menu branch items' {
             'DEV: Not configured'
             'BUILD validation: Disabled'
             'Deployment: TEST - Testing (https://test.example.com) - no credentials - no service account'
+            'Add a deployment environment'
+            'Add a branch mapping'
         )
         $items[1].Target.Kind | Should -Be 'DevEnvironment'
         $items[1].Target.EnvironmentName | Should -Be ''
@@ -2313,6 +2403,23 @@ Describe 'Setup menu branch items' {
         Get-SetupSolutionMenuSummary -SolutionData ([pscustomobject]@{ Solutions = @() }) |
             Should -Be 'No solutions selected'
         Get-SetupSolutionMenuSummary -SolutionData $null | Should -Be 'Not configured'
+    }
+
+    It 'creates solution subitems with typed icons and a direct add action' {
+        $solutionData = [pscustomobject]@{
+            Solutions = @(
+                @{ name = 'Core' }
+                @{ name = 'Sales' }
+            )
+        }
+
+        $items = @(Get-SetupSolutionMenuItems -SolutionData $solutionData)
+
+        $items.Label | Should -Be @('Core', 'Sales', 'Add solution')
+        $items.Depth | Should -Be @(1, 1, 1)
+        $items.Icon | Should -Be @('solution', 'solution', 'plus')
+        $items[0].Target.Kind | Should -Be 'Solution'
+        $items[2].Target.Kind | Should -Be 'AddSolution'
     }
 }
 
@@ -2533,7 +2640,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -Title Setup `
             -StepNames @('Step') `
             -CurrentStepIndex 0 `
-            -HelpDocRelativePath 'docs/setup/github-setup.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef 'selected-ref'
         $script:capturedHelpOverlay = $null
         Mock Write-SetupPanelBottomBorderOverlay {
@@ -2544,7 +2651,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         Write-SetupPromptFrame -PromptText Help -PromptKind Text
         Show-SetupStatusBarAtBottom -PromptKind Text
 
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/github-setup.md'
+        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         $script:capturedHelpOverlay | Should -Match 'F1 for help'
         $script:capturedHelpOverlay | Should -Not -Match '\[link='
@@ -2555,9 +2662,9 @@ Describe 'Shared setup prompt and rendering contracts' {
         Write-Section `
             -Message 'Configure deployment environments' `
             -GuidanceLines @('Choose the deployment targets for this branch.') `
-            -GuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -GuidanceRef 'selected-ref'
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/github-setup.md'
+        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
 
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         Write-SetupPromptFrame `
@@ -2622,12 +2729,12 @@ Describe 'Shared setup prompt and rendering contracts' {
             -Title Choose `
             -Items @('One', 'Two') `
             -PromptGuidanceLines @('Choose an option.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/github-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef 'selected-ref' | Should -Be 0
 
         $script:openedHelpUrls | Should -HaveCount 1
         $script:openedHelpUrls[0] |
-            Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/github-setup.md'
+            Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
         [Spectre.Console.AnsiConsole]::Keys.Count | Should -Be 0
     }
 
@@ -2656,7 +2763,7 @@ Describe 'Shared setup prompt and rendering contracts' {
                 -Title Setup `
                 -Steps $steps `
                 -ApplyAction {} `
-                -HelpDocRelativePath 'docs/setup/github-setup.md' `
+                -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                 -HelpRef 'selected-ref'
         } | Should -Throw '*Setup cancelled before changes were applied.*'
 
@@ -4440,6 +4547,20 @@ Describe 'Setup publication decisions' {
         { Get-RepoChangePublishPlan -ProviderName GitHub -RepositoryName Repo -BaseBranch main -DefaultCommitMessage 'Commit' -DefaultPullRequestTitle 'PR' } | Should -Throw '*No repository publish option selected*'
         { Get-BranchTargetedRepoChangePublishPlan -ProviderName GitHub -RepositoryName Repo -TargetBranch main -DefaultCommitMessage 'Commit' -DefaultPullRequestTitle 'PR' } | Should -Throw '*No repository publish option selected*'
     }
+
+    It 'offers the default branch before a new repository has configured branches' {
+        Mock Select-FromMenu { 0 }
+        $plan = Get-SetupSingleBranchPublishPlan `
+            -ProviderName GitHub `
+            -RepositoryName Repo `
+            -DefaultBranch main `
+            -BranchStates @() `
+            -DefaultCommitMessage 'Commit' `
+            -DefaultPullRequestDescription 'PR'
+
+        $plan.Mode | Should -Be 'Direct'
+        $plan.TargetBranch | Should -Be 'main'
+    }
 }
 
 Describe 'Development ALM4Dataverse reference resolution' {
@@ -4703,6 +4824,25 @@ Describe 'Setup data configuration' {
         $result.Entries[0].ContainsKey('onDelete') | Should -BeFalse
         $result.Entries[0].ContainsKey('dependsOn') | Should -BeFalse
         $script:dataTableCalls | Should -BeGreaterThan 0
+    }
+
+    It 'opens the add flow directly from a data subitem' {
+        $script:dataMenuSelections.Enqueue(4) # Columns
+        $script:dataMenuSelections.Enqueue(5) # Natural key
+        $script:dataMenuSelections.Enqueue(6) # Removed records
+        $script:dataMenuSelections.Enqueue(0) # Delete removed records
+        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @() `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddDataEntry' })
+
+        $result.Changed | Should -BeTrue
+        $result.Entries.Count | Should -Be 1
+        $result.Entries[0].tableName | Should -Be 'contact'
+        $script:dataMenuSelections.Count | Should -Be 0
     }
 
     It 'edits every field of one data entry through its submenu' {
@@ -5047,5 +5187,19 @@ public class AlmSetupDataTestConnection : System.IDisposable
         Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact' }) | Should -Be '1 entry: contact -> data/contact'
         Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact'; name = 'people'; path = 'data/people' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) |
             Should -Be '3 entries: people, account'
+    }
+
+    It 'creates data subitems with typed icons and a direct add action' {
+        $items = @(Get-SetupDataMenuItems -Entries @(
+                @{ tableName = 'contact' }
+                @{ tableName = 'account' }
+            ))
+
+        $items.Count | Should -Be 3
+        $items.Icon | Should -Be @('data', 'data', 'plus')
+        $items[0].Target.Kind | Should -Be 'DataEntry'
+        $items[0].Target.Label | Should -Be $items[0].Label
+        $items[2].Label | Should -Be 'Add a data entry'
+        $items[2].Target.Kind | Should -Be 'AddDataEntry'
     }
 }

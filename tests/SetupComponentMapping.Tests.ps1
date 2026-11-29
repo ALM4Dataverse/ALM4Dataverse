@@ -688,6 +688,65 @@ Describe 'Component mapping editor actions' {
         $edited.SolutionEntries[0].codeAppPublishMethod | Should -Be 'pac'
     }
 
+    It 'creates mapping subitems with typed icons and add actions' {
+        $solution = @{
+            name      = 'Contoso'
+            mappings  = @(@{ type = 'Folder'; source = 'webresources/site'; destination = 'WebResources/site' })
+            codeApps  = @('code-apps/portal')
+        }
+
+        $items = @(Get-SetupComponentMappingMenuItems -SolutionEntries @($solution))
+
+        $items.Label | Should -Be @(
+            'Mapping: webresources/site -> WebResources/site (Contoso)'
+            'Code App: code-apps/portal (Contoso)'
+            'Add a mapping'
+            'Add a Code App'
+        )
+        $items.Icon | Should -Be @('mapping', 'codeapp', 'plus', 'plus')
+        $items[0].Target.Kind | Should -Be 'Mapping'
+        $items[1].Target.Kind | Should -Be 'Code App'
+        $items[2].Target.Kind | Should -Be 'AddMapping'
+        $items[3].Target.Kind | Should -Be 'AddCodeApp'
+    }
+
+    It 'starts an add mapping flow directly from a subitem' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $script:componentMenuChoices.Enqueue('Contoso')
+        Mock Read-SetupComponentMapping { @{ type = 'Folder'; source = 'webresources/site'; destination = 'WebResources/site' } }
+        $solution = @{ name = 'Contoso'; mappings = @(); codeApps = @() }
+
+        $result = Invoke-SetupComponentMappingEditor `
+            -SolutionEntries @($solution) `
+            -RepositoryRoot $root `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef stable `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddMapping' })
+
+        $result.Changed | Should -BeTrue
+        $result.SolutionEntries[0].mappings[0].source | Should -Be 'webresources/site'
+        $script:componentMenuChoices.Count | Should -Be 0
+    }
+
+    It 'edits a configured mapping directly from a subitem' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Mock Read-SetupComponentMapping { @{ type = 'Folder'; source = 'new'; destination = 'WebResources/new' } }
+        $solution = @{ name = 'Contoso'; mappings = @(@{ type = 'Folder'; source = 'old'; destination = 'WebResources/old' }); codeApps = @() }
+
+        $result = Invoke-SetupComponentMappingEditor `
+            -SolutionEntries @($solution) `
+            -RepositoryRoot $root `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef stable `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Mapping'; SolutionName = 'Contoso'; ItemIndex = 0 })
+
+        $result.Changed | Should -BeTrue
+        $result.SolutionEntries[0].mappings[0].source | Should -Be 'new'
+        $script:componentMenuChoices.Count | Should -Be 0
+    }
+
     It 'keeps the editor usable when a Code App folder is invalid' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null

@@ -138,7 +138,7 @@ Actions uses the same name for the BUILD job's GitHub `environment` and the acti
 `environment-name` input.
 The credentials and deployment settings must be available to that job. See
 [Azure DevOps setup](../setup/azdo-manual-setup.md) and
-[GitHub setup](../setup/github-setup.md).
+[GitHub setup](../setup/automated-setup.md).
 
 ### Optional baseline release
 

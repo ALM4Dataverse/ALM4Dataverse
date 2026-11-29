@@ -269,12 +269,21 @@ function Get-SetupConfigurationSettingMenuItems {
             $menuItems += [pscustomobject]@{
                 Label  = "$mapName`: $name = $value"
                 Depth  = 1
+                Icon   = 'settings'
                 Target = [pscustomobject]@{
                     Kind    = 'ConfigurationSetting'
                     MapName = [string]$mapName
                     Name    = [string]$name
                 }
             }
+        }
+    }
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add setting'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{
+            Kind = 'AddConfigurationSetting'
         }
     }
     return $menuItems
@@ -479,15 +488,62 @@ function Invoke-SetupConfigurationSettingsEditor {
             $settings[$toggleMapName][$target.Name] = $value
         }
     }
+    $addConfiguredSetting = {
+        $available = @($catalog | Where-Object {
+                $postDeployMapName = "postDeploy$($_.Type.Substring(0, 1).ToUpperInvariant())$($_.Type.Substring(1))"
+                -not ($settings[$_.Type].Contains($_.Name) -or $settings[$postDeployMapName].Contains($_.Name))
+            })
+        if ($available.Count -eq 0) {
+            Write-Host 'All catalog settings are already configured.' -ForegroundColor Yellow
+            return
+        }
+        $propertyItems = @($available | ForEach-Object { "$($_.Type): $($_.Name) [$($_.ValueType)] - $($_.Description)" })
+        $propertySelection = Select-FromMenu -Title 'Select a setting to add' -Items $propertyItems -PromptGuidanceLines @(
+            'Type to search the combined organization, OrgDbOrgSettings and Power Platform catalog.'
+        ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        if ($null -eq $propertySelection) { return }
+        $entry = $available[$propertySelection]
+        $phaseSelection = Select-FromMenu -Title "When should '$($entry.Name)' be applied?" -Items @(
+            'Before deployment'
+            'After post-deployment hook'
+        ) -PromptGuidanceLines @(
+            'Use before deployment for prerequisites and normal environment configuration.',
+            'Use after post-deployment hook when the setting must win over hook changes.'
+        ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        if ($null -eq $phaseSelection) { return }
+        $mapName = if ($phaseSelection -eq 0) { $entry.Type } else { "postDeploy$($entry.Type.Substring(0, 1).ToUpperInvariant())$($entry.Type.Substring(1))" }
+        $defaultMap = $devMetadata.($entry.Type)
+        $devValue = @($defaultMap.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
+        $defaultValue = if ($devValue.Count -gt 0) {
+            [string]$defaultMap[$devValue[0]]
+        }
+        elseif ($null -ne $entry.DefaultValue) {
+            [string]$entry.DefaultValue
+        }
+        else {
+            ''
+        }
+        $value = & $readTextCommand `
+            -Prompt "$($entry.Name) value" `
+            -DefaultValue $defaultValue `
+            -PromptGuidanceLines (Get-SetupConfigurationSettingValueGuidance -ValueType $entry.ValueType) `
+            -AllowEmpty
+        $settings[$mapName][$entry.Name] = $value
+    }
 
     while ($true) {
         if ($InitialEditTarget) {
-            & $manageConfiguredSetting $InitialEditTarget
-            $InitialEditTarget = $null
-            continue
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Kind') -eq 'AddConfigurationSetting') {
+                & $addConfiguredSetting
+            }
+            else {
+                & $manageConfiguredSetting $InitialEditTarget
+            }
+            return $settings
         }
 
-        $configuredItems = @(Get-SetupConfigurationSettingMenuItems -Settings $settings)
+        $configuredItems = @(Get-SetupConfigurationSettingMenuItems -Settings $settings |
+                Where-Object { $_.Target.Kind -eq 'ConfigurationSetting' })
         $configuredRows = @($configuredItems | ForEach-Object { "  $($_.Label)" })
         $rows = @($configuredRows + @('Add setting', 'Done'))
         $selection = Select-FromMenu -Title 'Manage organization and Power Platform settings' -Items $rows -PromptGuidanceLines @(
@@ -507,46 +563,7 @@ function Invoke-SetupConfigurationSettingsEditor {
         if ($selection -eq 1) { return $settings }
 
         if ($selection -eq 0) {
-            $available = @($catalog | Where-Object {
-                    $postDeployMapName = "postDeploy$($_.Type.Substring(0, 1).ToUpperInvariant())$($_.Type.Substring(1))"
-                    -not ($settings[$_.Type].Contains($_.Name) -or $settings[$postDeployMapName].Contains($_.Name))
-                })
-            if ($available.Count -eq 0) {
-                Write-Host 'All catalog settings are already configured.' -ForegroundColor Yellow
-                continue
-            }
-            $propertyItems = @($available | ForEach-Object { "$($_.Type): $($_.Name) [$($_.ValueType)] - $($_.Description)" })
-            $propertySelection = Select-FromMenu -Title 'Select a setting to add' -Items $propertyItems -PromptGuidanceLines @(
-                'Type to search the combined organization, OrgDbOrgSettings and Power Platform catalog.'
-            ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-            if ($null -eq $propertySelection) { continue }
-            $entry = $available[$propertySelection]
-            $phaseSelection = Select-FromMenu -Title "When should '$($entry.Name)' be applied?" -Items @(
-                'Before deployment'
-                'After post-deployment hook'
-            ) -PromptGuidanceLines @(
-                'Use before deployment for prerequisites and normal environment configuration.',
-                'Use after post-deployment hook when the setting must win over hook changes.'
-            ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-            if ($null -eq $phaseSelection) { continue }
-            $mapName = if ($phaseSelection -eq 0) { $entry.Type } else { "postDeploy$($entry.Type.Substring(0, 1).ToUpperInvariant())$($entry.Type.Substring(1))" }
-            $defaultMap = $devMetadata.($entry.Type)
-            $devValue = @($defaultMap.Keys | Where-Object { $_ -ieq $entry.Name } | Select-Object -First 1)
-            $defaultValue = if ($devValue.Count -gt 0) {
-                [string]$defaultMap[$devValue[0]]
-            }
-            elseif ($null -ne $entry.DefaultValue) {
-                [string]$entry.DefaultValue
-            }
-            else {
-                ''
-            }
-            $value = & $readTextCommand `
-                -Prompt "$($entry.Name) value" `
-                -DefaultValue $defaultValue `
-                -PromptGuidanceLines (Get-SetupConfigurationSettingValueGuidance -ValueType $entry.ValueType) `
-                -AllowEmpty
-            $settings[$mapName][$entry.Name] = $value
+            & $addConfiguredSetting
             continue
         }
     }
