@@ -17,6 +17,10 @@ value before saving. Existing settings can be edited, removed, or moved between
 the pre-deployment and post-deployment phases. Power Platform entries are
 available to add only when DEV metadata exposes them.
 
+Power Platform settings are applied through the Power Platform API. The deployment
+identity needs a tenant-scoped Power Platform RBAC role; see
+[Assign roles to service principals](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
+
 Enter Boolean values as `$true` or `$false`, integer and number values without
 quotes, and text values without surrounding quotes. An empty string is valid
 when no value is required. `$(ENV_VAR)` may be the whole value or part of a

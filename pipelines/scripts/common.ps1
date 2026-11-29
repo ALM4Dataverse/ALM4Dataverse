@@ -1086,9 +1086,14 @@ function Get-DefaultAzureCredentialAccessToken {
         Loads the Azure.Identity dependencies shipped with the Dataverse PowerShell
         module and uses the same default credential chain as Get-DataverseConnection.
         This supports workload identity federation as well as other configured Azure
-        identities. Tokens are not written to logs.
+        identities. The scope selects the target API; tokens are not written to logs.
+    .PARAMETER Scope
+        OAuth scope such as https://api.powerplatform.com/.default.
     #>
-    param()
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$Scope = 'https://api.powerplatform.com/.default'
+    )
 
     if ($null -eq ('Azure.Identity.DefaultAzureCredential' -as [type])) {
         $dataverseCommand = Get-Command -Name 'Get-DataverseConnection' -ErrorAction Stop
@@ -1101,15 +1106,14 @@ function Get-DefaultAzureCredentialAccessToken {
 
     $credential = [Azure.Identity.DefaultAzureCredential]::new()
     try {
-        $context = [Azure.Core.TokenRequestContext]::new([string[]]@('https://api.powerplatform.com/.default'))
+        $context = [Azure.Core.TokenRequestContext]::new([string[]]@($Scope))
         $token = $credential.GetToken($context, [System.Threading.CancellationToken]::None)
         if ([string]::IsNullOrWhiteSpace([string]$token.Token)) {
-            throw 'DefaultAzureCredential returned no Power Platform API access token.'
+            throw "DefaultAzureCredential returned no access token for scope '$Scope'."
         }
 
         # Log the non-secret caller identity. The default chain can fall back to a
-        # developer credential, and the Power Platform API only accepts registered
-        # service principals; the app ID makes that distinction visible in CI logs.
+        # developer credential; the app ID makes that distinction visible in CI logs.
         try {
             $tokenPayload = ([string]$token.Token).Split('.')[1].Replace('-', '+').Replace('_', '/')
             switch ($tokenPayload.Length % 4) {
@@ -1122,10 +1126,10 @@ function Get-DefaultAzureCredentialAccessToken {
             $callerIsDeploymentApp = [string]$tokenClaims.appid -eq $env:AZURE_CLIENT_ID
             $callerIsAzureCli = [string]$tokenClaims.appid -eq '04b07795-8ddb-461a-bbee-02f9e1bf7b46'
             $callerIsAzurePowerShell = [string]$tokenClaims.appid -eq '1950a258-227b-4e31-a9cf-717495945fc2'
-            Write-Host "Power Platform API token caller: deployment app=$callerIsDeploymentApp; Azure CLI=$callerIsAzureCli; Azure PowerShell=$callerIsAzurePowerShell; audience='$($tokenClaims.aud)'."
+            Write-Host "API token caller: deployment app=$callerIsDeploymentApp; Azure CLI=$callerIsAzureCli; Azure PowerShell=$callerIsAzurePowerShell; audience='$($tokenClaims.aud)'."
         }
         catch {
-            Write-Verbose "Unable to read Power Platform API token claims: $($_.Exception.Message)"
+            Write-Verbose "Unable to read API token claims: $($_.Exception.Message)"
         }
 
         return [string]$token.Token
@@ -1140,17 +1144,21 @@ function Get-DefaultAzureCredentialAccessToken {
     }
 }
 
-function Get-PowerPlatformApiAccessToken {
+function Get-ConfiguredIdentityAccessToken {
     <#
     .SYNOPSIS
-        Gets a Power Platform API bearer token for the active pipeline identity.
+        Gets a bearer token for the configured pipeline identity.
     .DESCRIPTION
-        Uses the configured service-principal secret when available; otherwise uses
-        the Dataverse module's DefaultAzureCredential chain, including workload
-        identity federation. Tokens are requested for the Power Platform API and
-        are not written to logs.
+        Uses AZURE_CLIENT_SECRET when configured; otherwise uses the Dataverse
+        module's DefaultAzureCredential chain, including workload identity federation.
+        The scope selects the target API; tokens are not written to logs.
+    .PARAMETER Scope
+        OAuth scope for the target API.
     #>
-    param()
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Scope
+    )
 
     $clientId = [System.Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
     $tenantId = [System.Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
@@ -1170,19 +1178,112 @@ function Get-PowerPlatformApiAccessToken {
                 client_id     = $clientId
                 client_secret = $clientSecret
                 grant_type    = 'client_credentials'
-                scope         = 'https://api.powerplatform.com/.default'
+                scope         = $Scope
             } `
             -ErrorAction Stop
     }
     else {
-        return Get-DefaultAzureCredentialAccessToken
+        return Get-DefaultAzureCredentialAccessToken -Scope $Scope
     }
 
     if ([string]::IsNullOrWhiteSpace([string]$tokenResponse.access_token)) {
-        throw 'The identity provider returned no Power Platform API access token.'
+        throw "The identity provider returned no access token for scope '$Scope'."
     }
 
     return [string]$tokenResponse.access_token
+}
+
+function Get-PowerPlatformApiAccessToken {
+    <#
+    .SYNOPSIS
+        Gets a Power Platform API bearer token for the active pipeline identity.
+    .DESCRIPTION
+        Uses the configured service-principal secret when available; otherwise uses
+        the Dataverse module's DefaultAzureCredential chain, including workload
+        identity federation. Tokens are requested for the Power Platform API and
+        are not written to logs.
+    #>
+    param()
+
+    return Get-ConfiguredIdentityAccessToken -Scope 'https://api.powerplatform.com/.default'
+}
+
+function Get-BapApiAccessToken {
+    <#
+    .SYNOPSIS
+        Gets a Power Platform admin API bearer token for the active pipeline identity.
+    .DESCRIPTION
+        The admin API is used to resolve an environment ID when the tenant-scoped
+        Power Platform environment list rejects a service principal. Uses the same
+        identity selection as Get-PowerPlatformApiAccessToken.
+    #>
+    param()
+
+    return Get-ConfiguredIdentityAccessToken -Scope 'https://api.bap.microsoft.com/.default'
+}
+
+function Resolve-PowerPlatformEnvironmentIdFromBap {
+    <#
+    .SYNOPSIS
+        Resolves a Power Platform environment ID from the admin API.
+    .DESCRIPTION
+        Lists tenant environments and matches linkedEnvironmentMetadata.resourceId
+        to the Dataverse organization ID, or the linked instance URL to the
+        Dataverse URL. Exactly one environment must match.
+    .PARAMETER OrganizationId
+        Dataverse organization ID returned by WhoAmI.
+    .PARAMETER AccessToken
+        Bearer token for the Power Platform admin API.
+    .PARAMETER DataverseUrl
+        Optional Dataverse environment URL used as a secondary match.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$OrganizationId,
+        [Parameter(Mandatory = $true)]
+        [string]$AccessToken,
+        [Parameter(Mandatory = $false)]
+        [string]$DataverseUrl
+    )
+
+    $uri = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01'
+    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+        Authorization = "Bearer $AccessToken"
+    } -ErrorAction Stop
+
+    if ($null -eq $response -or $null -eq $response.value) {
+        throw "The Power Platform admin API returned no environment list for Dataverse organization '$OrganizationId'."
+    }
+
+    $dataverseHost = $null
+    if (-not [string]::IsNullOrWhiteSpace($DataverseUrl)) {
+        $dataverseHost = ([uri]$DataverseUrl).Host
+    }
+
+    $matchingEnvironments = @($response.value | Where-Object {
+            $linkedEnvironment = $_.properties.linkedEnvironmentMetadata
+            if ($null -eq $linkedEnvironment) {
+                return $false
+            }
+            if ([string]$linkedEnvironment.resourceId -ieq $OrganizationId) {
+                return $true
+            }
+            if ($null -ne $dataverseHost -and -not [string]::IsNullOrWhiteSpace([string]$linkedEnvironment.instanceUrl)) {
+                try {
+                    return ([uri]$linkedEnvironment.instanceUrl).Host -ieq $dataverseHost
+                }
+                catch {
+                    return $false
+                }
+            }
+            return $false
+        })
+
+    if ($matchingEnvironments.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$matchingEnvironments[0].name)) {
+        throw "Expected one Power Platform environment for Dataverse organization '$OrganizationId' in the admin API; found $($matchingEnvironments.Count)."
+    }
+
+    return [string]$matchingEnvironments[0].name
 }
 
 function Resolve-PowerPlatformEnvironmentId {
@@ -1190,36 +1291,57 @@ function Resolve-PowerPlatformEnvironmentId {
     .SYNOPSIS
         Resolves the Power Platform environment ID for a Dataverse organization.
     .DESCRIPTION
-        Queries the Power Platform environments API by Dataverse organization ID.
-        Exactly one match is required; the API caller must have tenant-scoped access.
+        Queries the Power Platform environment list by Dataverse organization ID.
+        Some tenants reject a service principal from the tenant environment-list
+        endpoint even when it can update environment settings, so a failed request
+        falls back to the Power Platform admin API list matched by Dataverse
+        organization ID or instance URL.
     .PARAMETER OrganizationId
         Organization ID returned by Dataverse WhoAmI.
     .PARAMETER AccessToken
         Bearer token for the Power Platform API.
+    .PARAMETER DataverseUrl
+        Optional Dataverse environment URL used to match the admin API environment.
     #>
     param(
         [Parameter(Mandatory = $true)]
         [string]$OrganizationId,
         [Parameter(Mandatory = $true)]
-        [string]$AccessToken
+        [string]$AccessToken,
+        [Parameter(Mandatory = $false)]
+        [string]$DataverseUrl = $env:DATAVERSE_URL
     )
 
-    $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
-    $uri = "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01"
-    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
-        Authorization = "Bearer $AccessToken"
-    } -ErrorAction Stop
+    $powerPlatformError = $null
+    try {
+        $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
+        $uri = "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01"
+        $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
+            Authorization = "Bearer $AccessToken"
+        } -ErrorAction Stop
 
-    if ($null -eq $response -or $null -eq $response.value) {
-        throw "The Power Platform API returned no environment list for Dataverse organization '$OrganizationId'."
-    }
+        if ($null -eq $response -or $null -eq $response.value) {
+            throw "The Power Platform API returned no environment list for Dataverse organization '$OrganizationId'."
+        }
 
-    $matchingEnvironments = @($response.value | Where-Object { $_.dataverseId -eq $OrganizationId })
-    if ($matchingEnvironments.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$matchingEnvironments[0].id)) {
+        $matchingEnvironments = @($response.value | Where-Object { $_.dataverseId -eq $OrganizationId })
+        if ($matchingEnvironments.Count -eq 1 -and -not [string]::IsNullOrWhiteSpace([string]$matchingEnvironments[0].id)) {
+            return [string]$matchingEnvironments[0].id
+        }
         throw "Expected one Power Platform environment for Dataverse organization '$OrganizationId'; found $($matchingEnvironments.Count)."
     }
+    catch {
+        $powerPlatformError = $_.Exception.Message
+        Write-Verbose "Power Platform environment list failed: $powerPlatformError. Trying the Power Platform admin API."
+    }
 
-    return [string]$matchingEnvironments[0].id
+    try {
+        $adminToken = Get-BapApiAccessToken
+        return Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId $OrganizationId -AccessToken $adminToken -DataverseUrl $DataverseUrl
+    }
+    catch {
+        throw "Unable to resolve a Power Platform environment for Dataverse organization '$OrganizationId'. Power Platform API: $powerPlatformError. Admin API: $($_.Exception.Message)"
+    }
 }
 
 function Invoke-PowerPlatformSettingMap {
@@ -1267,7 +1389,7 @@ function Invoke-PowerPlatformSettingMap {
         if ([string]::IsNullOrWhiteSpace($organizationId)) {
             throw 'Dataverse WhoAmI returned no organization ID; cannot resolve the Power Platform environment.'
         }
-        $EnvironmentContext.EnvironmentId = Resolve-PowerPlatformEnvironmentId -OrganizationId $organizationId -AccessToken $accessToken
+        $EnvironmentContext.EnvironmentId = Resolve-PowerPlatformEnvironmentId -OrganizationId $organizationId -AccessToken $accessToken -DataverseUrl $env:DATAVERSE_URL
     }
 
     $scriptContext = @{}

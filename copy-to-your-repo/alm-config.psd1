@@ -64,8 +64,9 @@
     #   the app must already be included in the solution package. This avoids the
     #   broader Power Platform API RBAC assignment required by PAC push.
     # - codeAppPublishMethod: (optional, default 'solution') use 'pac' to push after
-    #   import with PAC CLI. This requires a suitable Power Platform API RBAC role;
+    #   import with PAC CLI. This requires a suitable tenant-scoped Power Platform API RBAC role;
     #   Dataverse application-user permissions alone don't grant access to that API.
+    #   https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment
     # - solutionCheck: (optional) per-solution PAC checker settings merged with global solutionCheck
     #   settings below. Use enabled = $false to skip checker for a specific solution.
     solutions = @(
@@ -152,6 +153,7 @@
     # Example: @{ PowerApps_AllowCodeApps = $true }
     # No complete setting catalog is available; inspect the setting's request in the PPAC browser Network tab.
     # Power Platform RBAC roles are currently available only at tenant scope; assign an appropriate role to the authenticated identity:
+    # Power Platform settings require a tenant-scoped Power Platform RBAC role for the deployment identity.
     # AZURE_CLIENT_SECRET is used when configured; otherwise DefaultAzureCredential supports WIF, managed identity, and Azure CLI.
     # https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2
     # https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment

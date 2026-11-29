@@ -316,6 +316,119 @@ Describe 'Configured setting maps' {
     }
 }
 
+Describe 'Power Platform environment resolution' {
+    It 'requests the Power Platform and admin API scopes from the configured identity' {
+        $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        $env:AZURE_CLIENT_SECRET = $null
+        Mock Get-DefaultAzureCredentialAccessToken { 'identity-token' }
+        try {
+            Get-PowerPlatformApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://api.powerplatform.com/.default'
+            }
+
+            Get-BapApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://api.bap.microsoft.com/.default'
+            }
+        }
+        finally {
+            $env:AZURE_CLIENT_SECRET = $savedClientSecret
+        }
+    }
+
+    It 'matches an admin API environment by Dataverse organization ID' {
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'environment-1'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'organization-1'
+                                instanceUrl = 'https://org1.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId 'organization-1' -AccessToken 'token' |
+            Should -Be 'environment-1'
+    }
+
+    It 'matches an admin API environment by Dataverse URL when the organization ID is absent' {
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'other-environment'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'other-organization'
+                                instanceUrl = 'https://other.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                    [pscustomobject]@{
+                        name = 'environment-2'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'different-organization'
+                                instanceUrl = 'https://org2.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId 'organization-2' -AccessToken 'token' -DataverseUrl 'https://org2.crm.dynamics.com' |
+            Should -Be 'environment-2'
+    }
+
+    It 'falls back to the admin API when the Power Platform environment list is forbidden' {
+        Mock Get-BapApiAccessToken { 'admin-token' }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*api.powerplatform.com*') {
+                throw 'Caller is not an authorized app.'
+            }
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'environment-1'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'organization-1'
+                                instanceUrl = 'https://org1.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentId -OrganizationId 'organization-1' -AccessToken 'token' -DataverseUrl 'https://org1.crm.dynamics.com' |
+            Should -Be 'environment-1'
+        Should -Invoke Get-BapApiAccessToken -Times 1 -Exactly
+    }
+
+    It 'reports both API failures when no environment can be resolved' {
+        Mock Get-BapApiAccessToken { 'admin-token' }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*api.powerplatform.com*') {
+                throw 'Caller is not an authorized app.'
+            }
+            [pscustomobject]@{ value = @() }
+        }
+
+        {
+            Resolve-PowerPlatformEnvironmentId -OrganizationId 'organization-1' -AccessToken 'token'
+        } | Should -Throw '*Power Platform API*Admin API*'
+    }
+}
+
 Describe 'BUILD SemVer resolution' {
     BeforeEach {
         $script:buildVersionConfig = @{

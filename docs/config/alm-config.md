@@ -250,8 +250,9 @@ your browser's developer tools Network tab. See Microsoft's
 [Environment Management Settings API](https://learn.microsoft.com/en-us/rest/api/power-platform/environmentmanagement/environment-management-settings)
 and [EnvironmentManagementSetting model reference](https://learn.microsoft.com/en-us/dotnet/api/microsoft.powerplatform.management.models.environmentmanagementsetting?view=power-platform-latest)
 and [Power Platform API authentication guidance](https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2).
-Power Platform RBAC roles are currently available only at tenant scope; assign an
-appropriate role to the identity used for the API call. See the [service-principal RBAC tutorial](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
+Power Platform settings use the Power Platform API and require a tenant-scoped
+Power Platform RBAC role for the deployment identity. See the
+[service-principal RBAC tutorial](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
 
 Organization settings are applied by `DEPLOY`, `IMPORT`, and BUILD deployment
 validation because all three use the standard deployment script. This can change the
