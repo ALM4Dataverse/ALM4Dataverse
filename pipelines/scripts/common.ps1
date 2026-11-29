@@ -1117,7 +1117,12 @@ function Get-DefaultAzureCredentialAccessToken {
                 3 { $tokenPayload += '=' }
             }
             $tokenClaims = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($tokenPayload)) | ConvertFrom-Json
-            Write-Host "Power Platform API token caller app: '$($tokenClaims.appid)'; audience: '$($tokenClaims.aud)'."
+            # GitHub masks the raw app ID when it matches an environment secret.
+            # Log comparisons instead so the caller remains diagnosable in CI logs.
+            $callerIsDeploymentApp = [string]$tokenClaims.appid -eq $env:AZURE_CLIENT_ID
+            $callerIsAzureCli = [string]$tokenClaims.appid -eq '04b07795-8ddb-461a-bbee-02f9e1bf7b46'
+            $callerIsAzurePowerShell = [string]$tokenClaims.appid -eq '1950a258-227b-4e31-a9cf-717495945fc2'
+            Write-Host "Power Platform API token caller: deployment app=$callerIsDeploymentApp; Azure CLI=$callerIsAzureCli; Azure PowerShell=$callerIsAzurePowerShell; audience='$($tokenClaims.aud)'."
         }
         catch {
             Write-Verbose "Unable to read Power Platform API token claims: $($_.Exception.Message)"
