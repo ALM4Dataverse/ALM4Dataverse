@@ -50,8 +50,15 @@ files. See [local checks](docs/maintainers.md#local-checks) and
 
 Keep end-user guides task-focused and put exhaustive detail in the `docs/config`
 references; link rather than repeat facts. Preserve existing documentation file paths,
-because setup output and application `AGENTS.md` files link to them. Add user-visible
-changes that need action on upgrade to [upgrade notes](docs/usage/upgrade-notes.md).
+because setup output and application `AGENTS.md` files link to them.
+
+Add only breaking changes that force action when upgrading to
+[upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that
+introduces the breaking behavior, newest first, and keep changes that are not yet released
+under `Unreleased`; rename that heading to the new version when tagging. Each entry gives the
+user-visible failure and the action. Put feature announcements, optional improvements, setup
+UX changes, and fixes whose only action is updating the ref in the release notes instead. Do
+not restate values that live in `alm-config-defaults.psd1`.
 
 When a change affects guided setup steps, prompts, navigation, previews, or generated
 artifacts, update the affected step-by-step guide(s) in the same change:
