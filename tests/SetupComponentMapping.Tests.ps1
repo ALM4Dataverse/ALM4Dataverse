@@ -52,6 +52,20 @@ Describe 'Component mapping discovery and repository browser' {
         $solution.codeApps[0] | Should -Be 'code-apps/portal'
     }
 
+    It 'builds a strict-mode safe input signature without solution data' {
+        Set-StrictMode -Version Latest
+        try {
+            Get-SetupComponentMappingInputSignature -SolutionData $null | Should -Be ''
+            Get-SetupComponentMappingInputSignature -SolutionData ([pscustomobject]@{
+                    Solutions = @([pscustomobject]@{ name = 'Core' }, [pscustomobject]@{ name = 'Contoso' })
+                }) | Should -Be 'Core;Contoso'
+            Get-SetupComponentMappingInputSignature -SolutionData ([pscustomobject]@{ Solutions = @(@{ name = 'Core' }) }) | Should -Be 'Core'
+        }
+        finally {
+            Set-StrictMode -Off
+        }
+    }
+
     It 'shows the configured Code App project path as the mapping source' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null

@@ -584,8 +584,7 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
             InputSignature = {
-                $selectedSolutions = @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')
-                @($selectedSolutions | ForEach-Object { [string]$_.name }) -join ';'
+                Get-SetupComponentMappingInputSignature -SolutionData $wizardState.SolutionData
             }
             Summary = {
                 $solutionEntries = @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'Solutions')

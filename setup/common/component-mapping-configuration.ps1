@@ -703,6 +703,28 @@ function Get-SetupComponentMappingStatus {
     }
 }
 
+function Get-SetupComponentMappingInputSignature {
+    <#
+    .SYNOPSIS
+        Builds the wizard input signature for the component-mapping step.
+    .DESCRIPTION
+        Returns the selected solution names joined with ';'. Solution data is absent
+        until the solutions step runs, and the entrypoints enable
+        Set-StrictMode -Version Latest, so this must not dereference a null value.
+    .PARAMETER SolutionData
+        Provider solution selection result, or null before solutions are configured.
+    .OUTPUTS
+        System.String
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$SolutionData)
+
+    $solutions = @(Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'Solutions' |
+            Where-Object { $null -ne $_ })
+    return (@($solutions | ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') }) -join ';')
+}
+
 function Get-SetupComponentMappingSummary {
     [CmdletBinding()]
     [OutputType([string])]

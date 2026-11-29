@@ -836,7 +836,7 @@ function Invoke-GitHubBranchAwareSetup {
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
                 InputSignature = {
-                    @($wizardState.SolutionResult.Solutions | ForEach-Object { [string]$_.name }) -join ';'
+                    Get-SetupComponentMappingInputSignature -SolutionData $wizardState.SolutionResult
                 }
                 Summary = {
                     $solutionEntries = if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions) } else { @() }
