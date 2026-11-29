@@ -116,17 +116,22 @@ function Get-SetupDeploymentAssetAndHookIssue {
         checkout, which setup cannot inspect, so only their syntax is checked.
     .PARAMETER RepositoryRoot
         Root of the application repository that contains alm-config.psd1.
+    .PARAMETER DataPath
+        Configured data folder paths. The runtime copies each data folder into the artifact,
+        so a hook inside one is packaged even when no asset covers it.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject[]])]
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [Parameter(Mandatory)][pscustomobject]$Configuration
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [string[]]$DataPath = @()
     )
 
     $issues = [System.Collections.Generic.List[object]]::new()
     $knownStages = Get-SetupDeploymentHookStageName
     $normalizedAssets = @()
+    $normalizedDataPaths = @($DataPath | ForEach-Object { ([string]$_).Trim().Replace('\', '/').TrimEnd('/') } | Where-Object { $_ })
 
     foreach ($asset in @($Configuration.Assets)) {
         $pathError = Get-SetupDeploymentRepositoryPathError -Path $asset
@@ -164,11 +169,11 @@ function Get-SetupDeploymentAssetAndHookIssue {
                 $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hook; Message = 'The hook script does not exist as a file in the repository.' })
             }
 
-            $packagedBy = @($normalizedAssets | Where-Object {
+            $packagedBy = @(@($normalizedAssets) + $normalizedDataPaths | Where-Object {
                 $normalizedHook -eq $_ -or $normalizedHook.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase)
             })
             if ($packagedBy.Count -eq 0) {
-                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hook; Message = 'The hook script is not packaged. Add it, or a folder containing it, to assets.' })
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hook; Message = 'The hook script is not packaged. Add it, or a folder containing it, to assets or data.' })
             }
         }
     }

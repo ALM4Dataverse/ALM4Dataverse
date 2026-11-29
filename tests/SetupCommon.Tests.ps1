@@ -5695,6 +5695,19 @@ Describe 'Setup deployment assets and hooks' {
         $issues[0].Message | Should -Match 'not packaged'
     }
 
+    It 'treats a hook inside a configured data folder as packaged' {
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ postDeploy = @('data/contact/post.ps1') }
+        }
+        New-Item -ItemType Directory -Path (Join-Path $script:assetRepoRoot 'data/contact') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $script:assetRepoRoot 'data/contact/post.ps1') -Value 'param($Context)'
+
+        @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration -DataPath @('data/contact')) | Should -BeNullOrEmpty
+        $unpackaged = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration)
+        $unpackaged[0].Message | Should -Match 'not packaged'
+    }
+
     It 'does not require [alm] hooks to be packaged or found in the application repository' {
         $configuration = [pscustomobject]@{
             Assets = @()
