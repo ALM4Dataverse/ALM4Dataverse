@@ -372,7 +372,17 @@ function Save-SetupConfiguredSourcePath {
     $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $preservationRoot -Force | Out-Null
     try {
-        foreach ($relativePath in $sourcePaths) {
+        foreach ($configuredPath in $sourcePaths) {
+            # Hand-edited configuration can hold traversal values; never copy from
+            # outside the checkout or write them back outside it.
+            try {
+                $relativePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $configuredPath
+            }
+            catch {
+                Write-Verbose "Skipping configured source path '$configuredPath': $($_.Exception.Message)"
+                continue
+            }
+            if ([string]::IsNullOrWhiteSpace($relativePath)) { continue }
             $sourcePath = Join-Path $RepositoryRoot $relativePath
             if (-not (Test-Path -LiteralPath $sourcePath)) { continue }
             $destinationPath = Join-Path $preservationRoot $relativePath
@@ -816,15 +826,22 @@ function Read-SetupComponentSourcePath {
                 'Use a relative path below the repository root. The path must exist before applying setup.'
             ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
         if ([string]::IsNullOrWhiteSpace($manualPath)) { return $null }
-        $normalizedPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $manualPath.Trim()
-        $fullPath = Join-Path $RepositoryRoot $normalizedPath
-        if (-not (Test-Path -LiteralPath $fullPath)) {
-            throw "Source path '$normalizedPath' does not exist in the repository."
+        try {
+            $normalizedPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $manualPath.Trim()
+            $fullPath = Join-Path $RepositoryRoot $normalizedPath
+            if (-not (Test-Path -LiteralPath $fullPath)) {
+                throw "Path '$normalizedPath' does not exist in the repository."
+            }
+            if ((Test-Path -LiteralPath $fullPath -PathType Leaf) -and -not $AllowFiles) {
+                throw 'Select a folder, not a file, for this component.'
+            }
+            return $normalizedPath
         }
-        if ((Test-Path -LiteralPath $fullPath -PathType Leaf) -and -not $AllowFiles) {
-            throw 'A folder is required for this component.'
+        catch {
+            # A typo must not abort the optional step; report it and let the user retry.
+            Write-Host "Path was not accepted: $($_.Exception.Message)" -ForegroundColor Yellow
+            return $null
         }
-        return $normalizedPath
     }
 
     return Select-SetupRepositoryPath -RepositoryRoot $RepositoryRoot -InitialRelativePath $InitialRelativePath -Title $Title -AllowFiles:$AllowFiles -RepositoryBranch $RepositoryBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
@@ -916,13 +933,9 @@ function Read-SetupComponentMapping {
 
     $sourceFolder = if (Test-Path -LiteralPath (Join-Path -Path $RepositoryRoot -ChildPath $source) -PathType Container) { $source } else { Split-Path -Path $source -Parent }
     if ([string]::IsNullOrWhiteSpace($sourceFolder)) { $sourceFolder = '.' }
-    $buildCommand = if ($mappingType -eq 'Folder' -and (Test-Path -LiteralPath (Join-Path -Path (Join-Path -Path $RepositoryRoot -ChildPath $source) -ChildPath 'package.json') -PathType Leaf)) {
-        Read-SetupComponentBuildCommand -ExistingCommand (Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'buildCommand') -DefaultWorkingDirectory $sourceFolder -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-    }
-    elseif ($mappingType -ne 'Folder') {
-        Read-SetupComponentBuildCommand -ExistingCommand (Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'buildCommand') -DefaultWorkingDirectory $sourceFolder -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-    }
-    else { $null }
+    # The mapping contract allows buildCommand on every type, and non-npm sources such as
+    # .NET plug-in folders also need a BUILD step, so always offer it.
+    $buildCommand = Read-SetupComponentBuildCommand -ExistingCommand (Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'buildCommand') -DefaultWorkingDirectory $sourceFolder -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
 
     $mapping = [ordered]@{ type = $mappingType; source = $source; destination = $destination }
     if ($null -ne $buildCommand) { $mapping['buildCommand'] = $buildCommand }
@@ -998,6 +1011,33 @@ function Invoke-SetupComponentMappingEditor {
     $currentCandidates = @($Candidates)
     $changed = $false
 
+    # A wrong folder or missing project file must return the user to the menu rather than
+    # aborting the whole optional step.
+    $readCodeAppPath = {
+        param([string]$Title, [string]$InitialRelativePath)
+        try {
+            return Read-SetupCodeAppPath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title $Title -InitialRelativePath $InitialRelativePath -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+        }
+        catch {
+            Write-Host "$($_.Exception.Message) The Code App stays unchanged; choose the folder again when it is ready." -ForegroundColor Yellow
+            return $null
+        }
+    }
+    $readCodeAppPublishMethod = {
+        param([string]$Title, [string]$CurrentMethod)
+        $methodArguments = @{
+            Title                         = $Title
+            Items                         = @('Patch the solution package before import (recommended)', 'Use PAC code push after import')
+            PromptGuidanceDocRelativePath = $HelpDocRelativePath
+            PromptGuidanceRef             = $HelpRef
+        }
+        if (-not [string]::IsNullOrWhiteSpace($CurrentMethod)) {
+            $currentLabel = if ($CurrentMethod -eq 'pac') { 'PAC code push after import' } else { 'patch the solution package before import' }
+            $methodArguments['PromptGuidanceLines'] = @("Current method: $currentLabel.")
+        }
+        return Select-FromMenu @methodArguments
+    }
+
     while ($true) {
         Write-Section -Message 'Configure plug-ins, Code Apps and web resources' -GuidanceLines @(
             'This optional step maps source-controlled files into the selected solutions.',
@@ -1043,10 +1083,11 @@ function Invoke-SetupComponentMappingEditor {
                 $solution = @($currentSolutions | Where-Object { (Get-SetupComponentSolutionName -Solution $_) -ieq [string]$candidate.SolutionName } | Select-Object -First 1)
                 if ($solution.Count -eq 0) { throw "Selected solution '$($candidate.SolutionName)' is not available for mapping." }
                 if ($candidate.Kind -eq 'Code App') {
-                    $path = Read-SetupCodeAppPath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title "Code App '$($candidate.DisplayName)'" -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                    $path = & $readCodeAppPath -Title "Code App '$($candidate.DisplayName)'" -InitialRelativePath ''
                     if ($null -ne $path) {
                         Add-SetupCodeAppToSolution -Solution $solution[0] -Path $path
-                        $publishMethod = Select-FromMenu -Title "Publish method for Code App '$($candidate.DisplayName)'" -Items @('Patch the solution package before import (recommended)', 'Use PAC code push after import') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                        $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $solution[0] -PropertyName 'codeAppPublishMethod')
+                        $publishMethod = & $readCodeAppPublishMethod -Title "Publish method for Code App '$($candidate.DisplayName)'" -CurrentMethod $currentMethod
                         if ($null -ne $publishMethod) { $solution[0]['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod] }
                         $changed = $true
                     }
@@ -1067,10 +1108,11 @@ function Invoke-SetupComponentMappingEditor {
                 if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before adding a Code App.' -ForegroundColor Yellow; continue }
                 $solutionIndex = Select-FromMenu -Title 'Solution for the Code App' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
                 if ($null -eq $solutionIndex) { continue }
-                $path = Read-SetupCodeAppPath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title 'Code App' -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $path = & $readCodeAppPath -Title 'Code App' -InitialRelativePath ''
                 if ($null -ne $path) {
                     Add-SetupCodeAppToSolution -Solution $currentSolutions[$solutionIndex] -Path $path
-                    $publishMethod = Select-FromMenu -Title 'Code App publish method' -Items @('Patch the solution package before import (recommended)', 'Use PAC code push after import') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $currentSolutions[$solutionIndex] -PropertyName 'codeAppPublishMethod')
+                    $publishMethod = & $readCodeAppPublishMethod -Title 'Code App publish method' -CurrentMethod $currentMethod
                     if ($null -ne $publishMethod) { $currentSolutions[$solutionIndex]['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod] }
                     $changed = $true
                 }
@@ -1084,8 +1126,13 @@ function Invoke-SetupComponentMappingEditor {
                 $item = $configuredItems[$editIndex]
                 $solution = $currentSolutions[$item.SolutionIndex]
                 if ($item.Kind -eq 'Code App') {
-                    $path = Read-SetupCodeAppPath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title 'Code App' -InitialRelativePath ([string]$item.Value) -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                    if ($null -ne $path) { $codeApps = @($solution.codeApps); $codeApps[$item.ItemIndex] = $path; $solution['codeApps'] = $codeApps; $changed = $true }
+                    $path = & $readCodeAppPath -Title "Code App '$($item.Value)'" -InitialRelativePath ([string]$item.Value)
+                    if ($null -ne $path) {
+                        $codeApps = @($solution.codeApps); $codeApps[$item.ItemIndex] = $path; $solution['codeApps'] = $codeApps; $changed = $true
+                        $currentMethod = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeAppPublishMethod')
+                        $publishMethod = & $readCodeAppPublishMethod -Title 'Code App publish method' -CurrentMethod $currentMethod
+                        if ($null -ne $publishMethod) { $solution['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod]; $changed = $true }
+                    }
                 }
                 else {
                     $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName $item.SolutionName -ExistingMapping $item.Value -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef

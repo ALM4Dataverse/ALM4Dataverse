@@ -353,6 +353,23 @@ Describe 'Component mapping status and configuration persistence' {
     It 'returns no source snapshot when there are no configured paths' {
         Save-SetupConfiguredSourcePath -RepositoryRoot $TestDrive -Solutions @(@{ name = 'Empty' }) | Should -BeNullOrEmpty
     }
+
+    It 'never preserves configured source paths that escape the repository' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $outside = Join-Path $TestDrive 'outside'
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $outside 'secret.txt') -Value 'secret'
+        $solutions = @(@{
+                mappings = @(@{ type = 'Folder'; source = '../outside'; destination = 'WebResources/outside' })
+                codeApps = @('../outside')
+            })
+
+        $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root -Solutions $solutions -Verbose 4>$null
+
+        @(Get-ChildItem -LiteralPath $snapshot -Recurse -File -Force).Count | Should -Be 0
+        Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
+    }
 }
 
 Describe 'Component mapping prompt flows' {
@@ -396,6 +413,19 @@ Describe 'Component mapping prompt flows' {
         Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -BeNullOrEmpty
     }
 
+    It 'reports an invalid manual source path and leaves the mapping unconfigured' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+
+        $script:componentMenuChoices.Enqueue('Enter a repository-relative path manually')
+        Mock Read-TextWithDefault { '../outside' }
+        Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -BeNullOrEmpty
+
+        $script:componentMenuChoices.Enqueue('Enter a repository-relative path manually')
+        Mock Read-TextWithDefault { 'missing/folder' }
+        Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -BeNullOrEmpty
+    }
+
     It 'creates, updates, and declines a BUILD command' {
         Mock Read-YesNo { $false }
         Read-SetupComponentBuildCommand -DefaultWorkingDirectory 'plugins/example' -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable | Should -BeNullOrEmpty
@@ -435,6 +465,22 @@ Describe 'Component mapping prompt flows' {
         Mock Read-SetupComponentBuildCommand { @{ executable='npm'; arguments=@('run','build') } }
         $updated = Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -ExistingMapping @{ type='Folder'; source='webresources/old'; destination='WebResources/old' } -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $updated.buildCommand.executable | Should -Be 'npm'
+    }
+
+    It 'offers a BUILD command for a folder mapping without an npm project' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'plugins/Sample') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'plugins/Sample/Sample.csproj') -Value '<Project />'
+        $script:componentMenuChoices.Enqueue(1)
+        Mock Read-SetupComponentSourcePath { 'plugins/Sample' }
+        Mock Read-TextWithDefault { 'PluginAssemblies/Sample' }
+        Mock Read-YesNo { $true }
+        Mock Read-SetupComponentBuildCommand { @{ executable = 'dotnet'; arguments = @('build') } }
+
+        $mapping = Read-SetupComponentMapping -RepositoryRoot $root -RepositoryBranch main -SolutionName Contoso -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $mapping.type | Should -Be 'Folder'
+        $mapping.buildCommand.executable | Should -Be 'dotnet'
     }
 
     It 'validates Code App project files and requires a lock file' {
@@ -534,5 +580,36 @@ Describe 'Component mapping editor actions' {
         $script:componentMenuChoices.Enqueue('Done')
         $removedMapping = Invoke-SetupComponentMappingEditor -SolutionEntries $removed.SolutionEntries -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $removedMapping.SolutionEntries[0].mappings.Count | Should -Be 0
+    }
+
+    It 'exposes the publish method when editing a Code App' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $solution = @{ name = 'Contoso'; mappings = @(); codeApps = @('code-apps/old'); codeAppPublishMethod = 'solution' }
+        $script:componentMenuChoices.Enqueue('Edit a configured mapping')
+        $script:componentMenuChoices.Enqueue('Code App: code-apps/old (Contoso)')
+        $script:componentMenuChoices.Enqueue('Use PAC code push after import')
+        $script:componentMenuChoices.Enqueue('Done')
+        Mock Read-SetupCodeAppPath { 'code-apps/old' }
+
+        $edited = Invoke-SetupComponentMappingEditor -SolutionEntries @($solution) -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $edited.SolutionEntries[0].codeApps | Should -Contain 'code-apps/old'
+        $edited.SolutionEntries[0].codeAppPublishMethod | Should -Be 'pac'
+    }
+
+    It 'keeps the editor usable when a Code App folder is invalid' {
+        $root = Join-Path $TestDrive 'repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $solution = @{ name = 'Contoso'; mappings = @(); codeApps = @() }
+        $script:componentMenuChoices.Enqueue('Add a Code App')
+        $script:componentMenuChoices.Enqueue('Contoso')
+        $script:componentMenuChoices.Enqueue('Done')
+        Mock Read-SetupCodeAppPath { throw "Code App folder 'code-apps/x' must contain 'power.config.json'." }
+
+        $result = Invoke-SetupComponentMappingEditor -SolutionEntries @($solution) -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $result.SolutionEntries[0].codeApps.Count | Should -Be 0
+        $result.Changed | Should -BeFalse
     }
 }

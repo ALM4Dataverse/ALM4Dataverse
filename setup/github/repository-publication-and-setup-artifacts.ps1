@@ -413,8 +413,10 @@ function Publish-GitHubBranchSetupChange {
             throw 'Failed to refresh remote branches before publishing.'
         }
 
-        & git reset --hard HEAD 2>&1 | Out-Null
+        # Snapshot mapped source folders before resetting so edits to tracked files
+        # survive too, not only files added while setup was running.
         $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
+        & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
         Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
 
