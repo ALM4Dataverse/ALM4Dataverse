@@ -131,6 +131,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-YesNo { $script:validationEnabled }
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
+        Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
         Mock Invoke-SetupDataConfigurationEditor {
             param($AvailableTables)
