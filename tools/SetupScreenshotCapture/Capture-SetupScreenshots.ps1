@@ -2485,6 +2485,24 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    'solution-checker-configuration' {
+        $checkerConfiguration = [pscustomobject]@{
+            Global = [ordered]@{
+                enabled = $true
+                geo = 'Europe'
+                failThreshold = 'High'
+                ruleSet = 'Solution Checker'
+                excludedFiles = @('CanvasApps/**/*.msapp')
+                ruleLevelOverride = @()
+                maxParallel = 4
+            }
+            Solutions = [ordered]@{
+                ContosoCore = [ordered]@{ failThreshold = 'Medium' }
+                ContosoSales = $null
+            }
+        }
+        Invoke-SolutionCheckerConfigurationEditor -InitialConfiguration $checkerConfiguration | Out-Null
+    }
     'data-configuration' {
         $dataEntries = @(
             @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
