@@ -13,16 +13,23 @@
         throw 'Unexpected live connection.'
     }
     function Get-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TableName', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Columns', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Connection, $TableName, $Columns)
         throw 'Unexpected live organization read.'
     }
     function Get-DataverseOrganizationSettings {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Matches the Dataverse module command mocked by these tests.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OrgDbOrgSettings', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Connection, [switch]$OrgDbOrgSettings)
         throw 'Unexpected live OrgDbOrgSettings read.'
     }
     function Get-DataverseWhoAmI {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Connection)
         throw 'Unexpected live WhoAmI read.'
@@ -96,7 +103,7 @@ Describe 'Configuration settings runtime catalog' {
     }
 
     It 'merges DEV OrgDbOrgSettings and Power Platform metadata into the catalog' {
-        Mock Get-SetupAccessTokenCallback { { param($resource) "token" } }
+        Mock Get-SetupAccessTokenCallback { { param($resource) $null = $resource; "token" } }
         Mock Get-DataverseConnection { [pscustomobject]@{ Name = 'connection' } }
         Mock Get-DataverseRecord {
             [pscustomobject]@{ organizationid = 'org-id'; isemailmonitoringallowed = $true }

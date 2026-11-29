@@ -8,6 +8,7 @@ function Get-SetupConfigurationSettingCatalog {
         from the connected DEV environment instead of being maintained as a potentially stale list.
     #>
     [CmdletBinding()]
+    [OutputType([System.Array])]
     param()
 
     @(
@@ -38,6 +39,7 @@ function Get-SetupConfigurationSettingCatalog {
 
 function Get-SetupConfigurationSettingValueType {
     [CmdletBinding()]
+    [OutputType([string])]
     param([Parameter()][AllowNull()][object]$Value)
 
     if ($Value -is [bool]) { return 'Boolean' }
@@ -47,7 +49,10 @@ function Get-SetupConfigurationSettingValueType {
 }
 
 function Get-SetupConfigurationSettingRuntimeEntries {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the runtime catalog entries for one setting type.')]
     [CmdletBinding()]
+    [OutputType([System.Array])]
+    [OutputType([object[]])]
     param(
         [Parameter()][AllowNull()][object]$Value,
         [Parameter()][ValidateSet('orgDbOrgSettings', 'powerPlatformSettings')][string]$Type
@@ -69,7 +74,9 @@ function Get-SetupConfigurationSettingRuntimeEntries {
 }
 
 function Get-SetupConfigurationSettingMaps {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the six configuration setting maps as a group.')]
     [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration
     )
@@ -90,7 +97,9 @@ function Get-SetupConfigurationSettingMaps {
 }
 
 function Get-SetupConfigurationSettingsSummary {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Summarizes the collection of configuration setting maps.')]
     [CmdletBinding()]
+    [OutputType([string])]
     param([Parameter()][AllowNull()][System.Collections.IDictionary]$Settings)
 
     $count = 0
@@ -104,6 +113,7 @@ function Get-SetupConfigurationSettingMenuItems {
     .SYNOPSIS
         Creates selectable entries for configured organization and Power Platform settings.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured settings collection.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param([Parameter()][AllowNull()][System.Collections.IDictionary]$Settings)
@@ -128,7 +138,7 @@ function Get-SetupConfigurationSettingMenuItems {
 
 function Get-SetupConfigurationSettingValueGuidance {
     [CmdletBinding()]
-    [OutputType([string[]])]
+    [OutputType([System.Array])]
     param([Parameter()][string]$ValueType = 'Text')
 
     @(
@@ -144,7 +154,9 @@ function Get-SetupConfigurationSettingValueGuidance {
 }
 
 function Get-SetupConfigurationSettingDevDefaults {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns defaults for the configured setting types.')]
     [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param(
         [Parameter()][string]$EnvironmentUrl,
         [Parameter()][string]$TenantId
