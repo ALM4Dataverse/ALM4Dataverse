@@ -55,7 +55,7 @@ you want to version.
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
-| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.4'`. |
+| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.5'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps`. |
