@@ -2,6 +2,7 @@
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $repoRoot 'setup/common/configuration-settings.ps1')
     # CI does not install the Dataverse module; provide a fail-closed command
     # so Pester can mock connection creation without a live environment.
     function Get-DataverseConnection {
@@ -10,6 +11,29 @@
         [CmdletBinding()]
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
+    }
+    function Get-DataverseAttributeMetadata {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Matches the Dataverse module command mocked by these tests.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'EntityName', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseMetadataCache', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Connection, $EntityName, [switch]$UseMetadataCache)
+        throw 'Unexpected live organization metadata read.'
+    }
+    function Get-DataverseOrganizationSettings {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Matches the Dataverse module command mocked by these tests.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OrgDbOrgSettings', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Connection, [switch]$OrgDbOrgSettings)
+        throw 'Unexpected live OrgDbOrgSettings read.'
+    }
+    function Get-DataverseWhoAmI {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Connection)
+        throw 'Unexpected live WhoAmI read.'
     }
     $script:originalDisplay = $env:DISPLAY
     $script:originalWaylandDisplay = $env:WAYLAND_DISPLAY
@@ -27,6 +51,195 @@ public static class Alm4DataverseSetupAccessTokenTestRunner
     }
 }
 '@
+    }
+}
+
+Describe 'Configuration settings menu entries' {
+    It 'lists configured settings as selectable edit targets' {
+        $settings = Get-SetupConfigurationSettingMaps -Configuration @{
+            organizationSettings = @{ isemailmonitoringallowed = '$ORG_EMAIL_MONITORING' }
+            postDeployPowerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' }
+        }
+
+        $items = @(Get-SetupConfigurationSettingMenuItems -Settings $settings)
+
+        $items.Label | Should -Be @(
+            'organizationSettings: isemailmonitoringallowed = $ORG_EMAIL_MONITORING'
+            'postDeployPowerPlatformSettings: PowerApps_AllowCodeApps = $true'
+        )
+        $items.Depth | Should -Be @(1, 1)
+        $items[0].Target.MapName | Should -Be 'organizationSettings'
+        $items[1].Target.Name | Should -Be 'PowerApps_AllowCodeApps'
+    }
+
+    It 'returns no entries when no settings are configured' {
+        @(Get-SetupConfigurationSettingMenuItems -Settings (Get-SetupConfigurationSettingMaps -Configuration @{})).Count |
+            Should -Be 0
+    }
+}
+
+Describe 'Configuration settings runtime catalog' {
+    It 'includes organization table and community OrgDbOrgSettings catalog entries' {
+        @(Get-SetupConfigurationSettingCatalog | Select-Object -ExpandProperty Type | Sort-Object -Unique) |
+            Should -Be @('organizationSettings', 'orgDbOrgSettings')
+        (Get-SetupConfigurationSettingCatalog | Where-Object Name -eq 'ActivateAdditionalRefreshOfWorkflowConditions').Type |
+            Should -Be 'orgDbOrgSettings'
+    }
+
+    It 'has complete and unique catalog metadata' {
+        $catalog = @(Get-SetupConfigurationSettingCatalog)
+
+        $catalog.Count | Should -BeGreaterThan 200
+        @($catalog | Where-Object { [string]::IsNullOrWhiteSpace($_.Name) -or [string]::IsNullOrWhiteSpace($_.Description) }).Count |
+            Should -Be 0
+        @($catalog | Where-Object { $_.ValueType -notin @('Boolean', 'Integer', 'Number', 'Text') }).Count |
+            Should -Be 0
+        @($catalog | Group-Object { "$($_.Type)|$($_.Name)".ToLowerInvariant() } | Where-Object Count -gt 1).Count |
+            Should -Be 0
+    }
+
+    It 'maps community organization attributes and newer OrgDbOrgSettings into the catalog' {
+        $catalog = @(Get-SetupConfigurationSettingCatalog)
+        $catalogXml = [xml]$script:SetupOrgDbOrgSettingsCatalogXml.TrimStart([char]0xfeff)
+
+        foreach ($setting in @($catalogXml.defaultOrgSettings.orgSetting | Where-Object { [string]$_.isOrganizationAttribute -eq 'true' })) {
+            $name = ([string]$setting.name).ToLowerInvariant()
+            @($catalog | Where-Object { $_.Type -eq 'organizationSettings' -and $_.Name -eq $name }).Count |
+                Should -Be 1
+        }
+        ($catalog | Where-Object { $_.Type -eq 'organizationSettings' -and $_.Name -eq 'maxrecordsforexporttoexcel' }).ValueType |
+            Should -Be 'Number'
+        ($catalog | Where-Object { $_.Type -eq 'organizationSettings' -and $_.Name -eq 'maxuploadfilesize' }).ValueType |
+            Should -Be 'Integer'
+        ($catalog | Where-Object Name -eq 'IsLinkToFabricEnabled').Type | Should -Be 'orgDbOrgSettings'
+        ($catalog | Where-Object Name -eq 'SearchAndCopilotIndexMode').ValueType | Should -Be 'Integer'
+    }
+
+    It 'excludes settings that current environments reject' {
+        $names = @(Get-SetupConfigurationSettingCatalog | Select-Object -ExpandProperty Name)
+
+        foreach ($name in @(
+                'maxrecordsforretrieval'
+                'TDSListenerInitialized'
+                'AuditRetentionPeriod'
+                'ClearSystemUserPrincipalsWhenDisable'
+                'SolutionExportExtendedTimeout'
+                'TotalRecordThreshholdSwitchToMultiplelineTVF'
+                'VisibleRecordThreshholdSwitchToMultiplelineTVF'
+            )) {
+            $names | Should -Not -Contain $name
+        }
+        @($names | Where-Object { $_ -ceq 'IsLockDownOfUnmanagedCustomizationEnabled' }).Count | Should -Be 0
+        @($names | Where-Object { $_ -ceq 'IsLockdownOfUnmanagedCustomizationEnabled' }).Count | Should -Be 1
+    }
+
+    It 'infers value types for runtime metadata' {
+        $metadata = [pscustomobject]@{
+            Enabled = $true
+            Count = 4
+            Ratio = [decimal]'1.5'
+            Name = 'example'
+        }
+
+        $entries = @(Get-SetupConfigurationSettingRuntimeEntries -Value $metadata -Type orgDbOrgSettings)
+
+        ($entries | Where-Object Name -eq 'Enabled').ValueType | Should -Be 'Boolean'
+        ($entries | Where-Object Name -eq 'Count').ValueType | Should -Be 'Integer'
+        ($entries | Where-Object Name -eq 'Ratio').ValueType | Should -Be 'Number'
+        ($entries | Where-Object Name -eq 'Name').ValueType | Should -Be 'Text'
+        ($entries | Where-Object Name -eq 'Name').Description | Should -Match 'DEV environment'
+    }
+
+    It 'filters unsupported OrgDbOrgSettings from runtime metadata' {
+        $metadata = [pscustomobject]@{
+            TDSListenerInitialized = 0
+            IsLinkToFabricEnabled = $true
+        }
+
+        $entries = @(Get-SetupConfigurationSettingRuntimeEntries -Value $metadata -Type orgDbOrgSettings)
+
+        @($entries | Where-Object Name -eq 'TDSListenerInitialized').Count | Should -Be 0
+        @($entries | Where-Object Name -eq 'IsLinkToFabricEnabled').Count | Should -Be 1
+    }
+
+    It 'describes only writable simple organization attributes as runtime entries' {
+        $attributes = @(
+            [pscustomobject]@{
+                LogicalName     = 'isemailmonitoringallowed'
+                AttributeType   = 'Boolean'
+                IsValidForUpdate = $true
+                IsPrimaryId     = $false
+                IsLogical       = $false
+                Description     = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Allows email monitoring.' } }
+                DisplayName     = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Email monitoring' } }
+            }
+            [pscustomobject]@{ LogicalName = 'organizationid'; AttributeType = 'Uniqueidentifier'; IsValidForUpdate = $false; IsPrimaryId = $true; IsLogical = $false }
+            [pscustomobject]@{ LogicalName = 'createdon'; AttributeType = 'DateTime'; IsValidForUpdate = $false; IsPrimaryId = $false; IsLogical = $false }
+            [pscustomobject]@{ LogicalName = 'versionnumber'; AttributeType = 'BigInt'; IsValidForUpdate = $false; IsPrimaryId = $false; IsLogical = $false }
+        )
+        $values = [pscustomobject]@{ isemailmonitoringallowed = $true }
+
+        $entries = @(Get-SetupConfigurationSettingOrganizationEntries -AttributeMetadata $attributes -Values $values)
+
+        $entries.Count | Should -Be 1
+        $entries[0].Type | Should -Be 'organizationSettings'
+        $entries[0].Name | Should -Be 'isemailmonitoringallowed'
+        $entries[0].ValueType | Should -Be 'Boolean'
+        $entries[0].DefaultValue | Should -Be 'True'
+        $entries[0].Description | Should -Be 'Allows email monitoring.'
+    }
+
+    It 'merges DEV organization, OrgDbOrgSettings and Power Platform metadata into the catalog' {
+        Mock Get-SetupAccessTokenCallback { { param($resource) $null = $resource; "token" } }
+        Mock Get-DataverseConnection { [pscustomobject]@{ Name = 'connection' } }
+        Mock Get-DataverseOrganizationSettings {
+            if ($OrgDbOrgSettings) {
+                return [pscustomobject]@{ MaxChildBatchSize = 100; IsLockdownOfUnmanagedCustomizationEnabled = $false }
+            }
+            [pscustomobject]@{ Id = 'org-id'; TableName = 'organization'; organizationid = 'org-id'; isemailmonitoringallowed = $true }
+        }
+        Mock Get-DataverseAttributeMetadata {
+            @(
+                [pscustomobject]@{
+                    LogicalName      = 'isemailmonitoringallowed'
+                    AttributeType    = 'Boolean'
+                    IsValidForUpdate = $true
+                    IsPrimaryId      = $false
+                    IsLogical        = $false
+                    Description      = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Allows email monitoring.' } }
+                    DisplayName      = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Email monitoring' } }
+                }
+                [pscustomobject]@{ LogicalName = 'organizationid'; AttributeType = 'Uniqueidentifier'; IsValidForUpdate = $false; IsPrimaryId = $true; IsLogical = $false }
+            )
+        }
+        Mock Get-DataverseWhoAmI { [pscustomobject]@{ OrganizationId = 'org-id' } }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*environmentmanagement/environments?%24filter*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'environment-id' }) }
+            }
+
+            [pscustomobject]@{
+                objectResult = @([pscustomobject]@{
+                    powerApps_AllowCodeApps = $true
+                    powerPages_AllowNonProdPublicSites = 'Disabled'
+                })
+            }
+        }
+
+        $metadata = Get-SetupConfigurationSettingDevDefaults `
+            -EnvironmentUrl 'https://dev.example.test' `
+            -TenantId 'tenant-id'
+
+        $metadata.organizationSettings.isemailmonitoringallowed | Should -BeTrue
+        $metadata.orgDbOrgSettings.MaxChildBatchSize | Should -Be 100
+        $metadata.powerPlatformSettings.powerApps_AllowCodeApps | Should -BeTrue
+        @($metadata.Catalog | Where-Object { $_.Type -eq 'organizationSettings' -and $_.Name -eq 'isemailmonitoringallowed' }).Count |
+            Should -Be 1
+        @($metadata.Catalog | Where-Object { $_.Name -eq 'organizationid' }).Count | Should -Be 0
+        ($metadata.Catalog | Where-Object { $_.Type -eq 'orgDbOrgSettings' -and $_.Name -eq 'MaxChildBatchSize' }).ValueType |
+            Should -Be 'Integer'
+        ($metadata.Catalog | Where-Object { $_.Type -eq 'powerPlatformSettings' -and $_.Name -eq 'powerApps_AllowCodeApps' }).ValueType |
+            Should -Be 'Boolean'
     }
 }
 
@@ -809,6 +1022,44 @@ Describe 'Setup selector state transitions' {
             if ($script:textAnswers.Count -eq 0) { throw "Unexpected text prompt: $Prompt" }
             $script:textAnswers.Dequeue()
         }
+    }
+
+    It 'moves a configured setting between pre- and post-deployment maps' {
+        foreach ($answer in @(
+                '  powerPlatformSettings: PowerApps_AllowCodeApps = $true'
+                'Move to after post-deployment hook'
+                'Done'
+            )) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+
+        $result = Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef 'stable'
+
+        $result.powerPlatformSettings.Contains('PowerApps_AllowCodeApps') | Should -BeFalse
+        $result.postDeployPowerPlatformSettings.PowerApps_AllowCodeApps | Should -Be '$true'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'moves an OrgDbOrgSettings entry between deployment phases' {
+        foreach ($answer in @(
+                '  orgDbOrgSettings: MaxChildBatchSize = 100'
+                'Move to after post-deployment hook'
+                'Done'
+            )) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+
+        $result = Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ orgDbOrgSettings = @{ MaxChildBatchSize = '100' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef 'stable'
+
+        $result.orgDbOrgSettings.Contains('MaxChildBatchSize') | Should -BeFalse
+        $result.postDeployOrgDbOrgSettings.MaxChildBatchSize | Should -Be '100'
+        $script:menuAnswers.Count | Should -Be 0
     }
 
     It 'adds, reorders and removes solutions without changing their identity' {

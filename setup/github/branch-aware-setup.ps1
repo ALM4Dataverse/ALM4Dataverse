@@ -156,6 +156,7 @@ function Invoke-GitHubBranchAwareSetup {
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
+            ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             PublishPlan = $null
         }
         # Preview must see the committed or default subject format even when the
@@ -736,6 +737,26 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure organization and Power Platform settings'
+                HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+                InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
+                Action = {
+                    param($menuTarget)
+                    $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
+                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                    $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
+                        -InitialSettings $wizardState.ConfigurationSettings `
+                        -DevEnvironmentUrl $devEnvironmentUrl `
+                        -TenantId $TenantId `
+                        -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Configure solutions'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 InputSignature = {
@@ -963,6 +984,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -ExistingSetupState $ExistingSetupState `
                         -BranchStates @($wizardState.BranchStates) `
                         -ProviderOptions $ProviderOptions `
+                        -ConfigurationSettings $wizardState.ConfigurationSettings `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null })
 
@@ -1157,7 +1179,8 @@ function Invoke-GitHubBranchAwareSetup {
                 -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
                 -PromotionMode $DeploymentPromotionMode `
                 -WizardState $wizardState `
-                -ProviderOptions $ProviderOptions
+                -ProviderOptions $ProviderOptions `
+                -ConfigurationSettings $wizardState.ConfigurationSettings
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -1182,7 +1205,8 @@ function Invoke-GitHubBranchAwareSetup {
                 -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
                 -PromotionMode $DeploymentPromotionMode `
                 -WizardState $wizardState `
-                -ProviderOptions $ProviderOptions
+                -ProviderOptions $ProviderOptions `
+                -ConfigurationSettings $wizardState.ConfigurationSettings
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }

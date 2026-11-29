@@ -19,11 +19,11 @@ organizationSettings = @{
 }
 
 orgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $false
+    IsLockdownOfUnmanagedCustomizationEnabled = $false
 }
 
 postDeployOrgDbOrgSettings = @{
-    IsLockDownOfUnmanagedCustomizationEnabled = $true
+    IsLockdownOfUnmanagedCustomizationEnabled = $true
 }
 
 powerPlatformSettings = @{
@@ -280,8 +280,10 @@ component in that solution; otherwise deployment fails before any solution is im
 Set `codeAppPublishMethod = 'pac'` to use `pac code push` after import instead. Keep code
 app projects out of `assets`.
 
-The PAC method requires Power Platform API RBAC access; Dataverse permissions alone
-aren't sufficient. The solution-package default avoids this broader permission
-requirement. See [solution settings](../config/alm-config.md#solutions) for details and
+The PAC method requires a tenant-scoped Power Platform API RBAC role; Dataverse
+permissions alone aren't sufficient. See
+[Assign roles to service principals](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
+The solution-package default avoids this broader permission requirement. See
+[solution settings](../config/alm-config.md#solutions) for details and
 [Node.js for Code Apps](../config/alm-config.md#nodejs-for-code-apps) for version
 selection and conditional installation.

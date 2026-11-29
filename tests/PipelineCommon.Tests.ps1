@@ -28,6 +28,11 @@ Describe 'ALM configuration loading' {
         $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
         $defaults.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
     }
+
+    It 'configures the DotLiquid NuGet library for filtered placeholders' {
+        $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
+        $defaults.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
 }
 
 Describe 'Branch BUILD validation settings' {
@@ -90,6 +95,196 @@ Describe 'Branch BUILD validation settings' {
 }
 
 Describe 'Configured setting maps' {
+    BeforeAll {
+        $script:savedNuGetCache = $env:ALM4DATAVERSE_NUGET_CACHE
+        # Load from the real user cache, not $TestDrive: Windows locks a loaded
+        # assembly, so Pester cannot delete the test drive when the DLL lives there.
+        $env:ALM4DATAVERSE_NUGET_CACHE = Join-Path (Join-Path $HOME '.alm4dataverse/tools') 'nuget'
+        if (-not ('DotLiquid.Template' -as [type])) {
+            Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version '2.3.260' | Out-Null
+        }
+    }
+
+    AfterAll {
+        $env:ALM4DATAVERSE_NUGET_CACHE = $script:savedNuGetCache
+    }
+
+    It 'expands placeholders embedded in values and accepts an existing empty variable' {
+        $saved = $env:ALM_SETTING_SUFFIX
+        $env:ALM_SETTING_SUFFIX = ''
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Value = 'prefix-$(ALM_SETTING_SUFFIX)-$(ALM_SETTING_SUFFIX)'
+            } -SettingMapName 'organizationSettings' -Context @{}
+            $resolved.Value | Should -Be 'prefix--'
+        }
+        finally {
+            $env:ALM_SETTING_SUFFIX = $saved
+        }
+    }
+
+    It 'rejects a missing placeholder variable with setting context' {
+        $missingName = 'ALM_MISSING_SETTING_' + [guid]::NewGuid().ToString('N')
+        {
+            Resolve-ConfiguredSettingMap -Settings @{ Value = '$(' + $missingName + ')' } -SettingMapName 'powerPlatformSettings' -Context @{}
+        } | Should -Throw "*$missingName*powerPlatformSettings*"
+    }
+
+    It 'applies Liquid filters and filter chains' {
+        $savedValue = $env:ALM_SETTING_LIQUID_VALUE
+        $savedSuffix = $env:ALM_SETTING_LIQUID_SUFFIX
+        $env:ALM_SETTING_LIQUID_VALUE = ' a b&c '
+        $env:ALM_SETTING_LIQUID_SUFFIX = '!'
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Encoded = '$(ALM_SETTING_LIQUID_VALUE | url_encode)'
+                Chained = '$(ALM_SETTING_LIQUID_VALUE | strip | upcase | append: env.ALM_SETTING_LIQUID_SUFFIX)'
+            } -SettingMapName 'organizationSettings' -Context @{ Config = @{ nugetDependencies = @{ DotLiquid = '2.3.260' } } }
+
+            $resolved.Encoded | Should -Be '+a+b%26c+'
+            $resolved.Chained | Should -Be 'A B&C!'
+        }
+        finally {
+            $env:ALM_SETTING_LIQUID_VALUE = $savedValue
+            $env:ALM_SETTING_LIQUID_SUFFIX = $savedSuffix
+        }
+    }
+
+    It 'expands nested placeholders in filter arguments' {
+        $savedValue = $env:ALM_SETTING_LIQUID_VALUE
+        $savedSearch = $env:ALM_SETTING_LIQUID_SEARCH
+        $savedReplacement = $env:ALM_SETTING_LIQUID_REPLACE
+        $env:ALM_SETTING_LIQUID_VALUE = 'one-two'
+        $env:ALM_SETTING_LIQUID_SEARCH = '-'
+        $env:ALM_SETTING_LIQUID_REPLACE = '_'
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Value = '$(ALM_SETTING_LIQUID_VALUE | replace: ''$(ALM_SETTING_LIQUID_SEARCH)'', ''$(ALM_SETTING_LIQUID_REPLACE)'')'
+            } -SettingMapName 'organizationSettings' -Context @{}
+
+            $resolved.Value | Should -Be 'one_two'
+        }
+        finally {
+            $env:ALM_SETTING_LIQUID_VALUE = $savedValue
+            $env:ALM_SETTING_LIQUID_SEARCH = $savedSearch
+            $env:ALM_SETTING_LIQUID_REPLACE = $savedReplacement
+        }
+    }
+
+    It 'allows a missing filtered variable only when default is used' {
+        $missingName = 'ALM_MISSING_LIQUID_' + [guid]::NewGuid().ToString('N')
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Value = '$(' + $missingName + " | default: 'fallback')"
+            } -SettingMapName 'organizationSettings' -Context @{}
+            $resolved.Value | Should -Be 'fallback'
+
+            {
+                Resolve-ConfiguredSettingMap -Settings @{ Value = '$(' + $missingName + ' | upcase)' } -SettingMapName 'organizationSettings' -Context @{}
+            } | Should -Throw "*$missingName*organizationSettings*"
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable($missingName, $null)
+        }
+    }
+
+    It 'keeps inserted values literal instead of expanding or rendering them again' {
+        $savedValue = $env:ALM_SETTING_LIQUID_VALUE
+        $savedNested = $env:ALM_SETTING_LIQUID_NESTED
+        $env:ALM_SETTING_LIQUID_VALUE = '$(ALM_SETTING_LIQUID_NESTED) {{ other }}'
+        $env:ALM_SETTING_LIQUID_NESTED = 'nested-value'
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Plain = '$(ALM_SETTING_LIQUID_VALUE)'
+                Filtered = '$(ALM_SETTING_LIQUID_VALUE | append: ''!'')'
+            } -SettingMapName 'organizationSettings' -Context @{}
+
+            $resolved.Plain | Should -Be '$(ALM_SETTING_LIQUID_NESTED) {{ other }}'
+            $resolved.Filtered | Should -Be '$(ALM_SETTING_LIQUID_NESTED) {{ other }}!'
+        }
+        finally {
+            $env:ALM_SETTING_LIQUID_VALUE = $savedValue
+            $env:ALM_SETTING_LIQUID_NESTED = $savedNested
+        }
+    }
+
+    It 'keeps resembling text literal and supports quoted parentheses in filters' {
+        $savedValue = $env:ALM_SETTING_LIQUID_VALUE
+        $env:ALM_SETTING_LIQUID_VALUE = 'a)b'
+        try {
+            $resolved = Resolve-ConfiguredSettingMap -Settings @{
+                Literal = '$(ALM_SETTING_LIQUID_VALUE extra)'
+                Quoted = '$(ALM_SETTING_LIQUID_VALUE | append: '')'')'
+            } -SettingMapName 'organizationSettings' -Context @{}
+
+            $resolved.Literal | Should -Be '$(ALM_SETTING_LIQUID_VALUE extra)'
+            $resolved.Quoted | Should -Be 'a)b)'
+        }
+        finally {
+            $env:ALM_SETTING_LIQUID_VALUE = $savedValue
+        }
+    }
+
+    It 'reports malformed Liquid with the setting context' {
+        $savedValue = $env:ALM_SETTING_LIQUID_VALUE
+        $env:ALM_SETTING_LIQUID_VALUE = 'value'
+        try {
+            {
+                Resolve-ConfiguredSettingMap -Settings @{ Value = '$(ALM_SETTING_LIQUID_VALUE | )' } -SettingMapName 'organizationSettings' -Context @{}
+            } | Should -Throw '*Liquid*organizationSettings*'
+
+            {
+                Resolve-ConfiguredSettingMap -Settings @{ Value = '$(ALM_SETTING_LIQUID_VALUE | no_such_filter)' } -SettingMapName 'organizationSettings' -Context @{}
+            } | Should -Throw '*unsupported filter*no_such_filter*'
+        }
+        finally {
+            $env:ALM_SETTING_LIQUID_VALUE = $savedValue
+        }
+    }
+
+    It 'downloads and caches a configured NuGet library' {
+        $cacheRoot = Join-Path $TestDrive 'nuget-install-cache'
+        $savedCache = $env:ALM4DATAVERSE_NUGET_CACHE
+        $env:ALM4DATAVERSE_NUGET_CACHE = $cacheRoot
+        try {
+            $path = Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version '2.3.260'
+            $path | Should -Exist
+            $path | Should -BeLike "$cacheRoot*"
+            (Get-Item -LiteralPath $path).Length | Should -BeGreaterThan 0
+
+            $cachedPath = Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version '2.3.260'
+            $cachedPath | Should -Be $path
+        }
+        finally {
+            $env:ALM4DATAVERSE_NUGET_CACHE = $savedCache
+        }
+    }
+
+    It 'rejects unsafe NuGet package identifiers and floating versions' {
+        { Install-AlmNuGetDependency -PackageId '../DotLiquid' -Version '2.3.260' } | Should -Throw '*invalid*'
+        { Install-AlmNuGetDependency -PackageId 'DotLiquid' -Version 'latest' } | Should -Throw '*invalid*'
+    }
+
+    It 'installs every configured NuGet dependency' {
+        $savedCache = $env:ALM4DATAVERSE_NUGET_CACHE
+        $env:ALM4DATAVERSE_NUGET_CACHE = Join-Path $TestDrive 'nuget-cache'
+        try {
+            { Install-AlmConfiguredNuGetDependency -Config @{ nugetDependencies = @{ DotLiquid = '2.3.260' } } } | Should -Not -Throw
+            { Install-AlmConfiguredNuGetDependency -Config @{} } | Should -Not -Throw
+            { Install-AlmConfiguredNuGetDependency -Config @{ nugetDependencies = @{ DotLiquid = '' } } } | Should -Throw '*exact version*'
+            { Install-AlmConfiguredNuGetDependency -Config @{ nugetDependencies = 'invalid' } } | Should -Throw '*hashtable*'
+        }
+        finally {
+            $env:ALM4DATAVERSE_NUGET_CACHE = $savedCache
+        }
+    }
+
+    It 'uses the configured DotLiquid version and falls back to the default' {
+        $config = @{ nugetDependencies = @{ DotLiquid = '9.9.9' } }
+        Get-AlmNuGetDependencyVersion -Config $config -PackageId 'DotLiquid' -DefaultVersion '2.3.260' | Should -Be '9.9.9'
+        Get-AlmNuGetDependencyVersion -Config @{} -PackageId 'DotLiquid' -DefaultVersion '2.3.260' | Should -Be '2.3.260'
+    }
+
     It 'identifies the source map when a scriptblock emits an invalid number of values' {
         $settings = @{
             ComputedValue = { 'first'; 'second' }
@@ -118,6 +313,119 @@ Describe 'Configured setting maps' {
             $env:AZURE_TENANT_ID = $savedTenantId
             $env:AZURE_CLIENT_SECRET = $savedClientSecret
         }
+    }
+}
+
+Describe 'Power Platform environment resolution' {
+    It 'requests the Power Platform and admin API scopes from the configured identity' {
+        $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        $env:AZURE_CLIENT_SECRET = $null
+        Mock Get-DefaultAzureCredentialAccessToken { 'identity-token' }
+        try {
+            Get-PowerPlatformApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://api.powerplatform.com/.default'
+            }
+
+            Get-BapApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://api.bap.microsoft.com/.default'
+            }
+        }
+        finally {
+            $env:AZURE_CLIENT_SECRET = $savedClientSecret
+        }
+    }
+
+    It 'matches an admin API environment by Dataverse organization ID' {
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'environment-1'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'organization-1'
+                                instanceUrl = 'https://org1.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId 'organization-1' -AccessToken 'token' |
+            Should -Be 'environment-1'
+    }
+
+    It 'matches an admin API environment by Dataverse URL when the organization ID is absent' {
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'other-environment'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'other-organization'
+                                instanceUrl = 'https://other.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                    [pscustomobject]@{
+                        name = 'environment-2'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'different-organization'
+                                instanceUrl = 'https://org2.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId 'organization-2' -AccessToken 'token' -DataverseUrl 'https://org2.crm.dynamics.com' |
+            Should -Be 'environment-2'
+    }
+
+    It 'falls back to the admin API when the Power Platform environment list is forbidden' {
+        Mock Get-BapApiAccessToken { 'admin-token' }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*api.powerplatform.com*') {
+                throw 'Caller is not an authorized app.'
+            }
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'environment-1'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'organization-1'
+                                instanceUrl = 'https://org1.crm.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+
+        Resolve-PowerPlatformEnvironmentId -OrganizationId 'organization-1' -AccessToken 'token' -DataverseUrl 'https://org1.crm.dynamics.com' |
+            Should -Be 'environment-1'
+        Should -Invoke Get-BapApiAccessToken -Times 1 -Exactly
+    }
+
+    It 'reports both API failures when no environment can be resolved' {
+        Mock Get-BapApiAccessToken { 'admin-token' }
+        Mock Invoke-RestMethod {
+            if ($Uri -like '*api.powerplatform.com*') {
+                throw 'Caller is not an authorized app.'
+            }
+            [pscustomobject]@{ value = @() }
+        }
+
+        {
+            Resolve-PowerPlatformEnvironmentId -OrganizationId 'organization-1' -AccessToken 'token'
+        } | Should -Throw '*Power Platform API*Admin API*'
     }
 }
 

@@ -270,6 +270,9 @@ solutions. The summary shows them in dependency order. See
 
 ![Selecting and ordering managed solutions](./screenshots/solutions-configuration.png)
 
+See [organization and Power Platform settings](configuration-settings.md) for
+the shared settings menu used by both setup applications.
+
 #### 6. Configure data
 
 The optional **Configure data** step is shared with Azure DevOps setup. It manages the

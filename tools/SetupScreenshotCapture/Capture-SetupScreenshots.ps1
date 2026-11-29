@@ -480,6 +480,41 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'configuration-settings-menu'
+            Provider = 'common'
+            ExpectedText = 'Manage organization and Power Platform settings'
+            Rows = 32
+            Interactions = @()
+            WebActions = @()
+        },
+        [pscustomobject]@{
+            Name = 'configuration-settings-item-menu'
+            Provider = 'common'
+            ExpectedText = 'Manage setting:'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'powerPlatformSettings: PowerApps_AllowCodeApps = $true' }
+            )
+            WebWaitText = 'Manage setting:'
+        },
+        [pscustomobject]@{
+            Name = 'configuration-settings-catalog'
+            Provider = 'common'
+            ExpectedText = 'Select a setting to add'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{
+                    WaitForText = 'Manage organization and Power Platform settings'
+                    Input = "`r"
+                }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Add setting' }
+            )
+            WebWaitText = 'Select a setting to add'
+        },
+        [pscustomobject]@{
             Name = 'data-entry-add'
             Provider = 'common'
             ExpectedText = 'Table logical name'
@@ -1945,6 +1980,24 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    'configuration-settings-menu' {
+        Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'configuration-settings-item-menu' {
+        Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'configuration-settings-catalog' {
+        Invoke-SetupConfigurationSettingsEditor `
+            -InitialSettings @{} `
+            -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'data-entry-deletion' {
         Invoke-CaptureDataPrompt {
             Read-SetupDataDeletionMode `
@@ -2108,6 +2161,7 @@ switch ($scene) {
         $stepNames = if ($isGitHubSetup) {
             @(
                 $branchStepName,
+                'Configure organization and Power Platform settings',
                 'Configure solutions',
                 'Configure data',
                 'Advanced'
@@ -2116,6 +2170,7 @@ switch ($scene) {
         else {
             @(
                 $branchStepName,
+                'Configure organization and Power Platform settings',
                 'Configure solutions',
                 'Configure data'
             )

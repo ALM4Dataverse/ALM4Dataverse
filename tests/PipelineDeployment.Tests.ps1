@@ -121,7 +121,7 @@ Describe 'Deployment options' {
         ComputedStage = { param($Context) $Context.HookType }
     }
     orgDbOrgSettings = @{
-        IsLockDownOfUnmanagedCustomizationEnabled = $false
+        IsLockdownOfUnmanagedCustomizationEnabled = $false
     }
     powerPlatformSettings = @{
         PowerApps_AllowCodeApps = $true
@@ -131,7 +131,7 @@ Describe 'Deployment options' {
         ComputedStage = { param($Context) $Context.HookType }
     }
     postDeployOrgDbOrgSettings = @{
-        IsLockDownOfUnmanagedCustomizationEnabled = $true
+        IsLockdownOfUnmanagedCustomizationEnabled = $true
     }
     postDeployPowerPlatformSettings = @{
         PowerApps_AllowCodeApps = $false
@@ -213,10 +213,10 @@ Describe 'Deployment options' {
         $settingEvents[0].Values.iscustomcontrolsincanvasappsenabled | Should -BeTrue
         $settingEvents[0].Values.computedstage | Should -Be 'preDeploy'
         $settingEvents[1].Target | Should -Be 'orgdb'
-        $settingEvents[1].Values.IsLockDownOfUnmanagedCustomizationEnabled | Should -BeFalse
+        $settingEvents[1].Values.IsLockdownOfUnmanagedCustomizationEnabled | Should -BeFalse
         $settingEvents[2].Values.computedstage | Should -Be 'postDeploy'
         $settingEvents[3].Target | Should -Be 'orgdb'
-        $settingEvents[3].Values.IsLockDownOfUnmanagedCustomizationEnabled | Should -BeTrue
+        $settingEvents[3].Values.IsLockdownOfUnmanagedCustomizationEnabled | Should -BeTrue
         $powerPlatformEvents = @($events | Where-Object { $_.Kind -eq 'settings' -and $_.Target -eq 'powerplatform' })
         $powerPlatformEvents.Count | Should -Be 2
         $powerPlatformEvents[0].Values.PowerApps_AllowCodeApps | Should -BeTrue

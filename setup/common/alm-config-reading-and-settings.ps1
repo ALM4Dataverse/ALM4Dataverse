@@ -240,7 +240,8 @@ function Get-AlmSetupConfiguration {
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$Ref,
         [Parameter(Mandatory)][array]$BranchStates,
-        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{}
+        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
     )
 
     $settings = [ordered]@{
@@ -250,6 +251,9 @@ function Get-AlmSetupConfiguration {
     }
     foreach ($option in $ProviderOptions.GetEnumerator()) {
         $settings[[string]$option.Key] = $option.Value
+    }
+    foreach ($settingMap in $ConfigurationSettings.GetEnumerator()) {
+        $settings[[string]$settingMap.Key] = $settingMap.Value
     }
 
     $branches = [ordered]@{}

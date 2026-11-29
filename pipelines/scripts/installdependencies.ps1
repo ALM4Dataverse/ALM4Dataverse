@@ -2,27 +2,31 @@
 .SYNOPSIS
     Installs required dependencies as defined in alm-config.psd1 with optional lock file.
 .DESCRIPTION
-    This script reads the alm-config.psd1 file to determine which PowerShell modules
-    and PAC CLI version are needed for the scripts to run. Use -ForBuild when the
-    operation may build configured Power Apps code apps; Node.js is installed only
-    when that operation has at least one configured code app.
+    This script reads the alm-config.psd1 file to determine which PowerShell modules,
+    NuGet libraries and PAC CLI version are needed for the scripts to run. Use -ForBuild
+    when the operation may build configured Power Apps code apps; Node.js is installed
+    only when that operation has at least one configured code app.
 
     It supports version pinning via a scriptDependencies.lock.json file which is used
     for consistent dependency versions in the version that goes into artifacts.
 
-    The versions can be specified as:
+    Module versions can be specified as:
     - '' (empty string): installs the latest version
     - 'prerelease': installs the latest prerelease version
     - specific version number (e.g. '1.2.3' or '1.2.3-beta.1'): installs that specific version
+
+    NuGet libraries in nugetDependencies must use exact versions. They are downloaded
+    from nuget.org and cached under HOME/.alm4dataverse/tools/nuget.
 
     The PAC CLI selector is read from the merged alm-config.psd1 configuration.
     When scriptDependencies.lock.json is present, its pacCliVersion value takes
     precedence and pins the exact version recorded by BUILD.
 .NOTES
     Run from the directory containing alm-config.psd1 and any lock file. Installs
-    modules for CurrentUser, imports their exact installed manifests in this process
-    and installs/updates PAC under HOME/.alm4dataverse/tools using dotnet.
-    A lock replaces module selectors and, when present, the PAC selector.
+    modules for CurrentUser, imports their exact installed manifests in this process,
+    downloads configured NuGet libraries and installs/updates PAC under
+    HOME/.alm4dataverse/tools using dotnet.
+    A lock replaces module selectors and, when present, the PAC and NuGet selectors.
     Resolved module versions must meet the bundled numeric minimums.
     PATH is updated for this process and exported through available CI path channels.
 .EXAMPLE
@@ -265,6 +269,9 @@ if (Test-Path $lockFile) {
     if ($lockData.ContainsKey('pacCliVersion')) {
         $config.pacCliVersion = $lockData.pacCliVersion
     }
+    if ($lockData.ContainsKey('nugetDependencies')) {
+        $config.nugetDependencies = $lockData.nugetDependencies
+    }
     Write-Host "Using pinned versions from lock file"
 }
 
@@ -325,6 +332,8 @@ foreach ($module in $dependencyModules) {
     $loadedModule = Get-Module -Name $module
     Write-Host "Loaded $module version $($loadedModule.Version) $($loadedModule.Prerelease)"
 }
+
+Install-AlmConfiguredNuGetDependency -Config $config
 
 function Get-PacCliInstalledPackageVersion {
     # Use the NuGet tool-list version for locking; absence/unmatched output yields

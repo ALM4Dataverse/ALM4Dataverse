@@ -2,8 +2,8 @@
     # Consumer configuration overrides scalars, recursively merges hashtables and
     # appends arrays. Keep shared defaults here rather than in copied repositories.
     scriptDependencies = @{
-        # 3.5.4 includes connection-handling fixes for the export comparison cmdlets.
-        "Rnwood.Dataverse.Data.PowerShell" = "3.5.4"
+        # 3.5.5 converts organization setting values using metadata and includes connection-handling fixes.
+        "Rnwood.Dataverse.Data.PowerShell" = "3.5.5"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
         "Az.Accounts" = "5.5.0"
     }
@@ -11,6 +11,14 @@
     # Power Apps CLI version used by pipeline scripts.
     # Supports: '' (latest stable), 'prerelease', or an exact version.
     pacCliVersion = '2.16.1'
+
+    # NuGet libraries downloaded from nuget.org and cached under
+    # HOME/.alm4dataverse/tools/nuget. Values must be exact versions; BUILD records
+    # them in scriptDependencies.lock.json. DotLiquid renders $(NAME | filter)
+    # placeholders in configured setting values.
+    nugetDependencies = @{
+        DotLiquid = '2.3.260'
+    }
 
     # Node.js version required for BUILD/IMPORT when a solution configures codeApps.
     # Set a major version to use an installed compatible release or download the latest stable patch.
