@@ -1278,7 +1278,7 @@ function Get-SolutionCheckerEffectiveSettings {
 
     $effective = ConvertTo-SolutionCheckerSettings -Settings $Global -UseDefaults
     if ($Override) {
-        foreach ($key in $effective.Keys) {
+        foreach ($key in @($effective.Keys)) {
             if ($Override.Contains($key)) { $effective[$key] = Copy-SetupDataValue -Value $Override[$key] }
         }
     }
@@ -1291,6 +1291,45 @@ function Get-SolutionCheckerConfigurationSummary {
     $enabled = if ($Configuration.Global.enabled) { 'enabled' } else { 'disabled' }
     $count = @($Configuration.Solutions.Keys).Count
     return "Solution Checker $enabled; $count per-solution override(s); geo=$($Configuration.Global.geo), threshold=$($Configuration.Global.failThreshold), maxParallel=$($Configuration.Global.maxParallel)"
+}
+
+function Show-SolutionCheckerConfiguration {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][string]$Heading = 'Current Solution Checker configuration'
+    )
+
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($key in @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')) {
+        $value = $Configuration.Global[$key]
+        $display = if ($value -is [array]) { ConvertTo-SolutionCheckerLiteral -Value $value } else { [string]$value }
+        $rows.Add(@('Global', $key, $display))
+    }
+    foreach ($name in $Configuration.Solutions.Keys) {
+        $override = $Configuration.Solutions[$name]
+        $effective = Get-SolutionCheckerEffectiveSettings -Global $Configuration.Global -Override $override
+        $state = if ($null -eq $override) { 'inherits global' } else { 'override' }
+        $rows.Add(@([string]$name, 'state', $state))
+        $rows.Add(@([string]$name, 'effective', "enabled=$($effective.enabled); geo=$($effective.geo); threshold=$($effective.failThreshold); ruleSet=$($effective.ruleSet); maxParallel=$($effective.maxParallel)"))
+    }
+
+    if ($null -ne (Get-SetupWebHost)) {
+        Add-SetupWebContentBlock -Block ([ordered]@{
+                type    = 'table'
+                heading = $Heading
+                columns = @('Scope', 'Setting', 'Value')
+                rows    = @($rows)
+            })
+        Write-Host $Heading -ForegroundColor Green
+        foreach ($row in $rows) { Write-Host ("  {0} | {1} | {2}" -f $row[0], $row[1], $row[2]) }
+        return
+    }
+
+    Write-Host $Heading -ForegroundColor Green
+    $table = New-SpectreTable -Columns @('Scope', 'Setting', 'Value')
+    foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
+    [Spectre.Console.AnsiConsole]::Write($table)
 }
 
 function Invoke-SolutionCheckerConfigurationEditor {
@@ -1332,6 +1371,12 @@ function Invoke-SolutionCheckerConfigurationEditor {
 
     while ($true) {
         $solutionNames = @($configuration.Solutions.Keys)
+        Write-Section -Message 'Configure Solution Checker' -GuidanceLines @(
+            'Review the effective global and per-solution checker configuration before choosing an action.',
+            'Per-solution settings inherit global values unless an override is saved.'
+        ) -GuidanceDocRelativePath 'docs/config/alm-config.md'
+        Show-SolutionCheckerConfiguration -Configuration $configuration
+        Write-Host ''
         $items = @('Edit global settings', 'Reset global settings')
         if ($solutionNames.Count -gt 0) { $items += 'Edit per-solution settings' }
         $items += 'Done'
@@ -1341,11 +1386,13 @@ function Invoke-SolutionCheckerConfigurationEditor {
             'Edit global settings' { & $editSettings $configuration.Global $false }
             'Reset global settings' { $configuration.Global = Get-SolutionCheckerDefaultSettings }
             'Edit per-solution settings' {
+                Show-SolutionCheckerConfiguration -Configuration $configuration -Heading 'Select a solution to configure'
                 $index = Select-FromMenu -Title 'Select a solution' -Items $solutionNames
                 if ($null -eq $index) { continue }
                 $name = $solutionNames[$index]
                 $override = if ($configuration.Solutions[$name]) { $configuration.Solutions[$name] } else { [ordered]@{} }
                 $subItems = @('Edit override', 'Inherit global settings')
+                Show-SolutionCheckerConfiguration -Configuration $configuration -Heading "Current settings for '$name'"
                 $subSelection = Select-FromMenu -Title "Solution Checker settings for '$name'" -Items $subItems
                 if ($subSelection -eq 0) { & $editSettings $override $true; $configuration.Solutions[$name] = $override }
                 elseif ($subSelection -eq 1) { $configuration.Solutions[$name] = $null }

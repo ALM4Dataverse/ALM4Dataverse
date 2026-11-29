@@ -557,6 +557,19 @@ function Get-CaptureScene {
             Rows = 40
             Interactions = @()
         },
+        [pscustomobject]@{ Name = 'solution-checker-global-menu'; Provider = 'common'; ExpectedText = 'Edit global settings'; Rows = 40; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-reset-global'; Provider = 'common'; ExpectedText = 'Reset global settings'; Rows = 40; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-enabled-menu'; Provider = 'common'; ExpectedText = 'Solution Checker enabled'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-geo-prompt'; Provider = 'common'; ExpectedText = 'geo'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-threshold-prompt'; Provider = 'common'; ExpectedText = 'failThreshold'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-ruleset-prompt'; Provider = 'common'; ExpectedText = 'ruleSet'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-excluded-files-prompt'; Provider = 'common'; ExpectedText = 'excludedFiles'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-rule-override-prompt'; Provider = 'common'; ExpectedText = 'ruleLevelOverride'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-max-parallel-prompt'; Provider = 'common'; ExpectedText = 'maxParallel'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-solution-selection'; Provider = 'common'; ExpectedText = 'Select a solution'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-solution-menu'; Provider = 'common'; ExpectedText = 'Edit override'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-override-menu'; Provider = 'common'; ExpectedText = 'Edit override'; Rows = 32; Interactions = @() },
+        [pscustomobject]@{ Name = 'solution-checker-inherit-menu'; Provider = 'common'; ExpectedText = 'Inherit global settings'; Rows = 32; Interactions = @() },
         [pscustomobject]@{
             Name = 'solution-actions-menu'
             Provider = 'common'
@@ -1123,6 +1136,28 @@ function Get-CaptureScene {
         $variant.Provider = 'azdo'
         $variant | Add-Member -NotePropertyName 'BodyName' -NotePropertyValue $sharedSceneName -Force
         $scenes += $variant
+    }
+
+    foreach ($checkerWizardSceneName in @(
+            'solution-checker-global-menu'
+            'solution-checker-reset-global'
+            'solution-checker-enabled-menu'
+            'solution-checker-geo-prompt'
+            'solution-checker-threshold-prompt'
+            'solution-checker-ruleset-prompt'
+            'solution-checker-excluded-files-prompt'
+            'solution-checker-rule-override-prompt'
+            'solution-checker-max-parallel-prompt'
+            'solution-checker-solution-selection'
+            'solution-checker-solution-menu'
+            'solution-checker-override-menu'
+            'solution-checker-inherit-menu'
+        )) {
+        $checkerScene = @($scenes | Where-Object Name -eq $checkerWizardSceneName)[0]
+        $checkerScene | Add-Member -NotePropertyName 'WebActions' -NotePropertyValue @(
+            [ordered]@{ clickText = 'Configure Solution Checker' }
+        ) -Force
+        $checkerScene | Add-Member -NotePropertyName 'WebWaitText' -NotePropertyValue $checkerScene.ExpectedText -Force
     }
 
     return $scenes
@@ -2486,22 +2521,70 @@ switch ($scene) {
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'solution-checker-configuration' {
-        $checkerConfiguration = [pscustomobject]@{
-            Global = [ordered]@{
-                enabled = $true
-                geo = 'Europe'
-                failThreshold = 'High'
-                ruleSet = 'Solution Checker'
-                excludedFiles = @('CanvasApps/**/*.msapp')
-                ruleLevelOverride = @()
-                maxParallel = 4
-            }
-            Solutions = [ordered]@{
-                ContosoCore = [ordered]@{ failThreshold = 'Medium' }
-                ContosoSales = $null
-            }
-        }
+        $checkerConfiguration = Get-CaptureCheckerConfiguration
         Invoke-SolutionCheckerConfigurationEditor -InitialConfiguration $checkerConfiguration | Out-Null
+    }
+    'solution-checker-global-menu' {
+        $checkerConfiguration = Get-CaptureCheckerConfiguration
+        Invoke-CaptureCheckerPrompt {
+            Show-SolutionCheckerConfiguration -Configuration $checkerConfiguration
+            Select-FromMenu -Title 'Configure Solution Checker' -Items @('Edit global settings', 'Reset global settings', 'Edit per-solution settings', 'Done') -ActionItems @('Done') -ActionSectionTitle '---' | Out-Null
+        }
+    }
+    'solution-checker-reset-global' {
+        $checkerConfiguration = Get-CaptureCheckerConfiguration
+        $checkerConfiguration.Global.failThreshold = 'Low'
+        Invoke-CaptureCheckerPrompt {
+            Show-SolutionCheckerConfiguration -Configuration $checkerConfiguration
+            $checkerConfiguration.Global = Get-SolutionCheckerDefaultSettings
+            Show-SolutionCheckerConfiguration -Configuration $checkerConfiguration -Heading 'Configuration after reset'
+            Select-FromMenu -Title 'Configure Solution Checker' -Items @('Edit global settings', 'Reset global settings', 'Edit per-solution settings', 'Done') -ActionItems @('Done') -ActionSectionTitle '---' | Out-Null
+        }
+    }
+    'solution-checker-enabled-menu' {
+        Invoke-CaptureCheckerPrompt {
+            Select-FromMenu -Title 'Solution Checker enabled' -Items @('Enabled', 'Disabled') | Out-Null
+        }
+    }
+    'solution-checker-geo-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'geo' -DefaultValue 'Europe' | Out-Null }
+    }
+    'solution-checker-threshold-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'failThreshold' -DefaultValue 'High' | Out-Null }
+    }
+    'solution-checker-ruleset-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'ruleSet' -DefaultValue 'Solution Checker' | Out-Null }
+    }
+    'solution-checker-excluded-files-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'excludedFiles' -DefaultValue "@('CanvasApps/**/*.msapp')" | Out-Null }
+    }
+    'solution-checker-rule-override-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'ruleLevelOverride' -DefaultValue '@()' | Out-Null }
+    }
+    'solution-checker-max-parallel-prompt' {
+        Invoke-CaptureCheckerPrompt { Read-TextWithDefault -Prompt 'maxParallel' -DefaultValue '4' | Out-Null }
+    }
+    'solution-checker-solution-selection' {
+        Invoke-CaptureCheckerPrompt {
+            Select-FromMenu -Title 'Select a solution' -Items @('ContosoCore', 'ContosoSales') | Out-Null
+        }
+    }
+    'solution-checker-solution-menu' {
+        $checkerConfiguration = Get-CaptureCheckerConfiguration
+        Invoke-CaptureCheckerPrompt {
+            Show-SolutionCheckerConfiguration -Configuration $checkerConfiguration -Heading "Current settings for 'ContosoCore'"
+            Select-FromMenu -Title "Solution Checker settings for 'ContosoCore'" -Items @('Edit override', 'Inherit global settings') | Out-Null
+        }
+    }
+    'solution-checker-override-menu' {
+        Invoke-CaptureCheckerPrompt {
+            Select-FromMenu -Title "Solution Checker settings for 'ContosoCore'" -Items @('Edit override', 'Inherit global settings') | Out-Null
+        }
+    }
+    'solution-checker-inherit-menu' {
+        Invoke-CaptureCheckerPrompt {
+            Select-FromMenu -Title "Solution Checker settings for 'ContosoCore'" -Items @('Edit override', 'Inherit global settings') | Out-Null
+        }
     }
     'data-configuration' {
         $dataEntries = @(
