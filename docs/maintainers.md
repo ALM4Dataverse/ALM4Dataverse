@@ -246,7 +246,7 @@ This publishes the shared ALM4Dataverse code and standalone setup scripts; it is
 from branch-suffixed BUILD prereleases and does not promote a BUILD artifact.
 Releasing is a deliberate remote operation:
 
-1. Review the intended source commit, docs, compatibility changes, local checks, and non-production hosted/Dataverse test results.
+1. Review the intended source commit, docs, compatibility changes, local checks, and non-production hosted/Dataverse test results. If [upgrade notes](usage/upgrade-notes.md) has an `Unreleased` heading, rename it to the new version and keep only breaking changes that require action.
 2. Create and push the intended version tag through the maintainer's authorized release process.
 3. The workflow prepares standalone setup scripts and force-moves `stable` to that version commit.
 4. It creates/updates a non-draft, non-prerelease GitHub Release, generates setup links/notes, and uploads/replaces both setup-script assets.

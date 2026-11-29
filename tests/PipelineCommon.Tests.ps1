@@ -1029,4 +1029,26 @@ public class AlmDataSchedulerTestConnection : System.IDisposable
             Should -Throw "*job 'fails' failed*expected failure*"
         @($events.ToArray()) | Should -Not -Contain 'waits'
     }
+
+    It 'runs parallel worker actions against the worker session state' {
+        # A scriptblock keeps the session state where it was created. If the worker
+        # invoked the caller's action directly, that action would read this variable
+        # from the caller's session state on a worker thread and race the scheduler.
+        $events = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+        $callerOnlyValue = 'visible-to-caller-session-state'
+        $action = {
+            param($Task)
+            $Task.Events.Enqueue([string]$ExecutionContext.SessionState.PSVariable.GetValue('callerOnlyValue'))
+        }
+        $jobs = @(
+            [pscustomobject]@{ Name = 'a'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $action }
+            [pscustomobject]@{ Name = 'b'; DependsOn = @(); DependsOnProvided = $true; ForceSequential = $false; Events = $events; Action = $action }
+        )
+
+        Invoke-AlmDataJobPhase -Jobs $jobs -Phase 'Upsert' -MaxParallel 2 -Connection $script:testConnection
+
+        $observedValues = @($events.ToArray())
+        $observedValues.Count | Should -Be 2
+        $observedValues | Should -Not -Contain $callerOnlyValue
+    }
 }

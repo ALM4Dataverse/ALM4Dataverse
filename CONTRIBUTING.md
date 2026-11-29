@@ -61,8 +61,11 @@ test; they change real resources.
   request. Keep guides task-focused, keep exhaustive detail in `docs/config`, and link
   rather than repeat facts. Don't rename existing documentation files; setup output and
   application repositories link to them.
-- **Upgrade impact:** if users must do something when they upgrade, add an entry to
-  [upgrade notes](docs/usage/upgrade-notes.md).
+- **Upgrade impact:** add an [upgrade note](docs/usage/upgrade-notes.md) only when the
+  change breaks an existing application upgrade and the user must act. Put it under the
+  version that introduces the change, newest first, with `Unreleased` until that version is
+  tagged, and state the symptom and the action. Feature announcements, optional improvements,
+  setup UX changes, and fixes that only need the new ref belong in the release notes.
 - **No secrets:** never commit credentials, tokens or real tenant, environment or user
   identifiers, including in tests and examples.
 

@@ -3400,8 +3400,10 @@ function Invoke-AlmDataJobPhase {
         The default dependency chain is evaluated by Get-AlmDataEntry; this helper
         only schedules ready jobs. With explicit dependencies and maxParallel > 1,
         ready jobs run in thread jobs with cloned connections; otherwise every job
-        runs in the current runspace in list order. ReverseDependencies inverts the
-        edges for deletion, so dependents are removed before their dependencies.
+        runs in the current runspace in list order. Worker actions are recreated from
+        their body in the worker runspace so they never execute against the caller's
+        session state from another thread. ReverseDependencies inverts the edges for
+        deletion, so dependents are removed before their dependencies.
         A failure stops pending work, removes jobs, disposes clones and throws;
         completed jobs are not rolled back.
     .PARAMETER Jobs
@@ -3507,7 +3509,12 @@ function Invoke-AlmDataJobPhase {
                     if (-not [string]::IsNullOrWhiteSpace($ModulePath)) {
                         Import-Module $ModulePath
                     }
-                    & $Task.Action $Task $Client
+                    # A scriptblock keeps the session state where it was created, so invoking
+                    # the caller's Action here would run it against the parent runspace from
+                    # this worker thread and race the scheduler's variable scopes. Recreate
+                    # the body so the action runs in the worker runspace.
+                    $action = [scriptblock]::Create([string]$Task.Action)
+                    & $action $Task $Client
                 }
                 $threadJob | Add-Member -NotePropertyName AlmDataName -NotePropertyValue $task.Name
                 $pending.Remove($task) | Out-Null
