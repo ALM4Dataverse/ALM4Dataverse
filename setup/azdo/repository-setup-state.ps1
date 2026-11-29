@@ -157,6 +157,7 @@ function Update-AlmConfigInWorkingTree {
     param(
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -177,6 +178,9 @@ function Update-AlmConfigInWorkingTree {
     }
     if ($null -ne $Data) {
         [void](Set-AlmConfigDataInFile -ConfigPath $configPath -Data @($Data) -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $AssetsAndHooks) {
+        [void](Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $configPath -Configuration $AssetsAndHooks)
     }
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
