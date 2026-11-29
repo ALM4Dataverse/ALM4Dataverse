@@ -3,7 +3,7 @@
     # appends arrays. Keep shared defaults here rather than in copied repositories.
     scriptDependencies = @{
         # 3.5.4 includes connection-handling fixes for the export comparison cmdlets.
-        "Rnwood.Dataverse.Data.PowerShell" = "3.5.4"
+        "Rnwood.Dataverse.Data.PowerShell" = "3.5.5"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
         "Az.Accounts" = "5.5.0"
     }
