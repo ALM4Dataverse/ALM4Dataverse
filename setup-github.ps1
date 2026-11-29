@@ -549,6 +549,7 @@ $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingS
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider GitHub)
 }
+Write-AlmConfigSetupOwnershipGuidance -Ownership @(Get-AlmConfigSetupOwnership -Configuration $existingConfiguration)
 
 # ---------------------------------------------------------------------
 Write-Section `
