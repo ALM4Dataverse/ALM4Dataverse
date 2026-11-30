@@ -911,6 +911,24 @@ Describe 'Browser change review and display helpers' {
         $blocks[1].rows[1][4] | Should -Be 'Previous entries'
     }
 
+    It 'projects deployment assets and hook stages into the editor table' {
+        Show-SetupDeploymentAssetAndHookTable -Configuration ([pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} })
+        Show-SetupDeploymentAssetAndHookTable -Configuration ([pscustomobject]@{
+                Assets = @('scripts')
+                Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1'); notAStage = @('scripts/pre.ps1') }
+            })
+
+        $blocks = @(Get-SetupWebContentQueue)
+        $blocks.Count | Should -Be 2
+        $blocks[0].rows.Count | Should -Be 0
+        $blocks[1].heading | Should -Be 'Deployment assets and hooks'
+        $blocks[1].rows[0][0] | Should -Be 'Assets'
+        $blocks[1].rows[0][1] | Should -Be 'scripts'
+        $blocks[1].rows[1][0] | Should -Be 'Hook: postDeploy'
+        $blocks[1].rows[1][2] | Should -Be 'Ready'
+        $blocks[1].rows[2][2] | Should -Be 'Unsupported'
+    }
+
     It 'projects branch and environment tables without secrets' {
         Show-SetupWebBranchEnvironmentMappingTable -BranchMappings @()
         $mapping = [pscustomobject]@{

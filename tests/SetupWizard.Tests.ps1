@@ -86,6 +86,21 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             if (-not $ReturnToCaller) {
                 $script:setupWizardSteps = @($Steps | ForEach-Object { $_.Name })
                 $script:setupWizardPreviewAction = $PreviewAction
+                $script:setupWizardStepByName = @{}
+                $script:setupWizardStepSubItems = @{}
+                $script:setupWizardStepSummary = @{}
+                foreach ($setupStep in $Steps) {
+                    $script:setupWizardStepByName[[string]$setupStep.Name] = $setupStep
+                    $stepProperties = @($setupStep.PSObject.Properties.Name)
+                    if ($stepProperties -contains 'SubItems') {
+                        $script:setupWizardStepSubItems[[string]$setupStep.Name] = @(& $setupStep.SubItems)
+                    }
+                    if ($stepProperties -contains 'Summary') {
+                        $summaryValue = $setupStep.Summary
+                        if ($summaryValue -is [scriptblock]) { $summaryValue = & $summaryValue }
+                        $script:setupWizardStepSummary[[string]$setupStep.Name] = [string]$summaryValue
+                    }
+                }
             }
             foreach ($step in $Steps) {
                 try {
@@ -142,6 +157,20 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $entries = if ($script:dataEditorChanged) { @(@{ tableName = 'contact' }) } else { @() }
             [pscustomobject]@{ Entries = @($entries); Changed = [bool]$script:dataEditorChanged }
         }
+        Mock Invoke-SetupDeploymentAssetAndHookEditor {
+            param($Configuration, $DataPath, $InitialEditTarget)
+            $script:assetHookEditorCalls++
+            $script:assetHookEditorDataPath = @($DataPath)
+            $script:assetHookEditorTarget = $InitialEditTarget
+            if ($script:assetsAndHooksEditorChanged) {
+                $editedConfiguration = [pscustomobject]@{
+                    Assets = @('scripts')
+                    Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1') }
+                }
+                return [pscustomobject]@{ Configuration = $editedConfiguration; Changed = $true; Issues = @() }
+            }
+            return [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Select-BuildValidationBaselineEnvironment { '@TEST' }
         Mock Select-DataverseEnvironment { [pscustomobject]@{ FriendlyName = 'Validation'; Endpoints = @{ WebApplication = 'https://build.example.com/' } } }
         Mock Invoke-SetupEnvironmentConfigurationWizard {
@@ -188,10 +217,20 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Get-BranchTargetedRepoChangePublishPlan { [pscustomobject]@{ Mode = 'Direct'; BranchName = $TargetBranch; TargetBranch = $TargetBranch } }
         Mock Get-DataverseSolutionsSelection { [pscustomobject]@{ Solutions = @([pscustomobject]@{ name = 'Example' }) } }
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $workingRoot | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $workingRoot 'scripts') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $workingRoot 'scripts/post.ps1') -Value 'param($Context)'
         $script:setupWizardSteps = @()
+        $script:setupWizardStepByName = @{}
+        $script:setupWizardStepSubItems = @{}
+        $script:setupWizardStepSummary = @{}
         $script:allSetupWizardSteps = $null
         $script:dataEditorChanged = $false
+        $script:assetsAndHooksEditorChanged = $false
+        $script:assetHookEditorCalls = 0
+        $script:assetHookEditorDataPath = @()
+        $script:assetHookEditorTarget = $null
+        $script:previewAssetsAndHooks = '<not called>'
+        $script:publishedAssetsAndHooks = '<not called>'
         $script:dataAvailableTables = @()
         $script:previewData = '<not called>'
         $script:publishedData = '<not called>'
@@ -203,8 +242,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data)
+                param($Data, $AssetsAndHooks)
                 $script:previewData = $Data
+                $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $Repository
                     Ref = $Ref
@@ -217,8 +257,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data)
+                param($Data, $AssetsAndHooks)
                 $script:publishedData = $Data
+                $script:publishedAssetsAndHooks = $AssetsAndHooks
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -248,8 +289,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data)
+                param($Data, $AssetsAndHooks)
                 $script:previewData = $Data
+                $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $SharedRepositoryName
                     Ref = $SharedRepositoryRef
@@ -263,8 +305,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data)
+                param($Data, $AssetsAndHooks)
                 $script:publishedData = $Data
+                $script:publishedAssetsAndHooks = $AssetsAndHooks
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -381,6 +424,46 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:previewData[0].tableName | Should -Be 'contact'
         @($script:publishedData).Count | Should -Be 1
         $script:publishedData[0].tableName | Should -Be 'contact'
+    }
+
+    It 'keeps assets and hooks as an optional step with a direct add subitem' {
+        $null = & $Wizard @script:wizardParameters
+
+        $step = $script:setupWizardStepByName['Configure assets and hooks']
+        $step | Should -Not -BeNullOrEmpty
+        $step.IsOptional | Should -BeTrue
+        $script:setupWizardStepSummary['Configure assets and hooks'] | Should -Be 'Not configured'
+        $subItems = @($script:setupWizardStepSubItems['Configure assets and hooks'])
+        $subItems.Count | Should -Be 1
+        $subItems[0].Label | Should -Be 'Add assets or hooks'
+        $subItems[0].Icon | Should -Be 'plus'
+        $subItems[0].Target.Kind | Should -Be 'Editor'
+    }
+
+    It 'passes configured data folders to the assets and hooks editor' {
+        $script:dataEditorChanged = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:assetHookEditorDataPath | Should -Contain 'data/contact'
+    }
+
+    It 'preserves committed assets and hooks when the step is unchanged' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewAssetsAndHooks | Should -BeNullOrEmpty
+        $script:publishedAssetsAndHooks | Should -BeNullOrEmpty
+    }
+
+    It 'passes edited assets and hooks through preview and apply' {
+        $script:assetsAndHooksEditorChanged = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewAssetsAndHooks.Assets | Should -Be @('scripts')
+        $script:previewAssetsAndHooks.Hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
+        $script:publishedAssetsAndHooks.Assets | Should -Be @('scripts')
+        $script:publishedAssetsAndHooks.Hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
     }
 
     It 'moves the GitHub OIDC subject setting into the Advanced submenu' -Skip:($Provider -ne 'GitHub') {

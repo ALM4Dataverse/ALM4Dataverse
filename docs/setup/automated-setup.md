@@ -133,8 +133,8 @@ Setup opens a guided wizard in your browser. New repositories unlock steps in or
 existing repository starts from the settings in `alm-config.psd1` and lets you open any
 step. After each step you return to the setup map. **Preview changes** is optional, and
 **Apply changes** stays unavailable until every required step is complete. Settings,
-solutions and data are optional steps, so you can apply without visiting them; solutions
-are marked **Recommended** while the list is empty. Each prompt links to its help page,
+solutions, data, assets and hooks are optional steps, so you can apply without visiting
+them; solutions are marked **Recommended** while the list is empty. Each prompt links to its help page,
 and **Back** returns to the previous prompt. The terminal stays available and shows the
 same activity log as the page.
 
@@ -576,7 +576,23 @@ such as FetchXML are edited per entry. See
 
 ![Data entry PowerShell text](./screenshots/data-entry-text.png)
 
-### 11. Advanced (GitHub Actions only)
+### 11. Configure assets and hooks
+
+This optional step manages the `assets` and `hooks` values. Each configured asset
+collection and hook stage is a selectable subitem with a type icon, and **Add assets or
+hooks** starts the editor directly from the setup map. Use the repository browser to add
+files or hook scripts, reorder scripts within a stage, and remove unsupported stage names.
+Setup shows an amber warning and blocks Apply while a configured path is missing, a hook is
+not packaged by `assets` or `data`, or a stage name is not recognized.
+
+![Assets and hooks step on the setup map](./screenshots/assets-and-hooks-menu.png)
+
+![Assets and hooks editor with the current configuration](./screenshots/assets-and-hooks-editor.png)
+
+See [configure deployment assets and hooks](assets-and-hooks.md) for the editor sequence,
+the shared `[alm]` script option, and the packaging rules.
+
+### 12. Advanced (GitHub Actions only)
 
 **Advanced** groups repository-wide settings that most projects keep at their defaults.
 Choose **GitHub OIDC subject format** to use immutable subjects (recommended) or legacy
@@ -589,7 +605,7 @@ still expect legacy subjects.
 
 ![GitHub OIDC subject format choice](./screenshots/github-oidc-identity.png)
 
-### 12. Preview and apply
+### 13. Preview and apply
 
 **Preview changes** shows the generated files, the `alm-config.psd1` diff and the external
 operations that Apply will perform. For GitHub these are repository OIDC settings,
@@ -615,7 +631,7 @@ not rolled back.
 
 ![Guided setup menu with Apply changes ready for Azure DevOps](./screenshots/azdo-apply-changes.png)
 
-### 13. Apply a committed config
+### 14. Apply a committed config
 
 If `alm-config.psd1` is reviewed and committed on the default branch, regenerate the
 caller files without the settings editors.

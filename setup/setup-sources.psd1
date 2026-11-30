@@ -13,6 +13,7 @@
         'common/orgdb-org-settings-catalog.ps1'
         'common/configuration-settings.ps1'
         'common/config-data-configuration.ps1'
+        'common/deployment-assets-and-hooks.ps1'
         'common/branch-environment-selection.ps1'
         'common/branch-validation-mapping.ps1'
         'common/module-management.ps1'

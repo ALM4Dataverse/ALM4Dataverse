@@ -168,7 +168,8 @@
             @{ Action = 'Select'; Text = 'Use existing GitHub login' }
             @{ Action = 'Wait'; Text = 'Use existing Azure login' }
             @{ Action = 'Select'; Text = 'Use existing Azure login' }
-            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 120 }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
@@ -328,12 +329,14 @@
     }
 
     # Requires the configured application repository to keep its existing main
-    # branch, DEV environment and TEST deployment. The scenario edits one
-    # solution's advanced settings, applies them, and opens that solution again
-    # from the setup-map subitem to prove the direct solution action path.
+    # branch, DEV environment and TEST deployment, with a scripts folder containing
+    # e2e-post-deploy.ps1 and a shared repository custom-hooks/e2e-pre-build.ps1.
+    # The scenario edits one solution's advanced settings, adds a packaged asset and
+    # hooks, applies the change, and opens that solution again from the setup-map
+    # subitem to prove the direct solution action path.
     'github-solutions-advanced-settings' = @{
         Provider    = 'github'
-        Description = 'Edits global and per-solution Solution Checker settings plus other advanced solution settings, then reopens the solution from the setup map. Requires an existing configured repository and accepts the suggested shared-repository update strategy.'
+        Description = 'Edits global and per-solution Solution Checker settings plus other advanced solution settings, configures a packaged hook and a shared [alm] hook, then reopens the solution from the setup map. Requires an existing configured repository and accepts the suggested shared-repository update strategy.'
         Steps       = @(
             @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
             @{ Action = 'Select'; Text = 'Configure an existing repository' }
@@ -341,13 +344,16 @@
             @{ Action = 'Select'; Text = 'Use existing GitHub login' }
             @{ Action = 'Wait'; Text = 'Use existing Azure login' }
             @{ Action = 'Select'; Text = 'Use existing Azure login' }
-            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 120 }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
-            @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; TimeoutSeconds = 10 }
+            # The test fork may diverge from the selected ref. Leave it unchanged so a
+            # validation run never rewrites the shared repository history.
+            @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; Keys = '{DOWN}{DOWN}{ENTER}'; TimeoutSeconds = 10 }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
             @{ Action = 'Select'; Text = 'Choose publication method' }
@@ -424,9 +430,11 @@
             @{ Action = 'Wait'; Text = 'Fail threshold:'; TimeoutSeconds = 60 }
             @{ Action = 'Capture'; Label = 'solution-checker-global-menu' }
             @{ Action = 'Select'; Text = 'Enabled:' }
+            @{ Action = 'Wait'; Text = 'Solution checking enabled (current:'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Enabled' }
             @{ Action = 'Wait'; Text = 'Enabled: true'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Fail threshold:' }
+            @{ Action = 'Wait'; Text = 'Fail when findings reach this severity'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'High' }
             @{ Action = 'Wait'; Text = 'Fail threshold: High'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
@@ -441,6 +449,46 @@
             @{ Action = 'Select'; Text = 'Configure data' }
             @{ Action = 'Wait'; Text = 'Configure configuration data'; TimeoutSeconds = 180 }
             @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Configure assets and hooks' }
+            @{ Action = 'Wait'; Text = 'Configure deployment assets and hooks'; TimeoutSeconds = 120 }
+            @{ Action = 'Wait'; Text = 'Edit assets'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Edit assets' }
+            @{ Action = 'Wait'; Text = 'Add an asset'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Add an asset' }
+            @{ Action = 'Wait'; Text = 'Choose an asset file or folder - repository root'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Folder: scripts' }
+            @{ Action = 'Wait'; Text = 'Select current folder: scripts'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Select current folder: scripts' }
+            @{ Action = 'Wait'; Text = 'Remove an asset'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Back to assets and hooks' }
+            @{ Action = 'Wait'; Text = 'Edit hook stage: postDeploy'; TimeoutSeconds = 60 }
+
+            @{ Action = 'Select'; Text = 'Edit hook stage: postDeploy' }
+            @{ Action = 'Wait'; Text = 'Add a script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Add a script' }
+            @{ Action = 'Wait'; Text = 'Choose a postDeploy script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Browse repository files' }
+            @{ Action = 'Wait'; Text = 'Choose a postDeploy script - repository root'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Folder: scripts' }
+            @{ Action = 'Wait'; Text = 'Choose a postDeploy script - scripts'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'File: e2e-post-deploy.ps1' }
+            @{ Action = 'Wait'; Text = 'Remove a script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Back to assets and hooks' }
+            @{ Action = 'Wait'; Text = 'Edit hook stage: preBuild'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Edit hook stage: preBuild' }
+            @{ Action = 'Wait'; Text = 'Add a script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Add a script' }
+            @{ Action = 'Wait'; Text = 'Choose a preBuild script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Use a shared [alm] script' }
+            @{ Action = 'Wait'; Text = 'Shared [alm] script path'; TimeoutSeconds = 60 }
+            @{ Action = 'Type'; Text = '[alm]/custom-hooks/e2e-pre-build.ps1' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Remove a script'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Back to assets and hooks' }
+            @{ Action = 'Wait'; Text = 'Edit assets'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 

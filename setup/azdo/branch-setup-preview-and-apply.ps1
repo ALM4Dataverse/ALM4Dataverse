@@ -160,6 +160,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -201,6 +202,7 @@ function Get-AzDoSetupArtifactsPreview {
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $solutions `
             -Data $Data `
+            -AssetsAndHooks $AssetsAndHooks `
             -DeploymentEnvironments @() `
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
@@ -229,7 +231,6 @@ function Get-AzDoSetupArtifactsPreview {
 }
 
 function Invoke-AzDoBranchAwareSetupApply {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'MainRepoWorkingRoot', Justification = 'Captured by the nested branch publication script block.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'MainRepo', Justification = 'Captured by the nested branch publication script block.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DefaultBranch', Justification = 'Captured by the nested branch publication script block.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Captured by the nested branch publication script block.')]
@@ -271,6 +272,14 @@ function Invoke-AzDoBranchAwareSetupApply {
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
+    $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    if ($null -ne $assetsAndHooks) {
+        $dataPaths = @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+        $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $MainRepoWorkingRoot -Configuration $assetsAndHooks -DataPath $dataPaths | Where-Object { $_.Severity -eq 'Error' })
+        if ($assetAndHookErrors.Count -gt 0) {
+            throw "Assets and hooks have $($assetAndHookErrors.Count) error(s); fix them before applying: $($assetAndHookErrors[0].Message)"
+        }
+    }
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -307,6 +316,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -Solutions $solutions `
                 -Data $data `
+                -AssetsAndHooks $assetsAndHooks `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

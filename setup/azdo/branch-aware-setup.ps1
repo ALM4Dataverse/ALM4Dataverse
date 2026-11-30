@@ -125,6 +125,8 @@ function Invoke-AzDoBranchAwareSetup {
         BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
         DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         DataEntriesChanged = $false
+        AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        AssetsAndHooksChanged = $false
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         # Checker rows are explicit global overrides read from the same config as the
         # other editors. The configured flag keeps the BUILD-validation default in
@@ -766,6 +768,53 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure assets and hooks'
+            HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
+            IsOptional = $true
+            InputSignature = {
+                $configuration = $wizardState.AssetsAndHooks
+                @(
+                    @($configuration.Assets) -join ','
+                    @($configuration.Hooks.Keys | Sort-Object | ForEach-Object { "$_=$(@($configuration.Hooks[$_]) -join ',')" })
+                ) -join ';'
+            }
+            Summary = {
+                Get-SetupDeploymentAssetAndHookSummary -Configuration $wizardState.AssetsAndHooks
+            }
+            Warning = {
+                $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+                Get-SetupDeploymentAssetAndHookWarning `
+                    -Configuration $wizardState.AssetsAndHooks `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -DataPath $dataPaths
+            }
+            SubItems = {
+                Get-SetupDeploymentAssetAndHookMenuItems -Configuration $wizardState.AssetsAndHooks
+            }
+            Action = {
+                param($menuTarget)
+                $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+                $editResult = Invoke-SetupDeploymentAssetAndHookEditor `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -Configuration $wizardState.AssetsAndHooks `
+                    -DataPath $dataPaths `
+                    -RepositoryBranch $DefaultBranch `
+                    -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+                    -HelpRef $ALM4DataverseRef `
+                    -InitialEditTarget $menuTarget
+                if ($null -eq $editResult) {
+                    & $requestSetupWizardBackCommand
+                    return
+                }
+                $wizardState.AssetsAndHooks = $editResult.Configuration
+                $wizardState.AssetsAndHooksChanged = [bool]$wizardState.AssetsAndHooksChanged -or [bool]$editResult.Changed
+                $assetAndHookErrors = @($editResult.Issues | Where-Object { $_.Severity -eq 'Error' })
+                if ($assetAndHookErrors.Count -gt 0) {
+                    Write-Host "Fix $($assetAndHookErrors.Count) asset or hook error(s) before applying changes." -ForegroundColor Yellow
+                }
+            }
+        },
+        [pscustomobject]@{
             Name = 'Preview changes'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             Action = {
@@ -782,6 +831,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
+                    -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
@@ -830,6 +880,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                         'Data entries'              = [string]@($wizardState.DataEntries).Count
+                        'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                         'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count

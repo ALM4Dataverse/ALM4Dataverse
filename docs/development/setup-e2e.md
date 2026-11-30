@@ -56,15 +56,19 @@ does not stop at a reconciliation prompt. The scenario creates Entra app registr
 and a GitHub environment per deployment target, so use a disposable repository and
 tenant.
 
-`github-solutions-advanced-settings` expects an existing configured repository and
-accepts the suggested shared workflow repository update strategy when one is pending. It
-edits the global Solution Checker settings, edits one solution's advanced settings and
-checker override, reopens that solution from the setup-map subitem, completes the
-remaining optional steps, previews the change and applies it with a direct commit to the
-default branch. Inspect the committed `alm-config.psd1` to confirm the global enabled,
-fail threshold and the per-solution fail threshold and enabled override were written
-while existing `serviceAccountUpnConfigKey`, `codeApps`, `codeAppPublishMethod` and
-mappings were kept.
+`github-solutions-advanced-settings` expects an existing configured repository with a
+`scripts` folder that contains `e2e-post-deploy.ps1`, and a shared repository with
+`custom-hooks/e2e-pre-build.ps1`. It accepts the suggested shared workflow repository
+update strategy when one is pending. It edits the global Solution Checker settings, edits
+one solution's advanced settings and checker override, adds the `scripts` asset, adds the
+repository `postDeploy` hook and the shared `[alm]` `preBuild` hook, reopens that solution
+from the setup-map subitem, completes the remaining optional steps, previews the change and
+applies it with a direct commit to the default branch. Inspect the committed
+`alm-config.psd1` to confirm the global enabled, fail threshold and the per-solution fail
+threshold and enabled override were written, `assets` and `hooks` were added, and existing
+`serviceAccountUpnConfigKey`, `codeApps`, `codeAppPublishMethod` and mappings were kept.
+After the apply, run BUILD and confirm its log contains both E2E hook messages, which
+proves the packaged repository hook and the shared `[alm]` hook executed.
 
 Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
 

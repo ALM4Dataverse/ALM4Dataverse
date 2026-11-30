@@ -94,6 +94,13 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-data" viewBox="0 0 20 20">
       <path d="M10 2.5c3.31 0 6 1.01 6 2.25v10.5c0 1.24-2.69 2.25-6 2.25s-6-1.01-6-2.25V4.75C4 3.51 6.69 2.5 10 2.5zm0 1.5c-2.68 0-4.5.72-4.5 1.25S7.32 6.5 10 6.5s4.5-.72 4.5-1.25S12.68 4 10 4zm4.5 3.1c-1.05.53-2.6.9-4.5.9s-3.45-.37-4.5-.9v2.65c0 .53 1.82 1.25 4.5 1.25s4.5-.72 4.5-1.25zm0 4.5c-1.05.53-2.6.9-4.5.9s-3.45-.37-4.5-.9v3.15c0 .53 1.82 1.25 4.5 1.25s4.5-.72 4.5-1.25z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-asset" viewBox="0 0 20 20">
+      <path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h4l1.5 2h6.5a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5zm1.5 2v8h12V6.5H8.9L7.4 4.5H4z" fill="currentColor"/>
+      <path d="M6 9h8v1.5H6zm0 3h8v1.5H6z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-hook" viewBox="0 0 20 20">
+      <path d="M11.4 2 4.5 11h4.1L8.2 18l7.3-9.6h-4.3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+    </symbol>
     <symbol id="icon-plus" viewBox="0 0 20 20">
       <path d="M9.25 3.25h1.5v6h6v1.5h-6v6h-1.5v-6h-6v-1.5h6z" fill="currentColor"/>
     </symbol>
