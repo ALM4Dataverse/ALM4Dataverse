@@ -558,6 +558,171 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'solution-checker-configuration'
+            Provider = 'common'
+            ExpectedText = 'Configure Solution Checker'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-global-menu'
+            Provider = 'common'
+            ExpectedText = 'Fail threshold:'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-enabled-menu'
+            Provider = 'common'
+            ExpectedText = 'Solution checking enabled'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Enabled:' }
+            )
+            WebWaitText = 'Solution checking enabled'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-geo-prompt'
+            Provider = 'common'
+            ExpectedText = 'Solution Checker geography'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Geography:' }
+            )
+            WebWaitText = 'Solution Checker geography'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-threshold-menu'
+            Provider = 'common'
+            ExpectedText = 'Fail when findings reach this severity'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Fail threshold:' }
+            )
+            WebWaitText = 'Fail when findings reach this severity'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-ruleset-prompt'
+            Provider = 'common'
+            ExpectedText = 'Solution Checker rule set'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Rule set:' }
+            )
+            WebWaitText = 'Solution Checker rule set'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-excluded-files-menu'
+            Provider = 'common'
+            ExpectedText = 'Excluded files (current:'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Excluded files:' }
+            )
+            WebWaitText = 'Excluded files (current:'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-excluded-files-prompt'
+            Provider = 'common'
+            ExpectedText = 'Excluded file patterns'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Edit excluded file patterns'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Excluded files:' }
+                [ordered]@{ clickText = 'Edit excluded file patterns' }
+            )
+            WebWaitText = 'Excluded file patterns'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-rule-overrides-menu'
+            Provider = 'common'
+            ExpectedText = 'Rule level overrides (current:'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Rule level overrides:' }
+            )
+            WebWaitText = 'Rule level overrides (current:'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-rule-overrides-prompt'
+            Provider = 'common'
+            ExpectedText = 'Rule level overrides (PowerShell'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Edit rule level overrides'; Input = "$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Rule level overrides:' }
+                [ordered]@{ clickText = 'Edit rule level overrides' }
+            )
+            WebWaitText = 'Rule level overrides (PowerShell'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-max-parallel-prompt'
+            Provider = 'common'
+            ExpectedText = 'Maximum concurrent solution checks'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Max parallel:' }
+            )
+            WebWaitText = 'Maximum concurrent solution checks'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-reset'
+            Provider = 'common'
+            ExpectedText = 'Fail threshold: Critical (default)'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Reset to shipped defaults' }
+            )
+            WebWaitText = 'Fail threshold: Critical (default)'
+        },
+        [pscustomobject]@{
+            Name = 'solution-checker-solution-menu'
+            Provider = 'common'
+            ExpectedText = 'Clear the per-solution override'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Solution check override' }
+            )
+            WebWaitText = 'Solution check override (current:'
+        },
+        [pscustomobject]@{
             Name = 'solution-actions-menu'
             Provider = 'common'
             ExpectedText = 'Remove solution'
@@ -694,7 +859,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-check-override'
             Provider = 'common'
-            ExpectedText = 'Use the global/default solution check setting'
+            ExpectedText = 'Clear the per-solution override'
             Rows = 32
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
@@ -706,7 +871,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Solution check override' }
             )
-            WebWaitText = "Solution check override for 'Contoso Sales (contoso_sales)'"
+            WebWaitText = 'Solution check override (current:'
         },
         [pscustomobject]@{
             Name = 'component-mapping-menu'
@@ -2108,6 +2273,15 @@ function Invoke-CaptureDataPrompt {
         -ApplyAction {} | Out-Null
 }
 
+function Get-CaptureSolutionCheckerSettings {
+    [ordered]@{
+        enabled           = $true
+        failThreshold     = 'High'
+        excludedFiles     = @('CanvasApps/**/*.msapp', 'WebResources/**/*.png')
+        maxParallel       = 4
+    }
+}
+
 function Get-CaptureSolutionSceneData {
     $solutions = @(
         [pscustomobject]@{ friendlyname = 'Contoso Core'; uniquename = 'contoso_core' }
@@ -2383,6 +2557,7 @@ switch ($scene) {
                 SubItems = { Get-SetupSolutionMenuItems -SolutionData $solutionData }
                 Action = {}
             }
+            [pscustomobject]@{ Name = 'Configure Solution Checker'; Summary = (Get-SolutionCheckerSettingsSummary -Settings (Get-CaptureSolutionCheckerSettings)); IsOptional = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure plug-ins, Code Apps and web resources'; Summary = 'None detected (optional)'; IsOptional = $true; Action = {} }
         )
         Invoke-SetupWizard `
@@ -2391,7 +2566,7 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-app-publish-method', 'solution-check-override') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
         Select-OrderedSolution `
             -AvailableSolutions @($solutionSceneData.Solutions) `
@@ -2482,6 +2657,39 @@ switch ($scene) {
             -InitialRelativePath 'code-apps' `
             -Title 'Select Code App project folder' `
             -RepositoryBranch '' `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'solution-checker-configuration' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = 'main: contoso_core, contoso_sales'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Solution Checker'
+                Summary = (Get-SolutionCheckerSettingsSummary -Settings (Get-CaptureSolutionCheckerSettings))
+                IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Configure organization and Power Platform settings'; Summary = 'No organization or Power Platform settings configured'; IsOptional = $true; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    { $_ -in @(
+            'solution-checker-global-menu'
+            'solution-checker-enabled-menu'
+            'solution-checker-geo-prompt'
+            'solution-checker-threshold-menu'
+            'solution-checker-ruleset-prompt'
+            'solution-checker-excluded-files-menu'
+            'solution-checker-excluded-files-prompt'
+            'solution-checker-rule-overrides-menu'
+            'solution-checker-rule-overrides-prompt'
+            'solution-checker-max-parallel-prompt'
+            'solution-checker-reset'
+        ) } {
+        Invoke-SetupSolutionCheckerSettingsEditor `
+            -InitialSettings (Get-CaptureSolutionCheckerSettings) `
+            -Scope Global `
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }

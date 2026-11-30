@@ -619,6 +619,11 @@ function Invoke-SolutionCheck {
         return
     }
 
+    # `pac solution check` needs an active auth profile even though BUILD never
+    # connects to an environment. Initialize the same provider-aware PAC identity
+    # used by connect.ps1 before the parallel checks start.
+    Initialize-PacAuthentication -Quiet
+
     Write-Host "##[section]Running PAC solution checks for $($plans.Count) solution(s) with max parallelism $maxParallel"
 
     # Parallel runspaces do not inherit these helper definitions. Keep the local

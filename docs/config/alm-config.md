@@ -161,7 +161,7 @@ The legacy top-level `buildValidation.baselineRelease` remains a fallback for
 older configurations. New setup writes the baseline under each branch's
 `buildValidation` entry. `solutionCheck.enabled` remains the global switch for
 running Solution Checker; setup enables it when BUILD validation is enabled for at
-least one branch.
+least one branch unless you review and save the guided Solution Checker step.
 
 ### Organization Settings
 
@@ -1142,6 +1142,15 @@ Configuration supports **global** defaults and **per-solution** overrides:
 - Arrays (`excludedFiles`, `ruleLevelOverride`) are merged by concatenation.
 - `ruleSet = 'none'` means `--ruleSet` is omitted.
 
+Guided setup exposes the global settings in **Configure Solution Checker** and the
+per-solution override in each solution's **Advanced settings**, for both GitHub and
+Azure DevOps. Global rows show the effective value and mark shipped defaults; solution
+rows mark inherited values. The editors validate severities, arrays, rule overrides and
+the `maxParallel` range, and support resetting global settings or clearing a per-solution
+override back to inheritance. Existing mappings and unrelated solution properties are
+preserved; mappings are not edited by these editors. The setup preview reports the
+effective checker configuration for the global settings and every selected solution.
+
 #### Global example
 
 ```powershell
@@ -1204,13 +1213,18 @@ matching; unmatched patterns produce warnings.
 
 #### Authentication behavior for solution check
 
-ALM4Dataverse uses:
+BUILD initializes one PAC profile before running enabled checks. The sign-in mode
+matches the pipeline identity:
 
-```text
-pac auth create --managedIdentity
-```
+- A configured `AZURE_CLIENT_SECRET` uses the client ID and tenant service principal.
+- GitHub Actions OIDC uses `--githubFederated` with the client ID and tenant.
+- Azure DevOps federation without a federated-token file uses `--azureDevOpsFederated`.
+- Otherwise PAC uses `--managedIdentity`, which reads Default Azure Credential
+  (for example Azure CLI sign-in, managed identity, or a workload identity token file).
 
-This uses Default Azure Credential and is designed to pick up an existing Azure identity context (for example Azure CLI sign-in, managed identity, or workload identity federation). If no non-interactive Azure identity context is available, solution check fails with a clear error.
+If no non-interactive Azure identity context is available, solution check fails with a
+clear error. BUILD validation is the usual way a GitHub Actions run receives the
+environment-scoped identity.
 
 > [!NOTE]
 > `connect.ps1` also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
