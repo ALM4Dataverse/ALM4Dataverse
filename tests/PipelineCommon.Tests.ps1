@@ -540,18 +540,85 @@ Describe 'Pipeline hooks' {
 Describe 'PAC authentication' {
     BeforeEach {
         $script:savedExitCode = $global:LASTEXITCODE
+        $script:savedPacIdentityEnvironment = @{
+            GITHUB_ACTIONS             = $env:GITHUB_ACTIONS
+            TF_BUILD                   = $env:TF_BUILD
+            AZURE_CLIENT_ID            = $env:AZURE_CLIENT_ID
+            AZURE_TENANT_ID            = $env:AZURE_TENANT_ID
+            AZURE_CLIENT_SECRET        = $env:AZURE_CLIENT_SECRET
+            AZURE_FEDERATED_TOKEN_FILE = $env:AZURE_FEDERATED_TOKEN_FILE
+        }
+        $env:GITHUB_ACTIONS = $null
+        $env:TF_BUILD = $null
+        $env:AZURE_CLIENT_ID = $null
+        $env:AZURE_TENANT_ID = $null
+        $env:AZURE_CLIENT_SECRET = $null
+        $env:AZURE_FEDERATED_TOKEN_FILE = $null
         Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-TestPac' } } -ParameterFilter { $Name -eq 'pac' }
         Mock Invoke-TestPac { $global:LASTEXITCODE = 0; 'Authenticated' }
     }
 
     AfterEach {
         $global:LASTEXITCODE = $script:savedExitCode
+        foreach ($name in $script:savedPacIdentityEnvironment.Keys) {
+            [System.Environment]::SetEnvironmentVariable($name, $script:savedPacIdentityEnvironment[$name])
+        }
     }
 
     It 'creates and validates an authentication profile' {
         Initialize-PacAuthentication
         Should -Invoke Invoke-TestPac -Times 1 -Exactly -ParameterFilter { $Operation -eq 'create' }
         Should -Invoke Invoke-TestPac -Times 1 -Exactly -ParameterFilter { $Operation -eq 'who' }
+    }
+
+    It 'uses GitHub federation when the runner exposes OIDC identity inputs' {
+        $env:GITHUB_ACTIONS = 'true'
+        $env:AZURE_CLIENT_ID = '00000000-0000-0000-0000-000000000001'
+        $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000002'
+
+        Initialize-PacAuthentication -Quiet
+
+        Should -Invoke Invoke-TestPac -Times 1 -Exactly -ParameterFilter {
+            $Operation -eq 'create' -and
+            $args -contains '--githubFederated' -and
+            $args -contains '--applicationId' -and
+            $args -contains '00000000-0000-0000-0000-000000000001' -and
+            $args -contains '--tenant' -and
+            $args -contains '00000000-0000-0000-0000-000000000002'
+        }
+        Should -Invoke Invoke-TestPac -Times 0 -Exactly -ParameterFilter { $args -contains '--managedIdentity' }
+    }
+
+    It 'uses Azure DevOps federation on an agent without a federated-token file' {
+        $env:TF_BUILD = 'True'
+        $env:AZURE_CLIENT_ID = '00000000-0000-0000-0000-000000000001'
+        $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000002'
+
+        Initialize-PacAuthentication -Quiet
+
+        Should -Invoke Invoke-TestPac -Times 1 -Exactly -ParameterFilter {
+            $Operation -eq 'create' -and
+            $args -contains '--azureDevOpsFederated' -and
+            $args -contains '--applicationId' -and
+            $args -contains '00000000-0000-0000-0000-000000000001' -and
+            $args -contains '--tenant' -and
+            $args -contains '00000000-0000-0000-0000-000000000002'
+        }
+        Should -Invoke Invoke-TestPac -Times 0 -Exactly -ParameterFilter { $args -contains '--managedIdentity' }
+    }
+
+    It 'uses explicit service principal credentials when a client secret is configured' {
+        $env:AZURE_CLIENT_ID = '00000000-0000-0000-0000-000000000001'
+        $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000002'
+        $env:AZURE_CLIENT_SECRET = 'example-secret'
+
+        Initialize-PacAuthentication -Quiet
+
+        Should -Invoke Invoke-TestPac -Times 1 -Exactly -ParameterFilter {
+            $Operation -eq 'create' -and
+            $args -contains '--clientSecret' -and
+            $args -contains 'example-secret'
+        }
     }
 
     It 'creates and selects a profile for the target environment' {

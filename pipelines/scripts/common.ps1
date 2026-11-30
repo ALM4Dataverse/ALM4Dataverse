@@ -2590,10 +2590,14 @@ function Write-AlmBuildVersionInfo {
     function Initialize-PacAuthentication {
         <#
         .SYNOPSIS
-            Creates or selects a PAC profile using the existing Azure identity context.
+            Creates or selects a PAC profile using a non-interactive pipeline identity.
         .DESCRIPTION
-            Requires PAC on PATH and a non-interactive Azure sign-in context.
-            When Url is provided, creates the profile for that environment and selects it as active.
+            Requires PAC on PATH and a non-interactive Azure identity context.
+            Chooses the sign-in mode for the hosting pipeline: an explicit client-secret
+            service principal, GitHub OIDC federation, Azure DevOps federation when no
+            federated-token file is present, or managed identity / the ambient Default
+            Azure Credential. When Url is provided, creates the profile for that
+            environment and selects it as active.
             If profile creation fails, tries selection before validating auth who.
             Throws when neither setup path succeeds or identity validation fails.
         .PARAMETER Url
@@ -2614,12 +2618,45 @@ function Write-AlmBuildVersionInfo {
 
         $pacPath = $pacCommand.Source
 
-        Write-Host "##[group]Authenticating Power Apps CLI using managed identity / Azure identity context"
-
-        $createArgs = @('auth', 'create', '--managedIdentity', '--name', $ProfileName)
+        # PAC needs a non-interactive sign-in that matches the hosting pipeline.
+        # GitHub OIDC has no Azure CLI sign-in or federated-token file in later steps,
+        # so use PAC's GitHub federation switch; Azure DevOps without a federated-token
+        # file uses its OIDC endpoint; an explicit client secret wins when supplied,
+        # and managed identity / the ambient Azure credential is the fallback.
+        # Credentials are never written to logs.
+        $clientId = [System.Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
+        $tenantId = [System.Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
+        $clientSecret = [System.Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET')
+        $createArgs = @('auth', 'create')
+        $authenticationDescription = 'managed identity / Azure identity context'
+        if (-not [string]::IsNullOrWhiteSpace($clientId) -and
+            -not [string]::IsNullOrWhiteSpace($tenantId) -and
+            -not [string]::IsNullOrWhiteSpace($clientSecret)) {
+            $createArgs += @('--applicationId', $clientId, '--clientSecret', $clientSecret, '--tenant', $tenantId)
+            $authenticationDescription = 'service principal with client secret'
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($clientId) -and
+            -not [string]::IsNullOrWhiteSpace($tenantId) -and
+            $env:GITHUB_ACTIONS -eq 'true') {
+            $createArgs += @('--githubFederated', '--applicationId', $clientId, '--tenant', $tenantId)
+            $authenticationDescription = 'GitHub federated service principal'
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($clientId) -and
+            -not [string]::IsNullOrWhiteSpace($tenantId) -and
+            $env:TF_BUILD -eq 'True' -and
+            [string]::IsNullOrWhiteSpace($env:AZURE_FEDERATED_TOKEN_FILE)) {
+            $createArgs += @('--azureDevOpsFederated', '--applicationId', $clientId, '--tenant', $tenantId)
+            $authenticationDescription = 'Azure DevOps federated service principal'
+        }
+        else {
+            $createArgs += '--managedIdentity'
+        }
+        $createArgs += @('--name', $ProfileName)
         if (-not [string]::IsNullOrWhiteSpace($Url)) {
             $createArgs += @('--environment', $Url)
         }
+
+        Write-Host "##[group]Authenticating Power Apps CLI using $authenticationDescription"
         $createOutput = @(& $pacPath @createArgs 2>&1)
         $createExitCode = $LASTEXITCODE
 

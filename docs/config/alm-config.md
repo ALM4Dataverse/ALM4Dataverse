@@ -1213,13 +1213,18 @@ matching; unmatched patterns produce warnings.
 
 #### Authentication behavior for solution check
 
-ALM4Dataverse uses:
+BUILD initializes one PAC profile before running enabled checks. The sign-in mode
+matches the pipeline identity:
 
-```text
-pac auth create --managedIdentity
-```
+- A configured `AZURE_CLIENT_SECRET` uses the client ID and tenant service principal.
+- GitHub Actions OIDC uses `--githubFederated` with the client ID and tenant.
+- Azure DevOps federation without a federated-token file uses `--azureDevOpsFederated`.
+- Otherwise PAC uses `--managedIdentity`, which reads Default Azure Credential
+  (for example Azure CLI sign-in, managed identity, or a workload identity token file).
 
-This uses Default Azure Credential and is designed to pick up an existing Azure identity context (for example Azure CLI sign-in, managed identity, or workload identity federation). BUILD initializes the profile once before running enabled checks; if no non-interactive Azure identity context is available, solution check fails with a clear error.
+If no non-interactive Azure identity context is available, solution check fails with a
+clear error. BUILD validation is the usual way a GitHub Actions run receives the
+environment-scoped identity.
 
 > [!NOTE]
 > `connect.ps1` also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
