@@ -397,6 +397,30 @@ function Get-SetupCommandBinding {
     return Get-Command -Name $Name -CommandType Function -ErrorAction Stop
 }
 
+function Get-SetupWizardSubItemMarker {
+    # Keeps nested console rows visually distinct: branches use a tree branch,
+    # environments use a target marker, add actions use a plus and everything else
+    # falls back to the generic dash prefix.
+    param(
+        [Parameter(Mandatory)]$SubItem
+    )
+
+    $target = if ($null -ne $SubItem.PSObject.Properties['Target']) { $SubItem.Target } else { $null }
+    $targetKind = if ($null -ne $target -and $null -ne $target.PSObject.Properties['Kind']) { [string]$target.Kind } else { '' }
+    switch ($targetKind) {
+        'Branch' { return '├' }
+        'DevEnvironment' { return '▸' }
+        'BuildValidation' { return '▸' }
+        'DeploymentEnvironment' { return '▸' }
+    }
+
+    if ($null -ne $SubItem.PSObject.Properties['Icon'] -and [string]$SubItem.Icon -eq 'plus') {
+        return '+'
+    }
+
+    return '-'
+}
+
 function Invoke-SetupWizard {
     <#
     .SYNOPSIS
@@ -407,10 +431,12 @@ function Invoke-SetupWizard {
         LockAfterCompletion prevents repeating one-time setup actions. Summary may
         be a string or scriptblock; scriptblocks are evaluated each time the menu is
         rendered. SubItems may be a scriptblock returning ordered objects with Label,
-        Depth, and Target properties. These rows appear indented beneath their parent.
-        Top-level steps render in bright white; depth 1 branches use magenta, while
-        deeper environment rows keep the standard menu color. Selecting one passes
-        Target as the Action's first argument.
+        Depth, and Target properties. These rows appear indented beneath their parent
+        with a leading marker: a branch glyph for branches, a target glyph for
+        environments, a plus for add actions and a dash otherwise. Top-level steps
+        render in bright white; depth 1 branches use magenta, while deeper environment
+        rows keep the standard menu color. Selecting one passes Target as the Action's
+        first argument.
         Steps may provide
         HelpDocRelativePath and HelpRef to select their own help page and documentation
         revision. InputSignature may be a scriptblock or value identifying the inputs a
@@ -653,7 +679,8 @@ function Invoke-SetupWizard {
                             throw "Setup step '$($stepNames[$stepIndex])' returned an invalid SubItems entry."
                         }
 
-                        $subItemMenuText = ('  ' * $subItemDepth) + $subItemLabel
+                        $subItemMarker = Get-SetupWizardSubItemMarker -SubItem $subItem
+                        $subItemMenuText = ('  ' * $subItemDepth) + "$subItemMarker $subItemLabel"
                         $stepMenuItems += $subItemMenuText
                         # Top-level steps are bright white, so the first nested level
                         # uses magenta and deeper environment rows keep the terminal

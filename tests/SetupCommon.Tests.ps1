@@ -1991,18 +1991,27 @@ Describe 'Setup wizard navigation menu' {
         $result | Should -Be applied
         $script:wizardMenuItems[0] | Should -Be @(
             '• Configure branches, dev and deployment envs'
-            '  main'
-            '    DEV: Dev-main (main)'
+            '  ├ main'
+            '    ▸ DEV: Dev-main (main)'
             'Apply changes (finish all setup steps first) - Not ready'
             'Exit without applying changes'
         )
         $script:wizardMenuItems[1][2] | Should -Be '✓ Configure branches, dev and deployment envs'
-        $script:wizardItemStyles[0]['  main'] | Should -Be 'magenta'
+        $script:wizardItemStyles[0]['  ├ main'] | Should -Be 'magenta'
         $script:wizardItemStyles[0]['• Configure branches, dev and deployment envs'] | Should -Be 'white'
-        $script:wizardItemStyles[0].ContainsKey('    DEV: Dev-main (main)') | Should -BeFalse
+        $script:wizardItemStyles[0].ContainsKey('    ▸ DEV: Dev-main (main)') | Should -BeFalse
         $script:selectedMenuTargets.Count | Should -Be 1
         $script:selectedMenuTargets[0].Kind | Should -Be DevEnvironment
         $script:selectedMenuTargets[0].BranchName | Should -Be main
+    }
+
+    It 'uses a type-specific marker for every nested console row' {
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'Branch' } }) | Should -Be '├'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DevEnvironment' } }) | Should -Be '▸'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'BuildValidation' } }) | Should -Be '▸'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DeploymentEnvironment' } }) | Should -Be '▸'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'Solution' } }) | Should -Be '-'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Icon = 'plus'; Target = [pscustomobject]@{ Kind = 'AddBranch' } }) | Should -Be '+'
     }
 
     It 'shows an unavailable shared repository as incomplete with its reason until selected' {
