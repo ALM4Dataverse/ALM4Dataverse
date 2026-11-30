@@ -386,7 +386,80 @@ list; both start the matching add flow directly from the setup map.
 
    ![GitHub branch-to-environment mapping table](./screenshots/branch-mapping.png)
 
-   ### 6. Configure organization and Power Platform settings
+### 6. Configure solutions
+
+This optional step is **Recommended** while no solution is selected. Each selected solution
+is a selectable subitem with a solution icon; **Add solution** opens the solution picker
+directly from the setup map. Choose a branch with a DEV environment as the discovery
+source, then select and order the solutions. The summary shows them in dependency order.
+See [solutions configuration](../config/alm-config.md#solutions).
+
+![Setup map with solution subitems](./screenshots/solutions-main-menu.png)
+
+When more than one branch has a DEV environment, choose which branch supplies the
+solutions. GitHub and Azure DevOps label the same choice slightly differently.
+
+![Choosing the GitHub branch for solution discovery](./screenshots/github-solutions-discovery-branch.png)
+
+![Choosing the Azure DevOps branch for solution discovery](./screenshots/azdo-solutions-discovery-branch.png)
+
+Setup then confirms or asks for the DEV environment that contains the unmanaged
+solutions.
+
+![Selecting the DEV environment for solution discovery](./screenshots/solutions-dev-environment.png)
+
+**Add a solution** lists every unmanaged solution that is not already selected.
+
+![Selecting a solution to add](./screenshots/solutions-add-solution.png)
+
+The **Manage solutions** menu lists each selected solution in dependency order, and the
+table above it summarises the advanced settings for every solution. Select one to move it
+up or down, remove it, or open its advanced settings instead of editing the whole list at
+once. The setup map also shows only the non-default settings under **Configure solutions**.
+
+![Selecting and ordering managed solutions](./screenshots/solutions-configuration.png)
+
+![Per-solution action menu](./screenshots/solution-actions-menu.png)
+
+#### Advanced solution settings
+
+The advanced settings screen edits the supported per-solution `alm-config.psd1` values
+without touching mappings, other checker options, or unrelated custom properties. Each
+menu item shows the current value:
+
+- `deployUnmanaged`
+- `serviceAccountUpnConfigKey`
+- `codeApps` and `codeAppPublishMethod`
+- `solutionCheck.enabled`
+
+![Advanced solution settings menu](./screenshots/solution-advanced-settings.png)
+
+![Managed or unmanaged package choice](./screenshots/solution-deploy-mode.png)
+
+The service-account key is optional; when no override is configured, deployment uses the
+default service account.
+
+![Service-account configuration key choices](./screenshots/solution-service-account-menu.png)
+
+![Service-account configuration key prompt](./screenshots/solution-service-account.png)
+
+Code App paths are validated against the repository. Each project must contain
+`package.json`, a package lockfile, and `power.config.json`; invalid paths are rejected
+without changing the configured values. Code Apps can also be discovered and edited from
+the [component mapping step](component-mappings.md).
+
+![Code App path choices](./screenshots/solution-code-app-paths-menu.png)
+
+![Code App paths prompt](./screenshots/solution-code-app-paths.png)
+
+![Code App publish method choices](./screenshots/solution-code-app-publish-method.png)
+
+![Per-solution solution-check override](./screenshots/solution-check-override.png)
+
+Changes are written when setup applies the repository change; existing mappings and other
+checker settings are retained.
+
+### 7. Configure organization and Power Platform settings
 
 This optional step manages the `organizationSettings`, `orgDbOrgSettings`,
 `powerPlatformSettings` and `postDeploy*` maps. Each configured setting is a selectable
@@ -400,16 +473,6 @@ picker is searchable and shows catalog metadata. See
 ![Managing a configured setting](./screenshots/configuration-settings-item-menu.png)
 
 ![Searchable setting catalog](./screenshots/configuration-settings-catalog.png)
-
-### 7. Configure solutions
-
-This optional step is **Recommended** while no solution is selected. Each selected solution
-is a selectable subitem with a solution icon; **Add solution** opens the solution picker
-directly from the setup map. Choose a branch with a DEV environment as the discovery
-source, then select and order the solutions. The summary shows them in dependency order.
-See [solutions configuration](../config/alm-config.md#solutions).
-
-![Selecting and ordering managed solutions](./screenshots/solutions-configuration.png)
 
 ### 8. Configure plug-ins, Code Apps and web resources
 

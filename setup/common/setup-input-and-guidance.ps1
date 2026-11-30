@@ -119,15 +119,18 @@ function Select-FromMenu {
         Skips prompt-specific guidance when a section panel is already visible. If no
         panel is present, concise default menu guidance is still shown.
     .PARAMETER ActionItems
-        Places matching choices in a separate, bold cyan action group after a grey
-        separator. The choices remain selectable and results still map to their
-        original Items indexes.
+        Places matching choices in a separate action group after a grey separator.
+        The choices remain selectable and results still map to their original Items
+        indexes. Like other top-level choices they render in bright white.
     .PARAMETER DimItems
         Displays matching choices in grey. Callers remain responsible for preventing
         unavailable choices from running.
     .PARAMETER ItemStyles
         Optional map from original item text to a Spectre style applied after escaping.
-        Use it to distinguish nested menu levels. DimItems takes precedence.
+        Use it to distinguish nested menu levels. Top-level choices render in bright
+        white when no map is supplied; with a map, only listed choices and action items
+        receive an explicit style, so deeper rows can keep the terminal default.
+        DimItems takes precedence.
     .PARAMETER ActionSectionTitle
         Separator text preceding the optional action group.
     .PARAMETER ActionSectionFirst
@@ -186,6 +189,7 @@ function Select-FromMenu {
     }
 
     $prompt = [Spectre.Console.SelectionPrompt[string]]::new()
+    $prompt.HighlightStyle = [Spectre.Console.Style]::Parse('bold white on blue')
     $prompt.MoreChoicesText = ''
     $prompt.WrapAround = ($effectiveItems.Count -gt 1)
     $hasActionSection = @($effectiveItems | Where-Object { $ActionItems -contains $_ }).Count -gt 0
@@ -239,8 +243,10 @@ function Select-FromMenu {
                 $displayItem = "[$itemStyle]$displayItem[/]"
             }
         }
+        elseif ($null -eq $ItemStyles -or ($hasActionSection -and $ActionItems -contains $item)) {
+            $displayItem = "[white]$displayItem[/]"
+        }
         if ($hasActionSection -and $ActionItems -contains $item) {
-            $displayItem = "[bold deepskyblue1]$displayItem[/]"
             $actionDisplayItems += $displayItem
         }
         else {
@@ -293,7 +299,9 @@ function Select-FromMenu {
 
         $selectedEffectiveIndex = -1
         for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveDisplayItems.Count; $effectiveIndex++) {
-            if ($effectiveDisplayItems[$effectiveIndex] -ceq $selectedDisplayValue) {
+            if ($effectiveDisplayItems[$effectiveIndex] -ceq $selectedDisplayValue -or
+                $effectiveItems[$effectiveIndex] -ceq $selectedDisplayValue -or
+                (ConvertTo-SpectreMarkupLiteral -Text $effectiveItems[$effectiveIndex]) -ceq $selectedDisplayValue) {
                 $selectedEffectiveIndex = $effectiveIndex
                 break
             }

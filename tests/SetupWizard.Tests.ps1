@@ -903,6 +903,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     It 'makes settings, solutions and data optional with direct add subitems' {
         Mock Invoke-SetupWizard {
             $steps = @($Steps)
+            $script:optionalStepNames = @($steps.Name)
             $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
             $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure organization and Power Platform settings' })[0]
             $script:optionalSolutionsStep = @($steps | Where-Object { $_.Name -eq 'Configure solutions' })[0]
@@ -933,6 +934,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
         $script:optionalSolutionWarning | Should -Match '^Recommended'
+        [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
+            Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure organization and Power Platform settings'))
     }
 
     It 'keeps per-branch environment settings inside the branch and environment step' {

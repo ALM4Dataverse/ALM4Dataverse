@@ -397,6 +397,30 @@ function Get-SetupCommandBinding {
     return Get-Command -Name $Name -CommandType Function -ErrorAction Stop
 }
 
+function Get-SetupWizardSubItemMarker {
+    # Keeps nested console rows visually distinct: branches use a tree branch,
+    # environments use a target marker, add actions use a plus and everything else
+    # falls back to the generic dash prefix.
+    param(
+        [Parameter(Mandatory)]$SubItem
+    )
+
+    $target = if ($null -ne $SubItem.PSObject.Properties['Target']) { $SubItem.Target } else { $null }
+    $targetKind = if ($null -ne $target -and $null -ne $target.PSObject.Properties['Kind']) { [string]$target.Kind } else { '' }
+    switch ($targetKind) {
+        'Branch' { return '├' }
+        'DevEnvironment' { return '▸' }
+        'BuildValidation' { return '▸' }
+        'DeploymentEnvironment' { return '▸' }
+    }
+
+    if ($null -ne $SubItem.PSObject.Properties['Icon'] -and [string]$SubItem.Icon -eq 'plus') {
+        return '+'
+    }
+
+    return '-'
+}
+
 function Invoke-SetupWizard {
     <#
     .SYNOPSIS
@@ -407,9 +431,12 @@ function Invoke-SetupWizard {
         LockAfterCompletion prevents repeating one-time setup actions. Summary may
         be a string or scriptblock; scriptblocks are evaluated each time the menu is
         rendered. SubItems may be a scriptblock returning ordered objects with Label,
-        Depth, and Target properties. These rows appear indented beneath their parent;
-        depth 1 branches use bright white, while deeper environment rows keep the
-        standard menu color. Selecting one passes Target as the Action's first argument.
+        Depth, and Target properties. These rows appear indented beneath their parent
+        with a leading marker: a branch glyph for branches, a target glyph for
+        environments, a plus for add actions and a dash otherwise. Top-level steps
+        render in bright white; depth 1 branches use magenta, while deeper environment
+        rows keep the standard menu color. Selecting one passes Target as the Action's
+        first argument.
         Steps may provide
         HelpDocRelativePath and HelpRef to select their own help page and documentation
         revision. InputSignature may be a scriptblock or value identifying the inputs a
@@ -596,7 +623,9 @@ function Invoke-SetupWizard {
                         }
                         $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
                     }
-                    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }
+                    $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
+                    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($completedSteps[$stepIndex]) { '✓' } elseif ($isOptionalStep) { '' } else { '•' }
+                    $statusPrefix = if ([string]::IsNullOrWhiteSpace($statusLabel)) { '' } else { "$statusLabel " }
 
                     $lockedAfterCompletion = (
                         $stepProperties -contains 'LockAfterCompletion' -and
@@ -609,14 +638,17 @@ function Invoke-SetupWizard {
                         ($requireSequentialSteps -and $stepIndex -gt ($furthestStepIndex + 1))
                     )
                     $stepMenuItem = if ($subItems.Count -gt 0) {
-                        "$statusLabel $($stepNames[$stepIndex])"
+                        "$statusPrefix$($stepNames[$stepIndex])"
                     }
                     else {
-                        "$statusLabel $($stepNames[$stepIndex]) - $summaryText"
+                        "$statusPrefix$($stepNames[$stepIndex]) - $summaryText"
                     }
                     $stepMenuItems += $stepMenuItem
                     if (-not [string]::IsNullOrWhiteSpace($warningText)) {
                         $subItemStyles[$stepMenuItem] = 'yellow'
+                    }
+                    else {
+                        $subItemStyles[$stepMenuItem] = 'white'
                     }
                     if ($isStepUnavailable) {
                         $dimMenuItems += $stepMenuItem
@@ -647,13 +679,14 @@ function Invoke-SetupWizard {
                             throw "Setup step '$($stepNames[$stepIndex])' returned an invalid SubItems entry."
                         }
 
-                        $subItemMenuText = ('  ' * $subItemDepth) + $subItemLabel
+                        $subItemMarker = Get-SetupWizardSubItemMarker -SubItem $subItem
+                        $subItemMenuText = ('  ' * $subItemDepth) + "$subItemMarker $subItemLabel"
                         $stepMenuItems += $subItemMenuText
-                        # Branches are the bright top level of a nested group; their
-                        # environment rows use the standard menu color so the selection
-                        # highlight remains unambiguous.
+                        # Top-level steps are bright white, so the first nested level
+                        # uses magenta and deeper environment rows keep the terminal
+                        # default to preserve the visual hierarchy.
                         if ($subItemDepth -eq 1) {
-                            $subItemStyles[$subItemMenuText] = 'bold white'
+                            $subItemStyles[$subItemMenuText] = 'magenta'
                         }
                         if ($isStepUnavailable) {
                             $dimMenuItems += $subItemMenuText

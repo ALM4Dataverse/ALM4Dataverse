@@ -1059,10 +1059,11 @@ function Select-SetupE2eMenuItem {
         $targetOnScreen = @($lines | Where-Object { $_ -match $escaped }).Count -gt 0
         $searchable = @($lines | Where-Object { $_ -match 'Start typing to filter options|Type=filter' }).Count -gt 0
 
-        # Filter only after the menu and the target have rendered. The filter redraws
-        # one short list, so the final Enter has much less redraw lag than repeated Down
-        # presses on a long menu with branch and environment sub-items.
-        if ($filterState -eq 'None' -and $searchable -and $hasMenuSelection -and $targetOnScreen) {
+        # Filter once a searchable menu is rendered. Long menus put the target below
+        # the visible window, so requiring it on screen first would walk the highlight
+        # into unrelated steps without ever revealing it. The filter redraws one short
+        # list, so the final Enter has much less redraw lag than repeated Down presses.
+        if ($filterState -eq 'None' -and $searchable -and $hasMenuSelection) {
             Send-SetupE2eInput -Session $Session -InputText $Text
             $filterState = 'Filtered'
             if ($SettleMilliseconds -gt 0) {
@@ -1228,12 +1229,22 @@ function Write-SetupE2eLauncher {
         [Parameter()][string[]]$SetupArguments = @()
     )
 
-    $argumentLiterals = @($SetupArguments | ForEach-Object { ConvertTo-PowerShellLiteral -Value $_ }) -join ', '
-    $invokeLine = if ($argumentLiterals.Length -gt 0) {
-        "& $(ConvertTo-PowerShellLiteral -Value $SetupScriptPath) $argumentLiterals"
+    # Switch names must stay unquoted: a quoted '-Console' binds as a positional
+    # string value, which silently leaves setup in its default browser mode.
+    $argumentTokens = @($SetupArguments | ForEach-Object {
+            if ($_ -match '^-[A-Za-z][A-Za-z0-9]*$') {
+                $_
+            }
+            else {
+                ConvertTo-PowerShellLiteral -Value $_
+            }
+        })
+    $setupScriptLiteral = ConvertTo-PowerShellLiteral -Value $SetupScriptPath
+    $invokeLine = if ($argumentTokens.Count -gt 0) {
+        "& $setupScriptLiteral $($argumentTokens -join ' ')"
     }
     else {
-        "& $(ConvertTo-PowerShellLiteral -Value $SetupScriptPath)"
+        "& $setupScriptLiteral"
     }
 
     $content = @"

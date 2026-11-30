@@ -741,27 +741,6 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
-                Name = 'Configure organization and Power Platform settings'
-                HelpDocRelativePath = 'docs/setup/configuration-settings.md'
-                IsOptional = $true
-                InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
-                Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
-                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
-                Action = {
-                    param($menuTarget)
-                    $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
-                        [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
-                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
-                    $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
-                        -InitialSettings $wizardState.ConfigurationSettings `
-                        -DevEnvironmentUrl $devEnvironmentUrl `
-                        -TenantId $TenantId `
-                        -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
-                        -HelpRef $ALM4DataverseRef `
-                        -InitialEditTarget $menuTarget
-                }
-            },
-            [pscustomobject]@{
                 Name = 'Configure solutions'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
@@ -785,11 +764,22 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Action = {
                     param($menuTarget)
-                    $initialSolutionAction = if (
-                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind') -eq 'AddSolution'
-                    ) { 'Add' } else { '' }
+                    $menuTargetKind = [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind')
+                    $initialSolutionAction = if ($menuTargetKind -eq 'AddSolution') { 'Add' } else { '' }
+                    $initialSolutionName = if ($menuTargetKind -eq 'Solution') {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'SolutionName')
+                    }
+                    else { '' }
                     Write-Section `
                         -Message 'Configure solutions'
+
+                    if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
+                                -SolutionData $wizardState.SolutionResult `
+                                -SolutionName $initialSolutionName `
+                                -RepositoryRoot $CloneRoot `
+                                -HelpRef $ALM4DataverseRef)) {
+                        return
+                    }
 
                     $candidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
                     if ($candidateBranches.Count -eq 0) {
@@ -830,7 +820,9 @@ function Invoke-GitHubBranchAwareSetup {
                             -ExistingConfigPath $existingConfigPath `
                             -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
                             -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
-                            -InitialAction $initialSolutionAction
+                            -InitialAction $initialSolutionAction `
+                            -InitialSolutionName $initialSolutionName `
+                            -RepositoryRoot $CloneRoot
                     }
                     $wizardState.ComponentCandidates = @()
                     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))
@@ -846,6 +838,27 @@ function Invoke-GitHubBranchAwareSetup {
                             Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
                         }
                     }
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure organization and Power Platform settings'
+                HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+                IsOptional = $true
+                InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
+                Action = {
+                    param($menuTarget)
+                    $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
+                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                    $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
+                        -InitialSettings $wizardState.ConfigurationSettings `
+                        -DevEnvironmentUrl $devEnvironmentUrl `
+                        -TenantId $TenantId `
+                        -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                 }
             },
             [pscustomobject]@{

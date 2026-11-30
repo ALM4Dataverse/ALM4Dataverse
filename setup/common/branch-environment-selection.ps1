@@ -1215,9 +1215,10 @@ function Get-SetupSolutionMenuItems {
     .SYNOPSIS
         Creates selectable entries for selected solutions and adding another solution.
     .DESCRIPTION
-        Lists each configured solution in dependency order and always appends an
-        Add solution entry. Selecting a solution opens the ordered solution editor;
-        the Add entry starts that editor at its add action.
+        Lists each configured solution in dependency order with a compact summary of
+        settings that differ from the defaults, and always appends an Add solution
+        entry. Selecting a solution opens its move, remove and advanced settings menu;
+        the Add entry starts the ordered solution editor at its add action.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured solutions collection.')]
     [CmdletBinding()]
@@ -1232,22 +1233,18 @@ function Get-SetupSolutionMenuItems {
             continue
         }
 
-        $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'name')
-        if ([string]::IsNullOrWhiteSpace($solutionName)) {
-            $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'UniqueName')
-        }
-        if ([string]::IsNullOrWhiteSpace($solutionName)) {
-            $solutionName = [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'uniquename')
-        }
-        if ([string]::IsNullOrWhiteSpace($solutionName) -and $solution -is [string]) {
-            $solutionName = [string]$solution
-        }
+        $solutionName = Get-SetupSolutionIdentity -Solution $solution
         if ([string]::IsNullOrWhiteSpace($solutionName)) {
             continue
         }
 
+        $summary = Get-SetupSolutionAdvancedSettingsSummary -Entry $solution -Compact
+        $label = Get-SetupSolutionLabel -Solution $solution
+        if (-not [string]::IsNullOrWhiteSpace($summary)) {
+            $label = "$label - $summary"
+        }
         $menuItems += [pscustomobject]@{
-            Label  = $solutionName
+            Label  = $label
             Depth  = 1
             Icon   = 'solution'
             Target = [pscustomobject]@{

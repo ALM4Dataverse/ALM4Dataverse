@@ -8,13 +8,17 @@ function Get-DataverseSolutionsSelection {
     .NOTES
     Existing config seeds only solutions still discoverable. An empty selection is a
     valid empty Solutions list; environment cancellation and connection failures throw.
+    InitialSolutionName opens one selected solution's move, remove and advanced settings
+    actions; RepositoryRoot enables Code App validation in those settings.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][string]$ExistingConfigPath,
         [Parameter()][string]$ExistingEnvironmentUrl,
         [Parameter()][AllowNull()][object]$ExistingEnvironmentConfiguration,
-        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = ''
+        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = '',
+        [Parameter()][string]$InitialSolutionName,
+        [Parameter()][string]$RepositoryRoot
     )
 
     if ([string]::IsNullOrWhiteSpace($ExistingEnvironmentUrl) -and $null -ne $ExistingEnvironmentConfiguration) {
@@ -79,12 +83,18 @@ function Get-DataverseSolutionsSelection {
         }
 
         $selectedSolutions = @()
+        $solutionSettings = @{}
 
         if ($ExistingConfigPath -and (Test-Path -LiteralPath $ExistingConfigPath)) {
             try {
                 $existingConfig = Import-PowerShellDataFile -Path $ExistingConfigPath
                 foreach ($existing in @($existingConfig.solutions)) {
-                    $match = $userSolutions | Where-Object { $_.uniquename -eq $existing.name } | Select-Object -First 1
+                    if ($null -eq $existing) { continue }
+                    $existingName = [string](Get-OptionalObjectPropertyValue -InputObject $existing -PropertyName 'name')
+                    if (-not [string]::IsNullOrWhiteSpace($existingName) -and -not $solutionSettings.Contains($existingName)) {
+                        $solutionSettings[$existingName] = Copy-SetupDataValue -Value $existing
+                    }
+                    $match = $userSolutions | Where-Object { $_.uniquename -eq $existingName } | Select-Object -First 1
                     if ($match) {
                         $selectedSolutions += $match
                     }
@@ -104,7 +114,11 @@ function Get-DataverseSolutionsSelection {
         $selectedSolutions = @(Select-OrderedSolution `
                 -AvailableSolutions $userSolutions `
                 -InitiallySelectedSolutions $selectedSolutions `
-                -InitialAction $InitialAction)
+                -InitialAction $InitialAction `
+                -InitialSolutionName $InitialSolutionName `
+                -SolutionSettings $solutionSettings `
+                -RepositoryRoot $RepositoryRoot `
+                -HelpRef $ALM4DataverseRef)
 
         if ($selectedSolutions.Count -eq 0) {
             Write-Host "No solutions selected." -ForegroundColor Yellow
@@ -113,35 +127,14 @@ function Get-DataverseSolutionsSelection {
 
         Write-Host "Final selection:"
         foreach ($sol in $selectedSolutions) {
-            Write-Host "  - $($sol.friendlyname) ($($sol.uniquename))"
+            Write-Host "  - $(Get-SetupSolutionLabel -Solution $sol)"
         }
 
-        # Convert to the format needed for alm-config.psd1
-        $configSolutions = @()
-        $existingConfigSolutions = @()
-        if ($ExistingConfigPath -and (Test-Path -LiteralPath $ExistingConfigPath)) {
-            try {
-                $existingConfigSolutions = @((Import-PowerShellDataFile -Path $ExistingConfigPath).solutions)
-            }
-            catch {
-                $existingConfigSolutions = @()
-            }
-        }
-        foreach ($sol in $selectedSolutions) {
-            $existingConfigSolution = @($existingConfigSolutions | Where-Object { [string]$_.name -ieq [string]$sol.uniquename } | Select-Object -First 1)
-            if ($existingConfigSolution.Count -gt 0) {
-                $configSolution = Copy-SetupDataValue -Value $existingConfigSolution[0]
-                $configSolution['name'] = $sol.uniquename
-                if (-not $configSolution.ContainsKey('deployUnmanaged')) { $configSolution['deployUnmanaged'] = $false }
-                $configSolutions += $configSolution
-            }
-            else {
-                $configSolutions += @{
-                    name            = $sol.uniquename
-                    deployUnmanaged = $false
-                }
-            }
-        }
+        # Convert to the format needed for alm-config.psd1, retaining settings the
+        # action menu edited and the transient IDs used by component discovery.
+        $configSolutions = @(ConvertTo-SetupSolutionConfigEntry `
+                -SelectedSolutions $selectedSolutions `
+                -ExistingSolutions @($solutionSettings.Values))
 
         return [pscustomobject]@{ Solutions = $configSolutions; SolutionRecords = @($selectedSolutions); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
 
