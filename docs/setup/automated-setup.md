@@ -489,8 +489,7 @@ The fail threshold is chosen from the supported severities.
 
 ![Solution Checker fail threshold](./screenshots/solution-checker-threshold-menu.png)
 
-Geography and rule set are typed values; leaving one empty restores the shipped default or
-global inheritance.
+Geography and rule set are typed values; leaving one empty restores the shipped default.
 
 ![Solution Checker geography](./screenshots/solution-checker-geo-prompt.png)
 
