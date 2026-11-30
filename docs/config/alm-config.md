@@ -157,6 +157,26 @@ excluded, and secret values are never displayed. Previewing writes only to a tem
 directory. If applying changes fails, setup returns to the menu with selections
 retained; branch publications that already succeeded are not rolled back.
 
+#### Configuration ownership
+
+Setup reports ownership for every setting present in `alm-config.psd1` during
+guidance and preview:
+
+- **Setup-managed**: provider, shared-source metadata, provider options, branches,
+  solutions, data, and the six guided organization/Power Platform setting maps.
+- **Preserved-but-not-editable**: supported runtime options such as `assets`,
+  `hooks`, `build`, `export`, the advanced members of `solutionCheck`, dependency/
+  version settings, and solution `mappings`. Edit these manually and rerun setup
+  or `-ApplyConfig`. Setup manages `solutionCheck.enabled` when BUILD validation
+  is configured.
+- **Unsupported**: unknown keys. Setup reports them so they are not mistaken for
+  guided configuration, but preserves their source text and value.
+
+Updating a managed section never resets a preserved or unsupported setting.
+Configuration is imported as restricted PowerShell data; setup does not execute
+scriptblocks from the file. Mappings are intentionally preserved manual
+configuration and are not offered by the guided solution editor.
+
 The legacy top-level `buildValidation.baselineRelease` remains a fallback for
 older configurations. New setup writes the baseline under each branch's
 `buildValidation` entry. `solutionCheck.enabled` remains the global switch for

@@ -169,6 +169,8 @@ function Get-AzDoSetupArtifactsPreview {
         -BranchStates $BranchStates `
         -ProviderOptions $ProviderOptions `
         -ConfigurationSettings $ConfigurationSettings
+    $configurationOwnership = Get-AlmConfigSetupOwnership `
+        -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
@@ -219,6 +221,7 @@ function Get-AzDoSetupArtifactsPreview {
 
         return [pscustomobject]@{
             FileChanges = @(Get-SetupRepositoryFileChange -RepositoryRoot $RepoRoot -PreviewRoot $previewRoot -RelativePaths $previewRelativePaths)
+            ConfigurationOwnership = @($configurationOwnership)
         }
     }
     finally {

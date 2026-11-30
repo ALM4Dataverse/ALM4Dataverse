@@ -796,12 +796,16 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solution source branch'    = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                         'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
                         'Data entries'              = [string]@($wizardState.DataEntries).Count
+                        'Configuration ownership'   = Get-AlmConfigSetupOwnershipSummary -Ownership @((Get-OptionalObjectPropertyValue -InputObject $artifactPreview -PropertyName 'ConfigurationOwnership'))
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                         'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
                         'Files to delete'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
                         'Deferred resource changes' = [string]$resourceChanges.Count
                     })
+                    foreach ($ownership in @((Get-OptionalObjectPropertyValue -InputObject $artifactPreview -PropertyName 'ConfigurationOwnership') | Where-Object Status -ne 'Managed')) {
+                        Write-Host "  $($ownership.Path): $($ownership.Ownership) - $($ownership.Description)" -ForegroundColor Yellow
+                    }
 
                     Show-BranchEnvironmentMappingTable -BranchMappings @($wizardState.BranchStates | ForEach-Object {
                         [pscustomobject]@{

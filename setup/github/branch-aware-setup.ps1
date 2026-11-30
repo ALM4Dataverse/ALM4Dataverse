@@ -1160,11 +1160,15 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Data entries'            = [string]@($wizardState.DataEntries).Count
+                            'Configuration ownership' = Get-AlmConfigSetupOwnershipSummary -Ownership @((Get-OptionalObjectPropertyValue -InputObject $artifactPreview -PropertyName 'ConfigurationOwnership'))
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
                             'Files to delete'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Deleted' }).Count
                             'Deferred resource changes' = [string]$resourceChanges.Count
                         })
+                        foreach ($ownership in @((Get-OptionalObjectPropertyValue -InputObject $artifactPreview -PropertyName 'ConfigurationOwnership') | Where-Object Status -ne 'Managed')) {
+                            Write-Host "  $($ownership.Path): $($ownership.Ownership) - $($ownership.Description)" -ForegroundColor Yellow
+                        }
 
                         Show-BranchEnvironmentMappingTable -BranchMappings $branchMappingsForReview
                         Write-Host ''

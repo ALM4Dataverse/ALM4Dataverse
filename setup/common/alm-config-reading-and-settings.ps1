@@ -17,6 +17,145 @@ function Get-AlmConfigForSetup {
     }
 }
 
+function Get-AlmConfigSetupOwnership {
+    <#
+    .SYNOPSIS
+        Reports which committed configuration values setup manages or preserves.
+    .DESCRIPTION
+        Configuration is deliberately classified at the root-key boundary. Setup
+        edits the managed keys and leaves supported manual keys, including solution
+        mappings, untouched. Unknown keys are reported but remain untouched.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
+    )
+
+    $managedKeys = @(
+        'provider', 'repository', 'ref',
+        'GitHubUseEnvironments', 'GitHubDeploymentPromotionMode',
+        'GitHubUseRepositoryVariablePrefix', 'GitHubUseImmutableWifSubject',
+        'azDOUseAlm4DataverseExtension', 'branches', 'solutions', 'data',
+        'organizationSettings', 'orgDbOrgSettings', 'powerPlatformSettings',
+        'postDeployOrganizationSettings', 'postDeployOrgDbOrgSettings',
+        'postDeployPowerPlatformSettings'
+    )
+    $supportedKeys = @(
+        $managedKeys +
+        'assets', 'hooks', 'scriptDependencies', 'pacCliVersion', 'nugetDependencies',
+        'nodeVersion', 'importTimeoutSeconds', 'dataJobs', 'buildVersion', 'export',
+        'build', 'solutionCheck', 'buildValidation'
+    ) | Sort-Object -Unique
+
+    $ownership = @()
+    foreach ($key in @($Configuration.Keys | Sort-Object)) {
+        $keyName = [string]$key
+        $partiallyManaged = $keyName -iin @('solutionCheck', 'buildValidation')
+        if ($managedKeys -contains $keyName) {
+            $status = 'Managed'
+            $description = 'Setup may edit this setting.'
+        }
+        elseif ($partiallyManaged) {
+            $status = 'PartiallyManaged'
+            $description = 'Setup edits a documented member and preserves the other members.'
+        }
+        elseif ($supportedKeys -contains $keyName) {
+            $status = 'Preserved'
+            $description = 'Supported configuration; edit it manually because setup does not expose it.'
+        }
+        else {
+            $status = 'Unsupported'
+            $description = 'Not part of the supported ALM4Dataverse configuration contract; setup preserves it.'
+        }
+
+        $ownership += [pscustomobject]@{
+            Path        = $keyName
+            Key         = $keyName
+            Status      = $status
+            Ownership   = switch ($status) {
+                'Managed' { 'Setup-managed' }
+                'PartiallyManaged' { 'Partially setup-managed' }
+                'Preserved' { 'Preserved-but-not-editable' }
+                default { 'Unsupported' }
+            }
+            Description = $description
+        }
+
+        if ($partiallyManaged -and $Configuration[$key] -is [System.Collections.IDictionary]) {
+            $managedMember = if ($keyName -ieq 'solutionCheck') { 'enabled' } else { 'baselineRelease' }
+            foreach ($member in $Configuration[$key].Keys) {
+                $memberPath = "$keyName.$member"
+                $memberStatus = if ([string]$member -ieq $managedMember) { 'Managed' } else { 'Preserved' }
+                $ownership += [pscustomobject]@{
+                    Path        = $memberPath
+                    Key         = [string]$member
+                    Status      = $memberStatus
+                    Ownership   = if ($memberStatus -eq 'Managed') { 'Setup-managed' } else { 'Preserved-but-not-editable' }
+                    Description = if ($memberStatus -eq 'Managed') { 'Setup may edit this setting.' } else { 'Supported configuration; edit it manually because setup does not expose it.' }
+                }
+            }
+        }
+
+        if ($keyName -ieq 'solutions' -and $Configuration[$key] -is [array]) {
+            foreach ($solution in @($Configuration[$key])) {
+                if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('mappings')) {
+                    $solutionName = [string]$solution['name']
+                    $mappingPath = "solutions[$solutionName].mappings"
+                    $ownership += [pscustomobject]@{
+                        Path        = $mappingPath
+                        Key         = 'mappings'
+                        Status      = 'Preserved'
+                        Ownership   = 'Preserved-but-not-editable'
+                        Description = 'Solution mappings are preserved and must be edited manually.'
+                    }
+                }
+            }
+        }
+    }
+
+    return @($ownership)
+}
+
+function Get-AlmConfigSetupOwnershipSummary {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object[]]$Ownership = @()
+    )
+
+    $preserved = @($Ownership | Where-Object Status -eq 'Preserved')
+    $unsupported = @($Ownership | Where-Object Status -eq 'Unsupported')
+    $parts = @()
+    if ($preserved.Count -gt 0) {
+        $parts += "$($preserved.Count) preserved manual setting(s)"
+    }
+    if ($unsupported.Count -gt 0) {
+        $parts += "$($unsupported.Count) unsupported setting(s)"
+    }
+    if ($parts.Count -eq 0) {
+        return 'All present settings are setup-managed'
+    }
+    return $parts -join '; '
+}
+
+function Write-AlmConfigSetupOwnershipGuidance {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][object[]]$Ownership = @()
+    )
+
+    $manualItems = @($Ownership | Where-Object Status -ne 'Managed')
+    if ($manualItems.Count -eq 0) {
+        return
+    }
+
+    Write-Host 'Configuration ownership: setup edits managed settings and preserves the following manual or unsupported settings:' -ForegroundColor Yellow
+    foreach ($item in $manualItems) {
+        Write-Host "  $($item.Path): $($item.Ownership)" -ForegroundColor Yellow
+    }
+}
+
 function ConvertFrom-AlmConfigContentForSetup {
     <#
     .SYNOPSIS

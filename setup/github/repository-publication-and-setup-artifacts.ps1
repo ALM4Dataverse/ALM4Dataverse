@@ -633,6 +633,8 @@ function Get-GitHubSetupArtifactsPreview {
         -BranchStates $BranchStates `
         -ProviderOptions $ProviderOptions `
         -ConfigurationSettings $ConfigurationSettings
+    $configurationOwnership = Get-AlmConfigSetupOwnership `
+        -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $BranchStates `
@@ -677,6 +679,7 @@ function Get-GitHubSetupArtifactsPreview {
 
         return [pscustomobject]@{
             FileChanges = @(Get-SetupRepositoryFileChange -RepositoryRoot $RepoRoot -PreviewRoot $previewRoot -RelativePaths $previewRelativePaths)
+            ConfigurationOwnership = @($configurationOwnership)
         }
     }
     finally {

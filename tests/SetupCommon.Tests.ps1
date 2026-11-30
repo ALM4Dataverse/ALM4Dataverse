@@ -3405,6 +3405,52 @@ Describe 'Setup configuration and validation helpers' {
             Should -Throw '*Unsupported ALM configuration data value type*'
     }
 
+    It 'reports managed, preserved and unsupported configuration ownership without executing values' {
+        $configuration = [ordered]@{
+            provider = 'GitHub'
+            solutionCheck = @{ enabled = $true; ruleSet = 'Solution Checker' }
+            solutions = @(@{ name = 'Example'; mappings = @(@{ type = 'Folder' }) })
+            customSetting = 'preserve me'
+        }
+
+        $ownership = @(Get-AlmConfigSetupOwnership -Configuration $configuration)
+
+        ($ownership | Where-Object Path -eq 'provider').Status | Should -Be Managed
+        ($ownership | Where-Object Path -eq 'solutionCheck').Ownership | Should -Be 'Partially setup-managed'
+        ($ownership | Where-Object Path -eq 'solutionCheck.enabled').Ownership | Should -Be 'Setup-managed'
+        ($ownership | Where-Object Path -eq 'solutionCheck.ruleSet').Ownership | Should -Be 'Preserved-but-not-editable'
+        ($ownership | Where-Object Path -eq 'solutions[Example].mappings').Status | Should -Be Preserved
+        ($ownership | Where-Object Path -eq 'customSetting').Status | Should -Be Unsupported
+        Get-AlmConfigSetupOwnershipSummary -Ownership $ownership | Should -Be '2 preserved manual setting(s); 1 unsupported setting(s)'
+    }
+
+    It 'preserves manual and unknown settings while setup edits managed settings' {
+        $configPath = Join-Path $TestDrive 'ownership-preservation.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    provider = 'GitHub'
+    solutionCheck = @{ enabled = $true; ruleSet = 'Solution Checker' }
+    customSetting = 'keep me'
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(@{ type = 'Folder'; source = 'plugins'; destination = 'Plugins' })
+    })
+}
+'@
+
+        Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings @{
+            provider = 'azDO'
+            repository = 'shared'
+            ref = 'stable'
+            branches = @{ main = @{} }
+        } | Should -BeTrue
+
+        $configuration = Get-AlmConfigForSetup -ConfigPath $configPath
+        $configuration.solutionCheck.ruleSet | Should -Be 'Solution Checker'
+        $configuration.customSetting | Should -Be 'keep me'
+        $configuration.solutions[0].mappings[0].destination | Should -Be Plugins
+    }
+
     It 'declares the emitted branch-mapping element type for both strategies' -ForEach @(
         @{ Strategy = 'Simple'; ExpectedCount = 1 }
         @{ Strategy = 'GitflowLike'; ExpectedCount = 3 }
