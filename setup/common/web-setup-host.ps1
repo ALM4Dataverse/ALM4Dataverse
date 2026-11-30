@@ -2551,6 +2551,7 @@ function Get-SetupWebWizardStepView {
     )
 
     $properties = @($Step.PSObject.Properties.Name)
+    $isOptional = $properties -contains 'IsOptional' -and [bool]$Step.IsOptional
     $lockedAfterCompletion = (
         $properties -contains 'LockAfterCompletion' -and
         [bool]$Step.LockAfterCompletion -and
@@ -2665,6 +2666,9 @@ function Get-SetupWebWizardStepView {
     elseif ($Index -eq $CurrentStepIndex) {
         'Next'
     }
+    elseif ($isOptional) {
+        ''
+    }
     else {
         'Not started'
     }
@@ -2702,7 +2706,6 @@ function Get-SetupWebWizardView {
         [Parameter(Mandatory)][int]$FurthestStepIndex,
         [Parameter(Mandatory)][int]$CurrentStepIndex,
         [Parameter(Mandatory)][bool]$RequireSequentialSteps,
-        [Parameter(Mandatory)][bool]$AllStepsCompleted,
         [Parameter()][object[]]$Actions = @(),
         [Parameter()][string]$Notice,
         [Parameter()][ValidateSet('info', 'error')][string]$NoticeTone = 'info'
@@ -2722,21 +2725,11 @@ function Get-SetupWebWizardView {
         }
     )
 
-    $completedCount = @($CompletedSteps | Where-Object { $_ }).Count
-    $totalCount = $CompletedSteps.Count
-    $percent = if ($totalCount -eq 0) { 100 } else { [Math]::Round(100.0 * $completedCount / $totalCount, 1) }
-
     return [ordered]@{
-        title    = $Title
-        progress = [ordered]@{
-            completed   = $completedCount
-            total       = $totalCount
-            percent     = $percent
-            allComplete = $AllStepsCompleted
-        }
-        steps    = @($stepViews)
-        actions  = @($Actions)
-        notice   = $Notice
+        title      = $Title
+        steps      = @($stepViews)
+        actions    = @($Actions)
+        notice     = $Notice
         noticeTone = $NoticeTone
     }
 }
@@ -2779,8 +2772,8 @@ function Invoke-SetupWebWizard {
         cards explain their prerequisite in a notice. Completion, input signatures,
         sequential constraints, preview, apply failure recovery, exit confirmation and
         nested return semantics match the console wizard. Without ApplyAction the
-        wizard executes steps in order while showing a progress trail, and Back returns
-        to the previous step.
+        wizard executes steps in order while showing the guided setup trail, and Back
+        returns to the previous step.
     .PARAMETER Steps
         Ordered setup step objects using the same properties as the console wizard.
     .PARAMETER ApplyAction
@@ -2849,7 +2842,6 @@ function Invoke-SetupWebWizard {
                     -FurthestStepIndex $furthestStepIndex `
                     -CurrentStepIndex $currentStepIndex `
                     -RequireSequentialSteps $true `
-                    -AllStepsCompleted $false `
                     -Actions $actions
                 $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
                 $script:SetupWebPrompt = $null
@@ -3016,7 +3008,6 @@ function Invoke-SetupWebWizard {
                 -FurthestStepIndex $furthestStepIndex `
                 -CurrentStepIndex $currentStepIndex `
                 -RequireSequentialSteps $requireSequential `
-                -AllStepsCompleted $allStepsCompleted `
                 -Actions @($actions) `
                 -Notice $notice `
                 -NoticeTone $noticeTone

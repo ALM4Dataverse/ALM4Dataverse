@@ -778,36 +778,6 @@ h3 {
   flex-wrap: wrap;
 }
 
-.wizard-progress {
-  min-width: 180px;
-  flex: 1;
-  max-width: 300px;
-}
-
-.wizard-progress-label {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 6px;
-  color: var(--neutral-foreground-3);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.progress-track {
-  height: 2px;
-  border-radius: 1px;
-  background: var(--neutral-background-4);
-  overflow: hidden;
-}
-
-.progress-fill {
-  height: 100%;
-  border-radius: 1px;
-  background: var(--brand-background);
-  transition: width var(--duration-fast) var(--curve-easy-ease);
-}
-
 .step-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
@@ -2900,12 +2870,8 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function renderWizardTrail(wizard) {
-    var progress = wizard.progress || {};
-    return '<div class="card" style="padding:16px 20px"><div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">' +
-      '<div><p class="eyebrow" style="margin-bottom:3px">Guided setup</p><strong>' + escapeHtml(wizard.title || 'Setup') + '</strong></div>' +
-      '<div class="wizard-progress" style="max-width:300px"><div class="wizard-progress-label"><span>' + escapeHtml(String(progress.completed || 0)) + ' of ' + escapeHtml(String(progress.total || 0)) + ' steps complete</span><span>' + escapeHtml(String(Math.round(progress.percent || 0))) + '%</span></div>' +
-      '<div class="progress-track"><div class="progress-fill" style="width:' + escapeAttribute(Math.max(0, Math.min(100, progress.percent || 0))) + '%"></div></div></div>' +
-      '</div></div>';
+    return '<div class="card" style="padding:16px 20px"><div>' +
+      '<p class="eyebrow" style="margin-bottom:3px">Guided setup</p><strong>' + escapeHtml(wizard.title || 'Setup') + '</strong></div></div>';
   }
 
   function renderMenu(prompt) {
@@ -3215,7 +3181,6 @@ $script:SetupWebUiJavaScript = @'
   function renderWizard(wizard, state) {
     var steps = asArray(wizard.steps);
     var actions = asArray(wizard.actions);
-    var progress = wizard.progress || {};
     var cards = steps.map(function (step) {
       var classes = 'step-card';
       if (step.complete) { classes += ' is-complete'; }
@@ -3232,7 +3197,7 @@ $script:SetupWebUiJavaScript = @'
         '<button class="step-card-main" type="button" data-wizard-step="' + step.index + '">' +
         '<span class="step-index">' + (step.status === 'warning' ? icon('warning') : step.complete ? icon('check') : escapeHtml(String(step.index + 1).padStart(2, '0'))) + '</span>' +
         '<span class="step-main"><span class="step-title-row"><span class="step-title" id="step-title-' + step.index + '">' + escapeHtml(step.name) + '</span>' +
-        '<span class="step-badge">' + escapeHtml(step.statusLabel) + '</span></span>' +
+        (step.statusLabel ? '<span class="step-badge">' + escapeHtml(step.statusLabel) + '</span>' : '') + '</span>' +
         (step.summary ? '<span class="step-summary">' + escapeHtml(step.summary) + '</span>' : '') +
         '</span></button>' + subitemTree + '</article>';
     }).join('');
@@ -3249,8 +3214,7 @@ $script:SetupWebUiJavaScript = @'
 
     var dashboardLink = state && state.app ? '' : '';
     stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><div><p class="eyebrow">Guided setup</p><h1>' + escapeHtml(wizard.title) + '</h1></div>' +
-      '<div class="wizard-progress"><div class="wizard-progress-label"><span>' + escapeHtml(String(progress.completed || 0)) + ' of ' + escapeHtml(String(progress.total || 0)) + ' steps</span><span>' + escapeHtml(String(Math.round(progress.percent || 0))) + '%</span></div>' +
-      '<div class="progress-track"><div class="progress-fill" style="width:' + escapeAttribute(Math.max(0, Math.min(100, progress.percent || 0))) + '%"></div></div></div></div>' +
+      '</div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +
       '<div class="step-grid">' + cards + '</div>' + dashboardLink +
       '<div class="action-bar">' + actionButtons + '</div>' + reasons + '</section></div>';

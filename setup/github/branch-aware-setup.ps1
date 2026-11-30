@@ -741,27 +741,6 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
-                Name = 'Configure organization and Power Platform settings'
-                HelpDocRelativePath = 'docs/setup/configuration-settings.md'
-                IsOptional = $true
-                InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
-                Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
-                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
-                Action = {
-                    param($menuTarget)
-                    $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
-                        [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
-                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
-                    $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
-                        -InitialSettings $wizardState.ConfigurationSettings `
-                        -DevEnvironmentUrl $devEnvironmentUrl `
-                        -TenantId $TenantId `
-                        -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
-                        -HelpRef $ALM4DataverseRef `
-                        -InitialEditTarget $menuTarget
-                }
-            },
-            [pscustomobject]@{
                 Name = 'Configure solutions'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
@@ -859,6 +838,27 @@ function Invoke-GitHubBranchAwareSetup {
                             Write-Host "Could not discover solution components: $($_.Exception.Message) Component mapping remains optional; refresh it from the mapping step." -ForegroundColor Yellow
                         }
                     }
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure organization and Power Platform settings'
+                HelpDocRelativePath = 'docs/setup/configuration-settings.md'
+                IsOptional = $true
+                InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                Summary = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
+                SubItems = { Get-SetupConfigurationSettingMenuItems -Settings $wizardState.ConfigurationSettings }
+                Action = {
+                    param($menuTarget)
+                    $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject (Get-BranchSetupDevEnvironment -BranchState $_) -PropertyName 'Url')
+                    } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                    $wizardState.ConfigurationSettings = Invoke-SetupConfigurationSettingsEditor `
+                        -InitialSettings $wizardState.ConfigurationSettings `
+                        -DevEnvironmentUrl $devEnvironmentUrl `
+                        -TenantId $TenantId `
+                        -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                 }
             },
             [pscustomobject]@{

@@ -81,13 +81,17 @@ function Get-SetupSolutionAdvancedSettingsSummary {
     .SYNOPSIS
         Summarises the editable advanced settings for one solution entry.
     .DESCRIPTION
-        Returns a compact, stable text used by the setup map subitem and the managed
-        solution table. A null or partial entry reports the values that deployment
-        would use by default.
+        Returns a stable text used by the setup map subitem and the managed solution
+        table. A null or partial entry reports the values that deployment would use by
+        default. Compact mode omits defaults and zero counts so a menu item only shows
+        settings that differ from the deployment defaults.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][AllowNull()]$Entry)
+    param(
+        [Parameter()][AllowNull()]$Entry,
+        [Parameter()][switch]$Compact
+    )
 
     $deployUnmanaged = [bool](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'deployUnmanaged')
     $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
@@ -98,6 +102,26 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         $publishMethod = 'solution'
     }
     $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
+
+    if ($Compact) {
+        $parts = @()
+        if ($deployUnmanaged) {
+            $parts += 'unmanaged'
+        }
+        if (-not [string]::IsNullOrWhiteSpace($serviceAccountKey)) {
+            $parts += "service account: $serviceAccountKey"
+        }
+        if ($codeApps.Count -gt 0) {
+            $parts += "code apps: $($codeApps.Count)"
+        }
+        if ($publishMethod -ne 'solution') {
+            $parts += "publish: $publishMethod"
+        }
+        if ($checkText -ne 'default') {
+            $parts += "check: $checkText"
+        }
+        return $parts -join '; '
+    }
 
     return @(
         $(if ($deployUnmanaged) { 'unmanaged' } else { 'managed' })

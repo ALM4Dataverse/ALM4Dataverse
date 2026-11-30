@@ -898,6 +898,7 @@ namespace Spectre.Console {
         public string MoreChoicesText, SearchPlaceholderText;
         public bool WrapAround, SearchEnabled;
         public int PageSize;
+        public Style HighlightStyle;
         public System.Collections.Generic.List<T> Choices = new System.Collections.Generic.List<T>();
         public SelectionPromptItem<T> AddChoice(T value) {
             Choices.Add(value);
@@ -929,7 +930,9 @@ namespace Spectre.Console {
     }
     public class StatusContext {}
     public class Style {
-        public static object Parse(string value) { return null; }
+        public string Markup;
+        public static Style Parse(string value) { return new Style { Markup = value }; }
+        public string ToMarkup() { return Markup; }
     }
     public class StatusDisplay {
         public bool AutoRefresh { get; set; }
@@ -1994,7 +1997,8 @@ Describe 'Setup wizard navigation menu' {
             'Exit without applying changes'
         )
         $script:wizardMenuItems[1][2] | Should -Be '✓ Configure branches, dev and deployment envs'
-        $script:wizardItemStyles[0]['  main'] | Should -Be 'bold white'
+        $script:wizardItemStyles[0]['  main'] | Should -Be 'magenta'
+        $script:wizardItemStyles[0]['• Configure branches, dev and deployment envs'] | Should -Be 'white'
         $script:wizardItemStyles[0].ContainsKey('    DEV: Dev-main (main)') | Should -BeFalse
         $script:selectedMenuTargets.Count | Should -Be 1
         $script:selectedMenuTargets[0].Kind | Should -Be DevEnvironment
@@ -2061,6 +2065,22 @@ Describe 'Setup wizard navigation menu' {
         $script:stepCalls.First | Should -Be 1
         $script:stepCalls.Second | Should -Be 1
         $script:stepCalls.Apply | Should -Be 1
+    }
+
+    It 'omits the status marker for an optional step that is not started' {
+        foreach ($selection in @(0, 0)) {
+            $script:wizardSelections.Enqueue($selection)
+        }
+        $script:stepCalls = @{ Required = 0; Optional = 0 }
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; Action = { $script:stepCalls.Required++ } }
+            [pscustomobject]@{ Name = 'Optional'; IsOptional = $true; Action = { $script:stepCalls.Optional++ } }
+        )
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:wizardMenuItems[0][0] | Should -Be '• Required - Not configured'
+        $script:wizardMenuItems[0][1] | Should -Be 'Optional - Not configured'
     }
 
     It 'keeps the reason for an unavailable sequential step visible after the menu redraws' {
@@ -2547,6 +2567,18 @@ Describe 'Setup menu branch items' {
         Get-SetupSolutionMenuSummary -SolutionData $null | Should -Be 'Not configured'
     }
 
+    It 'omits default values and zero counts from compact solution summaries' {
+        Get-SetupSolutionAdvancedSettingsSummary -Entry @{} -Compact | Should -Be ''
+        Get-SetupSolutionAdvancedSettingsSummary -Entry @{ deployUnmanaged = $true } -Compact |
+            Should -Be 'unmanaged'
+        Get-SetupSolutionAdvancedSettingsSummary -Entry @{
+            serviceAccountUpnConfigKey = 'CoreUpn'
+            codeApps                   = @('code-apps/core')
+            codeAppPublishMethod       = 'pac'
+            solutionCheck              = @{ enabled = $false }
+        } -Compact | Should -Be 'service account: CoreUpn; code apps: 1; publish: pac; check: disabled'
+    }
+
     It 'creates solution subitems with typed icons, advanced summaries and a direct add action' {
         $solutionData = [pscustomobject]@{
             Solutions = @(
@@ -2566,7 +2598,7 @@ Describe 'Setup menu branch items' {
 
         $items.Label | Should -Be @(
             'Core - unmanaged; service account: CoreUpn; code apps: 1; publish: pac; check: disabled'
-            'Sales - managed; service account: default; code apps: 0; publish: solution; check: default'
+            'Sales'
             'Add solution'
         )
         $items.Depth | Should -Be @(1, 1, 1)
@@ -2954,7 +2986,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         $script:singleActionPromptTypes | ForEach-Object { $_ | Should -BeLike 'SelectionPrompt*' }
     }
 
-    It 'groups action choices separately, styles them, and preserves their item indexes' {
+    It 'groups action choices separately, renders top-level choices white, and preserves their item indexes' {
         $script:actionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
             $script:actionPromptChoices = @($Prompt.Choices)
@@ -2969,11 +3001,23 @@ Describe 'Shared setup prompt and rendering contracts' {
             Should -Be 1
 
         $script:actionPromptChoices[0] | Should -Be '[bold]Setup steps[/]'
-        $script:actionPromptChoices[1] | Should -Be 'Configure branches, dev and deployment envs'
+        $script:actionPromptChoices[1] | Should -Be '[white]Configure branches, dev and deployment envs[/]'
         $script:actionPromptChoices[2] | Should -Be '[grey]---[/]'
-        $script:actionPromptChoices[3] | Should -Be '[bold deepskyblue1]Preview changes[/]'
-        $script:actionPromptChoices[4] | Should -Be '[bold deepskyblue1]Apply changes - Not ready[/]'
-        $script:actionPromptChoices[5] | Should -Be '[bold deepskyblue1]Exit without applying changes[/]'
+        $script:actionPromptChoices[3] | Should -Be '[white]Preview changes[/]'
+        $script:actionPromptChoices[4] | Should -Be '[white]Apply changes - Not ready[/]'
+        $script:actionPromptChoices[5] | Should -Be '[white]Exit without applying changes[/]'
+    }
+
+    It 'highlights the selected choice with bold white text on a blue background' {
+        $script:menuHighlightStyle = $null
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:menuHighlightStyle = $Prompt.HighlightStyle
+            return [string]$Prompt.Choices[0]
+        }
+
+        Select-FromMenu -Title Test -Items @('Only choice') | Should -Be 0
+
+        $script:menuHighlightStyle.ToMarkup() | Should -Be 'bold white on blue'
     }
 
     It 'dims unavailable choices and preserves their item indexes' {
@@ -2989,7 +3033,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -DimItems @('Locked step') |
             Should -Be 1
 
-        $script:dimPromptChoices | Should -Be @('Available step', '[grey]Locked step[/]')
+        $script:dimPromptChoices | Should -Be @('[white]Available step[/]', '[grey]Locked step[/]')
     }
 
     It 'styles nested item levels and lets dim choices take precedence' {
@@ -3028,7 +3072,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             return 'One'
         }
         Select-FromMenu -Title Test -Items @('One', 'Two') | Should -Be 0
-        $script:laterStepPromptChoices | Should -Be @('One', 'Two')
+        $script:laterStepPromptChoices | Should -Be @('[white]One[/]', '[white]Two[/]')
     }
 
     It 'avoids escaped brackets in searchable menu choices that Spectre would reparse as markup' {
@@ -3044,7 +3088,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         Select-FromMenu -Title Test -Items $items | Should -Be 9
 
         $script:searchablePromptEnabled | Should -BeTrue
-        $script:searchablePromptChoices[-1] | Should -Be '［Bracketed］ item'
+        $script:searchablePromptChoices[-1] | Should -Be '[white]［Bracketed］ item[/]'
         @($script:searchablePromptChoices | Where-Object { $_.Contains('[[') -or $_.Contains(']]') }).Count | Should -Be 0
     }
 

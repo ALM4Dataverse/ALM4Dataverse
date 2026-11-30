@@ -55,6 +55,8 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match '\.working-output'
         $js | Should -Match 'working-output-log'
         $js | Should -Match 'updateWorkingOutput'
+        $css | Should -Not -Match '\.wizard-progress'
+        $js | Should -Not -Match 'wizard-progress'
         $js | Should -Match 'renderPromptContext'
         $js | Should -Match "if \(prompt\.kind === 'review'\) \{"
         $css | Should -Match '\.context-card \.blocks'
@@ -745,7 +747,7 @@ Describe 'Browser setup wizard' {
         { Invoke-SetupWebWizard -Title 'Linear cancel' -Steps $steps } | Should -Throw '*cancelled*'
     }
 
-    It 'builds a wizard view with progress, statuses and summaries' {
+    It 'builds a wizard view with statuses and summaries' {
         $steps = @(
             [pscustomobject]@{ Name = 'Complete'; Summary = 'Configured'; Action = {} }
             [pscustomobject]@{ Name = 'Active'; Action = {} }
@@ -760,16 +762,32 @@ Describe 'Browser setup wizard' {
             -FurthestStepIndex 1 `
             -CurrentStepIndex 1 `
             -RequireSequentialSteps $true `
-            -AllStepsCompleted $false `
             -Actions @() `
             -Notice 'Pay attention'
-        $view.progress.completed | Should -Be 2
-        $view.progress.total | Should -Be 4
         $view.steps[0].statusLabel | Should -Be 'Complete'
         $view.steps[1].statusLabel | Should -Be 'Next'
         $view.steps[2].statusLabel | Should -Be 'Locked'
         $view.steps[3].statusLabel | Should -Be 'Earlier steps first'
         $view.notice | Should -Be 'Pay attention'
+    }
+
+    It 'omits the status label for an optional step that is not started' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; Action = {} }
+            [pscustomobject]@{ Name = 'Optional'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Later'; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Optional' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($false, $false, $false)) `
+            -LockedSteps ([bool[]]@($false, $false, $false)) `
+            -FurthestStepIndex 0 `
+            -CurrentStepIndex 0 `
+            -RequireSequentialSteps $false `
+            -Actions @()
+        $view.steps[1].statusLabel | Should -Be ''
+        $view.steps[2].statusLabel | Should -Be 'Not started'
     }
 
     It 'keeps sub-item depth for grouped browser rendering' {
@@ -790,8 +808,7 @@ Describe 'Browser setup wizard' {
             -LockedSteps ([bool[]]@($false)) `
             -FurthestStepIndex 0 `
             -CurrentStepIndex 0 `
-            -RequireSequentialSteps $false `
-            -AllStepsCompleted $false
+            -RequireSequentialSteps $false
         $view.steps[0].subItems[0].depth | Should -Be 1
         $view.steps[0].subItems[1].depth | Should -Be 2
         $view.steps[0].subItems[1].label | Should -Be 'DEV: Dev-Main'
@@ -799,15 +816,15 @@ Describe 'Browser setup wizard' {
 
     It 'rejects invalid sub-item declarations' {
         $invalidSteps = @([pscustomobject]@{ Name = 'Bad'; SubItems = { $null }; Action = {} })
-        { Get-SetupWebWizardView -Title 'Bad' -Steps $invalidSteps -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false -AllStepsCompleted $false } |
+        { Get-SetupWebWizardView -Title 'Bad' -Steps $invalidSteps -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false } |
             Should -Throw '*null SubItems entry*'
 
         $missingProperties = @([pscustomobject]@{ Name = 'Bad'; SubItems = { [pscustomobject]@{ Label = 'missing' } }; Action = {} })
-        { Get-SetupWebWizardView -Title 'Bad' -Steps $missingProperties -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false -AllStepsCompleted $false } |
+        { Get-SetupWebWizardView -Title 'Bad' -Steps $missingProperties -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false } |
             Should -Throw '*must have Label, Depth, and Target*'
 
         $invalidDepth = @([pscustomobject]@{ Name = 'Bad'; SubItems = { [pscustomobject]@{ Label = 'nested'; Depth = 0; Target = 'target' } }; Action = {} })
-        { Get-SetupWebWizardView -Title 'Bad' -Steps $invalidDepth -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false -AllStepsCompleted $false } |
+        { Get-SetupWebWizardView -Title 'Bad' -Steps $invalidDepth -CompletedSteps ([bool[]]@($false)) -LockedSteps ([bool[]]@($false)) -FurthestStepIndex 0 -CurrentStepIndex 0 -RequireSequentialSteps $false } |
             Should -Throw '*invalid SubItems entry*'
     }
 

@@ -386,22 +386,7 @@ list; both start the matching add flow directly from the setup map.
 
    ![GitHub branch-to-environment mapping table](./screenshots/branch-mapping.png)
 
-   ### 6. Configure organization and Power Platform settings
-
-This optional step manages the `organizationSettings`, `orgDbOrgSettings`,
-`powerPlatformSettings` and `postDeploy*` maps. Each configured setting is a selectable
-subitem with a settings icon; **Add setting** adds another one directly from the setup
-map. Select a setting to edit, remove or move it between deployment phases. The property
-picker is searchable and shows catalog metadata. See
-[organization and Power Platform settings](configuration-settings.md).
-
-![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
-
-![Managing a configured setting](./screenshots/configuration-settings-item-menu.png)
-
-![Searchable setting catalog](./screenshots/configuration-settings-catalog.png)
-
-### 7. Configure solutions
+### 6. Configure solutions
 
 This optional step is **Recommended** while no solution is selected. Each selected solution
 is a selectable subitem with a solution icon; **Add solution** opens the solution picker
@@ -430,7 +415,7 @@ solutions.
 The **Manage solutions** menu lists each selected solution in dependency order, and the
 table above it summarises the advanced settings for every solution. Select one to move it
 up or down, remove it, or open its advanced settings instead of editing the whole list at
-once. The setup map also shows the same summary under **Configure solutions**.
+once. The setup map also shows only the non-default settings under **Configure solutions**.
 
 ![Selecting and ordering managed solutions](./screenshots/solutions-configuration.png)
 
@@ -473,6 +458,21 @@ the [component mapping step](component-mappings.md).
 
 Changes are written when setup applies the repository change; existing mappings and other
 checker settings are retained.
+
+### 7. Configure organization and Power Platform settings
+
+This optional step manages the `organizationSettings`, `orgDbOrgSettings`,
+`powerPlatformSettings` and `postDeploy*` maps. Each configured setting is a selectable
+subitem with a settings icon; **Add setting** adds another one directly from the setup
+map. Select a setting to edit, remove or move it between deployment phases. The property
+picker is searchable and shows catalog metadata. See
+[organization and Power Platform settings](configuration-settings.md).
+
+![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
+
+![Managing a configured setting](./screenshots/configuration-settings-item-menu.png)
+
+![Searchable setting catalog](./screenshots/configuration-settings-catalog.png)
 
 ### 8. Configure plug-ins, Code Apps and web resources
 

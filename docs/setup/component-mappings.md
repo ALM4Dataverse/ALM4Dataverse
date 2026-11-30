@@ -65,7 +65,7 @@ push after import.
 ![Code App publish method choices](./screenshots/component-code-app-publish-method.png)
 
 The same Code App paths and publish method can be edited from a solution's **Advanced
-settings** in the [Configure solutions](automated-setup.md#7-configure-solutions) step.
+settings** in the [Configure solutions](automated-setup.md#6-configure-solutions) step.
 Changes made in either place persist to the same `codeApps` and `codeAppPublishMethod`
 values.
 

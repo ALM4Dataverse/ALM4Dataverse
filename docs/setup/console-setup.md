@@ -136,6 +136,14 @@
 
 ![solution-check-override](./screenshots/console/solution-check-override.png)
 
+## Configuration settings
+
+![configuration-settings-menu](./screenshots/console/configuration-settings-menu.png)
+
+![configuration-settings-item-menu](./screenshots/console/configuration-settings-item-menu.png)
+
+![configuration-settings-catalog](./screenshots/console/configuration-settings-catalog.png)
+
 ## Component mappings
 
 ![component-mapping-menu](./screenshots/console/component-mapping-menu.png)
@@ -155,14 +163,6 @@
 ![component-mapping-edit](./screenshots/console/component-mapping-edit.png)
 
 ![component-mapping-browser](./screenshots/console/component-mapping-browser.png)
-
-## Configuration settings
-
-![configuration-settings-menu](./screenshots/console/configuration-settings-menu.png)
-
-![configuration-settings-item-menu](./screenshots/console/configuration-settings-item-menu.png)
-
-![configuration-settings-catalog](./screenshots/console/configuration-settings-catalog.png)
 
 ## Configuration data
 
