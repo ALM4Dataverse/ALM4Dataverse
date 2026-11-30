@@ -404,6 +404,25 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             $result.Solutions.name | Should -Be @('Zebra', 'Example')
         }
 
+        It 'passes repository context and existing advanced settings into the solution editor' {
+            $configPath = Join-Path $TestDrive 'advanced-solutions.psd1'
+            Set-Content $configPath "@{ solutions = @(@{ name = 'Zebra'; serviceAccountUpnConfigKey = 'ZebraUpn'; codeApps = @('apps/zebra'); solutionCheck = @{ enabled = `$false } }) }"
+            Mock Select-OrderedSolution {
+                $RepositoryRoot | Should -Be '/repo'
+                $InitialSolutionName | Should -Be Zebra
+                $SolutionSettings['Zebra'].serviceAccountUpnConfigKey | Should -Be ZebraUpn
+                @($AvailableSolutions | Where-Object { $_.uniquename -eq 'Zebra' })
+            }
+
+            $result = Get-DataverseSolutionsSelection -ExistingConfigPath $configPath -RepositoryRoot '/repo' -InitialSolutionName Zebra
+
+            $result.Solutions.Count | Should -Be 1
+            $result.Solutions[0].name | Should -Be Zebra
+            $result.Solutions[0].serviceAccountUpnConfigKey | Should -Be ZebraUpn
+            $result.Solutions[0].codeApps | Should -Be @('apps/zebra')
+            $result.Solutions[0].solutionCheck.enabled | Should -BeFalse
+        }
+
         It 'returns no configuration for <Case> rather than selecting a system solution' -ForEach @(
             @{ Case = 'empty catalog' }
             @{ Case = 'system solutions only' }

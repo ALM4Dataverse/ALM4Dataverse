@@ -169,6 +169,7 @@
             @{ Action = 'Wait'; Text = 'Use existing Azure login' }
             @{ Action = 'Select'; Text = 'Use existing Azure login' }
             @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 120 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
             @{ Action = 'Select'; Text = 'Select shared workflow repository' }
@@ -321,9 +322,126 @@
             @{ Action = 'Capture'; Label = 'ready-to-apply' }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
+            @{ Action = 'Capture'; Label = 'setup-complete' }
+        )
+    }
+
+    # Requires the configured application repository to keep its existing main
+    # branch, DEV environment and TEST deployment. The scenario edits one
+    # solution's advanced settings, applies them, and opens that solution again
+    # from the setup-map subitem to prove the direct solution action path.
+    'github-solutions-advanced-settings' = @{
+        Provider    = 'github'
+        Description = 'Edits and applies per-solution advanced settings, then reopens the solution from the setup map. Requires an existing configured repository and accepts the suggested shared-repository update strategy.'
+        Steps       = @(
+            @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
+            @{ Action = 'Select'; Text = 'Configure an existing repository' }
+            @{ Action = 'Wait'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Select'; Text = 'Use existing GitHub login' }
+            @{ Action = 'Wait'; Text = 'Use existing Azure login' }
+            @{ Action = 'Select'; Text = 'Use existing Azure login' }
+            @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 120 }
+            @{ Action = 'Sleep'; Milliseconds = 1500 }
+            @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; TimeoutSeconds = 10 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Choose publication method' }
+            @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
+            @{ Action = 'Select'; Text = "Commit directly to 'main'" }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+
+            # Complete the earlier steps first: revisiting a step can change the
+            # inputs a later completed step depends on and invalidate it.
+            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'Select'; Text = 'Configure organization and Power Platform settings' }
+            @{ Action = 'Wait'; Text = 'Manage organization and Power Platform settings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Configure solutions' }
+            @{ Action = 'Wait'; Text = 'Select your DEV environment'; TimeoutSeconds = 60 }
+            @{ Action = 'Sleep'; Milliseconds = 2000 }
+            @{ Action = 'Select'; Text = 'Use existing environment: {{dataverse.dev.name}}' }
+            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 120 }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Capture'; Label = 'manage-solutions' }
+            @{ Action = 'Select'; Text = '{{solutionName}}' }
+            @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 60 }
+            @{ Action = 'Capture'; Label = 'solution-actions' }
+            @{ Action = 'Select'; Text = 'Advanced settings' }
+            @{ Action = 'Wait'; Text = 'Deploy unmanaged package:'; TimeoutSeconds = 30 }
+            @{ Action = 'Capture'; Label = 'advanced-settings' }
+
+            @{ Action = 'Select'; Text = 'Service account config key:' }
+            @{ Action = 'Wait'; Text = 'Enter a configuration key'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Enter a configuration key' }
+            @{ Action = 'Wait'; Text = 'for example DataverseServiceAccountUpn' }
+            @{ Action = 'Type'; Text = 'DataverseServiceAccountUpn' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Service account config key: DataverseServiceAccountUpn'; TimeoutSeconds = 30 }
+
+            @{ Action = 'Select'; Text = 'Solution check override:' }
+            @{ Action = 'Select'; Text = 'Disable the solution check for this solution' }
+            @{ Action = 'Wait'; Text = 'Solution check override: disabled'; TimeoutSeconds = 30 }
+
+            @{ Action = 'Select'; Text = 'Code app publish method:' }
+            @{ Action = 'Select'; Text = 'Use PAC code push after import' }
+            @{ Action = 'Wait'; Text = 'Code app publish method: pac'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Code app publish method: pac' }
+            @{ Action = 'Select'; Text = 'Patch the solution package before import (recommended)' }
+            @{ Action = 'Wait'; Text = 'Code app publish method: solution'; TimeoutSeconds = 30 }
+
+            @{ Action = 'Select'; Text = 'Code app paths:' }
+            @{ Action = 'Select'; Text = 'Add or edit code app paths' }
+            @{ Action = 'Keys'; Keys = '{ENTER}' }
+            @{ Action = 'Wait'; Text = 'Code app paths: code-apps/portal'; TimeoutSeconds = 30 }
+
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Configure plug-ins, Code Apps and web resources' }
+            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 180 }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Configure data' }
+            @{ Action = 'Wait'; Text = 'Configure configuration data'; TimeoutSeconds = 180 }
+            @{ Action = 'Sleep'; Milliseconds = 1000 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = '{{solutionName}} - managed; service account: DataverseServiceAccountUpn' }
+            @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 60 }
+            @{ Action = 'Capture'; Label = 'solution-from-main-menu' }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Back to setup' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Preview changes' }
             @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Capture'; Label = 'preview-changes' }
             @{ Action = 'Select'; Text = 'Done reviewing' }
-            @{ Action = 'Wait'; Text = 'Ready to open'; TimeoutSeconds = 1800 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+
+            @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
     }

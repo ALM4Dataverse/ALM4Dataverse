@@ -785,11 +785,22 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Action = {
                     param($menuTarget)
-                    $initialSolutionAction = if (
-                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind') -eq 'AddSolution'
-                    ) { 'Add' } else { '' }
+                    $menuTargetKind = [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind')
+                    $initialSolutionAction = if ($menuTargetKind -eq 'AddSolution') { 'Add' } else { '' }
+                    $initialSolutionName = if ($menuTargetKind -eq 'Solution') {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'SolutionName')
+                    }
+                    else { '' }
                     Write-Section `
                         -Message 'Configure solutions'
+
+                    if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
+                                -SolutionData $wizardState.SolutionResult `
+                                -SolutionName $initialSolutionName `
+                                -RepositoryRoot $CloneRoot `
+                                -HelpRef $ALM4DataverseRef)) {
+                        return
+                    }
 
                     $candidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
                     if ($candidateBranches.Count -eq 0) {
@@ -830,7 +841,9 @@ function Invoke-GitHubBranchAwareSetup {
                             -ExistingConfigPath $existingConfigPath `
                             -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
                             -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
-                            -InitialAction $initialSolutionAction
+                            -InitialAction $initialSolutionAction `
+                            -InitialSolutionName $initialSolutionName `
+                            -RepositoryRoot $CloneRoot
                     }
                     $wizardState.ComponentCandidates = @()
                     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'SolutionRecords'))

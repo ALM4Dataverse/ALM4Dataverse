@@ -1014,11 +1014,12 @@ Describe 'Setup selector state transitions' {
         Mock Write-SetupConsoleBar { $false }
         # Resolve answers against the current menu instead of hard-coded indexes; unexpected
         # extra prompts fail immediately rather than silently navigating a different branch.
-        $script:menuAnswers = [System.Collections.Generic.Queue[string]]::new()
+        $script:menuAnswers = [System.Collections.Generic.Queue[object]]::new()
         $script:textAnswers = [System.Collections.Generic.Queue[string]]::new()
         Mock Select-FromMenu {
             if ($script:menuAnswers.Count -eq 0) { throw "Unexpected menu: $Title" }
             $answer = $script:menuAnswers.Dequeue()
+            if ($answer -is [scriptblock]) { $answer = & $answer $Items }
             $index = [array]::IndexOf($Items, $answer)
             if ($index -lt 0) { throw "Unavailable answer '$answer' in '$Title': $($Items -join ', ')" }
             $index
@@ -1085,12 +1086,152 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'adds, reorders and removes solutions without changing their identity' {
-        foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', 'Move a solution earlier', 'Two (two)', 'Move a solution later', 'Two (two)', 'Remove a solution', 'Two (two)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', 'Two (two)', 'Move up', 'Move down', 'Remove solution', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solutions = @([pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }, [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' })
         $selected = @(Select-OrderedSolution -AvailableSolutions $solutions)
         $selected.Count | Should -Be 1
         $selected[0] | Should -Be $solutions[0]
         $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'opens a selected solution directly from a solution subitem' {
+        foreach ($answer in @('Move up', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        $solutions = @(
+            [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+            [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' }
+        )
+
+        $selected = @(Select-OrderedSolution -AvailableSolutions $solutions -InitiallySelectedSolutions $solutions -InitialSolutionName 'two')
+
+        $selected.uniquename | Should -Be @('two', 'one')
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'edits advanced solution settings from the solution action menu' {
+        $codeAppPath = Join-Path $TestDrive 'code-apps/portal'
+        New-Item -ItemType Directory -Path $codeAppPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $codeAppPath 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $codeAppPath 'package-lock.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $codeAppPath 'power.config.json') -Value '{"appDisplayName":"Portal"}'
+        $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+        $settings = @{}
+
+        # Advanced menu labels carry current values, so resolve them by prefix.
+        $deployItem = { param($items) @($items | Where-Object { $_ -like 'Deploy unmanaged package:*' })[0] }
+        $serviceAccountItem = { param($items) @($items | Where-Object { $_ -like 'Service account config key:*' })[0] }
+        $codeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Code app paths:*' })[0] }
+        $publishItem = { param($items) @($items | Where-Object { $_ -like 'Code app publish method:*' })[0] }
+        $checkItem = { param($items) @($items | Where-Object { $_ -like 'Solution check override:*' })[0] }
+        foreach ($answer in @(
+                'One (one)'
+                'Advanced settings'
+                $deployItem
+                'Deploy the unmanaged package'
+                $serviceAccountItem
+                'Enter a configuration key'
+                $codeAppsItem
+                'Add or edit code app paths: none'
+                $publishItem
+                'Use PAC code push after import'
+                $checkItem
+                'Disable the solution check for this solution'
+                'Done'
+                'Done'
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @('PortalServiceAccount', 'code-apps/portal')) { $script:textAnswers.Enqueue($answer) }
+
+        $selected = @(Select-OrderedSolution `
+                -AvailableSolutions @($solution) `
+                -InitiallySelectedSolutions @($solution) `
+                -SolutionSettings $settings `
+                -RepositoryRoot $TestDrive)
+
+        $selected.Count | Should -Be 1
+        $settings['one'].deployUnmanaged | Should -BeTrue
+        $settings['one'].serviceAccountUpnConfigKey | Should -Be PortalServiceAccount
+        $settings['one'].codeApps | Should -Be @('code-apps/portal')
+        $settings['one'].codeAppPublishMethod | Should -Be pac
+        $settings['one'].solutionCheck.enabled | Should -BeFalse
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+    }
+
+    It 'opens a solution subitem from existing selection state without rediscovery' {
+        $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one'; solutionid = '11111111-1111-1111-1111-111111111111' }
+        $solutionData = [pscustomobject]@{
+            Solutions       = @(@{ name = 'one'; serviceAccountUpnConfigKey = 'OneUpn'; customSetting = 'keep' })
+            SolutionRecords = @($solution)
+            EnvironmentUrl  = 'https://dev.example.com'
+        }
+        foreach ($answer in @(
+                'Advanced settings'
+                'Service account config key: OneUpn'
+                'Use the default service account'
+                'Done'
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
+
+        Invoke-SetupSolutionSubItemAction `
+            -SolutionData $solutionData `
+            -SolutionName one `
+            -RepositoryRoot $TestDrive | Should -BeTrue
+
+        $solutionData.Solutions.Count | Should -Be 1
+        $solutionData.Solutions[0].name | Should -Be one
+        $solutionData.Solutions[0].customSetting | Should -Be keep
+        $solutionData.Solutions[0].serviceAccountUpnConfigKey | Should -BeNullOrEmpty
+        $solutionData.Solutions[0]._friendlyName | Should -Be One
+        $solutionData.SolutionRecords[0] | Should -Be $solution
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'falls back to discovery when a solution subitem has no completed selection' {
+        Invoke-SetupSolutionSubItemAction -SolutionData $null -SolutionName one -RepositoryRoot $TestDrive |
+            Should -BeFalse
+        Invoke-SetupSolutionSubItemAction `
+            -SolutionData ([pscustomobject]@{ Solutions = @(); SolutionRecords = @() }) `
+            -SolutionName one `
+            -RepositoryRoot $TestDrive | Should -BeFalse
+    }
+
+    It 'validates Code App project files and repository containment' {
+        $projectPath = Join-Path $TestDrive 'apps/Portal'
+        New-Item -ItemType Directory -Path $projectPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $projectPath 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $projectPath 'package-lock.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $projectPath 'power.config.json') -Value '{}'
+
+        Assert-SetupSolutionCodeApp -CodeAppPath 'apps/Portal' -RepositoryRoot $TestDrive | Should -Be apps/Portal
+        { Assert-SetupSolutionCodeApp -CodeAppPath '../outside' -RepositoryRoot $TestDrive } | Should -Throw '*remain inside*'
+        { Assert-SetupSolutionCodeApp -CodeAppPath 'apps/Missing' -RepositoryRoot $TestDrive } | Should -Throw '*does not exist*'
+        Remove-Item -LiteralPath (Join-Path $projectPath 'package-lock.json')
+        { Assert-SetupSolutionCodeApp -CodeAppPath 'apps/Portal' -RepositoryRoot $TestDrive } | Should -Throw '*package-lock*'
+    }
+
+    It 'rejects invalid Code App paths without changing the configured solution' {
+        $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+        $settings = @{ one = @{ name = 'one'; codeApps = @('code-apps/existing') } }
+        $codeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Code app paths:*' })[0] }
+        $editCodeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Add or edit code app paths:*' })[0] }
+        foreach ($answer in @(
+                'One (one)'
+                'Advanced settings'
+                $codeAppsItem
+                $editCodeAppsItem
+                'Done'
+                'Done'
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
+        $script:textAnswers.Enqueue('code-apps/missing')
+
+        $null = Select-OrderedSolution `
+            -AvailableSolutions @($solution) `
+            -InitiallySelectedSolutions @($solution) `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['one'].codeApps | Should -Be @('code-apps/existing')
     }
 
     It 'clears an existing solution selection' {
@@ -1128,12 +1269,13 @@ Describe 'Setup selector state transitions' {
             $Object -eq 'Selected solutions (dependency order)'
         }
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
-            $Object -eq '  1. One (one)'
+            $Object -eq '  1. One (one) - managed; service account: default; code apps: 0; publish: solution; check: default'
         }
         $blocks = @(Get-SetupWebContentQueue)
         $blocks.Count | Should -Be 1
         $blocks[0].type | Should -Be 'table'
-        (@($blocks[0].rows[0]) -join '|') | Should -Be '1|One|one'
+        ($blocks[0].columns -join '|') | Should -Be '#|Solution|Advanced settings'
+        (@($blocks[0].rows[0]) -join '|') | Should -Be '1|One (one)|managed; service account: default; code apps: 0; publish: solution; check: default'
     }
 
     It 'initializes both supported bootstrap branch strategies and calls environment editors' -ForEach @(
@@ -2405,17 +2547,28 @@ Describe 'Setup menu branch items' {
         Get-SetupSolutionMenuSummary -SolutionData $null | Should -Be 'Not configured'
     }
 
-    It 'creates solution subitems with typed icons and a direct add action' {
+    It 'creates solution subitems with typed icons, advanced summaries and a direct add action' {
         $solutionData = [pscustomobject]@{
             Solutions = @(
-                @{ name = 'Core' }
+                @{
+                    name                       = 'Core'
+                    deployUnmanaged            = $true
+                    serviceAccountUpnConfigKey = 'CoreUpn'
+                    codeApps                   = @('code-apps/core')
+                    codeAppPublishMethod       = 'pac'
+                    solutionCheck              = @{ enabled = $false }
+                }
                 @{ name = 'Sales' }
             )
         }
 
         $items = @(Get-SetupSolutionMenuItems -SolutionData $solutionData)
 
-        $items.Label | Should -Be @('Core', 'Sales', 'Add solution')
+        $items.Label | Should -Be @(
+            'Core - unmanaged; service account: CoreUpn; code apps: 1; publish: pac; check: disabled'
+            'Sales - managed; service account: default; code apps: 0; publish: solution; check: default'
+            'Add solution'
+        )
         $items.Depth | Should -Be @(1, 1, 1)
         $items.Icon | Should -Be @('solution', 'solution', 'plus')
         $items[0].Target.Kind | Should -Be 'Solution'
@@ -3519,6 +3672,64 @@ Describe 'Setup configuration and validation helpers' {
         $solution.ContainsKey('mappingFile') | Should -BeFalse
         $solution.ContainsKey('buildCommands') | Should -BeFalse
         (Import-PowerShellDataFile -LiteralPath $configPath).solutions.Count | Should -Be 1
+    }
+
+    It 'writes and clears advanced solution settings while preserving mapping and custom properties' {
+        $configPath = Join-Path $TestDrive 'advanced-solutions.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            customSolution = 'keep'
+            mappings = @(@{ type = 'FileToFile'; source = 'a'; destination = 'b' })
+        }
+    )
+}
+'@
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{
+                name                       = 'Example'
+                mappings                   = @(@{ type = 'FileToFile'; source = 'a'; destination = 'b' })
+                codeApps                   = @('apps/Portal')
+                codeAppPublishMethod       = 'pac'
+                serviceAccountUpnConfigKey = 'PortalUpn'
+                solutionCheck              = @{ enabled = $false; ruleSet = 'none' }
+            }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.customSolution | Should -Be keep
+        $solution.mappings[0].destination | Should -Be b
+        $solution.codeApps | Should -Be @('apps/Portal')
+        $solution.codeAppPublishMethod | Should -Be pac
+        $solution.serviceAccountUpnConfigKey | Should -Be PortalUpn
+        $solution.solutionCheck.enabled | Should -BeFalse
+        $solution.solutionCheck.ruleSet | Should -Be none
+
+        # The editor clears optional advanced settings with explicit nulls or empty
+        # collections so a property that was present in the file is removed.
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{
+                name                       = 'Example'
+                codeApps                   = @()
+                serviceAccountUpnConfigKey = $null
+                solutionCheck              = $null
+            }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.customSolution | Should -Be keep
+        $solution.ContainsKey('codeApps') | Should -BeFalse
+        $solution.ContainsKey('serviceAccountUpnConfigKey') | Should -BeFalse
+        $solution.ContainsKey('solutionCheck') | Should -BeFalse
+
+        {
+            Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+                @{ name = 'Example'; codeAppPublishMethod = 'invalid' }
+            )
+        } | Should -Throw '*codeAppPublishMethod*invalid*'
     }
 
     It 'creates configuration from a template and toggles checker configuration idempotently' {

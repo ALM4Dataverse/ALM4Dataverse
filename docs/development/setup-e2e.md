@@ -56,6 +56,14 @@ does not stop at a reconciliation prompt. The scenario creates Entra app registr
 and a GitHub environment per deployment target, so use a disposable repository and
 tenant.
 
+`github-solutions-advanced-settings` expects an existing configured repository and
+accepts the suggested shared workflow repository update strategy when one is pending. It
+edits one solution's advanced settings, reopens that solution from the setup-map subitem,
+completes the remaining optional steps, previews the change and applies it with a direct
+commit to the default branch. Inspect the committed `alm-config.psd1` to confirm
+`serviceAccountUpnConfigKey` and `solutionCheck.enabled` were written while existing
+`codeApps`, `codeAppPublishMethod` and mappings were kept.
+
 Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
 
 | File | Content |

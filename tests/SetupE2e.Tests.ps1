@@ -349,6 +349,29 @@ Describe 'Setup E2E engine' {
         }
     }
 
+    It 'filters a searchable menu when the requested item is below the visible window' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @('Start typing to filter options', '  ALM4Dataverse', '> First')
+            }
+            else {
+                @('Start typing to filter options', '  ALM4Dataverse', '> Second')
+            }
+        }.GetNewClosure()
+        try {
+            Invoke-SetupE2eSequence -Session $session -Steps @(
+                @{ Action = 'Select'; Text = 'Second' }
+            )
+
+            @($session.Terminal.Sent) | Should -Be @('S', 'e', 'c', 'o', 'n', 'd', "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
     It 'waits for an unrelated prompt to close before navigating a menu' {
         $session = Initialize-SetupE2eTestSession
         $script:menuReads = 0
@@ -443,7 +466,7 @@ Describe 'Setup E2E HTML viewer' {
 }
 
 Describe 'Setup E2E launcher and completion' {
-    It 'writes a launcher that quotes the setup path and arguments' {
+    It 'writes a launcher that quotes values but leaves switch arguments unquoted' {
         $runDirectory = Initialize-SetupE2eRunDirectory -Root $TestDrive -Label 'launcher'
         $setupPath = Join-Path $TestDrive "setup o'brien.ps1"
         $launcherPath = Write-SetupE2eLauncher `
@@ -454,7 +477,7 @@ Describe 'Setup E2E launcher and completion' {
 
         $content = Get-Content -LiteralPath $launcherPath -Raw
         $content | Should -Match "setup o''brien\.ps1"
-        $content | Should -Match "'-ApplyConfig', 'value with space'"
+        $content | Should -Match '-ApplyConfig ''value with space'''
         $content | Should -Match 'SETUP-E2E-EXIT:'
         $parseErrors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile($launcherPath, [ref]$null, [ref]$parseErrors)

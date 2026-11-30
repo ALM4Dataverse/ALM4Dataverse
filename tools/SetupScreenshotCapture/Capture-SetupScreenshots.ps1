@@ -157,6 +157,8 @@ function Get-CaptureScene {
     [OutputType([object[]])]
     param()
 
+    $enter = "`r"
+    $arrowDown = "$([char]27)[B"
     $scenes = @(
         [pscustomobject]@{
             Name = 'setup-mode-choice'
@@ -486,11 +488,197 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'solutions-dev-environment'
+            Provider = 'github'
+            ExpectedText = 'Use existing environment: Contoso Development'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solutions-add-solution'
+            Provider = 'common'
+            ExpectedText = 'Select a solution to add'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-solutions-discovery-branch'
+            Provider = 'github'
+            ExpectedText = 'Select which configured branch should provide the DEV environment for solution discovery'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-solutions-discovery-branch'
+            Provider = 'azdo'
+            ExpectedText = 'Select the branch whose DEV environment should be used for solution selection'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'solutions-configuration'
             Provider = 'common'
             ExpectedText = 'Add a solution'
             Rows = 40
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solutions-main-menu'
+            Provider = 'common'
+            ExpectedText = 'Add solution'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solution-actions-menu'
+            Provider = 'common'
+            ExpectedText = "Manage solution 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+            )
+            WebWaitText = "Manage solution 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-advanced-settings'
+            Provider = 'common'
+            ExpectedText = "Advanced settings for 'Contoso Sales (contoso_sales)'"
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+            )
+            WebWaitText = "Advanced settings for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-deploy-mode'
+            Provider = 'common'
+            ExpectedText = "Deploy unmanaged package for 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = $enter }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Deploy unmanaged package' }
+            )
+            WebWaitText = "Deploy unmanaged package for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-service-account-menu'
+            Provider = 'common'
+            ExpectedText = "Service account config key for 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Service account config key' }
+            )
+            WebWaitText = "Service account config key for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-service-account'
+            Provider = 'common'
+            ExpectedText = 'for example DataverseServiceAccountUpn'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Service account config key for'; Input = $enter }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Service account config key' }
+                [ordered]@{ clickText = 'Enter a configuration key' }
+            )
+            WebWaitText = 'for example DataverseServiceAccountUpn'
+        },
+        [pscustomobject]@{
+            Name = 'solution-code-app-paths-menu'
+            Provider = 'common'
+            ExpectedText = "Code app paths for 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Code app paths' }
+            )
+            WebWaitText = "Code app paths for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-code-app-paths'
+            Provider = 'common'
+            ExpectedText = 'Paths are relative to the repository root'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Code app paths for'; Input = $enter }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Code app paths' }
+                [ordered]@{ clickText = 'Add or edit code app paths' }
+            )
+            WebWaitText = 'Paths are relative to the repository root'
+        },
+        [pscustomobject]@{
+            Name = 'solution-code-app-publish-method'
+            Provider = 'common'
+            ExpectedText = "Code app publish method for 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Code app publish method' }
+            )
+            WebWaitText = "Code app publish method for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-check-override'
+            Provider = 'common'
+            ExpectedText = "Solution check override for 'Contoso Sales (contoso_sales)'"
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Solution check override' }
+            )
+            WebWaitText = "Solution check override for 'Contoso Sales (contoso_sales)'"
         },
         [pscustomobject]@{
             Name = 'component-mapping-menu'
@@ -1879,6 +2067,27 @@ function Invoke-CaptureDataPrompt {
         -ApplyAction {} | Out-Null
 }
 
+function Get-CaptureSolutionSceneData {
+    $solutions = @(
+        [pscustomobject]@{ friendlyname = 'Contoso Core'; uniquename = 'contoso_core' }
+        [pscustomobject]@{ friendlyname = 'Contoso Sales'; uniquename = 'contoso_sales' }
+        [pscustomobject]@{ friendlyname = 'Contoso Service'; uniquename = 'contoso_service' }
+    )
+    $settings = @{
+        contoso_core    = @{ name = 'contoso_core'; deployUnmanaged = $false }
+        contoso_sales   = @{
+            name                       = 'contoso_sales'
+            deployUnmanaged            = $false
+            serviceAccountUpnConfigKey = 'DataverseServiceAccountUpn'
+            codeApps                   = @('code-apps/customer-portal')
+            codeAppPublishMethod       = 'solution'
+            solutionCheck              = @{ enabled = $true; ruleSet = 'none' }
+        }
+        contoso_service = @{ name = 'contoso_service'; deployUnmanaged = $true }
+    }
+    return [pscustomobject]@{ Solutions = $solutions; Settings = $settings }
+}
+
 switch ($scene) {
     'setup-mode-choice' {
         Select-FromMenu `
@@ -2043,15 +2252,113 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
+    'solutions-dev-environment' {
+        Select-DataverseEnvironment `
+            -Prompt 'Select your DEV environment' `
+            -PreferredUrl 'https://contoso-development.crm.dynamics.com' `
+            -PromptGuidanceLines @(
+                'Choose the DEV environment that contains the unmanaged solutions to export and build from source control.'
+                'Use the environment that reflects the customization baseline your team wants to manage.'
+                'Solutions are later stored in dependency order in alm-config.psd1.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'solutions-add-solution' {
+        Select-FromMenu `
+            -Title 'Select a solution to add' `
+            -Items @(
+                'Contoso Core (contoso_core)'
+                'Contoso Sales (contoso_sales)'
+                'Contoso Service (contoso_service)'
+            ) `
+            -PromptGuidanceLines @(
+                'Choose the next unmanaged solution to add to the list.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'github-solutions-discovery-branch' {
+        Select-FromMenu `
+            -Title 'Select which configured branch should provide the DEV environment for solution discovery' `
+            -Items @(
+                "Use branch 'main' (Contoso Development) for solution discovery"
+                "Use branch 'develop' (Contoso Test) for solution discovery"
+            ) `
+            -PromptGuidanceLines @(
+                'Choose the branch whose DEV environment should be used for solution discovery.'
+                'Use the branch that currently reflects your source-controlled customization baseline.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'azdo-solutions-discovery-branch' {
+        Select-FromMenu `
+            -Title 'Select the branch whose DEV environment should be used for solution selection' `
+            -Items @(
+                'main - Contoso Development'
+                'develop - Contoso Test'
+            ) `
+            -PromptGuidanceLines @(
+                'Choose which branch should provide the DEV environment for solution discovery.'
+                'Use the branch that best represents the solution baseline you want in source control.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
     'solutions-configuration' {
-        $availableSolutions = @(
-            [pscustomobject]@{ friendlyname = 'Contoso Core'; uniquename = 'contoso_core' }
-            [pscustomobject]@{ friendlyname = 'Contoso Sales'; uniquename = 'contoso_sales' }
-            [pscustomobject]@{ friendlyname = 'Contoso Service'; uniquename = 'contoso_service' }
-        )
+        $configurationSceneData = Get-CaptureSolutionSceneData
         Select-OrderedSolution `
-            -AvailableSolutions $availableSolutions `
-            -InitiallySelectedSolutions @($availableSolutions[0], $availableSolutions[1]) | Out-Null
+            -AvailableSolutions @($configurationSceneData.Solutions) `
+            -InitiallySelectedSolutions @($configurationSceneData.Solutions[0], $configurationSceneData.Solutions[1]) `
+            -SolutionSettings $configurationSceneData.Settings `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'solutions-main-menu' {
+        $solutionData = [pscustomobject]@{
+            Solutions = @(
+                @{
+                    name                       = 'contoso_core'
+                    _friendlyName              = 'Contoso Core'
+                    deployUnmanaged            = $true
+                    serviceAccountUpnConfigKey = 'DataverseServiceAccountUpn'
+                }
+                @{
+                    name                 = 'contoso_sales'
+                    _friendlyName        = 'Contoso Sales'
+                    codeApps             = @('code-apps/customer-portal')
+                    codeAppPublishMethod = 'solution'
+                    solutionCheck        = @{ enabled = $false }
+                }
+            )
+        }
+        $solutionSteps = @(
+            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure solutions'
+                IsOptional = $true
+                SubItems = { Get-SetupSolutionMenuItems -SolutionData $solutionData }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Configure plug-ins, Code Apps and web resources'; Summary = 'None detected (optional)'; IsOptional = $true; Action = {} }
+        )
+        Invoke-SetupWizard `
+            -Title 'GitHub Actions ALM4Dataverse setup' `
+            -Steps $solutionSteps `
+            -PreviewAction {} `
+            -ApplyAction {} | Out-Null
+    }
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-app-publish-method', 'solution-check-override') } {
+        $solutionSceneData = Get-CaptureSolutionSceneData
+        Select-OrderedSolution `
+            -AvailableSolutions @($solutionSceneData.Solutions) `
+            -InitiallySelectedSolutions @($solutionSceneData.Solutions) `
+            -SolutionSettings $solutionSceneData.Settings `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-menu' {
         $solution = @{ name = 'ContosoApp'; mappings = @(@{ type = 'Folder'; source = 'webresources/contoso'; destination = 'WebResources\Contoso' }); codeApps = @('code-apps/portal') }

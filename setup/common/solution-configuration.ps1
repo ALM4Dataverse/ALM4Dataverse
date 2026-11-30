@@ -1,21 +1,200 @@
+function Get-SetupSolutionIdentity {
+    <#
+    .SYNOPSIS
+        Returns the unique name that identifies a solution record or configuration entry.
+    .DESCRIPTION
+        Dataverse discovery records expose uniquename, while alm-config.psd1 entries
+        expose name. Both shapes reach the shared solution editors, so matching must
+        accept either spelling and prefer the unique name when both exist.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowNull()]$Solution)
+
+    foreach ($propertyName in @('uniquename', 'UniqueName', 'name')) {
+        $value = [string](Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName $propertyName)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            return $value
+        }
+    }
+    if ($Solution -is [string]) {
+        return $Solution
+    }
+    return ''
+}
+
+function Get-SetupSolutionLabel {
+    <#
+    .SYNOPSIS
+        Formats one solution as a stable menu and prompt label.
+    .DESCRIPTION
+        Includes the friendly name only when it differs from the unique name, so each
+        row stays readable without hiding the identifier used in alm-config.psd1.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowNull()]$Solution)
+
+    $uniqueName = Get-SetupSolutionIdentity -Solution $Solution
+    $friendlyName = ''
+    foreach ($propertyName in @('friendlyname', 'FriendlyName', '_friendlyName')) {
+        $value = [string](Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName $propertyName)
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $friendlyName = $value
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($friendlyName) -or $friendlyName -ceq $uniqueName) {
+        return $uniqueName
+    }
+    return "$friendlyName ($uniqueName)"
+}
+
+function Get-SetupSolutionCheckOverrideText {
+    <#
+    .SYNOPSIS
+        Returns the effective per-solution solution-check override label.
+    .DESCRIPTION
+        A missing enabled key means the global/default setting applies. Other
+        per-solution checker options do not change this label because only the
+        enabled override is editable in guided setup.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$SolutionCheck)
+
+    $hasEnabled = (
+        ($SolutionCheck -is [System.Collections.IDictionary] -and $SolutionCheck.Contains('enabled')) -or
+        ($null -ne $SolutionCheck -and $SolutionCheck.PSObject.Properties.Name -contains 'enabled')
+    )
+    if (-not $hasEnabled) {
+        return 'default'
+    }
+    if ([bool](Get-OptionalObjectPropertyValue -InputObject $SolutionCheck -PropertyName 'enabled')) {
+        return 'enabled'
+    }
+    return 'disabled'
+}
+
+function Get-SetupSolutionAdvancedSettingsSummary {
+    <#
+    .SYNOPSIS
+        Summarises the editable advanced settings for one solution entry.
+    .DESCRIPTION
+        Returns a compact, stable text used by the setup map subitem and the managed
+        solution table. A null or partial entry reports the values that deployment
+        would use by default.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Entry)
+
+    $deployUnmanaged = [bool](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'deployUnmanaged')
+    $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
+    $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
+    if ([string]::IsNullOrWhiteSpace($publishMethod)) {
+        $publishMethod = 'solution'
+    }
+    $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
+
+    return @(
+        $(if ($deployUnmanaged) { 'unmanaged' } else { 'managed' })
+        "service account: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
+        "code apps: $($codeApps.Count)"
+        "publish: $publishMethod"
+        "check: $checkText"
+    ) -join '; '
+}
+
+function Get-SetupSolutionAdvancedSettingsSummaryForSolution {
+    <#
+    .SYNOPSIS
+        Summarises advanced settings for one solution in an editable settings map.
+    .DESCRIPTION
+        Looks up the solution case-insensitively. A solution that has no entry yet
+        reports the deployment defaults so the manage-solutions table remains stable
+        before the advanced editor creates an entry.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionSettings,
+        [Parameter(Mandatory)][string]$SolutionName
+    )
+
+    $entry = $null
+    if ($null -ne $SolutionSettings) {
+        foreach ($key in @($SolutionSettings.Keys)) {
+            if ([string]$key -ieq $SolutionName) {
+                $entry = $SolutionSettings[$key]
+                break
+            }
+        }
+    }
+    return Get-SetupSolutionAdvancedSettingsSummary -Entry $entry
+}
+
+function Get-SetupSolutionAdvancedSettingsMenuItems {
+    <#
+    .SYNOPSIS
+        Formats the advanced settings menu with the current value of every setting.
+    .DESCRIPTION
+        Each label carries the current value so the menu is self-describing without a
+        separate settings table. The caller maps the returned positions to actions.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns menu item labels for the advanced solution settings collection.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowNull()]$Entry)
+
+    $deployUnmanaged = [bool](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'deployUnmanaged')
+    $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
+    $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
+    if ([string]::IsNullOrWhiteSpace($publishMethod)) {
+        $publishMethod = 'solution'
+    }
+    $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
+
+    return @(
+        "Deploy unmanaged package: $(if ($deployUnmanaged) { 'true' } else { 'false' })"
+        "Service account config key: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
+        "Code app paths: $(if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' })"
+        "Code app publish method: $publishMethod"
+        "Solution check override: $checkText"
+    )
+}
+
 function Select-OrderedSolution {
     <#
     .SYNOPSIS
         Edits an ordered selection while retaining the supplied solution objects.
     .DESCRIPTION
-        Objects need friendlyname and uniquename. Adds exclude already-selected
-        unique names; initial selections are accepted as supplied. Moves are manual,
-        not dependency resolution. InitialAction can start at the add action so a
-        solution step subitem opens the add picker directly. Done or a null management
-        selection returns the current objects in order; a wizard back exception still
-        propagates.
+        Objects need friendlyname and uniquename; configuration entries with only name
+        are also accepted. Adds exclude already-selected identities; initial selections
+        are accepted as supplied. Moves are manual, not dependency resolution.
+        InitialAction can start at the add action so a solution step subitem opens the
+        add picker directly. InitialSolutionName opens that solution's action menu, so a
+        solution subitem lands on move, remove and advanced settings. SolutionSettings
+        maps unique names to editable alm-config.psd1 entries and is updated in place by
+        the advanced settings editor; RepositoryRoot validates Code App project paths.
+        Done or a null management selection returns the current objects in order; a
+        wizard back exception still propagates.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][array]$AvailableSolutions,
         [Parameter()][array]$InitiallySelectedSolutions,
-        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = ''
+        [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = '',
+        [Parameter()][string]$InitialSolutionName,
+        [Parameter()][System.Collections.IDictionary]$SolutionSettings,
+        [Parameter()][string]$RepositoryRoot,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
     )
 
     $selectedSolutions = @()
@@ -24,6 +203,31 @@ function Select-OrderedSolution {
     }
 
     $pendingAction = $InitialAction
+    $pendingSolutionName = $InitialSolutionName
+    if (-not [string]::IsNullOrWhiteSpace($pendingSolutionName)) {
+        $initialSolutionIndex = -1
+        for ($selectedIndex = 0; $selectedIndex -lt $selectedSolutions.Count; $selectedIndex++) {
+            if ((Get-SetupSolutionIdentity -Solution $selectedSolutions[$selectedIndex]) -ieq $pendingSolutionName) {
+                $initialSolutionIndex = $selectedIndex
+                break
+            }
+        }
+        if ($initialSolutionIndex -lt 0) {
+            Write-Host "Solution '$pendingSolutionName' is no longer in the selected solutions. Choose it from the list or add it again." -ForegroundColor Yellow
+        }
+        else {
+            $actionResult = Invoke-SetupSolutionActions `
+                -Solutions $selectedSolutions `
+                -SolutionIndex $initialSolutionIndex `
+                -SolutionSettings $SolutionSettings `
+                -RepositoryRoot $RepositoryRoot `
+                -HelpDocRelativePath $HelpDocRelativePath `
+                -HelpRef $HelpRef
+            return @($actionResult.Solutions)
+        }
+        $pendingSolutionName = ''
+    }
+
     while ($true) {
         Write-Section `
             -Message 'Configure solution order' `
@@ -47,30 +251,38 @@ function Select-OrderedSolution {
             $solutionRows = @(
                 for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
                     $solution = $selectedSolutions[$solutionIndex]
-                    , @([string]($solutionIndex + 1), [string]$solution.friendlyname, [string]$solution.uniquename)
+                    $solutionName = Get-SetupSolutionIdentity -Solution $solution
+                    , @(
+                        [string]($solutionIndex + 1)
+                        (Get-SetupSolutionLabel -Solution $solution)
+                        (Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName)
+                    )
                 }
             )
             Add-SetupWebContentBlock -Block ([ordered]@{
                     type    = 'table'
                     heading = 'Selected solutions (dependency order)'
-                    columns = @('#', 'Friendly name', 'Unique name')
+                    columns = @('#', 'Solution', 'Advanced settings')
                     rows    = $solutionRows
                 })
             Write-Host 'Selected solutions (dependency order)' -ForegroundColor Green
             for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
                 $solution = $selectedSolutions[$solutionIndex]
-                Write-Host ("  {0}. {1} ({2})" -f ($solutionIndex + 1), [string]$solution.friendlyname, [string]$solution.uniquename)
+                $solutionName = Get-SetupSolutionIdentity -Solution $solution
+                $summaryText = Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName
+                Write-Host ("  {0}. {1} - {2}" -f ($solutionIndex + 1), (Get-SetupSolutionLabel -Solution $solution), $summaryText)
             }
         }
         else {
             [Spectre.Console.AnsiConsole]::MarkupLine('[bold green]Selected solutions (dependency order)[/]')
-            $table = New-SpectreTable -Columns @('#', 'Friendly name', 'Unique name')
+            $table = New-SpectreTable -Columns @('#', 'Solution', 'Advanced settings')
             for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
                 $solution = $selectedSolutions[$solutionIndex]
+                $solutionName = Get-SetupSolutionIdentity -Solution $solution
                 Add-SpectreTableRow -Table $table -Cells @(
                     [string]($solutionIndex + 1),
-                    [string]$solution.friendlyname,
-                    [string]$solution.uniquename
+                    (Get-SetupSolutionLabel -Solution $solution),
+                    (Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName)
                 )
             }
 
@@ -85,18 +297,11 @@ function Select-OrderedSolution {
         }
 
         $menuItems = @('Add a solution')
+        $menuItems += @($selectedSolutions | ForEach-Object { Get-SetupSolutionLabel -Solution $_ })
         if ($selectedSolutions.Count -gt 0) {
-            $menuItems += 'Remove a solution'
-            if ($selectedSolutions.Count -gt 1) {
-                $menuItems += 'Move a solution earlier'
-                $menuItems += 'Move a solution later'
-            }
             $menuItems += 'Clear list'
-            $menuItems += 'Done'
         }
-        else {
-            $menuItems += 'Done'
-        }
+        $menuItems += 'Done'
 
         if ($pendingAction -eq 'Add') {
             $selection = 0
@@ -108,19 +313,36 @@ function Select-OrderedSolution {
                 -Items $menuItems `
                 -ActionItems @('Done') `
                 -ActionSectionTitle '---' `
-                -PreserveExistingContent `
-                -SkipPromptGuidance
+                -PromptGuidanceLines @(
+                    'Select a solution to move it, remove it or open its advanced settings.'
+                ) `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef `
+                -PreserveExistingContent
         }
 
         if ($null -eq $selection) {
             return @($selectedSolutions)
         }
 
+        $selectedSolutionIndex = $selection - 1
+        if ($selectedSolutionIndex -ge 0 -and $selectedSolutionIndex -lt $selectedSolutions.Count) {
+            $actionResult = Invoke-SetupSolutionActions `
+                -Solutions $selectedSolutions `
+                -SolutionIndex $selectedSolutionIndex `
+                -SolutionSettings $SolutionSettings `
+                -RepositoryRoot $RepositoryRoot `
+                -HelpDocRelativePath $HelpDocRelativePath `
+                -HelpRef $HelpRef
+            $selectedSolutions = @($actionResult.Solutions)
+            continue
+        }
+
         switch ($menuItems[$selection]) {
             'Add a solution' {
                 $available = @($AvailableSolutions | Where-Object {
-                    $uniqueName = $_.uniquename
-                    -not ($selectedSolutions | Where-Object { $_.uniquename -eq $uniqueName })
+                    $uniqueName = Get-SetupSolutionIdentity -Solution $_
+                    -not ($selectedSolutions | Where-Object { (Get-SetupSolutionIdentity -Solution $_) -ieq $uniqueName })
                 })
 
                 if ($available.Count -eq 0) {
@@ -128,44 +350,13 @@ function Select-OrderedSolution {
                     continue
                 }
 
-                $solMenu = @($available | ForEach-Object { "$($_.friendlyname) ($($_.uniquename))" })
+                $solMenu = @($available | ForEach-Object { Get-SetupSolutionLabel -Solution $_ })
 
                 $solIndex = Select-FromMenu -Title 'Select a solution to add' -Items $solMenu -PromptGuidanceLines @(
                     'Choose the next unmanaged solution to add to the list.'
-                ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                 if ($null -ne $solIndex -and $solIndex -lt $available.Count) {
                     $selectedSolutions += $available[$solIndex]
-                }
-            }
-            'Remove a solution' {
-                $solMenu = @($selectedSolutions | ForEach-Object { "$($_.friendlyname) ($($_.uniquename))" })
-                $solIndex = Select-FromMenu -Title 'Select a solution to remove' -Items $solMenu
-                if ($null -ne $solIndex -and $solIndex -lt $selectedSolutions.Count) {
-                    $selectedSolutions = @(
-                        for ($selectedIndex = 0; $selectedIndex -lt $selectedSolutions.Count; $selectedIndex++) {
-                            if ($selectedIndex -ne $solIndex) {
-                                $selectedSolutions[$selectedIndex]
-                            }
-                        }
-                    )
-                }
-            }
-            'Move a solution earlier' {
-                $solMenu = @($selectedSolutions | ForEach-Object { "$($_.friendlyname) ($($_.uniquename))" })
-                $solIndex = Select-FromMenu -Title 'Select a solution to move earlier' -Items $solMenu
-                if ($null -ne $solIndex -and $solIndex -gt 0) {
-                    $temp = $selectedSolutions[$solIndex - 1]
-                    $selectedSolutions[$solIndex - 1] = $selectedSolutions[$solIndex]
-                    $selectedSolutions[$solIndex] = $temp
-                }
-            }
-            'Move a solution later' {
-                $solMenu = @($selectedSolutions | ForEach-Object { "$($_.friendlyname) ($($_.uniquename))" })
-                $solIndex = Select-FromMenu -Title 'Select a solution to move later' -Items $solMenu
-                if ($null -ne $solIndex -and $solIndex -lt ($selectedSolutions.Count - 1)) {
-                    $temp = $selectedSolutions[$solIndex + 1]
-                    $selectedSolutions[$solIndex + 1] = $selectedSolutions[$solIndex]
-                    $selectedSolutions[$solIndex] = $temp
                 }
             }
             'Clear list' {
@@ -179,15 +370,439 @@ function Select-OrderedSolution {
     }
 }
 
+function Invoke-SetupSolutionActions {
+    <#
+    .SYNOPSIS
+        Edits one selected solution's order and advanced settings.
+    .DESCRIPTION
+        Returns the ordered solution list after the user moves or removes the
+        solution, and whether it was removed. The list is edited in place so the
+        caller's ordering reflects moves. Advanced settings edit the supplied
+        SolutionSettings map in place; callers persist the returned order and map.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the actions available for one selected solution.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][array]$Solutions,
+        [Parameter(Mandatory)][int]$SolutionIndex,
+        [Parameter()][System.Collections.IDictionary]$SolutionSettings,
+        [Parameter()][string]$RepositoryRoot,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $index = $SolutionIndex
+    $canEditAdvancedSettings = ($null -ne $SolutionSettings -and -not [string]::IsNullOrWhiteSpace($RepositoryRoot))
+    while ($true) {
+        $solutionLabel = Get-SetupSolutionLabel -Solution $Solutions[$index]
+        $menuItems = @()
+        if ($index -gt 0) {
+            $menuItems += 'Move up'
+        }
+        if ($index -lt ($Solutions.Count - 1)) {
+            $menuItems += 'Move down'
+        }
+        $menuItems += 'Remove solution'
+        if ($canEditAdvancedSettings) {
+            $menuItems += 'Advanced settings'
+        }
+        $menuItems += 'Done'
+
+        $selection = Select-FromMenu `
+            -Title "Manage solution '$solutionLabel'" `
+            -Items $menuItems `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                "Solution $($index + 1) of $($Solutions.Count) in dependency order."
+                'Earlier solutions deploy first, so dependencies must appear before the solutions that use them.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+
+        if ($null -eq $selection) {
+            return [pscustomobject]@{ Solutions = @($Solutions); Index = $index; Removed = $false }
+        }
+
+        switch ($menuItems[$selection]) {
+            'Move up' {
+                $previous = $Solutions[$index - 1]
+                $Solutions[$index - 1] = $Solutions[$index]
+                $Solutions[$index] = $previous
+                $index--
+            }
+            'Move down' {
+                $next = $Solutions[$index + 1]
+                $Solutions[$index + 1] = $Solutions[$index]
+                $Solutions[$index] = $next
+                $index++
+            }
+            'Remove solution' {
+                $remaining = @(
+                    for ($solutionIndex = 0; $solutionIndex -lt $Solutions.Count; $solutionIndex++) {
+                        if ($solutionIndex -ne $index) {
+                            $Solutions[$solutionIndex]
+                        }
+                    }
+                )
+                return [pscustomobject]@{ Solutions = $remaining; Index = $index; Removed = $true }
+            }
+            'Advanced settings' {
+                Invoke-SetupSolutionAdvancedSettings `
+                    -Solution $Solutions[$index] `
+                    -SolutionSettings $SolutionSettings `
+                    -RepositoryRoot $RepositoryRoot `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+            }
+            'Done' {
+                return [pscustomobject]@{ Solutions = @($Solutions); Index = $index; Removed = $false }
+            }
+        }
+    }
+}
+
+function Assert-SetupSolutionCodeApp {
+    <#
+    .SYNOPSIS
+        Validates a repository-relative Code App project path.
+    .DESCRIPTION
+        Reuses the component-mapping containment rules and then requires the files
+        that BUILD needs to install, build and package the app. Returns the normalized
+        forward-slash relative path so callers can persist a stable value.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$CodeAppPath,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    $relativePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $CodeAppPath
+    if ([string]::IsNullOrWhiteSpace($relativePath)) {
+        throw 'A Code App path must point to its project folder, not the repository root.'
+    }
+    $fullPath = Join-Path $RepositoryRoot $relativePath
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+        throw "Code App folder '$relativePath' does not exist in the repository."
+    }
+    foreach ($requiredFile in @('package.json', 'power.config.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $fullPath $requiredFile) -PathType Leaf)) {
+            throw "Code App folder '$relativePath' must contain '$requiredFile'."
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $fullPath 'package-lock.json') -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $fullPath 'npm-shrinkwrap.json') -PathType Leaf)) {
+        throw "Code App folder '$relativePath' must contain package-lock.json or npm-shrinkwrap.json."
+    }
+    try {
+        $null = Get-Content -LiteralPath (Join-Path $fullPath 'power.config.json') -Raw | ConvertFrom-Json
+    }
+    catch {
+        throw "Code App folder '$relativePath' contains invalid power.config.json. $($_.Exception.Message)"
+    }
+    return $relativePath
+}
+
+function Invoke-SetupSolutionAdvancedSettings {
+    <#
+    .SYNOPSIS
+        Edits the supported advanced alm-config.psd1 settings for one solution.
+    .DESCRIPTION
+        Edits the deployUnmanaged flag, service-account configuration key, Code App
+        paths and publish method, and the per-solution solutionCheck.enabled override.
+        Other mappings and checker settings are preserved. Code App paths are validated
+        against the repository before they are stored. Changes stay in the supplied
+        settings map; publication writes them with the rest of setup.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the advanced settings of one solution.')]
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [Parameter(Mandatory)]$Solution,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $solutionName = Get-SetupSolutionIdentity -Solution $Solution
+    $solutionLabel = Get-SetupSolutionLabel -Solution $Solution
+    $entry = $null
+    $entryKey = $null
+    foreach ($key in @($SolutionSettings.Keys)) {
+        if ([string]$key -ieq $solutionName) {
+            $entryKey = $key
+            $entry = $SolutionSettings[$key]
+            break
+        }
+    }
+    if ($null -eq $entry) {
+        $entryKey = $solutionName
+        $entry = @{ name = $solutionName; deployUnmanaged = $false }
+        $SolutionSettings[$entryKey] = $entry
+    }
+    if ($entry -isnot [System.Collections.IDictionary]) {
+        throw "Solution settings for '$solutionName' must be an editable PowerShell data hashtable."
+    }
+    if (-not $entry.Contains('name') -or [string]::IsNullOrWhiteSpace([string]$entry['name'])) {
+        $entry['name'] = $solutionName
+    }
+
+    while ($true) {
+        $deployUnmanaged = [bool](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'deployUnmanaged')
+        $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'serviceAccountUpnConfigKey')
+        $codeApps = @(Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeApps' |
+                Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeAppPublishMethod')
+        if ([string]::IsNullOrWhiteSpace($publishMethod)) {
+            $publishMethod = 'solution'
+        }
+        $checkValue = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck'
+        $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck $checkValue
+        $checkSelectionLabels = @(
+            'Use the global/default solution check setting'
+            'Enable the solution check for this solution'
+            'Disable the solution check for this solution'
+        )
+
+        # Current values belong on the menu items so each choice is self-describing.
+        $advancedMenuItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry) + @('Done')
+        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'Check', 'Done')
+        $selection = Select-FromMenu `
+            -Title "Advanced settings for '$solutionLabel'" `
+            -Items $advancedMenuItems `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                'Each value is written to alm-config.psd1 when setup applies the repository change.'
+                'Mappings, other checker options and unrelated solution properties are preserved.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+
+        if ($null -eq $selection) {
+            return
+        }
+        $selectedAction = $advancedMenuActions[$selection]
+        if ($selectedAction -eq 'Done') {
+            return
+        }
+
+        switch ($selectedAction) {
+            'Deploy' {
+                $currentMode = if ($deployUnmanaged) { 'unmanaged' } else { 'managed' }
+                $modeSelection = Select-FromMenu `
+                    -Title "Deploy unmanaged package for '$solutionLabel' (current: $currentMode)" `
+                    -Items @('Use the managed package (recommended)', 'Deploy the unmanaged package') `
+                    -PromptGuidanceLines @(
+                        'IMPORT always uses unmanaged packages; this choice controls managed-package deployments for this solution.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $modeSelection) {
+                    $entry['deployUnmanaged'] = ($modeSelection -eq 1)
+                }
+            }
+            'ServiceAccount' {
+                $accountItems = @('Enter a configuration key')
+                if (-not [string]::IsNullOrWhiteSpace($serviceAccountKey)) {
+                    $accountItems += 'Use the default service account'
+                }
+                $accountMenuItems = @($accountItems + 'Done')
+                $accountSelection = Select-FromMenu `
+                    -Title "Service account config key for '$solutionLabel' (current: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey }))" `
+                    -Items $accountMenuItems `
+                    -ActionItems @('Done') `
+                    -ActionSectionTitle '---' `
+                    -PromptGuidanceLines @(
+                        'The key names an environment variable containing the service-account UPN used to own and activate this solution''s processes.'
+                        'Leave the override unset to use the default service account.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $accountSelection -and $accountMenuItems[$accountSelection] -eq 'Use the default service account') {
+                    $entry['serviceAccountUpnConfigKey'] = $null
+                }
+                elseif ($null -ne $accountSelection -and $accountMenuItems[$accountSelection] -eq 'Enter a configuration key') {
+                    $accountKey = Read-TextWithDefault -Prompt "Service account config key for '$solutionLabel'" -DefaultValue $serviceAccountKey -AllowEmpty -PromptGuidanceLines @(
+                        'Use an upper-case configuration key name, for example DataverseServiceAccountUpn.'
+                    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    if ([string]::IsNullOrWhiteSpace($accountKey)) {
+                        $entry['serviceAccountUpnConfigKey'] = $null
+                    }
+                    else {
+                        $entry['serviceAccountUpnConfigKey'] = $accountKey
+                    }
+                }
+            }
+            'CodeApps' {
+                $currentPathsText = if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' }
+                $pathItems = @("Add or edit code app paths: $currentPathsText")
+                if ($codeApps.Count -gt 0) {
+                    $pathItems += 'Remove all code app paths'
+                }
+                $pathMenuItems = @($pathItems + 'Done')
+                $pathActions = @('Edit') + $(if ($codeApps.Count -gt 0) { @('Remove') } else { @() }) + @('Done')
+                $pathSelection = Select-FromMenu `
+                    -Title "Code app paths for '$solutionLabel'" `
+                    -Items $pathMenuItems `
+                    -ActionItems @('Done') `
+                    -ActionSectionTitle '---' `
+                    -PromptGuidanceLines @(
+                        'Each project must contain package.json, a package lockfile, and power.config.json.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $pathSelection -and $pathActions[$pathSelection] -eq 'Remove') {
+                    $entry['codeApps'] = @()
+                }
+                elseif ($null -ne $pathSelection -and $pathActions[$pathSelection] -eq 'Edit') {
+                    $pathsText = Read-TextWithDefault -Prompt "Code app paths for '$solutionLabel' (comma separated)" -DefaultValue ($codeApps -join ', ') -AllowEmpty -PromptGuidanceLines @(
+                        'Paths are relative to the repository root.'
+                        'Use the previous menu action to remove all configured Code Apps.'
+                    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $parsedPaths = @($pathsText -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                    try {
+                        $validatedPaths = @(
+                            foreach ($parsedPath in $parsedPaths) {
+                                Assert-SetupSolutionCodeApp -CodeAppPath $parsedPath -RepositoryRoot $RepositoryRoot
+                            }
+                        )
+                        if ($validatedPaths.Count -eq 0) {
+                            $entry['codeApps'] = @()
+                        }
+                        else {
+                            $entry['codeApps'] = @($validatedPaths | Select-Object -Unique)
+                        }
+                    }
+                    catch {
+                        Write-Host "$($_.Exception.Message) The Code App paths were not changed." -ForegroundColor Yellow
+                    }
+                }
+            }
+            'Publish' {
+                $methodSelection = Select-FromMenu `
+                    -Title "Code app publish method for '$solutionLabel' (current: $publishMethod)" `
+                    -Items @(
+                        'Patch the solution package before import (recommended)'
+                        'Use PAC code push after import'
+                    ) `
+                    -PromptGuidanceLines @(
+                        'Solution packaging replaces the existing Code App component before import.'
+                        'PAC push runs after import and requires a Power Platform API RBAC role.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $methodSelection) {
+                    $entry['codeAppPublishMethod'] = @('solution', 'pac')[$methodSelection]
+                }
+            }
+            'Check' {
+                $checkSelection = Select-FromMenu `
+                    -Title "Solution check override for '$solutionLabel' (current: $checkText)" `
+                    -Items $checkSelectionLabels `
+                    -PromptGuidanceLines @(
+                        'Only the per-solution enabled override is edited; other checker settings are preserved.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $checkSelection) {
+                    if ($checkSelection -eq 0) {
+                        # Returning to the global/default behavior removes only the
+                        # enabled override so any other checker settings survive.
+                        if ($checkValue -is [System.Collections.IDictionary] -and $checkValue.Contains('enabled')) {
+                            $null = $checkValue.Remove('enabled')
+                        }
+                        if ($checkValue -is [System.Collections.IDictionary] -and $checkValue.Count -gt 0) {
+                            $entry['solutionCheck'] = $checkValue
+                        }
+                        else {
+                            $entry['solutionCheck'] = $null
+                        }
+                    }
+                    else {
+                        if ($checkValue -isnot [System.Collections.IDictionary]) {
+                            $checkValue = @{}
+                        }
+                        $checkValue['enabled'] = ($checkSelection -eq 1)
+                        $entry['solutionCheck'] = $checkValue
+                    }
+                }
+            }
+        }
+    }
+}
+
+function Invoke-SetupSolutionSubItemAction {
+    <#
+    .SYNOPSIS
+        Opens one selected solution's action menu from existing wizard state.
+    .DESCRIPTION
+        Reuses the solution records and edited configuration entries already held by
+        the setup map so a solution subitem does not rediscover the DEV environment
+        or ask for credentials again. Returns false when no completed selection is
+        available, so the caller can fall back to normal discovery. The returned
+        order and edits update SolutionData in place.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$SolutionData,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    if ($null -eq $SolutionData) {
+        return $false
+    }
+    $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'SolutionRecords') | Where-Object { $null -ne $_ })
+    $solutionEntries = @((Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'Solutions') | Where-Object { $null -ne $_ })
+    if ($solutionRecords.Count -eq 0 -or $solutionEntries.Count -eq 0) {
+        return $false
+    }
+
+    $solutionSettings = @{}
+    foreach ($entry in $solutionEntries) {
+        $entryName = Get-SetupSolutionIdentity -Solution $entry
+        if (-not [string]::IsNullOrWhiteSpace($entryName) -and -not $solutionSettings.Contains($entryName)) {
+            $solutionSettings[$entryName] = Copy-SetupDataValue -Value $entry
+        }
+    }
+
+    $selectedSolutions = @(Select-OrderedSolution `
+            -AvailableSolutions $solutionRecords `
+            -InitiallySelectedSolutions $solutionRecords `
+            -InitialSolutionName $SolutionName `
+            -SolutionSettings $solutionSettings `
+            -RepositoryRoot $RepositoryRoot `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef)
+
+    # Convert the returned order with the same helper the provider selection uses,
+    # so removed solutions disappear and edited settings persist without writing.
+    $updatedEntries = @(ConvertTo-SetupSolutionConfigEntry -SelectedSolutions $selectedSolutions -ExistingSolutions @($solutionSettings.Values))
+    $SolutionData.Solutions = $updatedEntries
+    $SolutionData.SolutionRecords = @($selectedSolutions)
+    return $true
+}
+
 function Set-AlmConfigSolutionsInFile {
     <#
     .SYNOPSIS
         Replaces or inserts the solutions value in a PowerShell data file.
     .PARAMETER Solutions
-        Objects or hashtables with name and optional truthy deployUnmanaged. Other
-        incoming fields are ignored; names are single-quote escaped. For each name,
-        the first case-insensitive existing match contributes its other properties,
-        except legacy mappingFile/buildCommands, when its source hashtable is found.
+        Objects or hashtables with name and optional truthy deployUnmanaged. The
+        editable advanced fields (mappings, codeApps, codeAppPublishMethod,
+        serviceAccountUpnConfigKey and solutionCheck) are written when present; a
+        present null removes a declaration that setup owns and an empty
+        mappings/codeApps array drops it. Other incoming fields are ignored; names
+        are single-quote escaped. For each name, the first case-insensitive existing
+        match contributes its other properties, except legacy
+        mappingFile/buildCommands, when its source hashtable is found.
     .DESCRIPTION
         ShouldProcess precedes reads and writes; rejection returns false. A missing
         file requires CreateIfMissing and uses an existing TemplatePath or a minimal
@@ -296,24 +911,32 @@ function Set-AlmConfigSolutionsInFile {
                     break
                 }
             }
-            $incomingOwnedProperties = @('mappings', 'codeApps', 'codeAppPublishMethod') | Where-Object {
-                $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
-            }
+            $ownedPropertyNames = @('mappings', 'codeApps', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck')
+            $incomingOwnedProperties = @($ownedPropertyNames | Where-Object {
+                    $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
+                })
             $writtenOwnedProperties = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             if ($existingSolutionIndex -ge 0 -and $existingSolutionIndex -lt $existingSolutionAsts.Count) {
-                # Setup owns name/deployUnmanaged and the component mapping properties.
-                # Other inline/custom properties survive without reserialization.
+                # Setup owns name/deployUnmanaged and the advanced solution properties.
+                # Other inline/custom properties survive without reserialization. A null
+                # incoming value removes a property that setup now owns instead of
+                # retaining the previous declaration.
                 foreach ($property in $existingSolutionAsts[$existingSolutionIndex].KeyValuePairs) {
                     $propertyName = [string]$property.Item1.SafeGetValue()
                     if ($propertyName -in @('name', 'deployUnmanaged', 'mappingFile', 'buildCommands')) { continue }
                     if ($incomingOwnedProperties -contains $propertyName) {
                         $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                        [void]$writtenOwnedProperties.Add($propertyName)
+                        if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
+                            throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
+                        }
+                        if ($null -eq $ownedValue) { continue }
                         if ($propertyName -in @('mappings', 'codeApps')) {
                             $ownedValue = @($ownedValue)
+                            if ($ownedValue.Count -eq 0) { continue }
                         }
                         $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
                         $solutionsArray += "            $($property.Item1.Extent.Text) = $serializedValue`n"
-                        [void]$writtenOwnedProperties.Add($propertyName)
                         continue
                     }
                     $solutionsArray += "            $($property.Item1.Extent.Text) = $($property.Item2.Extent.Text)`n"
@@ -322,8 +945,13 @@ function Set-AlmConfigSolutionsInFile {
             foreach ($propertyName in $incomingOwnedProperties) {
                 if ($writtenOwnedProperties.Contains($propertyName)) { continue }
                 $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
+                    throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
+                }
+                if ($null -eq $ownedValue) { continue }
                 if ($propertyName -in @('mappings', 'codeApps')) {
                     $ownedValue = @($ownedValue)
+                    if ($ownedValue.Count -eq 0) { continue }
                 }
                 $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
                 $solutionsArray += "            $propertyName = $serializedValue`n"

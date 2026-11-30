@@ -531,11 +531,21 @@ function Invoke-AzDoBranchAwareSetup {
             }
             Action = {
                 param($menuTarget)
-                $initialSolutionAction = if (
-                    [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind') -eq 'AddSolution'
-                ) { 'Add' } else { '' }
+                $menuTargetKind = [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'Kind')
+                $initialSolutionAction = if ($menuTargetKind -eq 'AddSolution') { 'Add' } else { '' }
+                $initialSolutionName = if ($menuTargetKind -eq 'Solution') {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $menuTarget -PropertyName 'SolutionName')
+                }
+                else { '' }
                 Write-Section `
                     -Message 'Configure solutions'
+                if ($menuTargetKind -eq 'Solution' -and (Invoke-SetupSolutionSubItemAction `
+                            -SolutionData $wizardState.SolutionData `
+                            -SolutionName $initialSolutionName `
+                            -RepositoryRoot $MainRepoWorkingRoot `
+                            -HelpRef $ALM4DataverseRef)) {
+                    return
+                }
                 $solutionCandidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
                 if ($solutionCandidateBranches.Count -eq 0) {
                     Write-Host 'No branch has a DEV environment configured, so solution selection will be skipped for now.' -ForegroundColor Yellow
@@ -573,7 +583,9 @@ function Invoke-AzDoBranchAwareSetup {
                         Get-DataverseSolutionsSelection `
                             -ExistingConfigPath $existingConfigTempPath `
                             -ExistingEnvironmentUrl $solutionSourceBranchState.DevEnvironmentConfiguration.Url `
-                            -InitialAction $initialSolutionAction
+                            -InitialAction $initialSolutionAction `
+                            -InitialSolutionName $initialSolutionName `
+                            -RepositoryRoot $MainRepoWorkingRoot
                     }
                     $wizardState.ComponentCandidates = @()
                     $solutionRecords = @((Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'SolutionRecords'))

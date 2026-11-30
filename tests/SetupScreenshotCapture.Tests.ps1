@@ -94,7 +94,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 94
+        $scenes.Count | Should -Be 108
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -793,10 +793,39 @@ Describe 'Setup screenshot capture infrastructure' {
         @($shortNameScene.Interactions).Count | Should -Be 0
     }
 
+    It 'documents every solution management and advanced settings surface' {
+        $setupGuide = Get-Content -LiteralPath (Join-Path $repositoryRoot 'docs/setup/automated-setup.md') -Raw
+        foreach ($sceneName in @(
+                'solutions-dev-environment'
+                'solutions-add-solution'
+                'github-solutions-discovery-branch'
+                'azdo-solutions-discovery-branch'
+                'solutions-main-menu'
+                'solutions-configuration'
+                'solution-actions-menu'
+                'solution-advanced-settings'
+                'solution-deploy-mode'
+                'solution-service-account-menu'
+                'solution-service-account'
+                'solution-code-app-paths-menu'
+                'solution-code-app-paths'
+                'solution-code-app-publish-method'
+                'solution-check-override'
+            )) {
+            $setupGuide | Should -Match ([regex]::Escape("screenshots/$sceneName.png"))
+        }
+
+        $advancedScene = Get-CaptureScene | Where-Object Name -eq 'solution-advanced-settings'
+        @($advancedScene.Interactions).Count | Should -Be 2
+        @($advancedScene.WebActions).Count | Should -Be 2
+        $advancedScene.ExpectedText | Should -Be "Advanced settings for 'Contoso Sales (contoso_sales)'"
+        ($advancedScene.WebActions[1])['clickText'] | Should -Be 'Advanced settings'
+    }
+
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 94
+        $listedScenes.Count | Should -Be 108
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'setup-mode-choice'
@@ -820,7 +849,21 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'github-authentication'
         $listedScenes | Should -Contain 'github-application-repository'
         $listedScenes | Should -Contain 'github-shared-workflow-repository'
+        $listedScenes | Should -Contain 'solutions-dev-environment'
+        $listedScenes | Should -Contain 'solutions-add-solution'
+        $listedScenes | Should -Contain 'github-solutions-discovery-branch'
+        $listedScenes | Should -Contain 'azdo-solutions-discovery-branch'
         $listedScenes | Should -Contain 'solutions-configuration'
+        $listedScenes | Should -Contain 'solutions-main-menu'
+        $listedScenes | Should -Contain 'solution-actions-menu'
+        $listedScenes | Should -Contain 'solution-advanced-settings'
+        $listedScenes | Should -Contain 'solution-deploy-mode'
+        $listedScenes | Should -Contain 'solution-service-account-menu'
+        $listedScenes | Should -Contain 'solution-service-account'
+        $listedScenes | Should -Contain 'solution-code-app-paths-menu'
+        $listedScenes | Should -Contain 'solution-code-app-paths'
+        $listedScenes | Should -Contain 'solution-code-app-publish-method'
+        $listedScenes | Should -Contain 'solution-check-override'
         $listedScenes | Should -Contain 'github-oidc-identity'
         $listedScenes | Should -Contain 'github-advanced-settings'
         $listedScenes | Should -Contain 'data-configuration'
