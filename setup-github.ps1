@@ -18,7 +18,9 @@
     and changes across services are not rolled back together.
     Interactive setup opens the guided wizard in a local browser window. Console
     forces the console menu, and environments that cannot show the browser page fall
-    back to it automatically.
+    back to it automatically. Azure Cloud Shell keeps the wizard and prints the port
+    to expose with the Cloud Shell Web preview menu; development containers forward the
+    setup port and print the address to open.
 .PARAMETER TenantId
     Azure tenant identifier for provider setup. Ignored when ApplyConfig is specified.
 .PARAMETER UseDeviceAuthentication
@@ -27,7 +29,8 @@
     Upstream template ref. Releases inject a default; repository development resolves
     the current branch/commit after Git is available, with stable as a fallback.
 .PARAMETER Console
-    Forces the console menu instead of the browser setup.
+    Forces the console menu instead of the browser setup, for example when the browser
+    page cannot be reached or the terminal is preferred.
 .PARAMETER Web
     Deprecated. Setup opens the browser setup by default, so this switch changes
     nothing; use Console to force the console menu.
@@ -161,7 +164,8 @@ if ($webMode) {
             -ProductVersion 'Development' `
             -Title 'GitHub Actions setup' `
             -Reference $ALM4DataverseRef `
-            -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath | Out-Null
+            -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
+            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the

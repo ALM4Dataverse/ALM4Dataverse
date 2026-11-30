@@ -102,14 +102,30 @@ for suite organization, coverage gates and saved reports.
 The optional [Dev Container](../.devcontainer/devcontainer.json) provides PowerShell, Git
 and the screenshot dependencies. It is not a security boundary, so it disables SELinux
 confinement to keep the bind-mounted workspace readable on enforcing hosts such as Fedora.
-Rebuild an existing container after changing these options; an attached container keeps
-the mounts and security options it was created with.
+Rebuild an existing container after changing these options or its forwarded ports; an
+attached container keeps the mounts, security options and port forwarding it was created
+with.
 
-The container has no browser or display. The browser setup still prints its local URL, so
-forward the port with VS Code to use it, or pass `-Console` to use the console menu. Setup
-signs in with a device code either way: it prints a verification URL and code, which you
-open in a browser on the host. The MSAL token cache stays inside the container, so a
-rebuilt container asks for sign-in again.
+The container has no browser or display. The browser setup detects the development
+container, uses the port that `devcontainer.json` forwards, and prints where to open it
+instead of launching a browser:
+
+```text
+ALM4Dataverse setup is ready in the development container on port 8000.
+  1. In the VS Code Ports panel, check that port 8000 is forwarded.
+  2. Open the forwarded address in your browser, usually http://localhost:8000.
+Stop setup and run it with -Console to use the console menu instead.
+Keep this window open while you complete setup. Press Ctrl+C to stop.
+```
+
+The repository `devcontainer.json` forwards port 8000 and labels it **ALM4Dataverse
+setup**. Setup keeps that port instead of choosing another one, so the printed address is
+predictable; if another process owns the port, setup falls back to the console.
+
+Setup signs in with a device code either way: it prints a verification URL and code,
+which you open in a browser on the host. The MSAL token cache stays inside the container,
+so a rebuilt container asks for sign-in again. Pass `-Console` to use the console menu
+instead of the forwarded browser.
 
 The container also supports opening a linked Git worktree. Before the container starts,
 `initializeCommand` links the checkout's Git common directory at

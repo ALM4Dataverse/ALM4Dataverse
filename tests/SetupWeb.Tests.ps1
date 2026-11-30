@@ -1020,7 +1020,7 @@ Describe 'Browser change review and display helpers' {
 Describe 'Setup interface mode selection' {
     BeforeEach {
         $script:savedEnvironment = @{}
-        foreach ($name in @('ACC_CLOUD', 'AZUREPS_HOST_ENVIRONMENT', 'SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'DISPLAY', 'WAYLAND_DISPLAY')) {
+        foreach ($name in @('ACC_CLOUD', 'AZUREPS_HOST_ENVIRONMENT', 'REMOTE_CONTAINERS', 'REMOTE_CONTAINERS_IPC', 'REMOTE_CONTAINERS_SOCKETS', 'VSCODE_REMOTE_CONTAINERS_SESSION', 'CODESPACES', 'SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY', 'DISPLAY', 'WAYLAND_DISPLAY')) {
             $script:savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             [Environment]::SetEnvironmentVariable($name, $null)
         }
@@ -1037,6 +1037,7 @@ Describe 'Setup interface mode selection' {
 
         $selection.Mode | Should -Be 'Web'
         $selection.Reason | Should -BeNullOrEmpty
+        $selection.BrowserAccess | Should -Be 'Local'
     }
 
     It 'accepts the deprecated Web switch without changing the default' {
@@ -1048,6 +1049,7 @@ Describe 'Setup interface mode selection' {
 
         $selection.Mode | Should -Be 'Console'
         $selection.Reason | Should -BeNullOrEmpty
+        $selection.BrowserAccess | Should -Be 'Local'
     }
 
     It 'rejects Console with the deprecated Web switch' {
@@ -1055,19 +1057,68 @@ Describe 'Setup interface mode selection' {
             Should -Throw '*Console cannot be combined with the deprecated Web switch*'
     }
 
-    It 'falls back to the console in Azure Cloud Shell' {
+    It 'keeps the browser setup for the Azure Cloud Shell Web preview' {
         $env:ACC_CLOUD = '1'
 
         $selection = Resolve-SetupInterfaceMode
 
-        $selection.Mode | Should -Be 'Console'
-        $selection.Reason | Should -Match 'Azure Cloud Shell'
+        $selection.Mode | Should -Be 'Web'
+        $selection.Reason | Should -BeNullOrEmpty
+        $selection.BrowserAccess | Should -Be 'CloudShell'
     }
 
     It 'recognizes Cloud Shell from its PowerShell host environment' {
         $env:AZUREPS_HOST_ENVIRONMENT = 'CloudShell'
 
-        (Resolve-SetupInterfaceMode).Mode | Should -Be 'Console'
+        $selection = Resolve-SetupInterfaceMode
+
+        $selection.Mode | Should -Be 'Web'
+        $selection.BrowserAccess | Should -Be 'CloudShell'
+    }
+
+    It 'does not request Cloud Shell preview handling when Console is forced' {
+        $env:ACC_CLOUD = '1'
+
+        $selection = Resolve-SetupInterfaceMode -Console
+
+        $selection.Mode | Should -Be 'Console'
+        $selection.BrowserAccess | Should -Be 'Local'
+    }
+
+    It 'keeps the browser setup for a development container port forward' {
+        $env:REMOTE_CONTAINERS = 'true'
+
+        $selection = Resolve-SetupInterfaceMode
+
+        $selection.Mode | Should -Be 'Web'
+        $selection.Reason | Should -BeNullOrEmpty
+        $selection.BrowserAccess | Should -Be 'DevContainer'
+    }
+
+    It 'recognizes GitHub Codespaces as a development container' {
+        $env:CODESPACES = 'true'
+
+        $selection = Resolve-SetupInterfaceMode
+
+        $selection.Mode | Should -Be 'Web'
+        $selection.BrowserAccess | Should -Be 'DevContainer'
+    }
+
+    It 'keeps the forwarded browser in a development container reached over SSH' {
+        $env:REMOTE_CONTAINERS = 'true'
+        $env:SSH_CONNECTION = '192.0.2.1 4242 192.0.2.2 22'
+
+        $selection = Resolve-SetupInterfaceMode
+
+        $selection.Mode | Should -Be 'Web'
+        $selection.BrowserAccess | Should -Be 'DevContainer'
+    }
+
+    It 'prefers the Azure Cloud Shell Web preview when both markers are present' {
+        $env:ACC_CLOUD = '1'
+        $env:REMOTE_CONTAINERS = 'true'
+
+        (Resolve-SetupInterfaceMode).BrowserAccess | Should -Be 'CloudShell'
     }
 
     It 'falls back to the console for a remote session without a local display' {
@@ -1077,6 +1128,7 @@ Describe 'Setup interface mode selection' {
 
         $selection.Mode | Should -Be 'Console'
         $selection.Reason | Should -Match 'remote session'
+        $selection.BrowserAccess | Should -Be 'Local'
     }
 
     It 'keeps the browser setup in a remote session with a forwarded display' -Skip:(!$IsLinux) {
@@ -1091,6 +1143,133 @@ Describe 'Setup interface mode selection' {
 
         $selection.Mode | Should -Be 'Console'
         $selection.Reason | Should -Match 'without prompts'
+        $selection.BrowserAccess | Should -Be 'Local'
+    }
+}
+
+Describe 'Forwarded browser setup' {
+    It 'chooses a free Cloud Shell port inside the Web preview ranges' {
+        $port = Get-SetupCloudShellPort
+
+        (@(8000..8079) + @(8091..8290)) | Should -Contain $port
+    }
+
+    It 'uses the development container port that devcontainer.json forwards' {
+        $devContainerPath = Join-Path $repoRoot '.devcontainer/devcontainer.json'
+        $options = [System.Text.Json.JsonDocumentOptions]::new()
+        $options.CommentHandling = [System.Text.Json.JsonCommentHandling]::Skip
+        $options.AllowTrailingCommas = $true
+        $document = [System.Text.Json.JsonDocument]::Parse((Get-Content -LiteralPath $devContainerPath -Raw), $options)
+        try {
+            $forwardPorts = @()
+            foreach ($item in $document.RootElement.GetProperty('forwardPorts').EnumerateArray()) {
+                $forwardPorts += [int]$item.GetInt32()
+            }
+        }
+        finally {
+            $document.Dispose()
+        }
+
+        $forwardPorts | Should -Contain (Get-SetupDevContainerPort)
+    }
+
+    It 'detects Cloud Shell from either environment marker' {
+        $savedCloud = [Environment]::GetEnvironmentVariable('ACC_CLOUD')
+        $savedHost = [Environment]::GetEnvironmentVariable('AZUREPS_HOST_ENVIRONMENT')
+        try {
+            [Environment]::SetEnvironmentVariable('ACC_CLOUD', $null)
+            [Environment]::SetEnvironmentVariable('AZUREPS_HOST_ENVIRONMENT', $null)
+            Test-SetupCloudShell | Should -BeFalse
+
+            [Environment]::SetEnvironmentVariable('ACC_CLOUD', '1')
+            Test-SetupCloudShell | Should -BeTrue
+
+            [Environment]::SetEnvironmentVariable('ACC_CLOUD', '0')
+            Test-SetupCloudShell | Should -BeTrue
+
+            [Environment]::SetEnvironmentVariable('ACC_CLOUD', $null)
+            [Environment]::SetEnvironmentVariable('AZUREPS_HOST_ENVIRONMENT', 'CloudShell')
+            Test-SetupCloudShell | Should -BeTrue
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('ACC_CLOUD', $savedCloud)
+            [Environment]::SetEnvironmentVariable('AZUREPS_HOST_ENVIRONMENT', $savedHost)
+        }
+    }
+
+    It 'detects development containers from any environment marker' {
+        $markers = @(
+            'REMOTE_CONTAINERS'
+            'REMOTE_CONTAINERS_IPC'
+            'REMOTE_CONTAINERS_SOCKETS'
+            'VSCODE_REMOTE_CONTAINERS_SESSION'
+            'CODESPACES'
+        )
+        $saved = @{}
+        foreach ($name in $markers) {
+            $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        try {
+            Test-SetupDevContainer | Should -BeFalse
+
+            foreach ($name in $markers) {
+                [Environment]::SetEnvironmentVariable($name, 'true')
+                try {
+                    Test-SetupDevContainer | Should -BeTrue
+                }
+                finally {
+                    [Environment]::SetEnvironmentVariable($name, $null)
+                }
+            }
+        }
+        finally {
+            foreach ($name in $markers) {
+                [Environment]::SetEnvironmentVariable($name, $saved[$name])
+            }
+        }
+    }
+
+    It 'redirects an untokenized forwarded root to the action token' {
+        $script:webHost.Server.SetRootTokenRedirect($true)
+        try {
+            $response = Invoke-WebRequest -Uri "$script:baseUrl/" -MaximumRedirection 0 -SkipHttpErrorCheck -ErrorAction SilentlyContinue
+
+            $response.StatusCode | Should -Be 302
+            $response.Headers.Location | Should -Be "?token=$($script:webHost.Token)"
+        }
+        finally {
+            $script:webHost.Server.SetRootTokenRedirect($false)
+        }
+    }
+
+    It 'serves the page when the forwarded browser follows the token redirect' {
+        $script:webHost.Server.SetRootTokenRedirect($true)
+        try {
+            $page = Invoke-WebRequest -Uri "$script:baseUrl/?token=$($script:webHost.Token)" -UseBasicParsing
+
+            $page.StatusCode | Should -Be 200
+            $page.Content | Should -Match 'ALM4Dataverse'
+        }
+        finally {
+            $script:webHost.Server.SetRootTokenRedirect($false)
+        }
+    }
+
+    It 'keeps API requests token-protected while the root redirect is enabled' {
+        $script:webHost.Server.SetRootTokenRedirect($true)
+        try {
+            { Invoke-WebRequest -Uri "$script:baseUrl/api/state?token=wrong" -UseBasicParsing } | Should -Throw '*403*'
+        }
+        finally {
+            $script:webHost.Server.SetRootTokenRedirect($false)
+        }
+    }
+
+    It 'serves root normally when the root redirect is not enabled' {
+        $page = Invoke-WebRequest -Uri "$script:baseUrl/" -UseBasicParsing
+
+        $page.StatusCode | Should -Be 200
     }
 }
 

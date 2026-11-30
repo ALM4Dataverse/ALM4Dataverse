@@ -2500,7 +2500,7 @@ $script:SetupWebUiJavaScript = @'
       showBusy('Working on the next step...');
     }
     try {
-      var response = await fetch('/api/action?token=' + encodeURIComponent(token), {
+      var response = await fetch('api/action?token=' + encodeURIComponent(token), {
         method: 'POST',
         cache: 'no-store',
         headers: {
@@ -2541,7 +2541,7 @@ $script:SetupWebUiJavaScript = @'
     polling = true;
     pollingTimer = null;
     try {
-      var response = await fetch('/api/state?token=' + encodeURIComponent(token), { cache: 'no-store' });
+      var response = await fetch('api/state?token=' + encodeURIComponent(token), { cache: 'no-store' });
       if (!response.ok) {
         throw new Error('HTTP ' + response.status);
       }

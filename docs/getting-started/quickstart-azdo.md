@@ -39,7 +39,8 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 ```
 
 Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu
-instead; Azure Cloud Shell uses it automatically because it cannot show the browser page.
+instead. In Azure Cloud Shell, setup prints the port to expose through the **Web preview**
+menu and the wizard opens in the new tab.
 
 You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
 choose PowerShell and use the one-line bootstrap there.

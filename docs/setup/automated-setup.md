@@ -47,8 +47,10 @@ You need:
 > **Optional Dev Container.** The repository includes a
 > [Dev Container](../../.devcontainer/devcontainer.json) with PowerShell 7, Git and
 > GitHub CLI. It is not a security boundary; setup still acts with the permissions of the
-> authenticated accounts. Use least-privilege identities. The container has no browser,
-> so sign-in shows a device code to enter at the printed URL in a browser on your machine.
+> authenticated accounts. Use least-privilege identities. The container has no browser and
+> forwards the setup port, so open the forwarded address from the VS Code Ports panel, or
+> pass `-Console`. Sign-in shows a device code to enter at the printed URL in a browser on
+> your machine.
 
 > [!CAUTION]
 > Use separate application identities for production and non-production. The application
@@ -98,8 +100,7 @@ To select a tenant or a specific shared-code ref, see
 
 ### Run in Azure Cloud Shell
 
-Setup can run in [Azure Cloud Shell](https://shell.azure.com). Cloud Shell cannot show
-the browser setup, so setup uses the console menu automatically. Choose **PowerShell** and
+Setup can run in [Azure Cloud Shell](https://shell.azure.com). Choose **PowerShell** and
 run the one-line bootstrap for the provider you are configuring:
 
 ```powershell
@@ -109,6 +110,22 @@ iwr https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setu
 ```powershell
 iwr https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1 | iex
 ```
+
+Cloud Shell has no local browser, so setup keeps the browser wizard and prints the
+loopback port to expose, for example:
+
+```text
+ALM4Dataverse setup is ready in Azure Cloud Shell on port 8000.
+  1. Select 'Web preview' in the Cloud Shell toolbar.
+  2. Enter port 8000 and select 'Open and browse'.
+The setup page opens in the new browser tab.
+Stop setup and run it with -Console to use the console menu instead.
+Keep this window open while you complete setup. Press Ctrl+C to stop.
+```
+
+The [Web preview menu](https://learn.microsoft.com/azure/cloud-shell/use-the-shell-window#web-preview-menu)
+opens the port and the guided wizard in a new browser tab. To use the console menu
+instead, stop setup and run it again with `-Console`.
 
 ## Guided Setup
 
@@ -122,7 +139,9 @@ and **Back** returns to the previous prompt. The terminal stays available and sh
 same activity log as the page.
 
 Pass `-Console` to use the console menu instead, for example over a slow remote
-connection. Azure Cloud Shell, a remote shell without a local browser, and unattended
+connection. Azure Cloud Shell keeps the browser wizard and prints the port to expose
+through the **Web preview** menu; development containers forward the setup port and print
+the address to open. A remote shell without a local browser and unattended
 `-Commit`/`-PreviewOnly` runs use the console automatically, and setup falls back to it
 with a message if the browser page cannot start.
 
