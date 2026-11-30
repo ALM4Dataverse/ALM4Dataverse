@@ -161,7 +161,7 @@ The legacy top-level `buildValidation.baselineRelease` remains a fallback for
 older configurations. New setup writes the baseline under each branch's
 `buildValidation` entry. `solutionCheck.enabled` remains the global switch for
 running Solution Checker; setup enables it when BUILD validation is enabled for at
-least one branch.
+least one branch unless you review and save the guided Solution Checker step.
 
 ### Organization Settings
 
