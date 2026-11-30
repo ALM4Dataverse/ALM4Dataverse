@@ -198,7 +198,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `Console` | Switch | Off | Use the console menu instead of the browser setup. Environments that cannot show the browser page, such as Azure Cloud Shell, a remote shell without a local browser, and unattended `-Commit`/`-PreviewOnly` runs, already use the console. |
+| `Console` | Switch | Off | Use the console menu instead of the browser setup. A remote shell without a local browser and unattended `-Commit`/`-PreviewOnly` runs already use the console. In Azure Cloud Shell, setup keeps the browser wizard and prints the port to expose through the **Web preview** menu; development containers forward the setup port and print the address to open. Pass `Console` to use the terminal in either environment. |
 | `Web` | Switch | Deprecated | Accepted so existing invocations keep working. Setup opens the browser setup by default; use `Console` to force the console menu. |
 | `TenantId` | String | Tenant returned by sign-in | Constrain setup's Microsoft sign-in to a tenant GUID or domain. Ignored by GitHub `-ApplyConfig`, which does not sign in to Azure. |
 | `ALM4DataverseRef` | String | Embedded release ref | Choose the shared code ref used during setup. Repository-source scripts resolve the local branch/commit, falling back to `stable`. |
@@ -212,9 +212,11 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `RepositoryName` | String | Empty | Azure DevOps only: application repository used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `Build.Repository.Name`. |
 
 Interactive setup opens a guided wizard in a local browser window. Pass `Console` to
-use the console menu instead. Azure Cloud Shell, a remote shell without a local browser,
-and unattended `-Commit`/`-PreviewOnly` runs use the console automatically, and setup
-falls back to it if the browser page cannot start.
+use the console menu instead. Azure Cloud Shell keeps the wizard and prints the port to
+expose through the **Web preview** menu; development containers forward the setup port
+and print the address to open. A remote shell without a local browser and unattended
+`-Commit`/`-PreviewOnly` runs use the console automatically, and setup falls back to it
+if the browser page cannot start.
 
 `UseDeviceAuthentication` is still accepted so older invocations keep working, but it
 does not select the sign-in flow. Setup uses browser sign-in when the host can open a

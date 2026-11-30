@@ -59,6 +59,7 @@ namespace ALM4Dataverse
         private long stateVersion;
         private string deviceCode = "";
         private DateTime lastRequestUtc = DateTime.MinValue;
+        private bool rootTokenRedirect;
 
         public int Port
         {
@@ -121,6 +122,14 @@ namespace ALM4Dataverse
             lock (syncRoot)
             {
                 token = value ?? "";
+            }
+        }
+
+        public void SetRootTokenRedirect(bool enabled)
+        {
+            lock (syncRoot)
+            {
+                rootTokenRedirect = enabled;
             }
         }
 
@@ -303,6 +312,29 @@ namespace ALM4Dataverse
             }
 
             string path = target.AbsolutePath;
+
+            // Azure Cloud Shell opens the Web preview at the port root without the
+            // action token. Redirect that first navigation so the previewed page can
+            // read and post setup state without asking the operator to copy the token.
+            if (rootTokenRedirect &&
+                (method == "GET" || method == "HEAD") &&
+                (path.Length == 0 || string.Equals(path, "/", StringComparison.Ordinal) ||
+                    string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase)) &&
+                string.IsNullOrEmpty(GetProvidedToken(target, headers)))
+            {
+                string redirectToken;
+                lock (syncRoot)
+                {
+                    redirectToken = token;
+                }
+                if (redirectToken.Length > 0)
+                {
+                    WriteResponse(stream, 302, "Found", "text/plain; charset=utf-8", new byte[0],
+                        "?token=" + Uri.EscapeDataString(redirectToken));
+                    return;
+                }
+            }
+
             if (string.Equals(path, "/api/state", StringComparison.OrdinalIgnoreCase))
             {
                 if (method != "GET")
@@ -509,10 +541,15 @@ namespace ALM4Dataverse
             int statusCode,
             string reason,
             string contentType,
-            byte[] body)
+            byte[] body,
+            string location = null)
         {
             StringBuilder header = new StringBuilder();
             header.Append("HTTP/1.1 ").Append(statusCode).Append(' ').Append(reason).Append("\r\n");
+            if (!string.IsNullOrEmpty(location))
+            {
+                header.Append("Location: ").Append(location).Append("\r\n");
+            }
             header.Append("Content-Type: ").Append(contentType).Append("\r\n");
             header.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             header.Append("Cache-Control: no-store\r\n");
@@ -663,15 +700,148 @@ function Get-SetupWebHost {
     return (Get-Variable -Name 'SetupWebHost' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
 }
 
+function Test-SetupCloudShell {
+    <#
+    .SYNOPSIS
+        Reports whether setup is running in Azure Cloud Shell.
+    .DESCRIPTION
+        Cloud Shell starts setup inside its container, so it has no local browser to
+        launch. Its Web preview menu can expose a loopback port to the operator's
+        browser, which lets the browser setup run instead of forcing the console.
+        ACC_CLOUD is set by Cloud Shell; AZUREPS_HOST_ENVIRONMENT identifies the
+        Cloud Shell PowerShell host.
+    .OUTPUTS
+        System.Boolean
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    return (-not [string]::IsNullOrWhiteSpace([string]$env:ACC_CLOUD)) -or
+        ([string]$env:AZUREPS_HOST_ENVIRONMENT -match 'CloudShell')
+}
+
+function Test-SetupDevContainer {
+    <#
+    .SYNOPSIS
+        Reports whether setup is running in a VS Code development container.
+    .DESCRIPTION
+        A development container has no browser of its own, but VS Code forwards the
+        setup port to the operator's machine, which lets the browser setup run instead
+        of forcing the console. Newer Dev Containers set REMOTE_CONTAINERS; older
+        versions set the IPC, socket or session markers instead, and GitHub Codespaces
+        sets CODESPACES.
+    .OUTPUTS
+        System.Boolean
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param()
+
+    foreach ($name in @(
+            'REMOTE_CONTAINERS'
+            'REMOTE_CONTAINERS_IPC'
+            'REMOTE_CONTAINERS_SOCKETS'
+            'VSCODE_REMOTE_CONTAINERS_SESSION'
+            'CODESPACES'
+        )) {
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Get-SetupBrowserAccessMode {
+    <#
+    .SYNOPSIS
+        Returns how the setup page reaches the operator's browser.
+    .DESCRIPTION
+        Local means this host launches or displays its own browser. CloudShell uses the
+        Cloud Shell Web preview menu. DevContainer uses the VS Code port forwarding
+        panel. The two forwarded modes never launch a browser and let the port root
+        redirect to the action token, because the forwarded address starts without it.
+    .OUTPUTS
+        System.String
+        Local, CloudShell or DevContainer.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    if (Test-SetupCloudShell) {
+        return 'CloudShell'
+    }
+    if (Test-SetupDevContainer) {
+        return 'DevContainer'
+    }
+    return 'Local'
+}
+
+function Get-SetupCloudShellPort {
+    <#
+    .SYNOPSIS
+        Chooses a free loopback port that the Azure Cloud Shell Web preview exposes.
+    .DESCRIPTION
+        The Web preview menu accepts ports 1025-8079 and 8091-49151, so an
+        operating-system-assigned ephemeral port can fall outside it. Returns the
+        first free candidate, or zero when every candidate is in use so the caller can
+        fail instead of printing a port the Web preview menu rejects.
+    .OUTPUTS
+        System.Int32
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    foreach ($candidate in @(8000..8079) + @(8091..8290)) {
+        $probe = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, $candidate)
+        try {
+            $probe.Start()
+            return $candidate
+        }
+        catch {
+            # Another process holds this port; try the next candidate.
+            Write-Verbose "Port $candidate is already in use: $($_.Exception.Message)"
+        }
+        finally {
+            $probe.Stop()
+        }
+    }
+
+    return 0
+}
+
+function Get-SetupDevContainerPort {
+    <#
+    .SYNOPSIS
+        Returns the loopback port forwarded by the repository development container.
+    .DESCRIPTION
+        The repository dev container forwards this port, so setup uses a known address
+        instead of relying on auto-detection of an operating-system-assigned port.
+        Keep the value aligned with the forwardPorts entry in
+        .devcontainer/devcontainer.json; SetupWeb.Tests.ps1 enforces it.
+    .OUTPUTS
+        System.Int32
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param()
+
+    return 8000
+}
+
 function Get-SetupBrowserModeLimitation {
     <#
     .SYNOPSIS
         Returns why the browser setup cannot run in this session, or an empty string.
     .DESCRIPTION
-        The browser setup needs a loopback page that an operator can see and click.
-        Azure Cloud Shell does not expose it, a remote shell without a local display
-        cannot reach it, and an unattended run has nobody to answer it. Setup keeps
-        working in the console in each case.
+        The browser setup needs a page that an operator can see and click. A remote
+        shell without a local display cannot reach it, and an unattended run has
+        nobody to answer it. Azure Cloud Shell and development containers keep the
+        browser setup by forwarding its loopback port, so they are not limitations.
+        Setup keeps working in the console in each remaining case.
     .PARAMETER Unattended
         The run publishes without prompting, as with a Commit or PreviewOnly publish.
     .OUTPUTS
@@ -687,10 +857,8 @@ function Get-SetupBrowserModeLimitation {
         return 'This run publishes without prompts, so setup continues in the console.'
     }
 
-    $cloudShellDetected = -not [string]::IsNullOrWhiteSpace([string]$env:ACC_CLOUD) -or
-        [string]$env:AZUREPS_HOST_ENVIRONMENT -match 'CloudShell'
-    if ($cloudShellDetected) {
-        return 'Azure Cloud Shell cannot show the browser setup, so setup continues in the console.'
+    if ((Get-SetupBrowserAccessMode) -ne 'Local') {
+        return ''
     }
 
     $isRemoteSession = @(@(
@@ -719,7 +887,8 @@ function Resolve-SetupInterfaceMode {
         The browser setup is the default. Console forces the console menu, and the Web
         switch remains accepted because the browser setup is already the default.
         Environments that cannot show the browser page fall back to the console with a
-        reason the caller can display.
+        reason the caller can display. Azure Cloud Shell and development containers
+        report their access mode so the caller can forward the loopback port.
     .PARAMETER Console
         Forces the console menu.
     .PARAMETER Web
@@ -727,7 +896,7 @@ function Resolve-SetupInterfaceMode {
     .PARAMETER Unattended
         The run publishes without prompting, so it cannot use the browser setup.
     .OUTPUTS
-        PSCustomObject with Mode and Reason properties.
+        PSCustomObject with Mode, Reason and BrowserAccess properties.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -742,15 +911,15 @@ function Resolve-SetupInterfaceMode {
     }
 
     if ($Console) {
-        return [pscustomobject]@{ Mode = 'Console'; Reason = '' }
+        return [pscustomobject]@{ Mode = 'Console'; Reason = ''; BrowserAccess = 'Local' }
     }
 
     $limitation = Get-SetupBrowserModeLimitation -Unattended:$Unattended
     if (-not [string]::IsNullOrWhiteSpace($limitation)) {
-        return [pscustomobject]@{ Mode = 'Console'; Reason = $limitation }
+        return [pscustomobject]@{ Mode = 'Console'; Reason = $limitation; BrowserAccess = 'Local' }
     }
 
-    return [pscustomobject]@{ Mode = 'Web'; Reason = '' }
+    return [pscustomobject]@{ Mode = 'Web'; Reason = ''; BrowserAccess = (Get-SetupBrowserAccessMode) }
 }
 
 function Initialize-SetupWebHost {
@@ -763,6 +932,10 @@ function Initialize-SetupWebHost {
         files. The browser is opened unless NoBrowser is set; failure to launch a browser
         leaves the printed URL available for manual entry. A second call returns the
         existing host rather than starting another listener.
+        In Azure Cloud Shell and development containers the browser is never launched,
+        setup prints how to reach the forwarded port, and the host redirects the port
+        root to the tokenized URL because the forwarded address starts without the
+        action token.
     .PARAMETER Provider
         Display name for the provider-specific setup flow.
     .PARAMETER ProductVersion
@@ -774,9 +947,18 @@ function Initialize-SetupWebHost {
     .PARAMETER DefaultHelpDocRelativePath
         Documentation path used when a prompt has no more specific page.
     .PARAMETER Port
-        Optional fixed loopback port; zero chooses an available port.
+        Optional fixed loopback port; zero chooses an available port, one that the
+        Cloud Shell Web preview accepts when BrowserAccess is CloudShell, or the
+        pre-forwarded development container port when BrowserAccess is DevContainer.
+        Cloud Shell setup fails rather than print a port the Web preview menu will
+        reject.
     .PARAMETER NoBrowser
         Starts the host without launching a browser, for tests and remote sessions.
+    .PARAMETER BrowserAccess
+        How the operator reaches the page. Local launches or prints a local URL,
+        CloudShell publishes Web preview instructions, and DevContainer publishes VS
+        Code port forwarding instructions. The forwarded modes also enable the port
+        root redirect to the action token.
     .OUTPUTS
         PSCustomObject with Server, Port, Token, Url, Provider, Title and Version.
     #>
@@ -789,12 +971,24 @@ function Initialize-SetupWebHost {
         [Parameter()][string]$Reference = 'stable',
         [Parameter()][string]$DefaultHelpDocRelativePath,
         [Parameter()][ValidateRange(0, 65535)][int]$Port = 0,
-        [Parameter()][switch]$NoBrowser
+        [Parameter()][switch]$NoBrowser,
+        [Parameter()][ValidateSet('Local', 'CloudShell', 'DevContainer')][string]$BrowserAccess = 'Local'
     )
 
     $existingWebHost = Get-SetupWebHost
     if ($null -ne $existingWebHost) {
         return $existingWebHost
+    }
+
+    $forwardedBrowser = $BrowserAccess -ne 'Local'
+    if ($BrowserAccess -eq 'CloudShell' -and $Port -eq 0) {
+        $Port = Get-SetupCloudShellPort
+        if ($Port -eq 0) {
+            throw 'No free loopback port is available in the range that Azure Cloud Shell Web preview accepts.'
+        }
+    }
+    elseif ($BrowserAccess -eq 'DevContainer' -and $Port -eq 0) {
+        $Port = Get-SetupDevContainerPort
     }
 
     $serverType = Get-SetupWebServerType
@@ -808,6 +1002,9 @@ function Initialize-SetupWebHost {
 
     $token = [guid]::NewGuid().ToString('N')
     $server.SetToken($token)
+    if ($forwardedBrowser) {
+        $server.SetRootTokenRedirect($true)
+    }
     $server.SetAsset('/index.html', 'text/html; charset=utf-8', (Get-SetupWebUiAsset -Name 'index.html'))
     $server.SetAsset('/app.css', 'text/css; charset=utf-8', (Get-SetupWebUiAsset -Name 'app.css'))
     $server.SetAsset('/app.js', 'application/javascript; charset=utf-8', (Get-SetupWebUiAsset -Name 'app.js'))
@@ -847,10 +1044,27 @@ function Initialize-SetupWebHost {
     Add-SetupWebActivity -Text "Started $Provider setup in the browser." -Tone 'success'
     Publish-SetupWebState -Force
 
-    Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is available at: $url" -ForegroundColor Green
-    Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
+    if ($BrowserAccess -eq 'CloudShell') {
+        Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is ready in Azure Cloud Shell on port $($webHost.Port)." -ForegroundColor Green
+        Microsoft.PowerShell.Utility\Write-Host "  1. Select 'Web preview' in the Cloud Shell toolbar." -ForegroundColor Yellow
+        Microsoft.PowerShell.Utility\Write-Host "  2. Enter port $($webHost.Port) and select 'Open and browse'." -ForegroundColor Yellow
+        Microsoft.PowerShell.Utility\Write-Host 'The setup page opens in the new browser tab.' -ForegroundColor Yellow
+        Microsoft.PowerShell.Utility\Write-Host 'Stop setup and run it with -Console to use the console menu instead.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
+    }
+    elseif ($BrowserAccess -eq 'DevContainer') {
+        Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is ready in the development container on port $($webHost.Port)." -ForegroundColor Green
+        Microsoft.PowerShell.Utility\Write-Host "  1. In the VS Code Ports panel, check that port $($webHost.Port) is forwarded." -ForegroundColor Yellow
+        Microsoft.PowerShell.Utility\Write-Host "  2. Open the forwarded address in your browser, usually http://localhost:$($webHost.Port)." -ForegroundColor Yellow
+        Microsoft.PowerShell.Utility\Write-Host 'Stop setup and run it with -Console to use the console menu instead.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
+    }
+    else {
+        Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is available at: $url" -ForegroundColor Green
+        Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
+    }
 
-    if (-not $NoBrowser) {
+    if (-not $NoBrowser -and -not $forwardedBrowser) {
         if (-not (Open-SetupWebBrowser -Url $url)) {
             Microsoft.PowerShell.Utility\Write-Host 'Could not launch a browser automatically. Open the URL above on this machine.' -ForegroundColor Yellow
         }

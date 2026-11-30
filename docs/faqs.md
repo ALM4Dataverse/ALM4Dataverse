@@ -113,8 +113,10 @@ and [GitHub environment protection rules](https://docs.github.com/en/actions/ref
 ## Can I Run Setup If I Can't Run PowerShell?
 
 Yes. Both automated setup scripts can run in [Azure Cloud Shell](https://shell.azure.com).
-Cloud Shell cannot show the browser setup, so setup uses the console menu automatically.
-Choose **PowerShell** and use the one-line bootstrap in
+Cloud Shell has no local browser, so setup prints the port to expose through the
+Cloud Shell **Web preview** menu; the guided wizard opens in the new browser tab.
+Stop setup and run it again with `-Console` to use the console menu instead. Choose
+**PowerShell** and use the one-line bootstrap in
 [GitHub automated setup](setup/automated-setup.md#run-in-azure-cloud-shell) or
 [Azure DevOps automated setup](setup/automated-setup.md#run-in-azure-cloud-shell).
 Any other machine can use `-Console` when the browser page is not reachable.

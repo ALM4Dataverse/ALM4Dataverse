@@ -14,7 +14,9 @@ reviews generated changes and publishes them without editing settings or provisi
 Azure DevOps pipelines, permissions or environment resources.
 Interactive setup opens the guided wizard in a local browser window. Console forces
 the console menu, and environments that cannot show the browser page fall back to it
-automatically.
+automatically. Azure Cloud Shell keeps the wizard and prints the port to expose with
+the Cloud Shell Web preview menu; development containers forward the setup port and
+print the address to open.
 .NOTES
 Selected mutation helpers support ShouldProcess; the interactive installer as a whole
 does not provide a dry run.
@@ -26,7 +28,8 @@ Retained for invocation compatibility; the current authentication flow does not 
 Upstream template ref. Releases supply a default; development resolves a local branch or
 commit after Git is available, falling back to stable.
 .PARAMETER Console
-Forces the console menu instead of the browser setup.
+Forces the console menu instead of the browser setup, for example when the browser
+page cannot be reached or the terminal is preferred.
 .PARAMETER Web
 Deprecated. Setup opens the browser setup by default, so this switch changes
 nothing; use Console to force the console menu.
@@ -176,7 +179,8 @@ if ($webMode) {
             -ProductVersion 'Development' `
             -Title 'Azure DevOps setup' `
             -Reference $ALM4DataverseRef `
-            -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath | Out-Null
+            -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
+            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the

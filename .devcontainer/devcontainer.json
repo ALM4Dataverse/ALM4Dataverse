@@ -9,6 +9,15 @@
     "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/devcontainers/features/node:1": {}
   },
+  // Setup binds its browser wizard to this loopback port and the message it prints
+  // tells you to open it. Keep it aligned with Get-SetupDevContainerPort.
+  "forwardPorts": [8000],
+  "portsAttributes": {
+    "8000": {
+      "label": "ALM4Dataverse setup",
+      "onAutoForward": "silent"
+    }
+  },
   // The setup container is not a security boundary, and its bind mounts must
   // stay readable on SELinux hosts such as Fedora.
   "securityOpt": ["label=disable"],
