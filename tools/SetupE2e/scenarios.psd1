@@ -423,7 +423,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = '{{solutionName}} - managed; service account: DataverseServiceAccountUpn' }
+            @{ Action = 'Select'; Text = '{{solutionName}} - service account: DataverseServiceAccountUpn' }
             @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 60 }
             @{ Action = 'Capture'; Label = 'solution-from-main-menu' }
             @{ Action = 'Select'; Text = 'Done' }
