@@ -602,6 +602,50 @@ Describe 'Setup screenshot capture infrastructure' {
         }
     }
 
+    It 'counts console content rows above the prompt status bar' {
+        Get-CaptureConsoleContentRowCount -Lines @('Title', 'content', '', 'Ctrl+C=exit') | Should -Be 2
+        Get-CaptureConsoleContentRowCount -Lines @('Title', 'content', '') | Should -Be 2
+        Get-CaptureConsoleContentRowCount -Lines @() | Should -Be 0
+    }
+
+    It 'captures a full-height scene once and crops it to the measured content' {
+        $script:capturedHeight = 0
+        $script:capturedContentRows = 0
+        Mock Invoke-CaptureScene {
+            $script:capturedHeight = [int]$Height
+            $MeasureContentRows | Should -BeTrue
+            return 12
+        }
+        Mock Save-CaptureConsoleFullHeightFrame {
+            $script:capturedContentRows = [int]$ContentRows
+        }
+        $scene = [pscustomobject]@{ Name = 'example'; Rows = 32 }
+
+        Invoke-CaptureFullHeightScene `
+            -Scene $scene `
+            -RepositoryRoot $repositoryRoot `
+            -OutputPath (Join-Path $TestDrive 'example.png') `
+            -FontFamilyName 'Noto Sans Mono' `
+            -LineHeight 28
+
+        $script:capturedHeight | Should -Be (300 * 28)
+        $script:capturedContentRows | Should -Be 12
+    }
+
+    It 'rejects a full-height scene whose content fills the preflight terminal' {
+        Mock Invoke-CaptureScene { return 300 }
+        $scene = [pscustomobject]@{ Name = 'example'; Rows = 32 }
+
+        {
+            Invoke-CaptureFullHeightScene `
+                -Scene $scene `
+                -RepositoryRoot $repositoryRoot `
+                -OutputPath (Join-Path $TestDrive 'example.png') `
+                -FontFamilyName 'Noto Sans Mono' `
+                -LineHeight 28
+        } | Should -Throw '*increase the preflight height*'
+    }
+
     It 'captures terminal checkpoints before and after scene interactions' {
         $terminal = [pscustomobject]@{ SentText = [System.Collections.Generic.List[string]]::new() }
         $terminal | Add-Member -MemberType ScriptMethod -Name SendText -Value {
@@ -818,7 +862,8 @@ Describe 'Setup screenshot capture infrastructure' {
         $advancedScene = Get-CaptureScene | Where-Object Name -eq 'solution-advanced-settings'
         @($advancedScene.Interactions).Count | Should -Be 2
         @($advancedScene.WebActions).Count | Should -Be 2
-        $advancedScene.ExpectedText | Should -Be "Advanced settings for 'Contoso Sales (contoso_sales)'"
+        $advancedScene.ExpectedText | Should -Be 'Deploy unmanaged package:'
+        $advancedScene.WebWaitText | Should -Be "Advanced settings for 'Contoso Sales (contoso_sales)'"
         ($advancedScene.WebActions[1])['clickText'] | Should -Be 'Advanced settings'
     }
 

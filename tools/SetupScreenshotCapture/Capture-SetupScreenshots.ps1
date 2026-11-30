@@ -10,7 +10,14 @@
     Captures the full PNG set without generating the walkthrough GIF.
 .PARAMETER Console
     Captures the console setup UI in a terminal instead of the browser setup. The
-    browser capture is the default because setup opens it by default.
+    browser capture is the default because setup opens it by default. Console images
+    default to docs/setup/screenshots/console so they cannot overwrite browser images.
+.PARAMETER FullHeight
+    Console only. Measures every scene at a tall terminal and recaptures it at the
+    height needed to render all content and the prompt status bar.
+.PARAMETER OutputDirectory
+    Writes images to this directory instead of the provider default. Relative paths
+    resolve from the repository root.
 .DESCRIPTION
     Runs the real setup helper functions and captures the rendered browser setup
     under docs/setup/screenshots. Each scene starts the real loopback setup host with
@@ -34,13 +41,25 @@ param(
     [Parameter()][string]$Scene,
     [Parameter()][switch]$ListScenes,
     [Parameter()][switch]$SkipAnimation,
-    [Parameter()][switch]$Console
+    [Parameter()][switch]$Console,
+    [Parameter()][switch]$FullHeight,
+    [Parameter()][string]$OutputDirectory
 )
+
+if ($FullHeight -and -not $Console) {
+    throw '-FullHeight captures the console UI and requires -Console.'
+}
 
 $script:CaptureTerminalWidth = 1600
 $script:CaptureTerminalColumns = 100
 $script:CaptureTerminalFontSize = 20
+# Terminal.Avalonia renders a 20px font on roughly 28px rows. The capture window
+# sizes explicitly so full-height captures can fit every row without scrolling.
+$script:CaptureTerminalLineHeight = [int][Math]::Ceiling($script:CaptureTerminalFontSize * 1.4)
+$script:CaptureConsolePreflightRows = 300
+$script:CaptureConsoleHeightMarginRows = 5
 $script:CaptureScreenshotRelativePath = 'docs/setup/screenshots'
+$script:CaptureConsoleScreenshotRelativePath = 'docs/setup/screenshots/console'
 $script:CaptureWalkthroughRelativePath = 'docs/setup/screenshots/setup-walkthrough.gif'
 $script:CaptureWalkthroughWidth = 1200
 $script:CaptureWalkthroughHeight = 880
@@ -319,7 +338,9 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
@@ -335,7 +356,9 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
@@ -366,9 +389,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-dev-menu'
             Provider = 'github'
-            ExpectedText = 'Enable DEV environment - Not enabled'
+            ExpectedText = 'Edit DEV environment'
             Rows = 32
-            Interactions = @([pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" })
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+            )
             WebActions = @(
                 [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
@@ -382,7 +408,9 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
@@ -532,10 +560,10 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-actions-menu'
             Provider = 'common'
-            ExpectedText = "Manage solution 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Remove solution'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -545,11 +573,11 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-advanced-settings'
             Provider = 'common'
-            ExpectedText = "Advanced settings for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Deploy unmanaged package:'
             Rows = 40
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -560,12 +588,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-deploy-mode'
             Provider = 'common'
-            ExpectedText = "Deploy unmanaged package for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Use the managed package (recommended)'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = $enter }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = $enter }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -577,12 +605,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-service-account-menu'
             Provider = 'common'
-            ExpectedText = "Service account config key for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Enter a configuration key'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -597,10 +625,10 @@ function Get-CaptureScene {
             ExpectedText = 'for example DataverseServiceAccountUpn'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Service account config key for'; Input = $enter }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enter a configuration key'; Input = $enter }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -613,12 +641,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-code-app-paths-menu'
             Provider = 'common'
-            ExpectedText = "Code app paths for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Add or edit code app paths'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -633,10 +661,10 @@ function Get-CaptureScene {
             ExpectedText = 'Paths are relative to the repository root'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Code app paths for'; Input = $enter }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add or edit code app paths'; Input = $enter }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -649,12 +677,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-code-app-publish-method'
             Provider = 'common'
-            ExpectedText = "Code app publish method for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Patch the solution package before import (recommended)'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -666,12 +694,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-check-override'
             Provider = 'common'
-            ExpectedText = "Solution check override for 'Contoso Sales (contoso_sales)'"
+            ExpectedText = 'Use the global/default solution check setting'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Manage solutions'; Input = "$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Manage solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Advanced settings for'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -763,7 +791,9 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Manage setting:'
             Rows = 32
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'powerPlatformSettings:'; Input = "`r" }
+            )
             WebActions = @(
                 [ordered]@{ clickText = 'powerPlatformSettings: PowerApps_AllowCodeApps = $true' }
             )
@@ -774,6 +804,7 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Select a setting to add'
             Rows = 40
+            ConsolePreflightRows = 1000
             Interactions = @(
                 [pscustomobject]@{
                     WaitForText = 'Manage organization and Power Platform settings'
@@ -801,7 +832,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'data-entry-edit'
             Provider = 'common'
-            ExpectedText = 'contoso_category'
+            ExpectedText = 'Configure data entry'
             Rows = 40
             Interactions = @()
             WebActions = @(
@@ -840,7 +871,12 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'FetchXML validation failed'
             Rows = 40
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{
+                    WaitForText = 'FetchXML query'
+                    Input = "<fetch>`r  <entity name=`"queue`">`r    <attribute name=`"missing`" />`r  </entity>`r</fetch>`r.`r"
+                }
+            )
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
                 [ordered]@{ waitText = 'FetchXML query'; timeoutMs = 15000 }
@@ -927,9 +963,12 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-dev-menu'
             Provider = 'azdo'
-            ExpectedText = 'Enable DEV environment - Not enabled'
+            ExpectedText = 'Edit DEV environment'
             Rows = 32
-            Interactions = @([pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" })
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+            )
             WebActions = @(
                 [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
@@ -943,7 +982,9 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Choose a branching strategy'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
@@ -2473,27 +2514,29 @@ switch ($scene) {
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'data-entry-deletion' {
-        Invoke-CaptureDataPrompt {
+        $action = {
             Read-SetupDataDeletionMode `
                 -ExistingEntry @{ tableName = 'contoso_setting'; onDelete = 'delete' } `
                 -Name 'contoso_setting' `
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     'data-entry-fetchxml' {
-        Invoke-CaptureDataPrompt {
-            $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+        $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+        $action = {
             Read-SetupDataFetchXml `
                 -ExistingFetchXml $sampleFetchXml `
                 -TableName 'queue' `
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     'data-entry-fetchxml-error' {
-        Invoke-CaptureDataPrompt {
-            $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+        $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
+        $action = {
             Read-SetupDataFetchXml `
                 -ExistingFetchXml $sampleFetchXml `
                 -TableName 'queue' `
@@ -2501,21 +2544,23 @@ switch ($scene) {
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     'data-entry-text' {
-        Invoke-CaptureDataPrompt {
+        $action = {
             Read-SetupDataEntryText `
                 -Entry @{ tableName = 'contoso_setting'; idProperties = @('contoso_name') } `
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     'data-entry-menu' {
-        Invoke-CaptureDataPrompt {
-            $sampleTables = @(
-                [pscustomobject]@{ LogicalName = 'contoso_category'; DisplayName = 'Category' }
-                [pscustomobject]@{ LogicalName = 'contoso_setting'; DisplayName = 'Configuration Setting' }
-            )
+        $sampleTables = @(
+            [pscustomobject]@{ LogicalName = 'contoso_category'; DisplayName = 'Category' }
+            [pscustomobject]@{ LogicalName = 'contoso_setting'; DisplayName = 'Configuration Setting' }
+        )
+        $action = {
             Read-SetupDataEntry `
                 -ExistingEntry @{
                     tableName = 'contoso_setting'
@@ -2531,11 +2576,11 @@ switch ($scene) {
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     { $_ -in @('data-entry-add', 'data-entry-edit') } {
-        $dataEntries = @(
-            @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
-        )
+        $dataEntry = @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+        $dataEntries = @($dataEntry)
         $availableTables = @(
             [pscustomobject]@{ LogicalName = 'account'; DisplayName = 'Account' }
             [pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }
@@ -2544,25 +2589,44 @@ switch ($scene) {
             [pscustomobject]@{ LogicalName = 'queue'; DisplayName = 'Queue' }
             [pscustomobject]@{ LogicalName = 'team'; DisplayName = 'Team' }
         )
-        $dataSteps = @(
+        $initialEditTarget = if ($scene -eq 'data-entry-edit') {
             [pscustomobject]@{
-                Name = 'Configure data'
-                Summary = '1 entry: categories -> data/contoso_category'
-                IsComplete = $true
-                Action = {
-                    Invoke-SetupDataConfigurationEditor `
-                        -Entries $dataEntries `
-                        -AvailableTables $availableTables `
-                        -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
-                        -HelpRef $script:ALM4DataverseRef | Out-Null
-                }
+                Kind  = 'DataEntry'
+                Label = Get-SetupDataEntryLabel -Entry $dataEntry
             }
-        )
-        Invoke-SetupWizard `
-            -Title 'GitHub Actions ALM4Dataverse setup' `
-            -Steps $dataSteps `
-            -PreviewAction {} `
-            -ApplyAction {} | Out-Null
+        }
+        else {
+            [pscustomobject]@{ Kind = 'AddDataEntry' }
+        }
+        if ($captureMode -eq 'Web') {
+            $dataSteps = @(
+                [pscustomobject]@{
+                    Name = 'Configure data'
+                    Summary = '1 entry: categories -> data/contoso_category'
+                    IsComplete = $true
+                    Action = {
+                        Invoke-SetupDataConfigurationEditor `
+                            -Entries $dataEntries `
+                            -AvailableTables $availableTables `
+                            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                            -HelpRef $script:ALM4DataverseRef | Out-Null
+                    }
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'GitHub Actions ALM4Dataverse setup' `
+                -Steps $dataSteps `
+                -PreviewAction {} `
+                -ApplyAction {} | Out-Null
+        }
+        else {
+            Invoke-SetupDataConfigurationEditor `
+                -Entries $dataEntries `
+                -AvailableTables $availableTables `
+                -InitialEditTarget $initialEditTarget `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
     }
     'github-advanced-settings' {
         $advancedSteps = @(
@@ -2583,37 +2647,43 @@ switch ($scene) {
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'github-oidc-identity' {
-        $advancedSteps = @(
-            [pscustomobject]@{
-                Name = 'GitHub OIDC subject format'
-                Summary = 'Legacy subjects'
-                IsComplete = $true
-                Action = {
-                    Select-FromMenu `
-                        -Title "GitHub OIDC subject format for 'example-org/sample-app'" `
-                        -Items @(
-                            'Immutable subjects (recommended)'
-                            'Legacy subjects'
-                        ) `
-                        -PromptGuidanceLines @(
-                            'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
-                            'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
-                            'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
-                            'Changelog: https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
-                        ) `
-                        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-                        -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        $oidcPrompt = {
+            Select-FromMenu `
+                -Title "GitHub OIDC subject format for 'example-org/sample-app'" `
+                -Items @(
+                    'Immutable subjects (recommended)'
+                    'Legacy subjects'
+                ) `
+                -PromptGuidanceLines @(
+                    'Applies when at least one ALM4Dataverse credential uses workload identity federation.'
+                    'Immutable owner/repository IDs reduce the risk of trust being reused after a name is recycled.'
+                    'Risk: other workflows or applications in this repository that trust legacy subjects may stop authenticating until their cloud credentials are updated.'
+                    'Changelog: https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $advancedSteps = @(
+                [pscustomobject]@{
+                    Name = 'GitHub OIDC subject format'
+                    Summary = 'Legacy subjects'
+                    IsComplete = $true
+                    Action = $oidcPrompt
                 }
-            }
-        )
-        Invoke-SetupWizard `
-            -Title 'Advanced GitHub settings' `
-            -Steps $advancedSteps `
-            -ApplyAction { return $true } `
-            -ApplyActionName 'Back to setup' `
-            -ReturnToCaller `
-            -HelpDocRelativePath 'docs/config/github-secrets.md' `
-            -HelpRef $script:ALM4DataverseRef | Out-Null
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $advancedSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/config/github-secrets.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $oidcPrompt
+        }
     }
     { $_ -in @('publication-method-branch', 'publication-method-mode') } {
         $publicationBranchStates = @(
@@ -2875,7 +2945,7 @@ switch ($scene) {
         )
     }
     'branch-strategy' {
-        Select-BranchEnvironmentMapping -InitialBranchMappings @($emptyMainBranch) -IsNewRepository -Ref $script:ALM4DataverseRef
+        Select-BranchEnvironmentMapping -InitialBranchMappings @() -IsNewRepository -Ref $script:ALM4DataverseRef
     }
     'branch-name' {
         $mainBranch = [pscustomobject]@{
@@ -4076,7 +4146,8 @@ function Open-CaptureTerminalWindow {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][int]$Rows,
-        [Parameter(Mandatory)][string]$FontFamilyName
+        [Parameter(Mandatory)][string]$FontFamilyName,
+        [Parameter()][int]$Height = 0
     )
 
     $terminalType = Get-CaptureType -TypeName 'Terminal.Avalonia.TerminalControl'
@@ -4089,7 +4160,7 @@ function Open-CaptureTerminalWindow {
     $windowType = Get-CaptureType -TypeName 'Avalonia.Controls.Window'
     $window = [System.Activator]::CreateInstance($windowType)
     $window.Width = $script:CaptureTerminalWidth
-    $window.Height = $Rows * 20
+    $window.Height = if ($Height -gt 0) { $Height } else { $Rows * 20 }
     $window.CanResize = $false
     $window.WindowDecorations = [System.Enum]::Parse($windowType.GetProperty('WindowDecorations').PropertyType, 'None')
     $window.ShowInTaskbar = $false
@@ -4144,7 +4215,9 @@ function Connect-CaptureTerminal {
         [void]$sceneArguments.Add('-NoLogo')
         [void]$sceneArguments.Add('-NoProfile')
         [void]$sceneArguments.Add('-Command')
-        [void]$sceneArguments.Add((Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $Scene.Name))
+        # Provider variants share the source scene body but render their own header.
+        $sceneBodyName = if ($Scene.PSObject.Properties['BodyName']) { [string]$Scene.BodyName } else { $Scene.Name }
+        [void]$sceneArguments.Add((Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $sceneBodyName))
         $ptyOptions.Arguments = $sceneArguments
         $ptyOptions.WorkingDirectory = $RepositoryRoot
         $ptyOptions.Environment = Get-CaptureTerminalEnvironment
@@ -4626,6 +4699,169 @@ function Save-CaptureSceneFrame {
     }
 }
 
+function Get-CaptureConsoleContentRowCount {
+    <#
+    .SYNOPSIS
+        Counts the rendered terminal rows above the prompt status bar.
+    .DESCRIPTION
+        ReadScreenText returns content followed by the key help line. Blank rows
+        before the status bar are layout, not content, and the status bar is placed
+        by the terminal window rather than the setup output. Returning the content
+        height lets full-height capture size the window before the scene starts.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param([Parameter()][AllowEmptyCollection()][string[]]$Lines = @())
+
+    if ($Lines.Count -eq 0) {
+        return 0
+    }
+
+    $lastIndex = -1
+    for ($index = $Lines.Count - 1; $index -ge 0; $index--) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$Lines[$index])) {
+            $lastIndex = $index
+            break
+        }
+    }
+    if ($lastIndex -lt 0) {
+        return 0
+    }
+
+    if ([string]$Lines[$lastIndex] -match 'Ctrl\+C=exit') {
+        $lastIndex--
+    }
+    while ($lastIndex -ge 0 -and [string]::IsNullOrWhiteSpace([string]$Lines[$lastIndex])) {
+        $lastIndex--
+    }
+
+    return $lastIndex + 1
+}
+
+function Save-CaptureConsoleFullHeightFrame {
+    <#
+    .SYNOPSIS
+        Crops a tall console render to its content and keeps the prompt status bar.
+    .DESCRIPTION
+        The capture terminal renders at a fixed tall size so every scene fits without
+        scrolling. This composes the content rows from the top of that frame with the
+        status bar from its bottom, producing an image whose height matches the scene.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$SourcePath,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [Parameter(Mandatory)][int]$ContentRows,
+        [Parameter(Mandatory)][int]$LineHeight
+    )
+
+    $bitmapType = Get-CaptureType -TypeName 'Avalonia.Media.Imaging.Bitmap'
+    $bitmap = [System.Activator]::CreateInstance($bitmapType, [object[]]@($SourcePath))
+    $writeable = $null
+    try {
+        $width = [int]$bitmap.PixelSize.Width
+        $sourceHeight = [int]$bitmap.PixelSize.Height
+        $statusHeight = [Math]::Min($LineHeight, $sourceHeight)
+        $contentBlockHeight = [Math]::Min($sourceHeight - $statusHeight, ($ContentRows + 2) * $LineHeight)
+        if ($contentBlockHeight -le 0 -or $statusHeight -le 0) {
+            throw "Console frame '$SourcePath' does not contain both scene content and a status bar."
+        }
+
+        $pixelSizeType = Get-CaptureType -TypeName 'Avalonia.PixelSize'
+        $pixelSize = [System.Activator]::CreateInstance($pixelSizeType, [object[]]@($width, ($contentBlockHeight + $statusHeight)))
+        $vectorType = Get-CaptureType -TypeName 'Avalonia.Vector'
+        $dpi = [System.Activator]::CreateInstance($vectorType, [object[]]@(96.0, 96.0))
+        $writeableType = Get-CaptureType -TypeName 'Avalonia.Media.Imaging.WriteableBitmap'
+        $writeable = [System.Activator]::CreateInstance(
+            $writeableType,
+            [object[]]@($pixelSize, $dpi, $bitmap.Format, $bitmap.AlphaFormat))
+        $rectangleType = Get-CaptureType -TypeName 'Avalonia.PixelRect'
+        $locked = $writeable.Lock()
+        try {
+            $contentRect = [System.Activator]::CreateInstance($rectangleType, [object[]]@(0, 0, $width, $contentBlockHeight))
+            $bitmap.CopyPixels(
+                $contentRect,
+                $locked.Address,
+                ($locked.RowBytes * $contentBlockHeight),
+                $locked.RowBytes)
+            $statusRect = [System.Activator]::CreateInstance(
+                $rectangleType,
+                [object[]]@(0, ($sourceHeight - $statusHeight), $width, $statusHeight))
+            $statusAddress = [IntPtr]::Add($locked.Address, $locked.RowBytes * $contentBlockHeight)
+            $bitmap.CopyPixels(
+                $statusRect,
+                $statusAddress,
+                ($locked.RowBytes * $statusHeight),
+                $locked.RowBytes)
+        }
+        finally {
+            $locked.Dispose()
+        }
+        $pngOptionsType = Get-CaptureType -TypeName 'Avalonia.Media.Imaging.PngBitmapEncoderOptions'
+        $pngOptions = $pngOptionsType.GetProperty('Default').GetValue($null)
+        $writeable.Save($OutputPath, $pngOptions)
+    }
+    finally {
+        if ($null -ne $writeable) { $writeable.Dispose() }
+        $bitmap.Dispose()
+    }
+}
+
+function Invoke-CaptureFullHeightScene {
+    <#
+    .SYNOPSIS
+        Captures one console scene at the height needed to show all of its content.
+    .DESCRIPTION
+        Runs the scene once in a tall terminal, measures its content rows and crops
+        the rendered frame so the image contains every row plus the status bar.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Scene,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$OutputPath,
+        [Parameter(Mandatory)][string]$FontFamilyName,
+        [Parameter(Mandatory)][int]$LineHeight,
+        [Parameter()][string]$ConPtyLibraryPath
+    )
+
+    $preflightRows = if ($Scene.PSObject.Properties['ConsolePreflightRows']) {
+        [int]$Scene.ConsolePreflightRows
+    }
+    else {
+        $script:CaptureConsolePreflightRows
+    }
+    $Scene.Rows = $preflightRows
+    $fullFramePath = "$OutputPath.full.png"
+    try {
+        $contentRows = Invoke-CaptureScene `
+            -Scene $Scene `
+            -RepositoryRoot $RepositoryRoot `
+            -OutputPath $fullFramePath `
+            -FontFamilyName $FontFamilyName `
+            -ConPtyLibraryPath $ConPtyLibraryPath `
+            -Height ($preflightRows * $LineHeight) `
+            -MeasureContentRows
+        if ($contentRows -le 0) {
+            throw "Scene '$($Scene.Name)' rendered no console content."
+        }
+        if (($contentRows + $script:CaptureConsoleHeightMarginRows) -ge $preflightRows) {
+            throw "Scene '$($Scene.Name)' needs more than $preflightRows console rows; increase the preflight height."
+        }
+
+        Save-CaptureConsoleFullHeightFrame `
+            -SourcePath $fullFramePath `
+            -OutputPath $OutputPath `
+            -ContentRows $contentRows `
+            -LineHeight $LineHeight
+    }
+    finally {
+        if (Test-Path -LiteralPath $fullFramePath -PathType Leaf) {
+            Remove-Item -LiteralPath $fullFramePath -Force
+        }
+    }
+}
+
 function Invoke-CaptureScene {
     [CmdletBinding()]
     param(
@@ -4634,10 +4870,12 @@ function Invoke-CaptureScene {
         [Parameter(Mandatory)][string]$OutputPath,
         [Parameter(Mandatory)][string]$FontFamilyName,
         [Parameter()][string]$ConPtyLibraryPath,
-        [Parameter()][string]$FrameOutputDirectory
+        [Parameter()][string]$FrameOutputDirectory,
+        [Parameter()][int]$Height = 0,
+        [Parameter()][switch]$MeasureContentRows
     )
 
-    $capture = Open-CaptureTerminalWindow -Rows $Scene.Rows -FontFamilyName $FontFamilyName
+    $capture = Open-CaptureTerminalWindow -Rows $Scene.Rows -FontFamilyName $FontFamilyName -Height $Height
     try {
         Connect-CaptureTerminal `
             -Terminal $capture.Terminal `
@@ -4675,6 +4913,9 @@ function Invoke-CaptureScene {
             if (-not $captureCheckpoints -or $interactionIndex -gt 0) {
                 Wait-ForTerminalText -Terminal $capture.Terminal -ExpectedText $interaction.WaitForText | Out-Null
             }
+            # Let the prompt finish its redraw before sending navigation keys; a
+            # key sent during the redraw can be dropped and change the selection.
+            Start-Sleep -Milliseconds 250
             if ($captureCheckpoints) {
                 $inputActions = @(Get-CaptureInputAction -InputText ([string]$interaction.Input))
                 foreach ($inputAction in $inputActions) {
@@ -4682,7 +4923,7 @@ function Invoke-CaptureScene {
                         throw "Could not send input to screenshot scene '$($Scene.Name)'."
                     }
                     if ($inputAction.IsTypingCharacter) {
-                        Start-Sleep -Milliseconds 100
+                        Start-Sleep -Milliseconds 250
                         Invoke-CaptureDispatcherQueue
                         $checkpointNumber++
                         Save-CaptureSceneFrame `
@@ -4722,6 +4963,14 @@ function Invoke-CaptureScene {
         }
 
         Wait-ForTerminalText -Terminal $capture.Terminal -ExpectedText $Scene.ExpectedText | Out-Null
+        if ($MeasureContentRows) {
+            Start-Sleep -Milliseconds 750
+            Invoke-CaptureDispatcherQueue
+            Invoke-CaptureRenderTick
+            Invoke-CaptureDispatcherQueue
+            Save-CaptureFrame -Window $capture.Window -OutputPath $OutputPath
+            return Get-CaptureConsoleContentRowCount -Lines @($capture.Terminal.ReadScreenText())
+        }
         if ($captureCheckpoints -and $captureFinalFrame) {
             $checkpointNumber++
             Save-CaptureSceneFrame `
@@ -4745,7 +4994,9 @@ function Invoke-CaptureScreenshotSet {
         [Parameter(Mandatory)][pscustomobject[]]$Scenes,
         [Parameter(Mandatory)][string]$OutputDirectory,
         [Parameter()][string]$FfmpegExecutable,
-        [Parameter()][switch]$Console
+        [Parameter()][switch]$Console,
+        [Parameter()][switch]$FullHeight,
+        [Parameter()][int]$LineHeight = 0
     )
 
     [System.IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
@@ -4777,6 +5028,9 @@ function Invoke-CaptureScreenshotSet {
     }
 
     Assert-CaptureRuntimePrerequisite
+    if ($FullHeight -and $LineHeight -le 0) {
+        $LineHeight = $script:CaptureTerminalLineHeight
+    }
     $platformName = Get-CapturePlatformName
     $architectureName = Get-CaptureArchitecture
     $fontFamilyName = Get-CaptureFontFamily -Platform $platformName
@@ -4792,12 +5046,23 @@ function Invoke-CaptureScreenshotSet {
 
     foreach ($scene in $Scenes) {
         $outputPath = Join-Path $OutputDirectory "$($scene.Name).png"
-        Invoke-CaptureScene `
-            -Scene $scene `
-            -RepositoryRoot $RepositoryRoot `
-            -OutputPath $outputPath `
-            -FontFamilyName $fontFamilyName `
-            -ConPtyLibraryPath $runtime.ConPtyLibraryPath
+        if ($FullHeight) {
+            Invoke-CaptureFullHeightScene `
+                -Scene $scene `
+                -RepositoryRoot $RepositoryRoot `
+                -OutputPath $outputPath `
+                -FontFamilyName $fontFamilyName `
+                -ConPtyLibraryPath $runtime.ConPtyLibraryPath `
+                -LineHeight $LineHeight
+        }
+        else {
+            Invoke-CaptureScene `
+                -Scene $scene `
+                -RepositoryRoot $RepositoryRoot `
+                -OutputPath $outputPath `
+                -FontFamilyName $fontFamilyName `
+                -ConPtyLibraryPath $runtime.ConPtyLibraryPath
+        }
         $relativeOutputPath = [System.IO.Path]::GetRelativePath($RepositoryRoot, $outputPath).Replace('\', '/')
         Write-Output "Captured $relativeOutputPath."
     }
@@ -4825,9 +5090,23 @@ if ($ListScenes) {
     return
 }
 
-$outputDirectory = Join-Path $repositoryRoot $script:CaptureScreenshotRelativePath
+$outputRelativePath = if (-not [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $OutputDirectory
+}
+elseif ($Console) {
+    $script:CaptureConsoleScreenshotRelativePath
+}
+else {
+    $script:CaptureScreenshotRelativePath
+}
+$outputDirectory = if ([System.IO.Path]::IsPathRooted($outputRelativePath)) {
+    $outputRelativePath
+}
+else {
+    Join-Path $repositoryRoot $outputRelativePath
+}
 $ffmpegExecutable = $null
-if (Test-CaptureWalkthroughEnabled -SceneName $Scene -SkipAnimation:$SkipAnimation) {
+if (Test-CaptureWalkthroughEnabled -SceneName $Scene -SkipAnimation:($SkipAnimation -or $FullHeight)) {
     $ffmpegExecutable = Get-CaptureFfmpegExecutable
 }
 
@@ -4836,4 +5115,6 @@ Invoke-CaptureScreenshotSet `
     -Scenes $selectedScenes `
     -OutputDirectory $outputDirectory `
     -FfmpegExecutable $ffmpegExecutable `
-    -Console:$Console
+    -Console:$Console `
+    -FullHeight:$FullHeight `
+    -LineHeight $script:CaptureTerminalLineHeight
