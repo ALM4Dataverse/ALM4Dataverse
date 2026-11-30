@@ -15,6 +15,11 @@ that run it, and the exact `$Context` values it receives.
 > configuration-record versioning needs the `data` setting, not a hook; see
 > [Version configuration data](versioning-configuration-data.md).
 
+> [!IMPORTANT]
+> Guided setup can select hook scripts and stages; see
+> [Configure deployment assets and hooks](../setup/assets-and-hooks.md). Listing a hook
+> does not package its script, so also add the script or its folder to `assets` or `data`.
+
 ## Choose The Hook Point
 
 | You want to... | Use |

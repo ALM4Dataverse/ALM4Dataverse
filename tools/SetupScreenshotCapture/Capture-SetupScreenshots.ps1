@@ -944,6 +944,34 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'assets-and-hooks-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure assets and hooks'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'assets-and-hooks-editor'
+            Provider = 'common'
+            ExpectedText = 'Edit assets (1 configured)'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'assets-and-hooks-asset-source'
+            Provider = 'common'
+            ExpectedText = 'Choose an asset file or folder'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'assets-and-hooks-hook-stage'
+            Provider = 'common'
+            ExpectedText = 'Hook stage: postDeploy'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'configuration-settings-menu'
             Provider = 'common'
             ExpectedText = 'Manage organization and Power Platform settings'
@@ -2703,6 +2731,54 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    { $_ -in @('assets-and-hooks-menu', 'assets-and-hooks-editor', 'assets-and-hooks-asset-source', 'assets-and-hooks-hook-stage') } {
+        $captureAssetRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-assets'
+        New-Item -ItemType Directory -Path (Join-Path $captureAssetRoot 'scripts') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureAssetRoot 'scripts/postDeploy.ps1') -Value 'param($Context)'
+        Set-Content -LiteralPath (Join-Path $captureAssetRoot 'scripts/preDeploy.ps1') -Value 'param($Context)'
+        $captureAssetConfiguration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1', 'scripts/preDeploy.ps1') }
+        }
+    }
+    'assets-and-hooks-menu' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure data'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure assets and hooks'
+                IsOptional = $true
+                Summary = { Get-SetupDeploymentAssetAndHookSummary -Configuration $captureAssetConfiguration }
+                SubItems = { Get-SetupDeploymentAssetAndHookMenuItems -Configuration $captureAssetConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'assets-and-hooks-editor' {
+        Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $captureAssetRoot `
+            -Configuration $captureAssetConfiguration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'assets-and-hooks-asset-source' {
+        Read-SetupDeploymentRepositoryPath `
+            -RepositoryRoot $captureAssetRoot `
+            -Title 'Choose an asset file or folder' `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'assets-and-hooks-hook-stage' {
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $captureAssetRoot `
+            -Configuration $captureAssetConfiguration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'configuration-settings-menu' {
         Invoke-SetupConfigurationSettingsEditor `
             -InitialSettings @{ powerPlatformSettings = @{ PowerApps_AllowCodeApps = '$true' } } `
@@ -2932,6 +3008,7 @@ switch ($scene) {
                 'Configure organization and Power Platform settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
+                'Configure assets and hooks',
                 'Advanced'
             )
         }
@@ -2941,7 +3018,8 @@ switch ($scene) {
                 'Configure solutions',
                 'Configure organization and Power Platform settings',
                 'Configure plug-ins, Code Apps and web resources',
-                'Configure data'
+                'Configure data',
+                'Configure assets and hooks'
             )
         }
         $branchSummaries = if ($isExistingRepository) {
@@ -2949,6 +3027,7 @@ switch ($scene) {
                 'Configure solutions' = 'develop: Core, Sales'
                 'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
+                'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
                 'Advanced' = 'OIDC subjects: immutable'
             }
         }
@@ -2983,6 +3062,15 @@ switch ($scene) {
         }
         else {
             @()
+        }
+        $sampleAssetAndHookConfiguration = if ($isExistingRepository) {
+            [pscustomobject]@{
+                Assets = @('scripts')
+                Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1') }
+            }
+        }
+        else {
+            [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
         }
         $sampleMappingSolutions = if ($isExistingRepository) {
             @(@{ name = 'Core'; mappings = @(@{ type = 'Folder'; source = 'webresources/core'; destination = 'WebResources/Core' }); codeApps = @() })
@@ -3057,6 +3145,13 @@ switch ($scene) {
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupConfigurationSettingMenuItems -Settings $sampleSettings)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure assets and hooks') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupDeploymentAssetAndHookMenuItems -Configuration $sampleAssetAndHookConfiguration)
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure solutions') {

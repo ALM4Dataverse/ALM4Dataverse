@@ -854,6 +854,9 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 > Listing a hook does not automatically package its script. Do not include credentials
 > or environment-specific secrets in assets.
 
+Guided setup can edit assets and hooks with the
+[assets and hooks step](../setup/assets-and-hooks.md).
+
 ### Hooks
 
 Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook is a list of script paths relative to the repository root that will be executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.

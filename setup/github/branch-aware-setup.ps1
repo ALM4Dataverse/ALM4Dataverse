@@ -1021,7 +1021,8 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure assets and hooks'
-                HelpDocRelativePath = 'docs/config/alm-config.md'
+                HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
+                IsOptional = $true
                 InputSignature = {
                     $configuration = $wizardState.AssetsAndHooks
                     @(
@@ -1030,29 +1031,39 @@ function Invoke-GitHubBranchAwareSetup {
                     ) -join ';'
                 }
                 Summary = {
-                    $configuration = $wizardState.AssetsAndHooks
-                    $hookCount = @($configuration.Hooks.Keys).Count
-                    "Assets: $(@($configuration.Assets).Count); hook stages: $hookCount"
+                    Get-SetupDeploymentAssetAndHookSummary -Configuration $wizardState.AssetsAndHooks
+                }
+                Warning = {
+                    $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+                    Get-SetupDeploymentAssetAndHookWarning `
+                        -Configuration $wizardState.AssetsAndHooks `
+                        -RepositoryRoot $CloneRoot `
+                        -DataPath $dataPaths
+                }
+                SubItems = {
+                    Get-SetupDeploymentAssetAndHookMenuItems -Configuration $wizardState.AssetsAndHooks
                 }
                 Action = {
+                    param($menuTarget)
                     $repositoryRoot = $CloneRoot
+                    $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
                     $editResult = Invoke-SetupDeploymentAssetAndHookEditor `
                         -RepositoryRoot $repositoryRoot `
                         -Configuration $wizardState.AssetsAndHooks `
-                        -HelpDocRelativePath 'docs/config/alm-config.md' `
-                        -HelpRef $ALM4DataverseRef
+                        -DataPath $dataPaths `
+                        -RepositoryBranch $DefaultBranch `
+                        -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
                     if ($null -eq $editResult) {
                         & $requestSetupWizardBackCommand
                         return
                     }
                     $wizardState.AssetsAndHooks = $editResult.Configuration
                     $wizardState.AssetsAndHooksChanged = [bool]$wizardState.AssetsAndHooksChanged -or [bool]$editResult.Changed
-                    $assetAndHookIssues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $repositoryRoot -Configuration $wizardState.AssetsAndHooks)
-                    foreach ($assetAndHookIssue in $assetAndHookIssues) {
-                        Write-Host "$($assetAndHookIssue.Severity): $($assetAndHookIssue.Message)" -ForegroundColor Yellow
-                    }
-                    if (@($assetAndHookIssues | Where-Object { $_.Severity -eq 'Error' }).Count -gt 0) {
-                        Write-Host 'Fix the assets and hooks above before continuing; setup will not apply them.' -ForegroundColor Yellow
+                    $assetAndHookErrors = @($editResult.Issues | Where-Object { $_.Severity -eq 'Error' })
+                    if ($assetAndHookErrors.Count -gt 0) {
+                        Write-Host "Fix $($assetAndHookErrors.Count) asset or hook error(s) before applying changes." -ForegroundColor Yellow
                     }
                 }
             },

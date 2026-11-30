@@ -697,7 +697,6 @@ function Get-GitHubSetupArtifactsPreview {
 }
 
 function Invoke-GitHubBranchAwareSetupApply {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CloneRoot', Justification = 'Captured by the nested branch publication script block.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CopyRoot', Justification = 'Captured by the nested branch publication script block.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PromotionMode', Justification = 'Captured by the nested branch publication script block.')]
     [CmdletBinding()]

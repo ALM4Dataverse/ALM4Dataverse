@@ -5657,13 +5657,18 @@ Describe 'Setup deployment assets and hooks' {
 
     It 'accepts repository-relative paths and rejects unsafe or unsupported paths' {
         Get-SetupDeploymentRepositoryPathError -Path 'scripts/post.ps1' | Should -BeNullOrEmpty
+        Get-SetupDeploymentRepositoryPathError -Path 'scripts/' | Should -BeNullOrEmpty
         Get-SetupDeploymentRepositoryPathError -Path '[alm]/custom/hook.ps1' -AllowAlmPlaceholder | Should -BeNullOrEmpty
+        Get-SetupDeploymentRepositoryPathError -Path '[ALM]/custom/hook.ps1' -AllowAlmPlaceholder | Should -BeNullOrEmpty
         Get-SetupDeploymentRepositoryPathError -Path '' | Should -Match 'empty'
         Get-SetupDeploymentRepositoryPathError -Path '/etc/hook.ps1' | Should -Match 'relative'
         Get-SetupDeploymentRepositoryPathError -Path 'C:\hooks\hook.ps1' | Should -Match 'relative'
         Get-SetupDeploymentRepositoryPathError -Path '../outside.ps1' | Should -Match '\.\.'
+        Get-SetupDeploymentRepositoryPathError -Path './scripts/post.ps1' | Should -Match '"\."'
+        Get-SetupDeploymentRepositoryPathError -Path 'scripts//post.ps1' | Should -Match 'empty segments'
         Get-SetupDeploymentRepositoryPathError -Path 'scripts/*.ps1' | Should -Match 'wildcard'
         Get-SetupDeploymentRepositoryPathError -Path '[alm]/hook.ps1' | Should -Match 'only for hook'
+        Get-SetupDeploymentRepositoryPathError -Path '[alm]' -AllowAlmPlaceholder | Should -Match 'after \[alm\]'
         Get-SetupDeploymentRepositoryPathError -Path 'scripts/[alm]/x.ps1' -AllowAlmPlaceholder | Should -Match 'first path segment'
     }
 
@@ -5796,31 +5801,265 @@ Describe 'Setup deployment assets and hooks' {
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before.Hash
     }
 
+    It 'shows configured assets and hook stages in the editor table' {
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1'); notAStage = @('scripts/pre.ps1') }
+        }
+
+        { Show-SetupDeploymentAssetAndHookTable -Configuration $configuration } | Should -Not -Throw
+    }
+
+    It 'summarizes assets and hook stages for the setup map' {
+        Get-SetupDeploymentAssetAndHookSummary -Configuration ([pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }) |
+            Should -Be 'Not configured'
+        Get-SetupDeploymentAssetAndHookSummary -Configuration ([pscustomobject]@{ Assets = @('scripts'); Hooks = [ordered]@{ postDeploy = @('scripts/post.ps1'); preBuild = @('scripts/pre.ps1') } }) |
+            Should -Be '1 asset; 2 hook stages: postDeploy, preBuild'
+        Get-SetupDeploymentAssetAndHookSummary -Configuration ([pscustomobject]@{ Assets = @('scripts', 'custom'); Hooks = [ordered]@{ postDeploy = @('scripts/post.ps1') } }) |
+            Should -Be '2 assets; 1 hook stage: postDeploy'
+    }
+
+    It 'creates subitems for configured assets and stages with a direct add action' {
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1'); notAStage = @('scripts/pre.ps1') }
+        }
+
+        $items = @(Get-SetupDeploymentAssetAndHookMenuItems -Configuration $configuration)
+
+        $items.Count | Should -Be 4
+        $items.Label | Should -Be @(
+            'Assets: scripts'
+            'Hook postDeploy: scripts/post.ps1'
+            'Unsupported hook stage notAStage: scripts/pre.ps1'
+            'Configure assets and hooks'
+        )
+        $items.Icon | Should -Be @('asset', 'hook', 'warning', 'plus')
+        $items[1].Target.Kind | Should -Be 'Hook'
+        $items[1].Target.Stage | Should -Be 'postDeploy'
+        $items[3].Target.Kind | Should -Be 'Editor'
+    }
+
+    It 'offers only the add action when no assets or hooks are configured' {
+        $items = @(Get-SetupDeploymentAssetAndHookMenuItems -Configuration ([pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }))
+
+        $items.Count | Should -Be 1
+        $items[0].Label | Should -Be 'Add assets or hooks'
+        $items[0].Icon | Should -Be 'plus'
+    }
+
+    It 'reports a setup-map warning while asset or hook errors remain' {
+        $configuration = [pscustomobject]@{
+            Assets = @('missing-folder')
+            Hooks  = [ordered]@{}
+        }
+
+        $warning = Get-SetupDeploymentAssetAndHookWarning `
+            -Configuration $configuration `
+            -RepositoryRoot $script:assetRepoRoot
+
+        $warning | Should -Match 'Fix 1 asset or hook issue'
+        $warning | Should -Match 'does not exist'
+        Get-SetupDeploymentAssetAndHookWarning `
+            -Configuration ([pscustomobject]@{ Assets = @('scripts'); Hooks = [ordered]@{} }) `
+            -RepositoryRoot $script:assetRepoRoot | Should -BeNullOrEmpty
+    }
+
+    It 'accepts a shared [alm] hook path after validation' {
+        Mock Select-FromMenu { 1 } # Use a shared [alm] script
+        Mock Read-TextWithDefault { '[alm]/custom-hooks/shared.ps1' }
+
+        Read-SetupDeploymentHookScriptPath `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test' | Should -Be '[alm]/custom-hooks/shared.ps1'
+        Should -Invoke Read-TextWithDefault -Times 1 -Exactly -ParameterFilter {
+            [string]::IsNullOrEmpty($DefaultValue)
+        }
+    }
+
+    It 'rejects an invalid shared [alm] path and asks again' {
+        Mock Select-FromMenu { 1 } # Use a shared [alm] script
+        $script:assetPathQueue = [System.Collections.Generic.Queue[string]]::new()
+        $script:assetPathQueue.Enqueue('../outside.ps1')
+        $script:assetPathQueue.Enqueue('[alm]/custom-hooks/shared.ps1')
+        Mock Read-TextWithDefault { $script:assetPathQueue.Dequeue() }
+
+        Read-SetupDeploymentHookScriptPath `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test' | Should -Be '[alm]/custom-hooks/shared.ps1'
+    }
+
     It 'edits assets and a hook stage through the menus and reports the change' {
         $stages = @(Get-SetupDeploymentHookStageName)
         $postIndex = 1 + $stages.IndexOf('postDeploy')
         $doneIndex = 1 + $stages.Count
-        $global:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
-        # Edit assets > Add > Type a path (index 1) for the asset; Edit hook postDeploy > Add > Type a path; Done.
-        foreach ($choice in @(0, 0, 1, $postIndex, 0, 1, $doneIndex)) { $global:assetMenuQueue.Enqueue($choice) }
-        $global:assetPathQueue = [System.Collections.Generic.Queue[string]]::new()
-        $global:assetPathQueue.Enqueue('scripts')
-        $global:assetPathQueue.Enqueue('scripts/post.ps1')
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        # Assets Add > Back; postDeploy Add > Back; Done.
+        foreach ($choice in @(0, 0, 3, $postIndex, 0, 3, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
         Mock Write-Section {}
-        Mock Select-FromMenu { $global:assetMenuQueue.Dequeue() }
-        Mock Read-TextWithDefault { $global:assetPathQueue.Dequeue() }
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        Mock Read-SetupDeploymentRepositoryPath { 'scripts' }
+        Mock Read-SetupDeploymentHookScriptPath { 'scripts/post.ps1' }
         $configuration = [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
 
         $result = Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef 'test'
 
         $result.Changed | Should -BeTrue
         $result.Configuration.Assets | Should -Be @('scripts')
         $result.Configuration.Hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
+        $result.Issues.Count | Should -Be 0
         $configuration.Assets.Count | Should -Be 0
+    }
+
+    It 'opens the asset menu directly from a setup-map subitem' {
+        Mock Write-Section {}
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:assetMenuQueue.Enqueue(0) # Add an asset
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        Mock Read-SetupDeploymentRepositoryPath { 'scripts' }
+        $configuration = [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
+
+        $result = Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Assets' })
+
+        $result.Configuration.Assets | Should -Be @('scripts')
+    }
+
+    It 'reorders hook scripts from the stage menu' {
+        $stages = @(Get-SetupDeploymentHookStageName)
+        $postIndex = 1 + $stages.IndexOf('postDeploy')
+        $doneIndex = 1 + $stages.Count
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        # postDeploy > Move a script down > select the first script > Back > Done.
+        foreach ($choice in @($postIndex, 3, 0, 5, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
+        Mock Write-Section {}
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1', 'scripts/pre.ps1') }
+        }
+
+        $result = Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $result.Configuration.Hooks['postDeploy'] | Should -Be @('scripts/pre.ps1', 'scripts/post.ps1')
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'removes unsupported hook stages that the runtime never invokes' {
+        $stages = @(Get-SetupDeploymentHookStageName)
+        $unsupportedIndex = 1 + $stages.Count
+        $doneIndex = 1 + $stages.Count
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        # Remove unsupported stage > select it > Done (index shifts down after removal).
+        foreach ($choice in @($unsupportedIndex, 0, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
+        Mock Write-Section {}
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        Mock Read-YesNo { $true }
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ notAStage = @('scripts/pre.ps1') }
+        }
+
+        $result = Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $result.Configuration.Hooks.Contains('notAStage') | Should -BeFalse
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'reopens the repository browser after an invalid or non-file selection' {
+        $script:assetPathQueue = [System.Collections.Generic.Queue[string]]::new()
+        $script:assetPathQueue.Enqueue('')
+        $script:assetPathQueue.Enqueue('scripts')
+        $script:assetPathQueue.Enqueue('scripts/post.ps1')
+        Mock Select-SetupRepositoryPath { $script:assetPathQueue.Dequeue() }
+
+        Read-SetupDeploymentRepositoryPath `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Title 'Choose a hook script' `
+            -RequireFile `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test' | Should -Be 'scripts/post.ps1'
+    }
+
+    It 'accepts a folder when a file is not required' {
+        Mock Select-SetupRepositoryPath { 'scripts' }
+
+        Read-SetupDeploymentRepositoryPath `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Title 'Choose an asset' `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test' | Should -Be 'scripts'
+    }
+
+    It 'removes and clears assets after confirmation' {
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:assetMenuQueue.Enqueue(1) # Remove an asset
+        $script:assetMenuQueue.Enqueue(0) # Select scripts
+        $script:assetMenuQueue.Enqueue(3) # Back
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        Mock Read-YesNo { $true }
+        $configuration = [pscustomobject]@{ Assets = @('scripts', 'custom'); Hooks = [ordered]@{} }
+
+        Invoke-SetupDeploymentAssetsMenu `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $configuration.Assets | Should -Be @('custom')
+    }
+
+    It 'removes and clears hook scripts after confirmation' {
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:assetMenuQueue.Enqueue(1) # Remove a script
+        $script:assetMenuQueue.Enqueue(0) # Select the first script
+        $script:assetMenuQueue.Enqueue(3) # Back
+        Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
+        Mock Read-YesNo { $true }
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1', 'scripts/pre.ps1') }
+        }
+
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $configuration.Hooks['postDeploy'] | Should -Be @('scripts/pre.ps1')
+
+        $script:assetMenuQueue.Enqueue(2) # Clear all scripts
+        $script:assetMenuQueue.Enqueue(1) # Back
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $configuration.Hooks.Contains('postDeploy') | Should -BeFalse
     }
 
     It 'returns null when the editor is cancelled' {
@@ -5831,7 +6070,7 @@ Describe 'Setup deployment assets and hooks' {
         Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $script:assetRepoRoot `
             -Configuration $configuration `
-            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef 'test' | Should -BeNullOrEmpty
     }
 }

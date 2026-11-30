@@ -769,7 +769,8 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure assets and hooks'
-            HelpDocRelativePath = 'docs/config/alm-config.md'
+            HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
+            IsOptional = $true
             InputSignature = {
                 $configuration = $wizardState.AssetsAndHooks
                 @(
@@ -778,27 +779,38 @@ function Invoke-AzDoBranchAwareSetup {
                 ) -join ';'
             }
             Summary = {
-                $configuration = $wizardState.AssetsAndHooks
-                "Assets: $(@($configuration.Assets).Count); hook stages: $(@($configuration.Hooks.Keys).Count)"
+                Get-SetupDeploymentAssetAndHookSummary -Configuration $wizardState.AssetsAndHooks
+            }
+            Warning = {
+                $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
+                Get-SetupDeploymentAssetAndHookWarning `
+                    -Configuration $wizardState.AssetsAndHooks `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -DataPath $dataPaths
+            }
+            SubItems = {
+                Get-SetupDeploymentAssetAndHookMenuItems -Configuration $wizardState.AssetsAndHooks
             }
             Action = {
+                param($menuTarget)
+                $dataPaths = @($wizardState.DataEntries | Where-Object { $null -ne $_ } | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
                 $editResult = Invoke-SetupDeploymentAssetAndHookEditor `
                     -RepositoryRoot $MainRepoWorkingRoot `
                     -Configuration $wizardState.AssetsAndHooks `
-                    -HelpDocRelativePath 'docs/config/alm-config.md' `
-                    -HelpRef $ALM4DataverseRef
+                    -DataPath $dataPaths `
+                    -RepositoryBranch $DefaultBranch `
+                    -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+                    -HelpRef $ALM4DataverseRef `
+                    -InitialEditTarget $menuTarget
                 if ($null -eq $editResult) {
                     & $requestSetupWizardBackCommand
                     return
                 }
                 $wizardState.AssetsAndHooks = $editResult.Configuration
                 $wizardState.AssetsAndHooksChanged = [bool]$wizardState.AssetsAndHooksChanged -or [bool]$editResult.Changed
-                $assetAndHookIssues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $MainRepoWorkingRoot -Configuration $wizardState.AssetsAndHooks)
-                foreach ($assetAndHookIssue in $assetAndHookIssues) {
-                    Write-Host "$($assetAndHookIssue.Severity): $($assetAndHookIssue.Message)" -ForegroundColor Yellow
-                }
-                if (@($assetAndHookIssues | Where-Object { $_.Severity -eq 'Error' }).Count -gt 0) {
-                    Write-Host 'Fix the assets and hooks above before continuing; setup will not apply them.' -ForegroundColor Yellow
+                $assetAndHookErrors = @($editResult.Issues | Where-Object { $_.Severity -eq 'Error' })
+                if ($assetAndHookErrors.Count -gt 0) {
+                    Write-Host "Fix $($assetAndHookErrors.Count) asset or hook error(s) before applying changes." -ForegroundColor Yellow
                 }
             }
         },
