@@ -162,9 +162,11 @@ function Update-AlmConfigInRepoClone {
         Updates the alm-config.psd1 file in a local clone with the selected solutions.
     .DESCRIPTION
         Null Solutions means selection was skipped and preserves the existing list;
-        an empty array explicitly clears it. Always updates solution checking and
-        baseline release through targeted shared setters, retaining extended config.
-        ShouldProcess refusal returns false; successful writes emit no result object.
+        an empty array explicitly clears it. Always updates the BUILD-validation
+        solutionCheck default and baseline release, and replaces the global checker
+        block when SolutionCheckerSettings is supplied. Targeted shared setters retain
+        extended config. ShouldProcess refusal returns false; successful writes emit no
+        result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -175,7 +177,7 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -198,10 +200,13 @@ function Update-AlmConfigInRepoClone {
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
     }
-    if ($SolutionCheckerConfiguration) {
-        [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -CheckerConfiguration $SolutionCheckerConfiguration -CreateIfMissing -TemplatePath $templatePath)
-    }
+    # BUILD validation owns solutionCheck.enabled only until the user reviews the
+    # global checker settings; the reviewed block then replaces enabled and the other
+    # global keys together.
     [void](Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath)
+    if ($null -ne $SolutionCheckerSettings) {
+        [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath)
+    }
     $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
     [void](Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath)
     Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled; buildValidation.baselineRelease='$effectiveBaselineRelease'."

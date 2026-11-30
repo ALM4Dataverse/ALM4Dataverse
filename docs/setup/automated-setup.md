@@ -430,7 +430,8 @@ menu item shows the current value:
 - `deployUnmanaged`
 - `serviceAccountUpnConfigKey`
 - `codeApps` and `codeAppPublishMethod`
-- `solutionCheck.enabled`
+- the per-solution `solutionCheck` override, including `enabled`, `geo`,
+  `failThreshold`, `ruleSet`, `excludedFiles` and `ruleLevelOverride`
 
 ![Advanced solution settings menu](./screenshots/solution-advanced-settings.png)
 
@@ -454,12 +455,76 @@ the [component mapping step](component-mappings.md).
 
 ![Code App publish method choices](./screenshots/solution-code-app-publish-method.png)
 
-![Per-solution solution-check override](./screenshots/solution-check-override.png)
+The per-solution checker editor marks values that inherit the global configuration. Clear
+the whole override to inherit every global value again, or override individual keys.
+
+![Per-solution solution-check override](./screenshots/solution-checker-solution-menu.png)
+
+![Per-solution solution-check menu](./screenshots/solution-check-override.png)
 
 Changes are written when setup applies the repository change; existing mappings and other
 checker settings are retained.
 
-### 7. Configure organization and Power Platform settings
+### 7. Configure Solution Checker
+
+This optional step edits the global `solutionCheck` defaults used by BUILD. It controls
+whether checking runs, the checker geography, failure threshold, rule set, excluded files,
+rule-level overrides and how many solutions are checked concurrently. Set values are
+inherited by every solution unless that solution overrides them in its advanced settings.
+See [Solution Check configuration](../config/alm-config.md#solution-check-pac-solution-check).
+
+The setup map summarises only values that differ from the shipped defaults.
+
+![Configure Solution Checker in the setup map](./screenshots/solution-checker-configuration.png)
+
+Each menu row shows the current effective value and marks a shipped default, so the menu
+is self-describing without a separate settings table. The setting applies to the whole
+configuration; per-solution values are edited from each solution.
+
+![Global Solution Checker settings](./screenshots/solution-checker-global-menu.png)
+
+![Enabling Solution Checker](./screenshots/solution-checker-enabled-menu.png)
+
+The fail threshold is chosen from the supported severities.
+
+![Solution Checker fail threshold](./screenshots/solution-checker-threshold-menu.png)
+
+Geography and rule set are typed values; leaving one empty restores the shipped default or
+global inheritance.
+
+![Solution Checker geography](./screenshots/solution-checker-geo-prompt.png)
+
+![Solution Checker rule set](./screenshots/solution-checker-ruleset-prompt.png)
+
+Excluded-file patterns are entered as a comma-separated list. Global and per-solution
+patterns are combined by BUILD.
+
+![Solution Checker excluded files menu](./screenshots/solution-checker-excluded-files-menu.png)
+
+![Solution Checker excluded files](./screenshots/solution-checker-excluded-files-prompt.png)
+
+Rule-level overrides accept a PowerShell array, a hashtable, or a JSON file path. Invalid
+values are reported and the previous setting is kept.
+
+![Solution Checker rule overrides menu](./screenshots/solution-checker-rule-overrides-menu.png)
+
+![Solution Checker rule overrides](./screenshots/solution-checker-rule-overrides-prompt.png)
+
+`maxParallel` is global only because it limits the whole BUILD run.
+
+![Solution Checker maximum concurrency](./screenshots/solution-checker-max-parallel-prompt.png)
+
+**Reset to shipped defaults** clears every explicit global setting again.
+
+![Solution Checker reset](./screenshots/solution-checker-reset.png)
+
+When you do not review this step, setup keeps its existing behavior: it sets
+`solutionCheck.enabled` from whether BUILD validation is enabled for at least one branch.
+Once you review the step, the values you save, including `enabled`, are written as shown.
+The preview lists the effective checker configuration for the global defaults and every
+selected solution.
+
+### 8. Configure organization and Power Platform settings
 
 This optional step manages the `organizationSettings`, `orgDbOrgSettings`,
 `powerPlatformSettings` and `postDeploy*` maps. Each configured setting is a selectable
@@ -474,7 +539,7 @@ picker is searchable and shows catalog metadata. See
 
 ![Searchable setting catalog](./screenshots/configuration-settings-catalog.png)
 
-### 8. Configure plug-ins, Code Apps and web resources
+### 9. Configure plug-ins, Code Apps and web resources
 
 The optional **Configure plug-ins, Code Apps and web resources** step maps solution
 components to source files. Each configured mapping or Code App is a selectable subitem
@@ -487,7 +552,7 @@ sequence, full-height screenshots, refresh behavior, and generated configuration
 
 ![Component mapping menu](./screenshots/component-mapping-menu.png)
 
-### 9. Configure data
+### 10. Configure data
 
 This optional step manages the declarative `data` value that versions configuration
 records with the repository. Each data job is a selectable subitem with a data icon;
@@ -512,7 +577,7 @@ such as FetchXML are edited per entry. See
 
 ![Data entry PowerShell text](./screenshots/data-entry-text.png)
 
-### 10. Advanced (GitHub Actions only)
+### 11. Advanced (GitHub Actions only)
 
 **Advanced** groups repository-wide settings that most projects keep at their defaults.
 Choose **GitHub OIDC subject format** to use immutable subjects (recommended) or legacy
@@ -525,7 +590,7 @@ still expect legacy subjects.
 
 ![GitHub OIDC subject format choice](./screenshots/github-oidc-identity.png)
 
-### 11. Preview and apply
+### 12. Preview and apply
 
 **Preview changes** shows the generated files, the `alm-config.psd1` diff and the external
 operations that Apply will perform. For GitHub these are repository OIDC settings,
@@ -551,7 +616,7 @@ not rolled back.
 
 ![Guided setup menu with Apply changes ready for Azure DevOps](./screenshots/azdo-apply-changes.png)
 
-### 12. Apply a committed config
+### 13. Apply a committed config
 
 If `alm-config.psd1` is reviewed and committed on the default branch, regenerate the
 caller files without the settings editors.

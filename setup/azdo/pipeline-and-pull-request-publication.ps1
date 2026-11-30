@@ -344,7 +344,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -361,7 +361,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
-        -SolutionCheckerConfiguration $SolutionCheckerConfiguration | Out-Null
+        -SolutionCheckerSettings $SolutionCheckerSettings | Out-Null
 
     Update-AzDoBuildPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
@@ -439,7 +439,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -555,7 +555,7 @@ function Publish-AzDoBranchSetupChange {
             -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
-            -SolutionCheckerConfiguration $SolutionCheckerConfiguration `
+            -SolutionCheckerSettings $SolutionCheckerSettings `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

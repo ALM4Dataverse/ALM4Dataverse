@@ -58,11 +58,13 @@ tenant.
 
 `github-solutions-advanced-settings` expects an existing configured repository and
 accepts the suggested shared workflow repository update strategy when one is pending. It
-edits one solution's advanced settings, reopens that solution from the setup-map subitem,
-completes the remaining optional steps, previews the change and applies it with a direct
-commit to the default branch. Inspect the committed `alm-config.psd1` to confirm
-`serviceAccountUpnConfigKey` and `solutionCheck.enabled` were written while existing
-`codeApps`, `codeAppPublishMethod` and mappings were kept.
+edits the global Solution Checker settings, edits one solution's advanced settings and
+checker override, reopens that solution from the setup-map subitem, completes the
+remaining optional steps, previews the change and applies it with a direct commit to the
+default branch. Inspect the committed `alm-config.psd1` to confirm the global enabled,
+fail threshold and the per-solution fail threshold and enabled override were written
+while existing `serviceAccountUpnConfigKey`, `codeApps`, `codeAppPublishMethod` and
+mappings were kept.
 
 Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
 

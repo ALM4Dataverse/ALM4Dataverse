@@ -67,6 +67,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-BranchEnvironmentMappingTable {}
         Mock Show-EnvironmentConfigurationTable {}
         Mock Confirm-SetupReviewAction {}
+        # The setup menu executes every step action; keep the checker editor from
+        # waiting for terminal input while still exercising its wizard state updates.
+        Mock Invoke-SetupSolutionCheckerSettingsEditor { $InitialSettings }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
@@ -907,6 +910,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
             $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure organization and Power Platform settings' })[0]
             $script:optionalSolutionsStep = @($steps | Where-Object { $_.Name -eq 'Configure solutions' })[0]
+            $script:optionalCheckerStep = @($steps | Where-Object { $_.Name -eq 'Configure Solution Checker' })[0]
             $script:optionalComponentStep = @($steps | Where-Object { $_.Name -eq 'Configure plug-ins, Code Apps and web resources' })[0]
             $script:optionalDataStep = @($steps | Where-Object { $_.Name -eq 'Configure data' })[0]
             $script:optionalSubItemLabels = [ordered]@{
@@ -924,6 +928,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $script:optionalSettingsStep.IsOptional | Should -BeTrue
         $script:optionalSolutionsStep.IsOptional | Should -BeTrue
+        $script:optionalCheckerStep.IsOptional | Should -BeTrue
         $script:optionalComponentStep.IsOptional | Should -BeTrue
         $script:optionalDataStep.IsOptional | Should -BeTrue
         $script:optionalSubItemLabels.Branch | Should -Contain 'Add a branch mapping'
@@ -935,6 +940,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
         $script:optionalSolutionWarning | Should -Match '^Recommended'
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
+            Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker'))
+        [Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure organization and Power Platform settings'))
     }
 

@@ -157,6 +157,11 @@ function Invoke-GitHubBranchAwareSetup {
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            # Checker rows are explicit global overrides read from the same config as
+            # the other editors. The configured flag keeps the BUILD-validation default
+            # in charge of solutionCheck.enabled until the user deliberately reviews it.
+            SolutionCheckerSettings = Get-SolutionCheckerExplicitSettings -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) -PropertyName 'solutionCheck')
+            SolutionCheckerSettingsConfigured = $false
             ComponentCandidates = @()
             ComponentMappingsChanged = $false
             PublishPlan = $null
@@ -841,6 +846,21 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure Solution Checker'
+                HelpDocRelativePath = 'docs/config/alm-config.md'
+                IsOptional = $true
+                InputSignature = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
+                Summary = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
+                Action = {
+                    $wizardState.SolutionCheckerSettings = Invoke-SetupSolutionCheckerSettingsEditor `
+                        -InitialSettings $wizardState.SolutionCheckerSettings `
+                        -Scope Global `
+                        -HelpDocRelativePath 'docs/config/alm-config.md' `
+                        -HelpRef $ALM4DataverseRef
+                    $wizardState.SolutionCheckerSettingsConfigured = $true
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Configure organization and Power Platform settings'
                 HelpDocRelativePath = 'docs/setup/configuration-settings.md'
                 IsOptional = $true
@@ -1114,7 +1134,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -ConfigurationSettings $wizardState.ConfigurationSettings `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
-                        -SolutionCheckerConfiguration $wizardState.SolutionCheckerConfiguration
+                        -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null })
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {
@@ -1173,6 +1193,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
+                            'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                             'Data entries'            = [string]@($wizardState.DataEntries).Count
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
@@ -1208,6 +1229,9 @@ function Invoke-GitHubBranchAwareSetup {
                         if ($allConfiguredEnvironments.Count -gt 0) {
                             Show-EnvironmentConfigurationTable -EnvironmentConfigurations $allConfiguredEnvironments
                         }
+                        Show-SetupSolutionCheckerSettings `
+                            -GlobalSettings $wizardState.SolutionCheckerSettings `
+                            -SolutionEntries @(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions) } else { @() })
                     }
                     Show-SetupChangeReview `
                         -FileChanges @($artifactPreview.FileChanges) `

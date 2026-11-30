@@ -1142,12 +1142,14 @@ Configuration supports **global** defaults and **per-solution** overrides:
 - Arrays (`excludedFiles`, `ruleLevelOverride`) are merged by concatenation.
 - `ruleSet = 'none'` means `--ruleSet` is omitted.
 
-Guided setup exposes these settings in **Configure Solution Checker** for both GitHub
-and Azure DevOps. The editor validates the threshold and concurrency range, supports
-resetting global settings to the shipped defaults, and lets each solution inherit the
-global values by removing its override. Existing mapping and other solution properties
-are preserved; mappings are not edited by this editor. The preview includes the
-resulting effective checker configuration in `alm-config.psd1`.
+Guided setup exposes the global settings in **Configure Solution Checker** and the
+per-solution override in each solution's **Advanced settings**, for both GitHub and
+Azure DevOps. Global rows show the effective value and mark shipped defaults; solution
+rows mark inherited values. The editors validate severities, arrays, rule overrides and
+the `maxParallel` range, and support resetting global settings or clearing a per-solution
+override back to inheritance. Existing mappings and unrelated solution properties are
+preserved; mappings are not edited by these editors. The setup preview reports the
+effective checker configuration for the global settings and every selected solution.
 
 #### Global example
 

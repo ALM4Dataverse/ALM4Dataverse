@@ -333,7 +333,7 @@
     # from the setup-map subitem to prove the direct solution action path.
     'github-solutions-advanced-settings' = @{
         Provider    = 'github'
-        Description = 'Edits and applies per-solution advanced settings, then reopens the solution from the setup map. Requires an existing configured repository and accepts the suggested shared-repository update strategy.'
+        Description = 'Edits global and per-solution Solution Checker settings plus other advanced solution settings, then reopens the solution from the setup map. Requires an existing configured repository and accepts the suggested shared-repository update strategy.'
         Steps       = @(
             @{ Action = 'Wait'; Text = 'Configure an existing repository'; TimeoutSeconds = 180 }
             @{ Action = 'Select'; Text = 'Configure an existing repository' }
@@ -389,8 +389,17 @@
             @{ Action = 'Wait'; Text = 'Service account config key: DataverseServiceAccountUpn'; TimeoutSeconds = 30 }
 
             @{ Action = 'Select'; Text = 'Solution check override:' }
-            @{ Action = 'Select'; Text = 'Disable the solution check for this solution' }
-            @{ Action = 'Wait'; Text = 'Solution check override: disabled'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'Clear the per-solution override'; TimeoutSeconds = 30 }
+            @{ Action = 'Capture'; Label = 'solution-check-override' }
+            @{ Action = 'Select'; Text = 'Fail threshold:' }
+            @{ Action = 'Wait'; Text = 'Fail when findings reach this severity'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'High' }
+            @{ Action = 'Wait'; Text = 'Fail threshold: High'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Enabled:' }
+            @{ Action = 'Select'; Text = 'Disabled' }
+            @{ Action = 'Wait'; Text = 'Enabled: false'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'Deploy unmanaged package:'; TimeoutSeconds = 30 }
 
             @{ Action = 'Select'; Text = 'Code app publish method:' }
             @{ Action = 'Select'; Text = 'Use PAC code push after import' }
@@ -408,6 +417,18 @@
             @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Configure Solution Checker' }
+            @{ Action = 'Wait'; Text = 'Fail threshold:'; TimeoutSeconds = 60 }
+            @{ Action = 'Capture'; Label = 'solution-checker-global-menu' }
+            @{ Action = 'Select'; Text = 'Enabled:' }
+            @{ Action = 'Select'; Text = 'Enabled' }
+            @{ Action = 'Wait'; Text = 'Enabled: true'; TimeoutSeconds = 30 }
+            @{ Action = 'Select'; Text = 'Fail threshold:' }
+            @{ Action = 'Select'; Text = 'High' }
+            @{ Action = 'Wait'; Text = 'Fail threshold: High'; TimeoutSeconds = 30 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 

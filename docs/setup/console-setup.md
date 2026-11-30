@@ -136,6 +136,34 @@
 
 ![solution-check-override](./screenshots/console/solution-check-override.png)
 
+## Solution Checker
+
+![solution-checker-configuration](./screenshots/console/solution-checker-configuration.png)
+
+![solution-checker-global-menu](./screenshots/console/solution-checker-global-menu.png)
+
+![solution-checker-enabled-menu](./screenshots/console/solution-checker-enabled-menu.png)
+
+![solution-checker-geo-prompt](./screenshots/console/solution-checker-geo-prompt.png)
+
+![solution-checker-threshold-menu](./screenshots/console/solution-checker-threshold-menu.png)
+
+![solution-checker-ruleset-prompt](./screenshots/console/solution-checker-ruleset-prompt.png)
+
+![solution-checker-excluded-files-menu](./screenshots/console/solution-checker-excluded-files-menu.png)
+
+![solution-checker-excluded-files-prompt](./screenshots/console/solution-checker-excluded-files-prompt.png)
+
+![solution-checker-rule-overrides-menu](./screenshots/console/solution-checker-rule-overrides-menu.png)
+
+![solution-checker-rule-overrides-prompt](./screenshots/console/solution-checker-rule-overrides-prompt.png)
+
+![solution-checker-max-parallel-prompt](./screenshots/console/solution-checker-max-parallel-prompt.png)
+
+![solution-checker-reset](./screenshots/console/solution-checker-reset.png)
+
+![solution-checker-solution-menu](./screenshots/console/solution-checker-solution-menu.png)
+
 ## Configuration settings
 
 ![configuration-settings-menu](./screenshots/console/configuration-settings-menu.png)

@@ -300,7 +300,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -317,7 +317,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
-        -SolutionCheckerConfiguration $SolutionCheckerConfiguration | Out-Null
+        -SolutionCheckerSettings $SolutionCheckerSettings | Out-Null
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
@@ -402,7 +402,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -513,7 +513,7 @@ function Publish-GitHubBranchSetupChange {
             -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
-            -SolutionCheckerConfiguration $SolutionCheckerConfiguration `
+            -SolutionCheckerSettings $SolutionCheckerSettings `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -628,7 +628,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data,
-        [Parameter()][AllowNull()][pscustomobject]$SolutionCheckerConfiguration
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -669,7 +669,7 @@ function Get-GitHubSetupArtifactsPreview {
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
             -SetupSettings $settings `
-            -SolutionCheckerConfiguration $SolutionCheckerConfiguration
+            -SolutionCheckerSettings $SolutionCheckerSettings
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -737,7 +737,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
-    $solutionCheckerConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SolutionCheckerConfiguration'
+    $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $publishResults = @()
     $publishPlan = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'PublishPlan'
     if ($null -eq $publishPlan) {
@@ -771,7 +771,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
                 -SetupSettings $setupSettings `
-                -SolutionCheckerConfiguration $solutionCheckerConfiguration
+                -SolutionCheckerSettings $solutionCheckerSettings
         }
 
     $publishResults += [pscustomobject]@{

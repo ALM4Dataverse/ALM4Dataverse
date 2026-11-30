@@ -147,8 +147,11 @@ function Get-DataverseSolutionsSelection {
 
 function Update-AlmConfigInWorkingTree {
     # Null Solutions preserves the list (discovery skipped); an empty array clears it.
-    # Checker/baseline settings are always reconciled. Returns whether any helper changed
-    # the file, or false under WhatIf; shared helpers preserve unrelated configuration.
+    # An empty array for Data clears it, while null preserves it. solutionCheck.enabled
+    # tracks BUILD validation unless SolutionCheckerSettings is supplied, in which case
+    # the reviewed global checker settings, including enabled, win. Returns whether any
+    # helper changed the file, or false under WhatIf; shared helpers preserve unrelated
+    # configuration.
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
@@ -157,7 +160,8 @@ function Update-AlmConfigInWorkingTree {
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
-        [Parameter()][System.Collections.IDictionary]$SetupSettings
+        [Parameter()][System.Collections.IDictionary]$SetupSettings,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -177,7 +181,12 @@ function Update-AlmConfigInWorkingTree {
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
     }
+    # Apply the BUILD-validation default first, then let an explicitly reviewed
+    # checker configuration replace the whole global block so its enabled value wins.
     $solutionCheckChanged = Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath
+    if ($null -ne $SolutionCheckerSettings) {
+        $solutionCheckChanged = (Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath) -or $solutionCheckChanged
+    }
     $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
     $baselineChanged = Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath
     $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged)

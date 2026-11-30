@@ -53,27 +53,36 @@ function Get-SetupSolutionLabel {
 function Get-SetupSolutionCheckOverrideText {
     <#
     .SYNOPSIS
-        Returns the effective per-solution solution-check override label.
+        Returns a compact label for one solution's checker overrides.
     .DESCRIPTION
-        A missing enabled key means the global/default setting applies. Other
-        per-solution checker options do not change this label because only the
-        enabled override is editable in guided setup.
+        Only explicitly configured keys appear. No keys reports default, so the label
+        stays compatible with the single enabled override introduced earlier. Other
+        keys use the same names as the checker editor, and arrays report their count
+        rather than their contents so menu rows stay readable.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param([Parameter()][AllowNull()]$SolutionCheck)
 
-    $hasEnabled = (
-        ($SolutionCheck -is [System.Collections.IDictionary] -and $SolutionCheck.Contains('enabled')) -or
-        ($null -ne $SolutionCheck -and $SolutionCheck.PSObject.Properties.Name -contains 'enabled')
-    )
-    if (-not $hasEnabled) {
+    $settings = Get-SolutionCheckerExplicitSettings -SolutionCheck $SolutionCheck
+    if ($settings.Count -eq 0) {
         return 'default'
     }
-    if ([bool](Get-OptionalObjectPropertyValue -InputObject $SolutionCheck -PropertyName 'enabled')) {
-        return 'enabled'
+
+    $parts = @()
+    foreach ($key in @($settings.Keys)) {
+        $value = $settings[$key]
+        switch ($key) {
+            'enabled' { $parts += $(if ([bool]$value) { 'enabled' } else { 'disabled' }) }
+            'geo' { $parts += ('geo: {0}' -f $value) }
+            'failThreshold' { $parts += ('threshold: {0}' -f $value) }
+            'ruleSet' { $parts += ('rule set: {0}' -f $value) }
+            'excludedFiles' { $parts += ('excluded files: {0}' -f (Format-SolutionCheckerSettingValue -Name $key -Value $value)) }
+            'ruleLevelOverride' { $parts += ('rule overrides: {0}' -f (Format-SolutionCheckerSettingValue -Name $key -Value $value)) }
+            'maxParallel' { $parts += ('max parallel: {0}' -f $value) }
+        }
     }
-    return 'disabled'
+    return $parts -join '; '
 }
 
 function Get-SetupSolutionAdvancedSettingsSummary {
@@ -584,12 +593,6 @@ function Invoke-SetupSolutionAdvancedSettings {
             $publishMethod = 'solution'
         }
         $checkValue = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck'
-        $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck $checkValue
-        $checkSelectionLabels = @(
-            'Use the global/default solution check setting'
-            'Enable the solution check for this solution'
-            'Disable the solution check for this solution'
-        )
 
         # Current values belong on the menu items so each choice is self-describing.
         $advancedMenuItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry) + @('Done')
@@ -601,7 +604,7 @@ function Invoke-SetupSolutionAdvancedSettings {
             -ActionSectionTitle '---' `
             -PromptGuidanceLines @(
                 'Each value is written to alm-config.psd1 when setup applies the repository change.'
-                'Mappings, other checker options and unrelated solution properties are preserved.'
+                'Mappings and unrelated solution properties are preserved; maxParallel stays global.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
@@ -724,36 +727,15 @@ function Invoke-SetupSolutionAdvancedSettings {
                 }
             }
             'Check' {
-                $checkSelection = Select-FromMenu `
-                    -Title "Solution check override for '$solutionLabel' (current: $checkText)" `
-                    -Items $checkSelectionLabels `
-                    -PromptGuidanceLines @(
-                        'Only the per-solution enabled override is edited; other checker settings are preserved.'
-                    ) `
-                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                    -PromptGuidanceRef $HelpRef
-                if ($null -ne $checkSelection) {
-                    if ($checkSelection -eq 0) {
-                        # Returning to the global/default behavior removes only the
-                        # enabled override so any other checker settings survive.
-                        if ($checkValue -is [System.Collections.IDictionary] -and $checkValue.Contains('enabled')) {
-                            $null = $checkValue.Remove('enabled')
-                        }
-                        if ($checkValue -is [System.Collections.IDictionary] -and $checkValue.Count -gt 0) {
-                            $entry['solutionCheck'] = $checkValue
-                        }
-                        else {
-                            $entry['solutionCheck'] = $null
-                        }
-                    }
-                    else {
-                        if ($checkValue -isnot [System.Collections.IDictionary]) {
-                            $checkValue = @{}
-                        }
-                        $checkValue['enabled'] = ($checkSelection -eq 1)
-                        $entry['solutionCheck'] = $checkValue
-                    }
-                }
+                # The returned map holds explicit keys only, so an emptied map removes
+                # the override and restores inheritance, while any retained key keeps
+                # a partial override alongside the global settings.
+                $updatedCheck = Invoke-SetupSolutionCheckerSettingsEditor `
+                    -InitialSettings $checkValue `
+                    -Scope Solution `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                $entry['solutionCheck'] = if (@($updatedCheck.Keys).Count -eq 0) { $null } else { $updatedCheck }
             }
         }
     }
@@ -1169,78 +1151,158 @@ function Set-AlmConfigSolutionCheckEnabledInFile {
 }
 
 function Get-SolutionCheckerDefaultSettings {
+    <#
+    .SYNOPSIS
+        Returns the shipped global Solution Checker settings.
+    .DESCRIPTION
+        Values mirror alm-config-defaults.psd1. Each call returns fresh arrays so an
+        editor, a summary or the file writer cannot mutate another caller's value.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete default settings set as one value.')]
     [CmdletBinding()]
-    [OutputType([System.Collections.IDictionary])]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param()
 
     return [ordered]@{
+        enabled           = $false
         geo               = 'Europe'
         failThreshold     = 'Critical'
         ruleSet           = 'Solution Checker'
         excludedFiles     = @()
         ruleLevelOverride = @()
         maxParallel       = 4
-        enabled           = $false
     }
 }
 
-function ConvertTo-SolutionCheckerSettings {
+function Get-SolutionCheckerExplicitSettings {
+    <#
+    .SYNOPSIS
+        Reads the checker settings that a solutionCheck value declares explicitly.
+    .DESCRIPTION
+        Returns only supported keys, in shipped-default order, so callers can show and
+        persist overrides without materializing defaults. A missing key means inherit,
+        which is how per-solution overrides and the guided editors represent defaults.
+        Unknown keys are ignored here and remain untouched in alm-config.psd1.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the explicitly configured settings set as one value.')]
     [CmdletBinding()]
-    [OutputType([System.Collections.IDictionary])]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param([Parameter()][AllowNull()]$SolutionCheck)
+
+    $settings = [ordered]@{}
+    if ($SolutionCheck -isnot [System.Collections.IDictionary]) {
+        return $settings
+    }
+    foreach ($key in (Get-SolutionCheckerDefaultSettings).Keys) {
+        if ($SolutionCheck.Contains($key)) {
+            $settings[$key] = Copy-SetupDataValue -Value $SolutionCheck[$key]
+        }
+    }
+    return $settings
+}
+
+function Format-SolutionCheckerSettingValue {
+    <#
+    .SYNOPSIS
+        Formats one checker setting for a menu label or summary.
+    .DESCRIPTION
+        Boolean and scalar values render as their PowerShell text. Exclusion patterns
+        and rule overrides show a short count so a long configuration cannot break the
+        menu layout; an empty array renders as none.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
     param(
-        [Parameter()][AllowNull()][object]$Settings,
-        [Parameter()][switch]$UseDefaults
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter()][AllowNull()]$Value
     )
 
-    $result = [ordered]@{}
-    if ($UseDefaults) {
-        foreach ($key in (Get-SolutionCheckerDefaultSettings).Keys) {
-            $result[$key] = Copy-SetupDataValue -Value (Get-SolutionCheckerDefaultSettings)[$key]
+    switch ($Name) {
+        'enabled' { return $(if ([bool]$Value) { 'true' } else { 'false' }) }
+        'excludedFiles' {
+            $items = @($Value | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+            if ($items.Count -eq 0) { return 'none' }
+            if ($items.Count -eq 1) { return [string]$items[0] }
+            return "$($items.Count) patterns"
         }
-    }
-    if ($Settings -is [System.Collections.IDictionary]) {
-        foreach ($key in (Get-SolutionCheckerDefaultSettings).Keys) {
-            if ($Settings.Contains($key)) {
-                $result[$key] = Copy-SetupDataValue -Value $Settings[$key]
+        'ruleLevelOverride' {
+            if ($Value -is [string]) {
+                if ([string]::IsNullOrWhiteSpace($Value)) { return 'none' }
+                return "JSON file: $Value"
             }
+            $items = @($Value)
+            if ($items.Count -eq 0) { return 'none' }
+            if ($items.Count -eq 1) { return '1 override' }
+            return "$($items.Count) overrides"
         }
+        default { return [string]$Value }
     }
-    return $result
 }
 
 function Test-SolutionCheckerSettings {
+    <#
+    .SYNOPSIS
+        Validates supported Solution Checker settings.
+    .DESCRIPTION
+        Accepts a partial global or per-solution override; only present keys are
+        validated. Rejects values that BUILD cannot consume: a non-Boolean enabled,
+        blank geography or rule set, an unknown severity, non-string exclusions, rule
+        overrides without an Id and supported OverrideLevel, or maxParallel outside
+        1 through 8. Throws on the first problem and returns true when valid.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates the settings collection as one value.')]
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
-        [Parameter()][switch]$AllowPartial
-    )
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Settings)
 
-    $defaults = Get-SolutionCheckerDefaultSettings
-    if (-not $AllowPartial) {
-        foreach ($key in $defaults.Keys) {
-            if (-not $Settings.Contains($key)) { throw "Solution Checker setting '$key' is required." }
-        }
-    }
+    $severities = @('Critical', 'High', 'Medium', 'Low', 'Informational')
     if ($Settings.Contains('enabled') -and $Settings.enabled -isnot [bool]) {
         throw "Solution Checker setting 'enabled' must be a Boolean."
     }
     if ($Settings.Contains('geo') -and ($Settings.geo -isnot [string] -or [string]::IsNullOrWhiteSpace($Settings.geo))) {
         throw "Solution Checker setting 'geo' must be non-empty text."
     }
-    if ($Settings.Contains('failThreshold') -and [string]$Settings.failThreshold -notin @('Critical', 'High', 'Medium', 'Low', 'Informational')) {
-        throw "Solution Checker setting 'failThreshold' must be Critical, High, Medium, Low, or Informational."
+    if ($Settings.Contains('failThreshold') -and [string]$Settings.failThreshold -notin $severities) {
+        throw "Solution Checker setting 'failThreshold' must be $($severities -join ', ')."
     }
     if ($Settings.Contains('ruleSet') -and ($Settings.ruleSet -isnot [string] -or [string]::IsNullOrWhiteSpace($Settings.ruleSet))) {
         throw "Solution Checker setting 'ruleSet' must be non-empty text or 'none'."
     }
-    if ($Settings.Contains('excludedFiles') -and $Settings.excludedFiles -isnot [array]) {
-        throw "Solution Checker setting 'excludedFiles' must be an array of strings."
+    if ($Settings.Contains('excludedFiles')) {
+        $excludedFiles = $Settings.excludedFiles
+        if ($excludedFiles -is [string]) {
+            if ([string]::IsNullOrWhiteSpace($excludedFiles)) {
+                throw "Solution Checker setting 'excludedFiles' cannot contain a blank pattern."
+            }
+        }
+        elseif ($excludedFiles -isnot [System.Collections.IList]) {
+            throw "Solution Checker setting 'excludedFiles' must be a string or an array of strings."
+        }
+        elseif (@($excludedFiles | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+            throw "Solution Checker setting 'excludedFiles' must contain only non-empty strings."
+        }
     }
-    if ($Settings.Contains('excludedFiles') -and @($Settings.excludedFiles | Where-Object { $_ -isnot [string] }).Count -gt 0) {
-        throw "Solution Checker setting 'excludedFiles' must contain only strings."
-    }
-    if ($Settings.Contains('ruleLevelOverride') -and $Settings.ruleLevelOverride -isnot [array]) {
-        throw "Solution Checker setting 'ruleLevelOverride' must be an array."
+    if ($Settings.Contains('ruleLevelOverride')) {
+        $overrides = @($Settings.ruleLevelOverride)
+        if ($Settings.ruleLevelOverride -is [string]) {
+            if ([string]::IsNullOrWhiteSpace($Settings.ruleLevelOverride)) {
+                throw "Solution Checker setting 'ruleLevelOverride' cannot be a blank path."
+            }
+            $overrides = @()
+        }
+        foreach ($override in $overrides) {
+            if ($override -isnot [System.Collections.IDictionary]) {
+                throw "Solution Checker setting 'ruleLevelOverride' must be a JSON file path, a hashtable, or an array of override hashtables."
+            }
+            $id = Get-OptionalObjectPropertyValue -InputObject $override -PropertyName 'Id'
+            if ([string]::IsNullOrWhiteSpace([string]$id)) {
+                throw "Each Solution Checker rule level override must have a non-empty Id."
+            }
+            $level = Get-OptionalObjectPropertyValue -InputObject $override -PropertyName 'OverrideLevel'
+            if ([string]::IsNullOrWhiteSpace([string]$level) -or [string]$level -notin $severities) {
+                throw "Each Solution Checker rule level override needs an OverrideLevel of $($severities -join ', ')."
+            }
+        }
     }
     if ($Settings.Contains('maxParallel')) {
         if ($Settings.maxParallel -isnot [int] -or [int]$Settings.maxParallel -lt 1 -or [int]$Settings.maxParallel -gt 8) {
@@ -1250,260 +1312,601 @@ function Test-SolutionCheckerSettings {
     return $true
 }
 
-function Get-SolutionCheckerConfiguration {
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration)
-
-    $global = ConvertTo-SolutionCheckerSettings -Settings $(if ($Configuration -and $Configuration.Contains('solutionCheck')) { $Configuration.solutionCheck } else { $null }) -UseDefaults
-    $solutions = [ordered]@{}
-    foreach ($solution in @($(if ($Configuration -and $Configuration.Contains('solutions')) { $Configuration.solutions } else { @() }))) {
-        if ($solution -isnot [System.Collections.IDictionary] -or [string]::IsNullOrWhiteSpace([string]$solution.name)) { continue }
-        $checker = if ($solution.Contains('solutionCheck')) {
-            ConvertTo-SolutionCheckerSettings -Settings $solution.solutionCheck
-        }
-        else { $null }
-        $solutions[[string]$solution.name] = $checker
-    }
-    return [pscustomobject]@{ Global = $global; Solutions = $solutions }
-}
-
 function Get-SolutionCheckerEffectiveSettings {
+    <#
+    .SYNOPSIS
+        Merges shipped defaults, global settings and an optional solution override.
+    .DESCRIPTION
+        Later sources win per key, and arrays replace rather than concatenate here
+        because this view is only for display and validation. BUILD performs the real
+        inheritance and concatenates arrays. The merged result is validated before it
+        is returned, so a caller cannot render or persist an invalid combination.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the effective settings set as one value.')]
     [CmdletBinding()]
-    [OutputType([System.Collections.IDictionary])]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Global,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Global,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Override
     )
 
-    $effective = ConvertTo-SolutionCheckerSettings -Settings $Global -UseDefaults
-    if ($Override) {
+    $effective = Get-SolutionCheckerDefaultSettings
+    foreach ($source in @($Global, $Override)) {
+        if ($null -eq $source) { continue }
         foreach ($key in @($effective.Keys)) {
-            if ($Override.Contains($key)) { $effective[$key] = Copy-SetupDataValue -Value $Override[$key] }
+            if ($source.Contains($key)) {
+                $effective[$key] = Copy-SetupDataValue -Value $source[$key]
+            }
         }
     }
     [void](Test-SolutionCheckerSettings -Settings $effective)
     return $effective
 }
 
-function Get-SolutionCheckerConfigurationSummary {
-    param([Parameter(Mandatory)][pscustomobject]$Configuration)
-    $enabled = if ($Configuration.Global.enabled) { 'enabled' } else { 'disabled' }
-    $count = @($Configuration.Solutions.Keys).Count
-    return "Solution Checker $enabled; $count per-solution override(s); geo=$($Configuration.Global.geo), threshold=$($Configuration.Global.failThreshold), maxParallel=$($Configuration.Global.maxParallel)"
+function Get-SolutionCheckerSettingsSummary {
+    <#
+    .SYNOPSIS
+        Summarizes existing checker settings for setup menus.
+    .DESCRIPTION
+        Reports the enabled state and only values that differ from the shipped
+        defaults, so the setup map shows why checking runs without listing every
+        inherited default. Accepts a partial set and treats missing keys as defaults.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Settings)
+
+    try {
+        $effective = Get-SolutionCheckerEffectiveSettings -Global $Settings
+    }
+    catch {
+        # A hand-edited invalid value must not stop the setup map from rendering;
+        # the editor and apply still reject it with the detailed message.
+        return "Invalid Solution Checker configuration: $($_.Exception.Message)"
+    }
+    $defaults = Get-SolutionCheckerDefaultSettings
+    $parts = @("Solution checking $(if ($effective.enabled) { 'enabled' } else { 'disabled' })")
+    foreach ($key in @('geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')) {
+        $valueText = ConvertTo-SetupPowerShellDataLiteral -Value $effective[$key]
+        $defaultText = ConvertTo-SetupPowerShellDataLiteral -Value $defaults[$key]
+        if ($valueText -ne $defaultText) {
+            $label = switch ($key) {
+                'geo' { 'geo' }
+                'failThreshold' { 'threshold' }
+                'ruleSet' { 'rule set' }
+                'excludedFiles' { 'excluded files' }
+                'ruleLevelOverride' { 'rule overrides' }
+                'maxParallel' { 'max parallel' }
+            }
+            $parts += ('{0}: {1}' -f $label, (Format-SolutionCheckerSettingValue -Name $key -Value $effective[$key]))
+        }
+    }
+    return $parts -join '; '
 }
 
-function Show-SolutionCheckerConfiguration {
+function Set-SetupSolutionCheckerSetting {
+    <#
+    .SYNOPSIS
+        Validates and stores one explicit checker setting.
+    .DESCRIPTION
+        Tests the modified map before mutating the caller's dictionary, so an invalid
+        typed value leaves the previous setting intact. The dictionary identity is
+        preserved because callers hold it in wizard state.
+    .OUTPUTS
+        System.Boolean
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mutates only the in-memory editor map that the caller owns.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
+        [Parameter(Mandatory)][string]$Key,
+        [Parameter()][AllowNull()]$Value
+    )
+
+    $candidate = [ordered]@{}
+    foreach ($existingKey in $Settings.Keys) {
+        $candidate[$existingKey] = Copy-SetupDataValue -Value $Settings[$existingKey]
+    }
+    $candidate[$Key] = Copy-SetupDataValue -Value $Value
+    try {
+        [void](Test-SolutionCheckerSettings -Settings $candidate)
+    }
+    catch {
+        Write-Host "$($_.Exception.Message) The setting was not changed." -ForegroundColor Yellow
+        return $false
+    }
+    $Settings[$Key] = Copy-SetupDataValue -Value $Value
+    return $true
+}
+
+function Invoke-SetupSolutionCheckerSettingsEditor {
+    <#
+    .SYNOPSIS
+        Edits global or per-solution Solution Checker settings.
+    .DESCRIPTION
+        Every menu row shows the effective value and marks inherited keys, so the
+        editor needs no separate settings table. Global scope includes maxParallel;
+        solution scope omits it because BUILD reads it only from the global block.
+        Selecting a setting writes it to the returned map, and the reset action clears
+        the map so shipped defaults or global inheritance apply again. The input map
+        and returned map contain explicit keys only; defaults are never stored unless
+        the user selects them. Typed values are validated before they replace a value,
+        so an invalid entry leaves the previous setting intact. The caller decides
+        whether and how to persist the returned map.
+    .PARAMETER Scope
+        Global edits top-level solutionCheck. Solution edits one solutions[].solutionCheck
+        override and offers inheritance instead of shipped defaults.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the settings collection as one value.')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialSettings,
+        [Parameter()][ValidateSet('Global', 'Solution')][string]$Scope = 'Global',
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $settings = Get-SolutionCheckerExplicitSettings -SolutionCheck $InitialSettings
+    $solutionScope = $Scope -eq 'Solution'
+    $resetLabel = if ($solutionScope) { 'Clear the per-solution override' } else { 'Reset to shipped defaults' }
+    $clearLabel = if ($solutionScope) { 'Use the global value' } else { 'Use the shipped default' }
+    $guidanceLines = if ($solutionScope) {
+        @(
+            'Unset values inherit the global Solution Checker settings.'
+            'Arrays such as excludedFiles are merged with the global arrays by BUILD.'
+            'maxParallel is configured globally because it applies to the whole BUILD run.'
+        )
+    }
+    else {
+        @(
+            'Solution Checker runs during BUILD for solutions whose merged enabled value is true.'
+            'These global values are inherited by every per-solution override.'
+            'maxParallel limits how many solution checks run concurrently.'
+        )
+    }
+    $severities = @('Critical', 'High', 'Medium', 'Low', 'Informational')
+
+    while ($true) {
+        $effective = Get-SolutionCheckerEffectiveSettings -Global $(if ($solutionScope) { $null } else { $settings }) -Override $(if ($solutionScope) { $settings } else { $null })
+        $inheritedSuffix = if ($solutionScope) { ' (inherited)' } else { ' (default)' }
+        $menuItems = @(
+            "Enabled: $(Format-SolutionCheckerSettingValue -Name enabled -Value $effective.enabled)$(if (-not $settings.Contains('enabled')) { $inheritedSuffix })"
+            "Geography: $(Format-SolutionCheckerSettingValue -Name geo -Value $effective.geo)$(if (-not $settings.Contains('geo')) { $inheritedSuffix })"
+            "Fail threshold: $(Format-SolutionCheckerSettingValue -Name failThreshold -Value $effective.failThreshold)$(if (-not $settings.Contains('failThreshold')) { $inheritedSuffix })"
+            "Rule set: $(Format-SolutionCheckerSettingValue -Name ruleSet -Value $effective.ruleSet)$(if (-not $settings.Contains('ruleSet')) { $inheritedSuffix })"
+            "Excluded files: $(Format-SolutionCheckerSettingValue -Name excludedFiles -Value $effective.excludedFiles)$(if (-not $settings.Contains('excludedFiles')) { $inheritedSuffix })"
+            "Rule level overrides: $(Format-SolutionCheckerSettingValue -Name ruleLevelOverride -Value $effective.ruleLevelOverride)$(if (-not $settings.Contains('ruleLevelOverride')) { $inheritedSuffix })"
+        )
+        $menuActions = @('Enabled', 'Geography', 'Threshold', 'RuleSet', 'ExcludedFiles', 'RuleOverrides')
+        if (-not $solutionScope) {
+            $menuItems += "Max parallel: $(Format-SolutionCheckerSettingValue -Name maxParallel -Value $effective.maxParallel)$(if (-not $settings.Contains('maxParallel')) { $inheritedSuffix })"
+            $menuActions += 'MaxParallel'
+        }
+        $menuItems += $resetLabel
+        $menuItems += 'Done'
+        $menuActions += @('Reset', 'Done')
+
+        $title = if ($solutionScope) {
+            "Solution check override (current: $(Get-SetupSolutionCheckOverrideText -SolutionCheck $settings))"
+        }
+        else {
+            'Configure Solution Checker'
+        }
+        $selection = Select-FromMenu `
+            -Title $title `
+            -Items $menuItems `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines $guidanceLines `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) {
+            return $settings
+        }
+
+        switch ($menuActions[$selection]) {
+            'Enabled' {
+                $enabledItems = if ($solutionScope) { @($clearLabel, 'Enabled', 'Disabled') } else { @('Enabled', 'Disabled') }
+                $enabledSelection = Select-FromMenu `
+                    -Title "Solution checking enabled (current: $(Format-SolutionCheckerSettingValue -Name enabled -Value $effective.enabled))" `
+                    -Items $enabledItems `
+                    -PromptGuidanceLines @('BUILD checks only solutions whose merged enabled value is true.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $enabledSelection) {
+                    if ($solutionScope -and $enabledSelection -eq 0) {
+                        $settings.Remove('enabled')
+                    }
+                    else {
+                        [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'enabled' -Value ($enabledItems[$enabledSelection] -eq 'Enabled'))
+                    }
+                }
+            }
+            'Geography' {
+                $value = Read-TextWithDefault `
+                    -Prompt "Solution Checker geography$(if ($solutionScope) { ' (leave empty to inherit)' } else { '' })" `
+                    -DefaultValue ([string]$effective.geo) `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @(
+                        'Use a checker geography such as Europe, UnitedStates or Japan.'
+                        $(if ($solutionScope) { 'Leave empty to inherit the global value.' } else { 'Leave empty to use the shipped default.' })
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $value) {
+                    if ([string]::IsNullOrWhiteSpace($value)) {
+                        $settings.Remove('geo')
+                    }
+                    else {
+                        [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'geo' -Value ([string]$value).Trim())
+                    }
+                }
+            }
+            'Threshold' {
+                $thresholdItems = @($severities)
+                if ($solutionScope) {
+                    $thresholdItems = @($clearLabel) + $thresholdItems
+                }
+                $thresholdSelection = Select-FromMenu `
+                    -Title "Fail when findings reach this severity (current: $($effective.failThreshold))" `
+                    -Items $thresholdItems `
+                    -PromptGuidanceLines @('BUILD fails when the highest finding has this severity or higher.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $thresholdSelection) {
+                    if ($solutionScope -and $thresholdSelection -eq 0) {
+                        $settings.Remove('failThreshold')
+                    }
+                    else {
+                        [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'failThreshold' -Value $thresholdItems[$thresholdSelection])
+                    }
+                }
+            }
+            'RuleSet' {
+                $value = Read-TextWithDefault `
+                    -Prompt "Solution Checker rule set$(if ($solutionScope) { ' (leave empty to inherit)' } else { '' })" `
+                    -DefaultValue ([string]$effective.ruleSet) `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @(
+                        'Use Solution Checker, AppSource Certification, a rule-set GUID, or none to omit --ruleSet.'
+                        $(if ($solutionScope) { 'Leave empty to inherit the global value.' } else { 'Leave empty to use the shipped default.' })
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $value) {
+                    if ([string]::IsNullOrWhiteSpace($value)) {
+                        $settings.Remove('ruleSet')
+                    }
+                    else {
+                        [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'ruleSet' -Value ([string]$value).Trim())
+                    }
+                }
+            }
+            'ExcludedFiles' {
+                $excludedItems = @('Edit excluded file patterns')
+                if ($settings.Contains('excludedFiles')) {
+                    $excludedItems += $clearLabel
+                }
+                $excludedSelection = Select-FromMenu `
+                    -Title "Excluded files (current: $(Format-SolutionCheckerSettingValue -Name excludedFiles -Value $effective.excludedFiles))" `
+                    -Items $excludedItems `
+                    -PromptGuidanceLines @('Patterns are resolved from solutions/<name>; global and solution patterns are combined.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $excludedSelection) { continue }
+                if ($excludedSelection -eq 0) {
+                    $current = if ($settings.Contains('excludedFiles')) { $settings['excludedFiles'] } else { @() }
+                    $currentText = if ($current -is [string]) { $current } else { @($current) -join ', ' }
+                    $value = Read-TextWithDefault `
+                        -Prompt 'Excluded file patterns (comma separated)' `
+                        -DefaultValue $currentText `
+                        -AllowEmpty `
+                        -PromptGuidanceLines @(
+                            'Enter one or more file or folder glob patterns separated by commas.'
+                            $(if ($solutionScope) { 'Leave empty to inherit the global patterns.' } else { 'Leave empty to use the shipped default of no patterns.' })
+                        ) `
+                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                        -PromptGuidanceRef $HelpRef
+                    if ($null -ne $value) {
+                        if ([string]::IsNullOrWhiteSpace($value)) {
+                            $settings.Remove('excludedFiles')
+                        }
+                        else {
+                            $items = @($value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                            [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'excludedFiles' -Value @($items))
+                        }
+                    }
+                }
+                else {
+                    $settings.Remove('excludedFiles')
+                }
+            }
+            'RuleOverrides' {
+                $overrideItems = @('Edit rule level overrides')
+                if ($settings.Contains('ruleLevelOverride')) {
+                    $overrideItems += $clearLabel
+                }
+                $overrideSelection = Select-FromMenu `
+                    -Title "Rule level overrides (current: $(Format-SolutionCheckerSettingValue -Name ruleLevelOverride -Value $effective.ruleLevelOverride))" `
+                    -Items $overrideItems `
+                    -PromptGuidanceLines @('Overrides set the reported severity of individual checker rules.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $overrideSelection) { continue }
+                if ($overrideSelection -eq 0) {
+                    $current = if ($settings.Contains('ruleLevelOverride')) { $settings['ruleLevelOverride'] } else { @() }
+                    $currentText = if ($current -is [string]) { $current } else { ConvertTo-SetupPowerShellDataLiteral -Value @($current) }
+                    $value = Read-TextWithDefault `
+                        -Prompt 'Rule level overrides (PowerShell array, hashtable, or JSON file path)' `
+                        -DefaultValue $currentText `
+                        -AllowEmpty `
+                        -PromptGuidanceLines @(
+                            'Enter a PowerShell data value such as @(@{ Id = ''meta-remove-dup-reg''; OverrideLevel = ''Medium'' }).'
+                            'A JSON file path is passed to PAC unchanged.'
+                            $(if ($solutionScope) { 'Leave empty to inherit the global overrides.' } else { 'Leave empty to use the shipped default of no overrides.' })
+                        ) `
+                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                        -PromptGuidanceRef $HelpRef
+                    if ($null -ne $value) {
+                        if ([string]::IsNullOrWhiteSpace($value)) {
+                            $settings.Remove('ruleLevelOverride')
+                        }
+                        else {
+                            try {
+                                $parsed = ConvertFrom-AlmConfigContentForSetup -ConfigContent "@{ value = $value }"
+                                [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'ruleLevelOverride' -Value $parsed.value)
+                            }
+                            catch {
+                                Write-Host "The rule level overrides could not be read as a PowerShell data value: $($_.Exception.Message) The setting was not changed." -ForegroundColor Yellow
+                            }
+                        }
+                    }
+                }
+                else {
+                    $settings.Remove('ruleLevelOverride')
+                }
+            }
+            'MaxParallel' {
+                $value = Read-TextWithDefault `
+                    -Prompt 'Maximum concurrent solution checks (1 through 8)' `
+                    -DefaultValue ([string]$effective.maxParallel) `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @('Leave empty to use the shipped default of 4.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $value) {
+                    if ([string]::IsNullOrWhiteSpace($value)) {
+                        $settings.Remove('maxParallel')
+                    }
+                    else {
+                        $parsedLimit = 0
+                        if ([int]::TryParse([string]$value, [ref]$parsedLimit)) {
+                            [void](Set-SetupSolutionCheckerSetting -Settings $settings -Key 'maxParallel' -Value $parsedLimit)
+                        }
+                        else {
+                            Write-Host "'$value' is not a whole number. The setting was not changed." -ForegroundColor Yellow
+                        }
+                    }
+                }
+            }
+            'Reset' {
+                $settings = [ordered]@{}
+            }
+            'Done' {
+                return $settings
+            }
+        }
+    }
+}
+
+function Show-SetupSolutionCheckerSettings {
+    <#
+    .SYNOPSIS
+        Renders the effective checker settings and per-solution overrides.
+    .DESCRIPTION
+        Used by the setup preview summary so reviewers see how global values and
+        overrides combine before applying. The browser host receives a table block;
+        the console renders the same rows through Spectre.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Renders the effective settings collection as one table.')]
     [CmdletBinding()]
     param(
-        [Parameter(Mandatory)][pscustomobject]$Configuration,
-        [Parameter()][string]$Heading = 'Current Solution Checker configuration'
+        [Parameter(Mandatory)][System.Collections.IDictionary]$GlobalSettings,
+        [Parameter()][AllowNull()][object[]]$SolutionEntries = @()
     )
 
     $rows = [System.Collections.Generic.List[object]]::new()
+    $globalEffective = Get-SolutionCheckerEffectiveSettings -Global $GlobalSettings
     foreach ($key in @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')) {
-        $value = $Configuration.Global[$key]
-        $display = if ($value -is [array]) { ConvertTo-SolutionCheckerLiteral -Value $value } else { [string]$value }
-        $rows.Add(@('Global', $key, $display))
+        $rows.Add(@('Global', $key, (Format-SolutionCheckerSettingValue -Name $key -Value $globalEffective[$key])))
     }
-    foreach ($name in $Configuration.Solutions.Keys) {
-        $override = $Configuration.Solutions[$name]
-        $effective = Get-SolutionCheckerEffectiveSettings -Global $Configuration.Global -Override $override
-        $state = if ($null -eq $override) { 'inherits global' } else { 'override' }
-        $rows.Add(@([string]$name, 'state', $state))
-        $rows.Add(@([string]$name, 'effective', "enabled=$($effective.enabled); geo=$($effective.geo); threshold=$($effective.failThreshold); ruleSet=$($effective.ruleSet); maxParallel=$($effective.maxParallel)"))
+    foreach ($entry in @($SolutionEntries)) {
+        if ($null -eq $entry) { continue }
+        $name = Get-SetupSolutionIdentity -Solution $entry
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $override = Get-SolutionCheckerExplicitSettings -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck')
+        $effective = Get-SolutionCheckerEffectiveSettings -Global $GlobalSettings -Override $override
+        $state = if ($override.Count -eq 0) { 'inherits global' } else { 'override' }
+        $rows.Add(@($name, 'state', $state))
+        $rows.Add(@($name, 'effective', "enabled=$($effective.enabled); geo=$($effective.geo); threshold=$($effective.failThreshold); ruleSet=$($effective.ruleSet); maxParallel=$($effective.maxParallel)"))
     }
 
+    $heading = 'Effective Solution Checker configuration'
     if ($null -ne (Get-SetupWebHost)) {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
-                heading = $Heading
+                heading = $heading
                 columns = @('Scope', 'Setting', 'Value')
                 rows    = @($rows)
             })
-        Write-Host $Heading -ForegroundColor Green
+        Write-Host $heading -ForegroundColor Green
         foreach ($row in $rows) { Write-Host ("  {0} | {1} | {2}" -f $row[0], $row[1], $row[2]) }
         return
     }
 
-    Write-Host $Heading -ForegroundColor Green
+    [Spectre.Console.AnsiConsole]::MarkupLine("[bold green]$heading[/]")
     $table = New-SpectreTable -Columns @('Scope', 'Setting', 'Value')
     foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
     [Spectre.Console.AnsiConsole]::Write($table)
 }
 
-function Invoke-SolutionCheckerConfigurationEditor {
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param([Parameter(Mandatory)][pscustomobject]$InitialConfiguration)
-
-    $configuration = [pscustomobject]@{
-        Global   = ConvertTo-SolutionCheckerSettings -Settings $InitialConfiguration.Global -UseDefaults
-        Solutions = [ordered]@{}
-    }
-    foreach ($name in $InitialConfiguration.Solutions.Keys) {
-        $configuration.Solutions[$name] = if ($null -eq $InitialConfiguration.Solutions[$name]) { $null } else {
-            ConvertTo-SolutionCheckerSettings -Settings $InitialConfiguration.Solutions[$name]
-        }
-    }
-    $editSettings = {
-        param([System.Collections.IDictionary]$settings, [bool]$partial)
-        foreach ($key in @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')) {
-            if ($partial -and $key -eq 'maxParallel') { continue }
-            if ($partial -and -not $settings.Contains($key)) { continue }
-            $current = if ($settings.Contains($key)) { $settings[$key] } else { (Get-SolutionCheckerDefaultSettings)[$key] }
-            if ($key -eq 'enabled') {
-                $choice = Select-FromMenu -Title 'Solution Checker enabled' -Items @('Enabled', 'Disabled')
-                if ($null -ne $choice) { $settings[$key] = ($choice -eq 0) }
-                continue
-            }
-            $display = if ($current -is [array]) { ConvertTo-SolutionCheckerLiteral -Value $current } else { [string]$current }
-            $value = Read-TextWithDefault -Prompt $key -DefaultValue $display
-            if ($key -in @('excludedFiles', 'ruleLevelOverride')) {
-                $parsed = ConvertFrom-AlmConfigContentForSetup -ConfigContent "@{ value = $value }"
-                $settings[$key] = @($parsed.value)
-            }
-            elseif ($key -eq 'maxParallel') { $settings[$key] = [int]$value }
-            else { $settings[$key] = [string]$value }
-        }
-        [void](Test-SolutionCheckerSettings -Settings $settings -AllowPartial:$partial)
-    }
-
-    while ($true) {
-        $solutionNames = @($configuration.Solutions.Keys)
-        Write-Section -Message 'Configure Solution Checker' -GuidanceLines @(
-            'Review the effective global and per-solution checker configuration before choosing an action.',
-            'Per-solution settings inherit global values unless an override is saved.'
-        ) -GuidanceDocRelativePath 'docs/config/alm-config.md'
-        Show-SolutionCheckerConfiguration -Configuration $configuration
-        Write-Host ''
-        $items = @('Edit global settings', 'Reset global settings')
-        if ($solutionNames.Count -gt 0) { $items += 'Edit per-solution settings' }
-        $items += 'Done'
-        $selection = Select-FromMenu -Title 'Configure Solution Checker' -Items $items -ActionItems @('Done') -ActionSectionTitle '---'
-        if ($null -eq $selection -or $items[$selection] -eq 'Done') { return $configuration }
-        switch ($items[$selection]) {
-            'Edit global settings' { & $editSettings $configuration.Global $false }
-            'Reset global settings' { $configuration.Global = Get-SolutionCheckerDefaultSettings }
-            'Edit per-solution settings' {
-                Show-SolutionCheckerConfiguration -Configuration $configuration -Heading 'Select a solution to configure'
-                $index = Select-FromMenu -Title 'Select a solution' -Items $solutionNames
-                if ($null -eq $index) { continue }
-                $name = $solutionNames[$index]
-                $override = if ($configuration.Solutions[$name]) { $configuration.Solutions[$name] } else { [ordered]@{} }
-                $subItems = @('Edit override', 'Inherit global settings')
-                Show-SolutionCheckerConfiguration -Configuration $configuration -Heading "Current settings for '$name'"
-                $subSelection = Select-FromMenu -Title "Solution Checker settings for '$name'" -Items $subItems
-                if ($subSelection -eq 0) { & $editSettings $override $true; $configuration.Solutions[$name] = $override }
-                elseif ($subSelection -eq 1) { $configuration.Solutions[$name] = $null }
-            }
-        }
-    }
-}
-
-function ConvertTo-SolutionCheckerLiteral {
-    param([AllowNull()]$Value, [int]$Indent = 0)
-    $prefix = (' ' * $Indent)
-    if ($null -eq $Value) { return '$null' }
-    if ($Value -is [bool]) { return $(if ($Value) { '$true' } else { '$false' }) }
-    if ($Value -is [string]) { return "'" + $Value.Replace("'", "''") + "'" }
-    if ($Value -is [System.Collections.IDictionary]) {
-        $lines = @('@{')
-        foreach ($key in $Value.Keys) {
-            $lines += (' ' * ($Indent + 4)) + "$key = " + (ConvertTo-SolutionCheckerLiteral -Value $Value[$key] -Indent ($Indent + 4))
-        }
-        $lines += $prefix + '}'
-        return ($lines -join "`n")
-    }
-    if ($Value -is [array]) {
-        if ($Value.Count -eq 0) { return '@()' }
-        $lines = @('@(')
-        foreach ($item in $Value) { $lines += (' ' * ($Indent + 4)) + (ConvertTo-SolutionCheckerLiteral -Value $item -Indent ($Indent + 4)) }
-        $lines += $prefix + ')'
-        return ($lines -join "`n")
-    }
-    return ([string]$Value)
-}
-
 function Set-AlmConfigSolutionCheckerInFile {
+    <#
+    .SYNOPSIS
+        Writes the global Solution Checker settings while preserving other configuration.
+    .DESCRIPTION
+        Every supported global key is written with its effective value, so the caller
+        can pass shipped defaults for a reset. Missing keys are inserted after the last
+        supported key that already exists, before any trailing comments, so a template's
+        documented examples stay below the values. Unknown keys and comments are kept
+        through AST extents. A missing solutionCheck block is inserted before the root
+        hashtable closes. ShouldProcess rejection returns false before I/O. Missing files
+        require CreateIfMissing and use an existing template or a minimal root hashtable.
+        Parse or shape errors throw. Returns whether the text changed.
+    #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$ConfigPath,
-        [Parameter(Mandatory)][pscustomobject]$CheckerConfiguration,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
         [Parameter()][switch]$CreateIfMissing,
         [Parameter()][string]$TemplatePath
     )
 
-    if (-not $PSCmdlet.ShouldProcess($ConfigPath, 'Update Solution Checker configuration')) { return $false }
+    if (-not $PSCmdlet.ShouldProcess($ConfigPath, 'Update solution checker configuration')) { return $false }
+
     if (-not (Test-Path -LiteralPath $ConfigPath)) {
-        if (-not $CreateIfMissing) { throw "alm-config.psd1 not found: $ConfigPath" }
-        if ($TemplatePath -and (Test-Path -LiteralPath $TemplatePath)) { Copy-Item $TemplatePath $ConfigPath -Force }
-        else { Set-Content -LiteralPath $ConfigPath -Value "@{`n}`n" -NoNewline }
-    }
-    $content = Get-Content -LiteralPath $ConfigPath -Raw
-    $config = Get-AlmConfigForSetup -ConfigPath $ConfigPath
-    $global = ConvertTo-SolutionCheckerSettings -Settings $CheckerConfiguration.Global -UseDefaults
-    [void](Test-SolutionCheckerSettings -Settings $global)
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($content, [ref]$tokens, [ref]$errors)
-    if ($errors.Count -gt 0) { throw "Could not parse existing alm-config.psd1 '$ConfigPath': $($errors[0].Message)" }
-    $root = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
-    if (-not $root) { throw "Could not find the root hashtable in '$ConfigPath'." }
-    $replacements = [System.Collections.Generic.List[object]]::new()
-    $setBlock = {
-        param($hashtable, $propertyName, $value)
-        $entry = $hashtable.KeyValuePairs | Where-Object { [string]$_.Item1.SafeGetValue() -ieq $propertyName } | Select-Object -First 1
-        $literal = ConvertTo-SolutionCheckerLiteral -Value $value -Indent 8
-        if ($entry) { $replacements.Add([pscustomobject]@{ Start = $entry.Item2.Extent.StartOffset; End = $entry.Item2.Extent.EndOffset; Text = $literal }) }
-        else {
-            $insert = "`n        $propertyName = $literal"
-            $replacements.Add([pscustomobject]@{ Start = $hashtable.Extent.EndOffset - 1; End = $hashtable.Extent.EndOffset - 1; Text = $insert })
+        if (-not $CreateIfMissing) {
+            throw "alm-config.psd1 not found: $ConfigPath"
         }
-    }
-    $globalEntry = $root.KeyValuePairs | Where-Object { [string]$_.Item1.SafeGetValue() -ieq 'solutionCheck' } | Select-Object -First 1
-    if ($globalEntry) {
-        $globalAst = $globalEntry.Item2.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
-        if ($globalAst) {
-            foreach ($key in (Get-SolutionCheckerDefaultSettings).Keys) { & $setBlock $globalAst $key $global[$key] }
+        if (-not [string]::IsNullOrWhiteSpace($TemplatePath) -and (Test-Path -LiteralPath $TemplatePath)) {
+            Copy-Item -LiteralPath $TemplatePath -Destination $ConfigPath -Force
         }
         else {
-            $replacements.Add([pscustomobject]@{ Start = $globalEntry.Item2.Extent.StartOffset; End = $globalEntry.Item2.Extent.EndOffset; Text = ConvertTo-SolutionCheckerLiteral -Value $global -Indent 4 })
+            Set-Content -LiteralPath $ConfigPath -Value "@{`n}`n" -NoNewline
         }
+    }
+
+    $configContent = Get-Content -LiteralPath $ConfigPath -Raw
+    $effectiveSettings = Get-SolutionCheckerEffectiveSettings -Global $Settings
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($configContent, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        throw "Could not parse existing alm-config.psd1 '$ConfigPath': $($parseErrors[0].Message)"
+    }
+    $rootHashtable = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.HashtableAst]
+        }, $false)
+    if (-not $rootHashtable) {
+        throw "Could not find the root hashtable in '$ConfigPath'."
+    }
+
+    $lineEnding = if ($configContent -match "`r`n") { "`r`n" } else { "`n" }
+    $keyNames = @($effectiveSettings.Keys)
+    $solutionCheckEntry = $rootHashtable.KeyValuePairs | Where-Object {
+        [string]$_.Item1.SafeGetValue() -ieq 'solutionCheck'
+    } | Select-Object -First 1
+
+    if (-not $solutionCheckEntry) {
+        $blockLines = @('@{')
+        foreach ($key in $keyNames) {
+            $blockLines += "        $key = $(ConvertTo-SetupPowerShellDataLiteral -Value $effectiveSettings[$key] -Indent 8)"
+        }
+        $blockLines += '    }'
+        $insertOffset = $rootHashtable.Extent.EndOffset - 1
+        $prefix = if ($insertOffset -gt 0 -and $configContent.Substring(0, $insertOffset).EndsWith($lineEnding)) { '' } else { $lineEnding }
+        $replacement = [pscustomobject]@{
+            Start = $insertOffset
+            End   = $insertOffset
+            Text  = "$prefix    solutionCheck = $($blockLines -join $lineEnding)$lineEnding"
+        }
+        $updatedContent = $configContent.Substring(0, $replacement.Start) + $replacement.Text + $configContent.Substring($replacement.End)
     }
     else {
-        $replacements.Add([pscustomobject]@{ Start = $root.Extent.EndOffset - 1; End = $root.Extent.EndOffset - 1; Text = "`n    solutionCheck = " + (ConvertTo-SolutionCheckerLiteral -Value $global -Indent 4) + "`n" })
-    }
-    $solutionEntry = $root.KeyValuePairs | Where-Object { [string]$_.Item1.SafeGetValue() -ieq 'solutions' } | Select-Object -First 1
-    if ($solutionEntry -and $CheckerConfiguration.Solutions) {
-        $solutionArray = $solutionEntry.Item2.Find({ param($node) $node -is [System.Management.Automation.Language.ArrayExpressionAst] }, $true)
-        foreach ($solutionAst in @($solutionArray.FindAll({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $true))) {
-            $nameEntry = $solutionAst.KeyValuePairs | Where-Object { [string]$_.Item1.SafeGetValue() -ieq 'name' } | Select-Object -First 1
-            $name = if ($nameEntry) { [string]$nameEntry.Item2.SafeGetValue() } else { '' }
-            if (-not $CheckerConfiguration.Solutions.Contains($name)) { continue }
-            $override = $CheckerConfiguration.Solutions[$name]
-            $checkerEntry = $solutionAst.KeyValuePairs | Where-Object { [string]$_.Item1.SafeGetValue() -ieq 'solutionCheck' } | Select-Object -First 1
-            if (-not $checkerEntry) {
-                $replacements.Add([pscustomobject]@{ Start = $solutionAst.Extent.EndOffset - 1; End = $solutionAst.Extent.EndOffset - 1; Text = "`n            solutionCheck = @{}" })
+        $solutionCheckHashtable = $solutionCheckEntry.Item2.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.HashtableAst]
+            }, $false)
+        if (-not $solutionCheckHashtable) {
+            $blockLines = @('@{')
+            foreach ($key in $keyNames) {
+                $blockLines += "        $key = $(ConvertTo-SetupPowerShellDataLiteral -Value $effectiveSettings[$key] -Indent 8)"
             }
-            else {
-                $checkerAst = $checkerEntry.Item2.Find({ param($node) $node -is [System.Management.Automation.Language.HashtableAst] }, $false)
-                if (-not $checkerAst) {
-                    $replacementValue = if ($override) { $override } else { @{} }
-                    $replacements.Add([pscustomobject]@{ Start = $checkerEntry.Item2.Extent.StartOffset; End = $checkerEntry.Item2.Extent.EndOffset; Text = ConvertTo-SolutionCheckerLiteral -Value $replacementValue -Indent 12 })
-                }
-                else {
-                    foreach ($key in (Get-SolutionCheckerDefaultSettings).Keys) {
-                        if ($null -ne $override -and $override.Contains($key)) { & $setBlock $checkerAst $key $override[$key] }
+            $blockLines += '    }'
+            $updatedContent = $configContent.Substring(0, $solutionCheckEntry.Item2.Extent.StartOffset) +
+                ($blockLines -join $lineEnding) +
+                $configContent.Substring($solutionCheckEntry.Item2.Extent.EndOffset)
+        }
+        else {
+            # Existing values are replaced in place so their comments survive. Missing
+            # keys go after the last supported key so they stay before template examples.
+            $replacements = [System.Collections.Generic.List[object]]::new()
+            $existingEntries = @{}
+            $anchorEnd = -1
+            foreach ($pair in $solutionCheckHashtable.KeyValuePairs) {
+                $pairName = [string]$pair.Item1.SafeGetValue()
+                foreach ($key in $keyNames) {
+                    if ($pairName -ieq $key) {
+                        $existingEntries[$key] = $pair
+                        if ($pair.Item2.Extent.EndOffset -gt $anchorEnd) {
+                            $anchorEnd = $pair.Item2.Extent.EndOffset
+                        }
+                        break
                     }
                 }
             }
+            $missingInsertions = @()
+            foreach ($key in $keyNames) {
+                $literal = ConvertTo-SetupPowerShellDataLiteral -Value $effectiveSettings[$key] -Indent 8
+                if ($existingEntries.ContainsKey($key)) {
+                    $valueExtent = $existingEntries[$key].Item2.Extent
+                    $replacements.Add([pscustomobject]@{
+                            Start = $valueExtent.StartOffset
+                            End   = $valueExtent.EndOffset
+                            Text  = $literal
+                        })
+                }
+                else {
+                    $missingInsertions += "$lineEnding        $key = $literal"
+                }
+            }
+            if ($missingInsertions.Count -gt 0) {
+                if ($solutionCheckHashtable.Extent.Text -notmatch "`n") {
+                    # A single-line block gets a multiline tail so new keys and the
+                    # closing brace each start on their own line.
+                    $insertOffset = $solutionCheckHashtable.Extent.EndOffset - 1
+                    $replacements.Add([pscustomobject]@{
+                            Start = $insertOffset
+                            End   = $insertOffset
+                            Text  = (($missingInsertions -join '') + "$lineEnding    ")
+                        })
+                }
+                else {
+                    # Multiline blocks keep trailing template comments below the keys.
+                    $insertOffset = if ($anchorEnd -ge 0) { $anchorEnd } else { $solutionCheckHashtable.Extent.StartOffset + 2 }
+                    $replacements.Add([pscustomobject]@{
+                            Start = $insertOffset
+                            End   = $insertOffset
+                            Text  = ($missingInsertions -join '')
+                        })
+                }
+            }
+
+            $updatedContent = $configContent
+            foreach ($replacement in @($replacements | Sort-Object Start -Descending)) {
+                $updatedContent = $updatedContent.Substring(0, $replacement.Start) + $replacement.Text + $updatedContent.Substring($replacement.End)
+            }
         }
     }
-    foreach ($replacement in @($replacements | Sort-Object Start -Descending)) {
-        $content = $content.Substring(0, $replacement.Start) + $replacement.Text + $content.Substring($replacement.End)
+
+    if ($updatedContent -ne $configContent) {
+        Set-Content -LiteralPath $ConfigPath -Value $updatedContent -NoNewline
+        return $true
     }
-    if ($content -ne (Get-Content -LiteralPath $ConfigPath -Raw)) { Set-Content -LiteralPath $ConfigPath -Value $content -NoNewline; return $true }
     return $false
 }
 

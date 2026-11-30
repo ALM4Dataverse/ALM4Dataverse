@@ -1125,6 +1125,7 @@ Describe 'Setup selector state transitions' {
         $codeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Code app paths:*' })[0] }
         $publishItem = { param($items) @($items | Where-Object { $_ -like 'Code app publish method:*' })[0] }
         $checkItem = { param($items) @($items | Where-Object { $_ -like 'Solution check override:*' })[0] }
+        $checkEnabledItem = { param($items) @($items | Where-Object { $_ -like 'Enabled:*' })[0] }
         foreach ($answer in @(
                 'One (one)'
                 'Advanced settings'
@@ -1137,7 +1138,9 @@ Describe 'Setup selector state transitions' {
                 $publishItem
                 'Use PAC code push after import'
                 $checkItem
-                'Disable the solution check for this solution'
+                $checkEnabledItem
+                'Disabled'
+                'Done'
                 'Done'
                 'Done'
                 'Done'
@@ -1156,6 +1159,75 @@ Describe 'Setup selector state transitions' {
         $settings['one'].codeApps | Should -Be @('code-apps/portal')
         $settings['one'].codeAppPublishMethod | Should -Be pac
         $settings['one'].solutionCheck.enabled | Should -BeFalse
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+    }
+
+    It 'edits, validates and resets global checker settings' {
+        $thresholdItem = { param($items) @($items | Where-Object { $_ -like 'Fail threshold:*' })[0] }
+        $excludedItem = { param($items) @($items | Where-Object { $_ -like 'Excluded files:*' })[0] }
+        $parallelItem = { param($items) @($items | Where-Object { $_ -like 'Max parallel:*' })[0] }
+        $geoItem = { param($items) @($items | Where-Object { $_ -like 'Geography:*' })[0] }
+        foreach ($answer in @(
+                $thresholdItem
+                'High'
+                $excludedItem
+                'Edit excluded file patterns'
+                $parallelItem
+                $geoItem
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @('CanvasApps/**/*.msapp, WebResources/**/*.png', '8', 'UnitedStates')) { $script:textAnswers.Enqueue($answer) }
+
+        $result = Invoke-SetupSolutionCheckerSettingsEditor -InitialSettings @{ enabled = $true } -Scope Global
+
+        $result.enabled | Should -BeTrue
+        $result.failThreshold | Should -Be 'High'
+        $result.excludedFiles | Should -Be @('CanvasApps/**/*.msapp', 'WebResources/**/*.png')
+        $result.maxParallel | Should -Be 8
+        Should -Invoke Read-TextWithDefault -Times 3 -Exactly
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+
+        foreach ($answer in @('Reset to shipped defaults', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        $reset = Invoke-SetupSolutionCheckerSettingsEditor -InitialSettings $result -Scope Global
+        @($reset.Keys).Count | Should -Be 0
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'edits a partial per-solution checker override and restores inheritance' {
+        $enabledItem = { param($items) @($items | Where-Object { $_ -like 'Enabled:*' })[0] }
+        $thresholdItem = { param($items) @($items | Where-Object { $_ -like 'Fail threshold:*' })[0] }
+        $overridesItem = { param($items) @($items | Where-Object { $_ -like 'Rule level overrides:*' })[0] }
+        foreach ($answer in @(
+                $enabledItem
+                'Use the global value'
+                $thresholdItem
+                'High'
+                $overridesItem
+                'Edit rule level overrides'
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
+        $script:textAnswers.Enqueue("@(@{ Id = 'meta-remove-dup-reg'; OverrideLevel = 'Medium' })")
+
+        $result = Invoke-SetupSolutionCheckerSettingsEditor -InitialSettings @{ enabled = $false } -Scope Solution
+
+        $result.Contains('enabled') | Should -BeFalse
+        $result.failThreshold | Should -Be 'High'
+        @($result.ruleLevelOverride).Count | Should -Be 1
+        $result.ruleLevelOverride[0].Id | Should -Be 'meta-remove-dup-reg'
+        $script:menuAnswers.Count | Should -Be 0
+        $script:textAnswers.Count | Should -Be 0
+    }
+
+    It 'keeps the previous checker value when a typed setting is invalid' {
+        $parallelItem = { param($items) @($items | Where-Object { $_ -like 'Max parallel:*' })[0] }
+        foreach ($answer in @($parallelItem, 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        $script:textAnswers.Enqueue('99')
+
+        $result = Invoke-SetupSolutionCheckerSettingsEditor -InitialSettings @{ maxParallel = 3 } -Scope Global
+
+        $result.maxParallel | Should -Be 3
         $script:menuAnswers.Count | Should -Be 0
         $script:textAnswers.Count | Should -Be 0
     }
@@ -3847,33 +3919,89 @@ Describe 'Setup configuration and validation helpers' {
             Should -Throw '*Unable to inspect alm-config.psd1*'
     }
 
-    It 'round-trips typed checker settings and preserves solution mappings' {
+    It 'loads explicit checker overrides and combines them with shipped defaults' {
+        $configuration = @{
+            solutionCheck = @{ enabled = $true; failThreshold = 'High'; maxParallel = 2; customSetting = 'keep' }
+        }
+        $global = Get-SolutionCheckerExplicitSettings -SolutionCheck $configuration.solutionCheck
+        $global.Keys | Should -Be @('enabled', 'failThreshold', 'maxParallel')
+
+        $effective = Get-SolutionCheckerEffectiveSettings -Global $global
+        $effective.geo | Should -Be 'Europe'
+        $effective.failThreshold | Should -Be 'High'
+        $effective.maxParallel | Should -Be 2
+
+        $override = Get-SolutionCheckerExplicitSettings -SolutionCheck @{ failThreshold = 'Low' }
+        $merged = Get-SolutionCheckerEffectiveSettings -Global $global -Override $override
+        $merged.enabled | Should -BeTrue
+        $merged.failThreshold | Should -Be 'Low'
+        Get-SolutionCheckerSettingsSummary -Settings $global |
+            Should -Be 'Solution checking enabled; threshold: High; max parallel: 2'
+        Get-SolutionCheckerSettingsSummary -Settings @{} | Should -Be 'Solution checking disabled'
+    }
+
+    It 'writes global checker settings while preserving unknown keys and unrelated configuration' {
         $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
         Set-Content $configPath -Value @'
 @{
-    solutionCheck = @{ enabled = $true; geo = 'Europe'; failThreshold = 'High'; ruleSet = 'Solution Checker'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 2 }
-    solutions = @(@{ name = 'Core'; mappings = @(@{ source = 'a'; destination = 'b' }); solutionCheck = @{ failThreshold = 'Medium' } })
+    assets = @('data')
+    solutionCheck = @{
+        enabled = $false
+        geo = 'unitedkingdom'
+        customSetting = 'keep'
+    }
+    solutions = @(@{ name = 'Core'; mappings = @(@{ source = 'a'; destination = 'b' }) })
 }
 '@
-        $configuration = Get-SolutionCheckerConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath $configPath)
-        $configuration.Global.failThreshold | Should -Be 'High'
-        $configuration.Solutions['Core'].failThreshold | Should -Be 'Medium'
-        $configuration.Solutions['Core'].ContainsKey('geo') | Should -BeFalse
-        $configuration.Solutions['Core'].ContainsKey('maxParallel') | Should -BeFalse
-        (Get-SolutionCheckerEffectiveSettings -Global $configuration.Global -Override $configuration.Solutions['Core']).geo | Should -Be 'Europe'
+        $settings = Get-SolutionCheckerEffectiveSettings -Global @{
+            enabled           = $true
+            geo               = 'UnitedStates'
+            failThreshold     = 'High'
+            ruleSet           = 'none'
+            excludedFiles     = @('CanvasApps/**/*.msapp')
+            ruleLevelOverride = @(@{ Id = 'meta-remove-dup-reg'; OverrideLevel = 'Medium' })
+            maxParallel       = 6
+        }
+        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $settings | Should -BeTrue
+        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
 
-        $configuration.Global.maxParallel = 6
-        $configuration.Solutions['Core'].failThreshold = 'Low'
-        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -CheckerConfiguration $configuration | Should -BeTrue
         $saved = Import-PowerShellDataFile $configPath
+        $saved.assets | Should -Be @('data')
+        $saved.solutionCheck.enabled | Should -BeTrue
+        $saved.solutionCheck.geo | Should -Be 'UnitedStates'
+        $saved.solutionCheck.failThreshold | Should -Be 'High'
+        $saved.solutionCheck.ruleSet | Should -Be 'none'
+        $saved.solutionCheck.excludedFiles | Should -Be @('CanvasApps/**/*.msapp')
+        $saved.solutionCheck.ruleLevelOverride[0].Id | Should -Be 'meta-remove-dup-reg'
         $saved.solutionCheck.maxParallel | Should -Be 6
-        $saved.solutions[0].solutionCheck.failThreshold | Should -Be 'Low'
+        $saved.solutionCheck.customSetting | Should -Be 'keep'
         $saved.solutions[0].mappings[0].destination | Should -Be 'b'
     }
 
-    It 'validates checker threshold and concurrency ranges' {
-        { Test-SolutionCheckerSettings -Settings @{ enabled = $true; geo = 'Europe'; failThreshold = 'Severe'; ruleSet = 'none'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 4 } } | Should -Throw '*failThreshold*'
-        { Test-SolutionCheckerSettings -Settings @{ enabled = $true; geo = 'Europe'; failThreshold = 'Critical'; ruleSet = 'none'; excludedFiles = @(); ruleLevelOverride = @(); maxParallel = 9 } } | Should -Throw '*maxParallel*'
+    It 'inserts a missing checker block and replaces a non-hashtable value' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content $configPath -Value '@{ assets = @("data") }'
+        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings @{ enabled = $true } | Should -BeTrue
+        (Import-PowerShellDataFile $configPath).solutionCheck.geo | Should -Be 'Europe'
+
+        Set-Content $configPath -Value '@{ solutionCheck = "invalid" }'
+        Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings @{ enabled = $false; maxParallel = 2 } | Should -BeTrue
+        $saved = (Import-PowerShellDataFile $configPath).solutionCheck
+        $saved.enabled | Should -BeFalse
+        $saved.maxParallel | Should -Be 2
+    }
+
+    It 'validates checker thresholds, arrays, rule overrides and concurrency ranges' {
+        { Test-SolutionCheckerSettings -Settings @{ failThreshold = 'Severe' } } | Should -Throw '*failThreshold*'
+        { Test-SolutionCheckerSettings -Settings @{ maxParallel = 9 } } | Should -Throw '*maxParallel*'
+        { Test-SolutionCheckerSettings -Settings @{ maxParallel = '4' } } | Should -Throw '*maxParallel*'
+        { Test-SolutionCheckerSettings -Settings @{ enabled = 'yes' } } | Should -Throw '*enabled*'
+        { Test-SolutionCheckerSettings -Settings @{ geo = ' ' } } | Should -Throw '*geo*'
+        { Test-SolutionCheckerSettings -Settings @{ excludedFiles = @('ok', 3) } } | Should -Throw '*excludedFiles*'
+        { Test-SolutionCheckerSettings -Settings @{ ruleLevelOverride = @(@{ Id = 'rule' }) } } | Should -Throw '*OverrideLevel*'
+        { Test-SolutionCheckerSettings -Settings @{ ruleLevelOverride = @(@{ OverrideLevel = 'High' }) } } | Should -Throw '*Id*'
+        Test-SolutionCheckerSettings -Settings @{ ruleLevelOverride = @{ Id = 'rule'; OverrideLevel = 'Informational' } } | Should -BeTrue
+        Test-SolutionCheckerSettings -Settings @{ ruleLevelOverride = 'overrides.json' } | Should -BeTrue
     }
 
     It 'adds and updates baseline selectors without replacing other validation settings' -ForEach @(
