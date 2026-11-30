@@ -1219,7 +1219,7 @@ ALM4Dataverse uses:
 pac auth create --managedIdentity
 ```
 
-This uses Default Azure Credential and is designed to pick up an existing Azure identity context (for example Azure CLI sign-in, managed identity, or workload identity federation). If no non-interactive Azure identity context is available, solution check fails with a clear error.
+This uses Default Azure Credential and is designed to pick up an existing Azure identity context (for example Azure CLI sign-in, managed identity, or workload identity federation). BUILD initializes the profile once before running enabled checks; if no non-interactive Azure identity context is available, solution check fails with a clear error.
 
 > [!NOTE]
 > `connect.ps1` also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
