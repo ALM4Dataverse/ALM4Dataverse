@@ -228,6 +228,8 @@
 
 ![runtime-dependency-nuget](./screenshots/console/runtime-dependency-nuget.png)
 
+![build-export-tuning-editor](./screenshots/console/build-export-tuning-editor.png)
+
 ![github-oidc-identity](./screenshots/console/github-oidc-identity.png)
 
 ## Validation messages

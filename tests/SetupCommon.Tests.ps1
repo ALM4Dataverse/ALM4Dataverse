@@ -6946,3 +6946,356 @@ namespace Spectre.Console {
         (& $step.Summary) | Should -Be '22'
     }
 }
+Describe 'Setup build, export and deployment tuning' {
+    BeforeAll {
+        $script:tuningDefaultsPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'alm-config-defaults.psd1'
+    }
+
+    BeforeEach {
+        $script:tuningMenuAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:tuningTextAnswers = [System.Collections.Generic.Queue[string]]::new()
+    }
+
+    It 'mirrors the shared defaults file' {
+        $defaults = Get-SetupBuildExportTuningDefaultSettings
+        $shared = Import-PowerShellDataFile $script:tuningDefaultsPath
+
+        $defaults['buildVersion.default'] | Should -Be $shared.buildVersion.default
+        $defaults['buildVersion.branches'].Count | Should -Be @($shared.buildVersion.branches.Keys).Count
+        $defaults['export.parallel'] | Should -Be $shared.export.parallel
+        $defaults['export.maxParallel'] | Should -Be $shared.export.maxParallel
+        $defaults['export.maxConcurrentOperations'] | Should -Be $shared.export.maxConcurrentOperations
+        $defaults['build.parallel'] | Should -Be $shared.build.parallel
+        $defaults['build.maxParallel'] | Should -Be $shared.build.maxParallel
+        $defaults['build.versionCollisionGuard'] | Should -Be $shared.build.versionCollisionGuard
+        $defaults['importTimeoutSeconds'] | Should -Be $shared.importTimeoutSeconds
+    }
+
+    It 'reads explicit overrides and treats omitted, null and blank values as inherited' {
+        $settings = Get-SetupBuildExportTuningSettings -Config @{
+            buildVersion         = @{ default = '2.1'; branches = @{ main = '3.0' } }
+            export               = @{ parallel = $false; maxParallel = ''; maxConcurrentOperations = 6 }
+            build                = @{ parallel = $null; maxParallel = 3; versionCollisionGuard = $false }
+            importTimeoutSeconds = 3600
+        }
+
+        $settings.Keys | Should -Be @(
+            'buildVersion.default'
+            'buildVersion.branches'
+            'export.parallel'
+            'export.maxConcurrentOperations'
+            'build.maxParallel'
+            'build.versionCollisionGuard'
+            'importTimeoutSeconds'
+        )
+        $settings['export.parallel'] | Should -BeFalse
+        $settings['build.versionCollisionGuard'] | Should -BeFalse
+        $settings['buildVersion.branches']['main'] | Should -Be '3.0'
+    }
+
+    It 'validates version formats, branch names and integer ranges' {
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.default' = '01.0' } } | Should -Throw '*buildVersion.default*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.default' = '1' } } | Should -Throw '*buildVersion.default*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.default' = '2147483648.0' } } | Should -Throw '*32-bit*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'export.maxParallel' = 9 } } | Should -Throw '*export.maxParallel*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'export.maxParallel' = '4' } } | Should -Throw '*export.maxParallel*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'export.parallel' = 'yes' } } | Should -Throw '*export.parallel*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'importTimeoutSeconds' = 0 } } | Should -Throw '*importTimeoutSeconds*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'unknown.setting' = 1 } } | Should -Throw '*not a supported*'
+        Test-SetupBuildExportTuningSettings -Settings @{
+            'buildVersion.default'           = '0.0'
+            'export.maxConcurrentOperations' = 8
+            'importTimeoutSeconds'           = 2147483647
+        } | Should -BeTrue
+    }
+
+    It 'validates branch override keys and versions' {
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = 'main' } } | Should -Throw '*hashtable*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ '' = '1.0' } } } | Should -Throw '*non-empty*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ 'refs/heads/main' = '1.0' } } } | Should -Throw '*not a ref*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ 'feature//x' = '1.0' } } } | Should -Throw '*empty path segment*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ 'feature x' = '1.0' } } } | Should -Throw '*whitespace*'
+        { Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ main = '1' } } } | Should -Throw "*branch 'main'*"
+        Test-SetupBuildExportTuningSettings -Settings @{ 'buildVersion.branches' = @{ main = '1.0'; 'release/1.x' = '1.4' } } | Should -BeTrue
+    }
+
+    It 'merges defaults with overrides and summarizes effective values' {
+        $settings = [ordered]@{
+            'buildVersion.default'  = '2.0'
+            'buildVersion.branches' = [ordered]@{ main = '3.0' }
+            'export.parallel'       = $false
+            'build.maxParallel'     = 6
+        }
+
+        $effective = Get-SetupBuildExportTuningEffectiveSettings -Settings $settings
+        $effective['buildVersion.default'] | Should -Be '2.0'
+        $effective['export.maxParallel'] | Should -Be 2
+
+        Get-SetupBuildExportTuningSummary -Settings $settings |
+            Should -Be 'Version 2.0 (1 branch override(s)); export sequential (max 2/4); build parallel (max 6, collision guard on); import timeout 10800s'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Version | Should -Be '2.0; main=3.0'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Be 'Sequential; max parallel 2; 4 concurrent operations'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Build | Should -Be 'Parallel; max parallel 6; collision guard on'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Import | Should -Be 'Import timeout 10800s'
+        Get-SetupBuildExportTuningWarning -Settings $settings | Should -BeNullOrEmpty
+    }
+
+    It 'reports invalid values without breaking the setup map' {
+        $settings = [ordered]@{ 'buildVersion.default' = '01.0' }
+
+        Get-SetupBuildExportTuningSummary -Settings $settings | Should -Match '^Invalid build, export or deployment tuning:'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Version | Should -Match '^Invalid:'
+        Get-SetupBuildExportTuningScopeSummary -Settings $settings -Scope Export | Should -Not -Match '^Invalid:'
+        Get-SetupBuildExportTuningWarning -Settings $settings | Should -Match 'Fix 1 build, export or deployment setting'
+        { Show-SetupBuildExportTuningTable -Settings $settings } | Should -Not -Throw
+    }
+
+    It 'writes only changed settings and preserves unknown keys, comments and unrelated configuration' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    # keep root comment
+    buildVersion = @{
+        default = '1.0'
+        branches = @{
+            main = '2.0'
+        }
+    }
+    export = @{
+        parallel = $true
+        custom = 'keep' # keep sibling comment
+    }
+    dataJobs = @{
+        maxParallel = 4
+        auditTrail = 'keep'
+    }
+    solutions = @(@{ name = 'Core' })
+}
+'@
+        $settings = [ordered]@{
+            'buildVersion.default'           = '1.5'
+            'buildVersion.branches'          = [ordered]@{ main = '2.1'; 'release/1.x' = '1.4' }
+            'export.parallel'                = $true
+            'build.parallel'                 = $false
+            'build.maxParallel'              = 4
+            'build.versionCollisionGuard'    = $false
+            'importTimeoutSeconds'           = 9000
+        }
+
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $settings | Should -BeTrue
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
+
+        $saved = Import-PowerShellDataFile $configPath
+        $saved.buildVersion.default | Should -Be '1.5'
+        $saved.buildVersion.branches['main'] | Should -Be '2.1'
+        $saved.buildVersion.branches['release/1.x'] | Should -Be '1.4'
+        $saved.export.parallel | Should -BeTrue
+        $saved.export.custom | Should -Be 'keep'
+        $saved.build.parallel | Should -BeFalse
+        $saved.build.maxParallel | Should -Be 4
+        $saved.build.versionCollisionGuard | Should -BeFalse
+        $saved.importTimeoutSeconds | Should -Be 9000
+        $saved.dataJobs.maxParallel | Should -Be 4
+        $saved.dataJobs.auditTrail | Should -Be 'keep'
+        $saved.solutions[0].name | Should -Be 'Core'
+        $raw = Get-Content -LiteralPath $configPath -Raw
+        $raw | Should -Match '# keep root comment'
+        $raw | Should -Match '# keep sibling comment'
+    }
+
+    It 'removes reset overrides and keeps unknown sibling keys' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    buildVersion = @{
+        default = '1.0'
+        branches = @{ main = '2.0' }
+    }
+    export = @{
+        parallel = $false
+        custom = 'keep'
+    }
+    importTimeoutSeconds = 3600
+    dataJobs = @{
+        maxParallel = 4
+    }
+}
+'@
+
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings ([ordered]@{}) | Should -BeTrue
+
+        $saved = Import-PowerShellDataFile $configPath
+        $saved.ContainsKey('buildVersion') | Should -BeFalse
+        $saved.ContainsKey('importTimeoutSeconds') | Should -BeFalse
+        $saved.export.custom | Should -Be 'keep'
+        $saved.export.ContainsKey('parallel') | Should -BeFalse
+        $saved.dataJobs.maxParallel | Should -Be 4
+    }
+
+    It 'creates a missing configuration and inserts missing blocks' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+
+        { Set-AlmConfigBuildExportTuningInFile `
+                -ConfigPath $configPath `
+                -Settings ([ordered]@{ 'build.total' = 1 }) `
+                -CreateIfMissing } | Should -Throw '*Unsupported build, export or deployment tuning setting*'
+        Test-Path -LiteralPath $configPath | Should -BeFalse
+
+        Set-AlmConfigBuildExportTuningInFile `
+            -ConfigPath $configPath `
+            -Settings ([ordered]@{ 'export.maxParallel' = 5 }) `
+            -CreateIfMissing | Should -BeTrue
+
+        $saved = Import-PowerShellDataFile $configPath
+        $saved.export.maxParallel | Should -Be 5
+    }
+
+    It 'supports WhatIf without changing the file' {
+        $configPath = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content -LiteralPath $configPath -Value '@{}'
+        $before = Get-Content -LiteralPath $configPath -Raw
+
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings ([ordered]@{ 'build.parallel' = $false }) -WhatIf | Should -BeFalse
+        Get-Content -LiteralPath $configPath -Raw | Should -Be $before
+    }
+
+    It 'keeps the previous value when a typed integer is invalid' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        Mock Read-TextWithDefault { $script:tuningTextAnswers.Dequeue() }
+        foreach ($answer in @(1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $script:tuningTextAnswers.Enqueue('not-a-number')
+        $settings = [ordered]@{ 'export.maxParallel' = 3 }
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Export `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result['export.maxParallel'] | Should -Be 3
+        Should -Invoke Read-TextWithDefault -Times 1 -Exactly
+    }
+
+    It 'edits an integer and resets it with empty input' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        Mock Read-TextWithDefault { $script:tuningTextAnswers.Dequeue() }
+        foreach ($answer in @(1, 1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $script:tuningTextAnswers.Enqueue('5')
+        $script:tuningTextAnswers.Enqueue('')
+        $settings = [ordered]@{}
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Export `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result.Contains('export.maxParallel') | Should -BeFalse
+        $settings.Count | Should -Be 0
+    }
+
+    It 'offers a shipped-default reset only for an overridden Boolean' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        # Overridden: Use shipped default, then not overridden: false, then Done.
+        foreach ($answer in @(0, 0, 0, 1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $settings = [ordered]@{ 'export.parallel' = $true }
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Export `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result['export.parallel'] | Should -BeFalse
+        Should -Invoke Select-FromMenu -Times 5 -Exactly
+    }
+
+    It 'adds, updates and removes branch overrides' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        Mock Read-TextWithDefault { $script:tuningTextAnswers.Dequeue() }
+        Mock Read-YesNo { $true }
+        # Version: branches > add > branch name > version > back > done.
+        foreach ($answer in @(1, 0, 3, 3)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $script:tuningTextAnswers.Enqueue('release/2.x')
+        $script:tuningTextAnswers.Enqueue('2.0')
+        $settings = [ordered]@{}
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Version `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+        $result['buildVersion.branches']['release/2.x'] | Should -Be '2.0'
+
+        # Version: branches > remove > select the entry > back > done.
+        foreach ($answer in @(1, 1, 0, 1, 3)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $result `
+            -Scope Version `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+        $result.Contains('buildVersion.branches') | Should -BeFalse
+    }
+
+    It 'resets a whole scope' {
+        Mock Select-FromMenu { $script:tuningMenuAnswers.Dequeue() }
+        foreach ($answer in @(3, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        $settings = [ordered]@{
+            'build.parallel'              = $false
+            'build.maxParallel'           = 6
+            'build.versionCollisionGuard' = $false
+            'export.parallel'             = $false
+        }
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Build `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result.Keys | Should -Be @('export.parallel')
+    }
+
+    It 'returns the current draft when the editor menu is cancelled' {
+        Mock Select-FromMenu { $null }
+        $settings = [ordered]@{ 'importTimeoutSeconds' = 7200 }
+
+        $result = Invoke-SetupBuildExportTuningEditor `
+            -Settings $settings `
+            -Scope Import `
+            -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+            -HelpRef 'test'
+
+        $result['importTimeoutSeconds'] | Should -Be 7200
+    }
+
+    It 'marks the Advanced wizard step changed when the editor returns a different value' {
+        $state = [pscustomobject]@{
+            BuildExportTuning        = [ordered]@{}
+            BuildExportTuningChanged = $false
+        }
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupBuildExportTuningEditor' = {
+                param($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
+                $null = @($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
+                return [ordered]@{ 'export.maxParallel' = 6 }
+            }
+            'Get-SetupBuildExportTuningScopeSummary' = {
+                param($Settings, $Scope)
+                $null = @($Settings, $Scope)
+                'stubbed summary'
+            }
+        }
+        try {
+            $step = New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $state -HelpRef 'test'
+            & $step.Summary | Should -Be 'stubbed summary'
+            & $step.Action
+        }
+        finally {
+            Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        $state.BuildExportTuning['export.maxParallel'] | Should -Be 6
+        $state.BuildExportTuningChanged | Should -BeTrue
+    }
+}

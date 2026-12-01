@@ -1141,6 +1141,17 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'build-export-tuning-editor'
+            Provider = 'common'
+            ExpectedText = 'Maximum parallel exports'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Export concurrency' }
+            )
+            WebWaitText = 'Maximum parallel exports'
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -2552,7 +2563,7 @@ switch ($scene) {
             }
             [pscustomobject]@{
                 Name = 'Advanced'
-                Summary = 'OIDC subjects: immutable'
+                Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
                 IsComplete = $true
                 Action = {}
             }
@@ -2996,6 +3007,13 @@ switch ($scene) {
         }
     }
     'github-advanced-settings' {
+        $tuningState = [pscustomobject]@{
+            BuildExportTuning        = [ordered]@{
+                'buildVersion.branches' = [ordered]@{ develop = '1.5' }
+                'export.maxParallel'    = 3
+            }
+            BuildExportTuningChanged = $false
+        }
         $advancedSteps = @(
             [pscustomobject]@{
                 Name = 'GitHub OIDC subject format'
@@ -3027,6 +3045,10 @@ switch ($scene) {
                 IsComplete = $true
                 Action = {}
             }
+            New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
         Invoke-SetupWizard `
             -Title 'Advanced GitHub settings' `
@@ -3038,6 +3060,13 @@ switch ($scene) {
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'azdo-advanced-settings' {
+        $tuningState = [pscustomobject]@{
+            BuildExportTuning        = [ordered]@{
+                'buildVersion.branches' = [ordered]@{ develop = '1.5' }
+                'export.maxParallel'    = 3
+            }
+            BuildExportTuningChanged = $false
+        }
         $advancedSteps = @(
             [pscustomobject]@{
                 Name = 'PAC CLI version'
@@ -3063,6 +3092,10 @@ switch ($scene) {
                 IsComplete = $true
                 Action = {}
             }
+            New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
+            New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
         )
         Invoke-SetupWizard `
             -Title 'Advanced Azure DevOps settings' `
@@ -3070,7 +3103,7 @@ switch ($scene) {
             -ApplyAction { return $true } `
             -ApplyActionName 'Back to setup' `
             -ReturnToCaller `
-            -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
+            -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     { $_ -in @('runtime-dependency-pac-cli', 'runtime-dependency-node', 'runtime-dependency-modules', 'runtime-dependency-nuget') } {
@@ -3104,6 +3137,38 @@ switch ($scene) {
             -Defaults $captureDependencyDefaults `
             -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'build-export-tuning-editor' {
+        $tuningPrompt = {
+            Invoke-SetupBuildExportTuningEditor `
+                -Settings ([ordered]@{
+                    'export.maxParallel' = 3
+                }) `
+                -Scope Export `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $tuningSteps = @(
+                [pscustomobject]@{
+                    Name = 'Export concurrency'
+                    IsComplete = $true
+                    Summary = 'Parallel; max parallel 3; 4 concurrent operations'
+                    Action = $tuningPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $tuningSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/setup/build-export-tuning.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $tuningPrompt
+        }
     }
     'github-oidc-identity' {
         $oidcPrompt = {
@@ -3194,7 +3259,8 @@ switch ($scene) {
                 'Configure organization and Power Platform settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
-                'Configure assets and hooks'
+                'Configure assets and hooks',
+                'Advanced'
             )
         }
         $branchSummaries = if ($isExistingRepository) {
@@ -3203,7 +3269,12 @@ switch ($scene) {
                 'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
-                'Advanced' = 'OIDC subjects: immutable'
+                'Advanced' = if ($isGitHubSetup) {
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
+                }
+                else {
+                    'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
+                }
             }
         }
         else {

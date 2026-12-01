@@ -152,8 +152,10 @@ function Update-AlmConfigInWorkingTree {
     # preserving other scheduler settings. solutionCheck.enabled tracks BUILD validation
     # unless SolutionCheckerSettings is supplied, in which case the reviewed global
     # checker settings, including enabled, win. A non-null RuntimeDependencies writes
-    # explicit versions and removes reset keys. Returns whether any helper changed the
-    # file, or false under WhatIf; shared helpers preserve unrelated configuration.
+    # explicit versions and removes reset keys. BuildExportTuning writes changed build,
+    # export and deployment overrides and removes reset keys. Returns whether any helper
+    # changed the file, or false under WhatIf; shared helpers preserve unrelated
+    # configuration.
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
@@ -167,7 +169,8 @@ function Update-AlmConfigInWorkingTree {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
-        [Parameter()][AllowNull()]$DataJobSettings
+        [Parameter()][AllowNull()]$DataJobSettings,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -202,6 +205,10 @@ function Update-AlmConfigInWorkingTree {
                 -CreateIfMissing `
                 -TemplatePath $templatePath)
     }
+    $tuningChanged = $false
+    if ($null -ne $BuildExportTuning) {
+        $tuningChanged = Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $BuildExportTuning -CreateIfMissing -TemplatePath $templatePath
+    }
     # Apply the BUILD-validation default first, then let an explicitly reviewed
     # checker configuration replace the whole global block so its enabled value wins.
     $solutionCheckChanged = Set-AlmConfigSolutionCheckEnabledInFile -ConfigPath $configPath -Enabled $BuildValidationEnabled -CreateIfMissing -TemplatePath $templatePath
@@ -210,7 +217,7 @@ function Update-AlmConfigInWorkingTree {
     }
     $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
     $baselineChanged = Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath
-    $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged -or $dataJobsChanged)
+    $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged -or $dataJobsChanged -or $tuningChanged)
 
     if ($changed) {
         Write-Host 'Updated alm-config.psd1 in the working tree.' -ForegroundColor Green

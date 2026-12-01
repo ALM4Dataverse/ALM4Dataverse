@@ -318,7 +318,9 @@ buildVersion = @{
 
 The shared configuration defaults `buildVersion.default` to `'1.0'`. Set
 `default` to override the base for unlisted branches, and add entries under
-`branches` for branch-specific release lines.
+`branches` for branch-specific release lines. The guided setup **Advanced** step edits both
+values and validates branch names and version formats before Apply; see
+[configure build, export and deployment tuning](../setup/build-export-tuning.md).
 
 > [!NOTE]
 > **Advanced: version derivation.** Branch keys are full branch names, including
@@ -479,6 +481,10 @@ export = @{
 | `export.maxParallel` | Integer, `1` to `8` | `2` | Maximum simultaneous package exports, including both packages of the same solution. |
 | `export.maxConcurrentOperations` | Integer, `1` to `8` | `4` | Shared limit for package exports and environment version updates. Per-solution parallel hooks can use their provided `OperationBudget` to share this limit. |
 
+The guided setup **Advanced** step edits these values and explains their effect on
+throughput and environment load; see
+[configure build, export and deployment tuning](../setup/build-export-tuning.md).
+
 Missing, null, or empty optional settings use the defaults; an explicit `$false`
 is preserved. Invalid types or out-of-range limits fail with a configuration error.
 Unpacking, change detection, and version updates run in configured solution order.
@@ -508,6 +514,9 @@ build = @{
 | `build.parallel` | Boolean | `$true` | Run eligible build commands and solution packs in parallel within their respective stages; `$false` runs both stages sequentially. |
 | `build.maxParallel` | Integer, `1` to `8` | `2` | Maximum concurrent build commands or solution packs within each stage. |
 | `build.versionCollisionGuard` | Boolean | `$true` | Rejects different solution package content sharing the same solution version. Set to `$false` to disable the check. |
+
+The guided setup **Advanced** step edits these values, including the collision guard; see
+[configure build, export and deployment tuning](../setup/build-export-tuning.md).
 
 Missing, null, or empty optional settings use the defaults; an explicit `$false`
 is preserved. Invalid types or out-of-range limits fail with a configuration error.
@@ -1082,7 +1091,9 @@ The `importTimeoutSeconds` setting is passed to `Import-DataverseSolution` for e
 importTimeoutSeconds = 10800
 ```
 
-Increase this value if solution imports time out in large or complex environments.
+Increase this value if solution imports time out in large or complex environments. The
+guided setup **Advanced** step edits it; see
+[configure build, export and deployment tuning](../setup/build-export-tuning.md).
 
 The CI job also has a timeout covering installation, all imports, and hooks. Shipped jobs request 360 minutes, but your platform's lower limit still applies.
 

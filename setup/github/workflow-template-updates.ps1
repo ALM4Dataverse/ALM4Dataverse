@@ -167,9 +167,10 @@ function Update-AlmConfigInRepoClone {
         settings. Always updates the BUILD-validation solutionCheck default and baseline
         release, and replaces the global checker block when SolutionCheckerSettings is
         supplied. A non-null RuntimeDependencies writes explicit versions and removes
-        reset keys so shared defaults apply again. Targeted shared setters retain
-        extended config. ShouldProcess refusal returns false; successful writes emit no
-        result object.
+        reset keys so shared defaults apply again. A non-null BuildExportTuning writes
+        only changed build, export and deployment overrides and removes reset keys so
+        shared defaults apply again. Targeted shared setters retain extended config.
+        ShouldProcess refusal returns false; successful writes emit no result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -184,7 +185,8 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
-        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -220,6 +222,9 @@ function Update-AlmConfigInRepoClone {
                 -Defaults $RuntimeDependencyDefaults `
                 -CreateIfMissing `
                 -TemplatePath $templatePath)
+    }
+    if ($null -ne $BuildExportTuning) {
+        [void](Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $BuildExportTuning -CreateIfMissing -TemplatePath $templatePath)
     }
     # BUILD validation owns solutionCheck.enabled only until the user reviews the
     # global checker settings; the reviewed block then replaces enabled and the other

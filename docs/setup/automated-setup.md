@@ -154,8 +154,9 @@ with a message if the browser page cannot start.
 ![Guided setup map when the configured GitHub shared workflow repository is inaccessible](./screenshots/github-menu-unavailable-shared-repository.png)
 
 The Azure DevOps map uses the same cards; its shared-repository labels differ. Both maps
-offer an **Advanced** step: GitHub also contains the repository-wide OIDC subject choice,
-while Azure DevOps contains only the shared runtime dependency items.
+offer an **Advanced** step. GitHub also contains the repository-wide OIDC subject choice.
+Both providers contain the shared runtime dependency items and the build, export and
+deployment tuning editors.
 
 ### 1. New or existing repository
 
@@ -610,6 +611,25 @@ change them, and invalid versions or dependency shapes are rejected before Apply
 [configure runtime and dependency versions](runtime-dependencies.md) for the item
 walkthrough, consuming jobs and reset behavior.
 
+Both providers also offer four tuning editors:
+
+- **Version base and branch overrides** edits `buildVersion.default` and
+  `buildVersion.branches`.
+- **Export concurrency** edits `export.parallel`, `export.maxParallel` and
+  `export.maxConcurrentOperations`.
+- **Build concurrency and version collision guard** edits `build.parallel`,
+  `build.maxParallel` and `build.versionCollisionGuard`.
+- **Import timeout** edits `importTimeoutSeconds`.
+
+Each row shows the effective value and marks inherited values as **default**. Clear a
+value, or use the reset action, to restore the shared default. Invalid versions, branch
+names, types and ranges are rejected before Apply. See
+[configure build, export and deployment tuning](build-export-tuning.md) for each setting's
+operational impact, validation and reset behavior.
+
+The separate **Configure data** > **Advanced settings** submenu edits
+`dataJobs.maxParallel`; see [configuration data](../usage/versioning-configuration-data.md).
+
 ![Advanced GitHub settings submenu](./screenshots/github-advanced-settings.png)
 
 ![Advanced Azure DevOps settings](./screenshots/azdo-advanced-settings.png)
@@ -689,8 +709,8 @@ publishing:
 This mode selects existing resources and reads the shared repository, ref, provider
 options and branch mappings from the committed config. It does not create repositories,
 install extensions, provision Azure DevOps resources, or offer the branch, environment,
-solution, BUILD validation or data editors. It reads the committed `data` value and
-packages its folders. Add `-PreviewOnly` to inspect the diffs without publishing:
+solution, BUILD validation, data or Advanced editors. It reads the committed `data` value
+and packages its folders. Add `-PreviewOnly` to inspect the diffs without publishing:
 
 ```powershell
 .\setup-azdo.ps1 -ApplyConfig -PreviewOnly
