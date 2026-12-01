@@ -31,13 +31,10 @@ function Invoke-GitHubBranchAwareSetup {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'allMappings', Justification = 'Required first positional argument in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested template-fetch callback.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseGitHubEnvironments', Justification = 'Captured by the nested wizard actions.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseRepositoryVariablePrefix', Justification = 'Captured by the nested review action.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'EnableEnvironmentApprovals', Justification = 'Captured by the nested review action.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequiredReviewerIds', Justification = 'Captured by the nested review action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested branch publication and Apply actions.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoOwner', Justification = 'Captured by the nested branch editor and environment callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoName', Justification = 'Captured by the nested branch editor and environment callbacks.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequiredReviewerIds', Justification = 'Captured by the nested review action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SkipChangeReview', Justification = 'Captured by the nested change-review action.')]
     [CmdletBinding()]
     param(
@@ -53,9 +50,7 @@ function Invoke-GitHubBranchAwareSetup {
         [Parameter(Mandatory)][AllowEmptyString()][string]$SharedWorkflowReference,
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$ALM4DataverseRef,
-        [Parameter(Mandatory)][bool]$UseGitHubEnvironments,
-        [Parameter(Mandatory)][string]$DeploymentPromotionMode,
-        [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ProviderOptions,
         [Parameter()][array]$PrerequisiteSteps = @(),
         [Parameter()][scriptblock]$PostApplyAction,
         [Parameter()][scriptblock]$PreApplyAction,
@@ -64,11 +59,11 @@ function Invoke-GitHubBranchAwareSetup {
         [Parameter()][switch]$PreviewOnly,
         [Parameter()][switch]$SkipChangeReview,
         [Parameter()][switch]$Commit,
-        [Parameter()][bool]$UseRepositoryVariablePrefix = $true,
-        [Parameter()][bool]$EnableEnvironmentApprovals = $false,
         [Parameter()][int[]]$RequiredReviewerIds = @(),
         [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState
     )
+
+    Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
     # Bind commands now: closures created below cannot resolve sibling setup functions at invocation time.
     $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
@@ -253,7 +248,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 $currentDevConfiguration = $mappingToEdit.DevEnvironmentConfiguration
                                 $initialConfiguration = if ($currentDevConfiguration) { $currentDevConfiguration } else { $existingDevEnvironment }
 
-                                if ($UseGitHubEnvironments) {
+                                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
                                     Write-Host "Preparing GitHub environment 'Dev-$branchName' for the DEV Dataverse environment." -ForegroundColor Green
                                 }
                                 else {
@@ -527,7 +522,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     }
                                 }
 
-                                if ($UseGitHubEnvironments) {
+                                if ([bool]$ProviderOptions['GitHubUseEnvironments']) {
                                     Write-Host "Preparing GitHub environment credentials for BUILD validation on '$branchName'." -ForegroundColor Green
                                 }
                                 else {
@@ -1165,6 +1160,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Configuration $wizardState.RuntimeDependencies `
                             -Defaults $wizardState.RuntimeDependencyDefaults
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                        Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                     $warnings -join ' '
                 }
@@ -1207,6 +1203,19 @@ function Invoke-GitHubBranchAwareSetup {
                                 }
                             }
                         }
+                    ) + @(
+                        [pscustomobject]@{
+                            Name = 'Configuration ownership'
+                            IsComplete = $true
+                            Summary = {
+                                Get-SetupConfigurationOwnershipSummary -Ownership @(
+                                    Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+                                )
+                            }
+                            Action = {
+                                Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+                            }
+                        }
                     ) + @($runtimeDependencySteps) + @($buildExportTuningSteps)
 
                     $null = Invoke-SetupWizard `
@@ -1246,13 +1255,17 @@ function Invoke-GitHubBranchAwareSetup {
                         return
                     }
 
+                    Show-SetupConfigurationOwnershipForPath `
+                        -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
+                        -Heading 'Configuration ownership'
+
                     $artifactPreview = Get-GitHubSetupArtifactsPreview `
                         -RepoRoot $CloneRoot `
                         -CopyRoot $copyRoot `
                         -DefaultBranch $DefaultBranch `
                         -Repository $SharedWorkflowRepositoryState.Repository `
                         -Ref $SharedWorkflowRepositoryState.Reference `
-                        -PromotionMode $DeploymentPromotionMode `
+                        -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
                         -ExistingSetupState $ExistingSetupState `
                         -BranchStates @($wizardState.BranchStates) `
                         -ProviderOptions $ProviderOptions `
@@ -1276,10 +1289,10 @@ function Invoke-GitHubBranchAwareSetup {
                                 -RepoIdentity $RepoIdentity `
                                 -RepoFullName $RepoFullName `
                                 -UseImmutableWifSubject $wizardState.UseImmutableWifSubject `
-                                -UseGitHubEnvironments $UseGitHubEnvironments `
-                                -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
-                                -EnableEnvironmentApprovals $EnableEnvironmentApprovals `
-                                -RequiredReviewerIds $RequiredReviewerIds `
+                                -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                                -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix']) `
+                                -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
+                                -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
                                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
                         'Changes already applied during setup are marked; the remaining rows are deferred until Apply.'
                     }
@@ -1315,9 +1328,9 @@ function Invoke-GitHubBranchAwareSetup {
                             'Repository'              = $RepoFullName
                             'Shared workflow source'  = $SharedWorkflowRepositoryState.Repository
                             'Shared workflow ref'     = $SharedWorkflowRepositoryState.Reference
-                            'Credential storage'      = $(if ($UseGitHubEnvironments) { 'GitHub environments' } else { 'Repository variables + environment secrets' })
+                            'Credential storage'      = $(if ([bool]$ProviderOptions['GitHubUseEnvironments']) { 'GitHub environments' } else { 'Repository variables + environment secrets' })
                             'Immutable OIDC subject'  = $(if ($wizardState.UseImmutableWifSubject) { 'Enabled' } else { 'Disabled' })
-                            'Promotion mode'          = $DeploymentPromotionMode
+                            'Promotion mode'          = [string]$ProviderOptions['GitHubDeploymentPromotionMode']
                             'Configured branches'     = [string]$wizardState.BranchStates.Count
                             'BUILD validation'        = $(if ($buildValidationSummaries.Count -gt 0) { $buildValidationSummaries -join '; ' } else { 'Disabled' })
                             'BUILD validation baseline' = $(if ($buildBaselineSummaries.Count -gt 0) { $buildBaselineSummaries -join '; ' } else { '<none>' })
@@ -1466,7 +1479,7 @@ function Invoke-GitHubBranchAwareSetup {
                 -ExistingSetupState $ExistingSetupState `
                 -SharedWorkflowRepository ([string]$SharedWorkflowRepositoryState.Repository) `
                 -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
-                -PromotionMode $DeploymentPromotionMode `
+                -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
                 -WizardState $wizardState `
                 -ProviderOptions $ProviderOptions `
                 -ConfigurationSettings $wizardState.ConfigurationSettings
@@ -1492,7 +1505,7 @@ function Invoke-GitHubBranchAwareSetup {
                 -ExistingSetupState $ExistingSetupState `
                 -SharedWorkflowRepository ([string]$SharedWorkflowRepositoryState.Repository) `
                 -SharedWorkflowReference ([string]$SharedWorkflowRepositoryState.Reference) `
-                -PromotionMode $DeploymentPromotionMode `
+                -PromotionMode ([string]$ProviderOptions['GitHubDeploymentPromotionMode']) `
                 -WizardState $wizardState `
                 -ProviderOptions $ProviderOptions `
                 -ConfigurationSettings $wizardState.ConfigurationSettings

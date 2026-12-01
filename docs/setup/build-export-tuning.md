@@ -64,6 +64,14 @@ The version collision guard prevents two different packages from sharing one ver
 Disabling it saves a content comparison but permits silent overwrites in the artifact.
 Disable it only when another process guarantees unique solution versions.
 
+## Legacy BUILD baseline fallback
+
+**Legacy BUILD baseline fallback** sets the top-level `buildValidation.baselineRelease`.
+It applies only to branches whose `branches.<branch>.buildValidation.baselineRelease` is
+absent, for example a branch entry created by hand. Use `@environment-name`, a BUILD run
+ID, an exact build number, or a release tag, or leave it empty. Apply no longer resets this
+value; the branch editor owns per-branch baselines.
+
 ## Import timeout
 
 | Setting | Default | Effect |

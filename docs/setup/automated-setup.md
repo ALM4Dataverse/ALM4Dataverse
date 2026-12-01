@@ -255,6 +255,20 @@ one branch is available at this point, then asks for the publication mode.
 
 ### 5. Configure branches and environments
 
+GitHub also inserts **Configure GitHub deployment strategy** before branch setup. It
+chooses three settings that generate the caller workflows:
+
+- **Credential storage**: GitHub environments, or repository variables with
+  environment-scoped client secrets.
+- **DEPLOY promotion mode**: `manual-gate-tag`, or `environment-approval` when
+  environments and required reviewers are available.
+- **Repository variable prefix**: environment-prefixed names, or one unprefixed set.
+
+Environment approval requires environment storage, so choosing repository variables
+falls back to tag promotion. Changing storage after branches are configured does not move
+existing credentials; review the branch environments before applying. `-ApplyConfig` shows
+the committed choice without an editor.
+
 **Configure branches, dev and deployment envs** defines each branch, its DEV environment,
 its deployment targets and its BUILD validation. Select the row to start. When an existing
 repository already has a complete saved branch and environment configuration, the step
@@ -611,7 +625,7 @@ change them, and invalid versions or dependency shapes are rejected before Apply
 [configure runtime and dependency versions](runtime-dependencies.md) for the item
 walkthrough, consuming jobs and reset behavior.
 
-Both providers also offer four tuning editors:
+Both providers also offer four tuning editors and a configuration-ownership report:
 
 - **Version base and branch overrides** edits `buildVersion.default` and
   `buildVersion.branches`.
@@ -629,6 +643,14 @@ operational impact, validation and reset behavior.
 
 The separate **Configure data** > **Advanced settings** submenu edits
 `dataJobs.maxParallel`; see [configuration data](../usage/versioning-configuration-data.md).
+
+The tuning step also edits the legacy top-level `buildValidation.baselineRelease`
+fallback. Branches with their own `buildValidation.baselineRelease` ignore it, and apply
+no longer resets the root value.
+
+**Configuration ownership** summarizes how setup treats the committed file. Select it to
+see every preserved and unsupported key, or review the same table in **Preview changes**;
+see [configuration ownership](../config/alm-config.md#configuration-ownership).
 
 ![Advanced GitHub settings submenu](./screenshots/github-advanced-settings.png)
 

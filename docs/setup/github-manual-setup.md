@@ -138,7 +138,7 @@ The complete settings are maintained in one
 Setup generates DEPLOY-<branch> with one job per entry in the branch's
 `deploymentEnvironments`, in promotion order. Select the promotion strategy with
 `GitHubDeploymentPromotionMode` in `alm-config.psd1` before applying: `'environment-approval'`
-or `'manual-gate-tag'`. See the [deploy action reference](../config/pipelines.md#deploy).
+or `'manual-gate-tag'`. Guided setup edits the same setting in its deployment strategy step. See the [deploy action reference](../config/pipelines.md#deploy).
 
 ### Environment Approval Mode
 

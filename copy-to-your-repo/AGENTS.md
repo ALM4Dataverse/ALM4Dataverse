@@ -24,6 +24,7 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
 2. Check the [ALM configuration reference](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/config/alm-config.md) and the relevant [export](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/exporting-changes.md), [build](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/building-releases.md), or [deployment](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/deploying.md) guide.
 3. Use and extend the solution list and mappings in `alm-config.psd1`. Dataverse components must be part of a solution; the `assets` setting only copies extra files into the build artifact.
 4. Use the `data` setting in `alm-config.psd1` to version configuration records. Prefer it to a custom export/import hook for simple table-to-folder copies.
+5. Prefer guided setup for `alm-config.psd1` edits. When a supported setting has no guided editor, check the configuration reference for the manual contract and the setup **Configuration ownership** report before editing the file by hand. Do not assume a value is unsupported because guided setup does not edit it.
 
 ## Who Owns Which Files
 
@@ -34,6 +35,12 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
 - `alm-config.psd1`, `data/` folders configured under `data`, hook scripts and source
   projects belong to this application. Edit them freely; EXPORT rewrites records in the
   configured `data` folders.
+- Supported `alm-config.psd1` settings that guided setup exposes should be changed
+  through setup so validation, ownership reporting and both provider flows stay aligned.
+  Values that setup reports as preserved are still supported; edit them manually and
+  keep the comments that explain their contract. If a fork adds a new configuration key,
+  expose and classify it in the fork's setup source as described in the shared
+  [maintainer guide](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/maintainers.md#configuration-format-changes).
 - Caller workflows and pipelines (`.github/workflows/` and `pipelines/`) are generated
   from `alm-config.psd1`; editing them directly is not supported and they carry a shared
   template version that stops stale files. Change `alm-config.psd1`, commit it, and

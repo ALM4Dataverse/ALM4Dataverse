@@ -174,7 +174,8 @@ function Get-AzDoSetupArtifactsPreview {
         -Ref $SharedRepositoryRef `
         -BranchStates $BranchStates `
         -ProviderOptions $ProviderOptions `
-        -ConfigurationSettings $ConfigurationSettings
+        -ConfigurationSettings $ConfigurationSettings `
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
@@ -276,7 +277,8 @@ function Invoke-AzDoBranchAwareSetupApply {
         -Ref $SharedRepositoryRef `
         -BranchStates $branchStates `
         -ProviderOptions $ProviderOptions `
-        -ConfigurationSettings $ConfigurationSettings
+        -ConfigurationSettings $ConfigurationSettings `
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {

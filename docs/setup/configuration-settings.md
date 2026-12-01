@@ -26,7 +26,10 @@ identity needs a tenant-scoped Power Platform RBAC role; see
 
 Enter Boolean values as `$true` or `$false`, integer and number values without
 quotes, and text values without surrounding quotes. An empty string is valid
-when no value is required. `$(ENV_VAR)` may be the whole value or part of a
+when no value is required. Choose **Edit as a PowerShell data value or scriptblock**,
+or accept the data-value choice after **Add setting**, to store a typed value or a
+scriptblock. Setup parses the text as data and never executes it; scriptblocks receive
+`$Context` at deployment time. `$(ENV_VAR)` may be the whole value or part of a
 larger value; the environment variable must exist when deployment runs.
 
 Values may contain an environment-variable placeholder as a complete value or

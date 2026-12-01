@@ -334,15 +334,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 SharedWorkflowReference = 'stable'
                 UpstreamGitSource = $repoRoot
                 ALM4DataverseRef = 'stable'
-                UseGitHubEnvironments = $true
-                UseRepositoryVariablePrefix = $true
-                EnableEnvironmentApprovals = $false
                 RequiredReviewerIds = @()
-                DeploymentPromotionMode = 'manual-gate-tag'
                 ProviderOptions = [ordered]@{
                     GitHubUseEnvironments = $true
                     GitHubDeploymentPromotionMode = 'manual-gate-tag'
                     GitHubUseRepositoryVariablePrefix = $true
+                    GitHubUseImmutableWifSubject = $true
                 }
             }
         }
@@ -568,6 +565,187 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:publishedAssetsAndHooks.Hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
     }
 
+    It 'edits the GitHub deployment strategy and falls back when environments are disabled' -Skip:($Provider -ne 'GitHub') {
+        $options = [ordered]@{
+            GitHubUseEnvironments             = $true
+            GitHubDeploymentPromotionMode     = 'environment-approval'
+            GitHubUseRepositoryVariablePrefix = $true
+            GitHubUseImmutableWifSubject      = $false
+        }
+        $script:strategyAnswers = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($answer in @(
+                'Credential storage: GitHub environments'
+                'Repository variables'
+                'Done'
+            )) {
+            $script:strategyAnswers.Enqueue($answer)
+        }
+        Mock Select-FromMenu {
+            $answer = $script:strategyAnswers.Dequeue()
+            $indices = @(
+                for ($index = 0; $index -lt @($Items).Count; $index++) {
+                    if ([string]$Items[$index] -like "$answer*") { $index }
+                }
+            )
+            if ($indices.Count -ne 1) { throw "Menu option '$answer' matched $($indices.Count) items in '$Title'." }
+            return $indices[0]
+        }
+
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $options -ApprovalsAvailable $true | Should -BeTrue
+        $options['GitHubUseEnvironments'] | Should -BeFalse
+        $options['GitHubDeploymentPromotionMode'] | Should -Be 'manual-gate-tag'
+
+        $locked = [ordered]@{
+            GitHubUseEnvironments             = $true
+            GitHubDeploymentPromotionMode     = 'manual-gate-tag'
+            GitHubUseRepositoryVariablePrefix = $false
+            GitHubUseImmutableWifSubject      = $false
+        }
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $locked -ApplyConfig | Should -BeFalse
+        $locked['GitHubUseEnvironments'] | Should -BeTrue
+        $locked['GitHubUseRepositoryVariablePrefix'] | Should -BeFalse
+    }
+
+    It 'summarizes and validates GitHub deployment strategy options' -Skip:($Provider -ne 'GitHub') {
+        Get-SetupGitHubDeploymentStrategySummary -ProviderOptions ([ordered]@{
+                GitHubUseEnvironments = $true
+                GitHubDeploymentPromotionMode = 'environment-approval'
+                GitHubUseRepositoryVariablePrefix = $true
+            }) | Should -Be 'GitHub environments; environment-approval'
+        Get-SetupGitHubDeploymentStrategySummary -ProviderOptions ([ordered]@{
+                GitHubUseEnvironments = $false
+                GitHubDeploymentPromotionMode = 'manual-gate-tag'
+                GitHubUseRepositoryVariablePrefix = $true
+            }) | Should -Be 'Repository variables, prefixed; manual-gate-tag'
+        Get-SetupGitHubDeploymentStrategySummary -ProviderOptions ([ordered]@{
+                GitHubUseEnvironments = $false
+                GitHubDeploymentPromotionMode = 'manual-gate-tag'
+                GitHubUseRepositoryVariablePrefix = $false
+            }) | Should -Be 'Repository variables, unprefixed; manual-gate-tag'
+
+        Assert-SetupGitHubDeploymentStrategy -ProviderOptions ([ordered]@{
+                GitHubUseEnvironments = $true
+                GitHubDeploymentPromotionMode = 'environment-approval'
+                GitHubUseRepositoryVariablePrefix = $true
+            }) | Should -BeNullOrEmpty
+        { Assert-SetupGitHubDeploymentStrategy -ProviderOptions ([ordered]@{
+                    GitHubUseEnvironments = $true
+                    GitHubDeploymentPromotionMode = 'unsupported-mode'
+                    GitHubUseRepositoryVariablePrefix = $true
+                }) } | Should -Throw '*Unsupported GitHubDeploymentPromotionMode*'
+        { Assert-SetupGitHubDeploymentStrategy -ProviderOptions ([ordered]@{
+                    GitHubUseEnvironments = $false
+                    GitHubDeploymentPromotionMode = 'environment-approval'
+                    GitHubUseRepositoryVariablePrefix = $true
+                }) } | Should -Throw '*GitHubUseEnvironments is false*'
+    }
+
+    It 'edits promotion mode and repository variable prefix' -Skip:($Provider -ne 'GitHub') {
+        $options = [ordered]@{
+            GitHubUseEnvironments             = $true
+            GitHubDeploymentPromotionMode     = 'manual-gate-tag'
+            GitHubUseRepositoryVariablePrefix = $true
+            GitHubUseImmutableWifSubject      = $false
+        }
+        $script:strategyModeAnswers = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($answer in @(
+                'DEPLOY promotion mode: manual-gate-tag'
+                'environment-approval'
+                'Repository variable prefix: Enabled'
+                'Use one unprefixed set'
+                'Done'
+            )) {
+            $script:strategyModeAnswers.Enqueue($answer)
+        }
+        Mock Select-FromMenu {
+            $answer = $script:strategyModeAnswers.Dequeue()
+            $indices = @(
+                for ($index = 0; $index -lt @($Items).Count; $index++) {
+                    if ([string]$Items[$index] -like "$answer*") { $index }
+                }
+            )
+            if ($indices.Count -ne 1) { throw "Menu option '$answer' matched $($indices.Count) items in '$Title'." }
+            return $indices[0]
+        }
+
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $options -ApprovalsAvailable $true | Should -BeTrue
+        $options['GitHubDeploymentPromotionMode'] | Should -Be 'environment-approval'
+        $options['GitHubUseRepositoryVariablePrefix'] | Should -BeFalse
+    }
+
+    It 'handles unavailable reviewers and unchanged choices' -Skip:($Provider -ne 'GitHub') {
+        $options = [ordered]@{
+            GitHubUseEnvironments             = $false
+            GitHubDeploymentPromotionMode     = 'manual-gate-tag'
+            GitHubUseRepositoryVariablePrefix = $false
+            GitHubUseImmutableWifSubject      = $false
+        }
+        $script:reviewerUnavailableAnswers = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($answer in @(
+                'Credential storage: Repository variables'
+                'GitHub environments'
+                'DEPLOY promotion mode: manual-gate-tag'
+                'manual-gate-tag'
+                'Repository variable prefix: Disabled'
+                'Prefix variable names'
+                'Done'
+            )) {
+            $script:reviewerUnavailableAnswers.Enqueue($answer)
+        }
+        Mock Select-FromMenu {
+            $answer = $script:reviewerUnavailableAnswers.Dequeue()
+            $indices = @(
+                for ($index = 0; $index -lt @($Items).Count; $index++) {
+                    if ([string]$Items[$index] -like "$answer*") { $index }
+                }
+            )
+            if ($indices.Count -ne 1) { throw "Menu option '$answer' matched $($indices.Count) items in '$Title'." }
+            return $indices[0]
+        }
+
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $options -ApprovalsAvailable $false -BranchCredentialsConfigured $true | Should -BeTrue
+        $options['GitHubUseEnvironments'] | Should -BeTrue
+        $options['GitHubDeploymentPromotionMode'] | Should -Be 'manual-gate-tag'
+        $options['GitHubUseRepositoryVariablePrefix'] | Should -BeTrue
+    }
+
+    It 'returns the accumulated change state when a submenu is cancelled' -Skip:($Provider -ne 'GitHub') {
+        $options = [ordered]@{
+            GitHubUseEnvironments             = $true
+            GitHubDeploymentPromotionMode     = 'manual-gate-tag'
+            GitHubUseRepositoryVariablePrefix = $true
+            GitHubUseImmutableWifSubject      = $false
+        }
+        $script:cancelledSubmenuAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:cancelledSubmenuAnswers.Enqueue('Credential storage: GitHub environments')
+        $script:cancelledSubmenuAnswers.Enqueue($null)
+        $script:cancelledSubmenuAnswers.Enqueue('Done')
+        Mock Select-FromMenu {
+            $answer = $script:cancelledSubmenuAnswers.Dequeue()
+            if ($null -eq $answer) { return $null }
+            $indices = @(
+                for ($index = 0; $index -lt @($Items).Count; $index++) {
+                    if ([string]$Items[$index] -like "$answer*") { $index }
+                }
+            )
+            return $indices[0]
+        }
+
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $options -ApprovalsAvailable $true | Should -BeFalse
+    }
+
+    It 'leaves the strategy unchanged when the editor closes' -Skip:($Provider -ne 'GitHub') {
+        $options = [ordered]@{
+            GitHubUseEnvironments             = $false
+            GitHubDeploymentPromotionMode     = 'manual-gate-tag'
+            GitHubUseRepositoryVariablePrefix = $true
+            GitHubUseImmutableWifSubject      = $false
+        }
+        Mock Select-FromMenu { 3 } # Done
+        Invoke-SetupGitHubDeploymentStrategyEditor -ProviderOptions $options -ApprovalsAvailable $false | Should -BeFalse
+        $options['GitHubDeploymentPromotionMode'] | Should -Be 'manual-gate-tag'
+    }
+
     It 'moves the GitHub OIDC subject setting into the Advanced submenu' -Skip:($Provider -ne 'GitHub') {
         $null = & $Wizard @script:wizardParameters
 
@@ -747,7 +925,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:credential.AuthType = 'Secret'
         $script:credential | Add-Member -NotePropertyName ClientSecret -NotePropertyValue 'must-not-be-shown' -Force
         if ($Provider -eq 'GitHub') {
-            $script:wizardParameters.EnableEnvironmentApprovals = $true
+            $script:wizardParameters.ProviderOptions['GitHubDeploymentPromotionMode'] = 'environment-approval'
             $script:wizardParameters.RequiredReviewerIds = @(42)
         }
 
@@ -1224,7 +1402,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     It 'keeps default-branch workflow availability and retires removed branch deployment workflows' -Skip:($Provider -ne 'GitHub') {
         $script:existingState.DeploymentBranchMappings += [pscustomobject]@{ BranchName = 'retired'; Environments = @(); ExistingDevEnvironment = $null }
         $script:mappings = @([pscustomobject]@{ BranchName = 'release'; DevEnvironmentConfiguration = $script:dev; ExistingDevEnvironment = $script:dev; Environments = @($script:target) })
-        $script:wizardParameters.UseGitHubEnvironments = $false
+        $script:wizardParameters.ProviderOptions['GitHubUseEnvironments'] = $false
         $result = & $Wizard @script:wizardParameters
         $result.BranchStates[0].BranchName | Should -Be release
         $result.PublishResults.ConfiguredBranch | Should -Be 'main'

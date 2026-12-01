@@ -33,7 +33,8 @@
     # tag, or commit SHA. Setup also uses this ref when it clones templates.
     ref = ''
 
-    # GitHub-only options; ignored when provider = 'azDO'.
+    # GitHub-only options; ignored when provider = 'azDO'. Guided setup edits them in
+    # the GitHub deployment strategy step; -ApplyConfig reads the committed values.
 
     # Store environment values in GitHub environments and run deployment jobs in
     # those environments. Set $false to store non-sensitive values as repository
@@ -576,7 +577,8 @@
     # Legacy BUILD validation baseline. Set baselines per branch with
     # branches.<branch>.buildValidation.baselineRelease instead. This value is a
     # fallback for branches whose entry has no baselineRelease key; setup may migrate
-    # it into branch settings for repositories that predate the branches map.
+    # it into branch settings for repositories that predate the branches map. The
+    # guided Advanced step edits this fallback, and apply never resets it.
     buildValidation = @{
         # Accepted values:
         # - '': deploy only the candidate build; no baseline.

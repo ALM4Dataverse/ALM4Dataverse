@@ -10,10 +10,36 @@ function Get-AlmConfigForSetup {
     }
 
     try {
-        return (Import-PowerShellDataFile -LiteralPath $ConfigPath)
+        return (Import-PowerShellDataFile -LiteralPath $ConfigPath -ErrorAction Stop)
     }
     catch {
         throw "Could not import ALM setup configuration '$ConfigPath': $($_.Exception.Message)"
+    }
+}
+
+function Get-OptionalAlmConfigForSetup {
+    <#
+    .SYNOPSIS
+        Reads an existing configuration for artifact generation without blocking on parse errors.
+    .DESCRIPTION
+        Preview can run against a scaffold, and setup can regenerate a configuration
+        that does not parse yet. An unreadable file is treated as empty so generation
+        can replace it; unknown-key preservation applies only when the file parses.
+    .PARAMETER ConfigPath
+        Path to the existing alm-config.psd1 file.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath
+    )
+
+    try {
+        return Get-AlmConfigForSetup -ConfigPath $ConfigPath
+    }
+    catch {
+        Write-Verbose "Ignoring unreadable configuration '$ConfigPath' while generating setup artifacts: $($_.Exception.Message)"
+        return @{}
     }
 }
 
@@ -39,7 +65,7 @@ function ConvertFrom-AlmConfigContentForSetup {
     $temporaryPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm-config-setup-" + [guid]::NewGuid().ToString('n') + '.psd1')
     try {
         Set-Content -LiteralPath $temporaryPath -Value $ConfigContent -NoNewline
-        $configuration = Import-PowerShellDataFile -LiteralPath $temporaryPath
+        $configuration = Import-PowerShellDataFile -LiteralPath $temporaryPath -ErrorAction Stop
         if ($configuration -isnot [System.Collections.IDictionary]) {
             throw 'The root value must be a hashtable.'
         }
@@ -53,6 +79,56 @@ function ConvertFrom-AlmConfigContentForSetup {
             Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction Stop
         }
     }
+}
+
+function ConvertFrom-AlmSetupPowerShellDataValue {
+    <#
+    .SYNOPSIS
+        Parses one typed PowerShell data value without executing it.
+    .DESCRIPTION
+        Wraps the text in a temporary alm-config.psd1-shaped file so
+        Import-PowerShellDataFile supplies hashtables, arrays, scriptblocks, Booleans
+        and numbers. Scriptblocks are returned as data and are never invoked. Invalid
+        text throws with setup context.
+    .PARAMETER Text
+        PowerShell data expression, for example '$true', '@(1, 2)', or '{ param() 1 }'.
+    .OUTPUTS
+        The parsed value, or $null for blank input.
+    #>
+    [CmdletBinding()]
+    [OutputType([object], [object[]])]
+    param([Parameter()][AllowEmptyString()][string]$Text = '')
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $parsed = ConvertFrom-AlmConfigContentForSetup -ConfigContent "@{ value = $Text }"
+    # The unary comma keeps a single-element array as an array when PowerShell
+    # enumerates the function output.
+    return , $parsed.value
+}
+
+function Format-AlmSetupPowerShellDataValue {
+    <#
+    .SYNOPSIS
+        Formats an imported configuration value for a prompt or menu row.
+    .DESCRIPTION
+        Scriptblocks render as their data-file source rather than their bare body so a
+        reviewer sees the braces. Arrays and maps render as data literals; scalars use
+        their text form.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return '' }
+    if ($Value -is [scriptblock]) {
+        $text = $Value.ToString().Trim()
+        if ($text.StartsWith('{') -and $text.EndsWith('}')) { return $text }
+        return "{$text}"
+    }
+    if ($Value -is [System.Collections.IDictionary] -or ($Value -is [System.Collections.IList] -and $Value -isnot [string])) {
+        return ConvertTo-SetupPowerShellDataLiteral -Value $Value
+    }
+    return [string]$Value
 }
 
 function ConvertTo-AlmLegacyBranchConfiguration {
@@ -231,7 +307,10 @@ function Get-AlmSetupConfiguration {
         is used just when the caller omits that property, so a saved decision to have no
         DEV environment is preserved.
         Disabled BUILD validation is written explicitly to prevent legacy global
-        selectors from being inherited by that branch.
+        selectors from being inherited by that branch. Unknown properties on an
+        existing branch entry and inside its buildValidation block are copied into the
+        generated entry, so a later setup write does not drop supported settings that
+        the guided editors do not own.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -241,7 +320,8 @@ function Get-AlmSetupConfiguration {
         [Parameter(Mandatory)][string]$Ref,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
-        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
+        [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$ExistingConfiguration
     )
 
     $settings = [ordered]@{
@@ -281,14 +361,40 @@ function Get-AlmSetupConfiguration {
             throw "BUILD validation for branch '$branchName' is enabled but has no environment name."
         }
 
-        $branches[$branchName] = [ordered]@{
+        $branchEntry = [ordered]@{
             developmentEnvironment = $developmentEnvironmentName
             deploymentEnvironments = $deploymentEnvironmentNames
-            buildValidation = [ordered]@{
+            buildValidation        = [ordered]@{
                 environmentName = $(if ($buildValidationEnabled) { $buildEnvironmentName } else { '' })
                 baselineRelease = $(if ($buildValidationEnabled) { [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationBaselineRelease') } else { '' })
             }
         }
+
+        $existingBranch = $null
+        if ($null -ne $ExistingConfiguration -and
+            $ExistingConfiguration.Contains('branches') -and
+            $ExistingConfiguration.branches -is [System.Collections.IDictionary]) {
+            foreach ($existingBranchName in $ExistingConfiguration.branches.Keys) {
+                if ([string]$existingBranchName -ieq $branchName) {
+                    $existingBranch = $ExistingConfiguration.branches[$existingBranchName]
+                    break
+                }
+            }
+        }
+        if ($existingBranch -is [System.Collections.IDictionary]) {
+            foreach ($existingProperty in @($existingBranch.Keys)) {
+                if ([string]$existingProperty -in @('developmentEnvironment', 'deploymentEnvironments', 'buildValidation')) { continue }
+                $branchEntry[[string]$existingProperty] = $existingBranch[$existingProperty]
+            }
+            if ($existingBranch.Contains('buildValidation') -and $existingBranch.buildValidation -is [System.Collections.IDictionary]) {
+                foreach ($existingProperty in @($existingBranch.buildValidation.Keys)) {
+                    if ([string]$existingProperty -in @('environmentName', 'baselineRelease')) { continue }
+                    $branchEntry.buildValidation[[string]$existingProperty] = $existingBranch.buildValidation[$existingProperty]
+                }
+            }
+        }
+
+        $branches[$branchName] = $branchEntry
     }
     $settings.branches = $branches
     return $settings

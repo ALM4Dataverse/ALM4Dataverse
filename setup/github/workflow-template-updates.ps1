@@ -180,7 +180,6 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
-        [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
@@ -233,9 +232,7 @@ function Update-AlmConfigInRepoClone {
     if ($null -ne $SolutionCheckerSettings) {
         [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath)
     }
-    $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
-    [void](Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath)
-    Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled; buildValidation.baselineRelease='$effectiveBaselineRelease'."
+    Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled."
 }
 
 function Update-BuildWorkflowInRepoClone {

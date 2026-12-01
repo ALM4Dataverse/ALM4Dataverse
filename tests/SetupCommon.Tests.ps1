@@ -3331,7 +3331,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         Mock Select-FromMenu { 1 }
         Select-BuildValidationBaselineEnvironment -DeploymentEnvironments @($build, $target, $target) -ExcludedEnvironmentName Build -ExcludedEnvironmentUrl $build.Url | Should -Be '@TEST'
         Select-BuildValidationBaselineEnvironment -DeploymentEnvironments @() | Should -Be ''
-        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { $Items.Count -eq 2 }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { $Items.Count -eq 3 }
     }
 }
 
@@ -3681,6 +3681,13 @@ Describe 'Setup configuration and validation helpers' {
         Set-Content -LiteralPath $configPath -Value "@{ provider = 'GitHub' }"
         { Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings @{ provider = [datetime]'2020-01-01' } } |
             Should -Throw '*Unsupported ALM configuration data value type*'
+    }
+
+    It 'treats an unreadable configuration as empty during artifact generation' {
+        $configPath = Join-Path $TestDrive 'unreadable-output-config.psd1'
+        Set-Content -LiteralPath $configPath -Value 'old config'
+        (Get-OptionalAlmConfigForSetup -ConfigPath $configPath).Count | Should -Be 0
+        (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $TestDrive 'missing-output-config.psd1')).Count | Should -Be 0
     }
 
     It 'declares the emitted branch-mapping element type for both strategies' -ForEach @(
@@ -5232,7 +5239,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(5) # Natural key
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
-        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
         $script:dataMenuSelections.Enqueue(7) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
@@ -5252,7 +5259,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(5) # Natural key
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
-        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @() `
@@ -5293,8 +5300,8 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(1) # Deactivate
         $script:dataMenuSelections.Enqueue(7) # Dependencies
-        $script:dataMenuSelections.Enqueue(8) # Advanced editing
-        $script:dataMenuSelections.Enqueue(9) # Done
+        $script:dataMenuSelections.Enqueue(9) # Advanced editing
+        $script:dataMenuSelections.Enqueue(10) # Done
 
         $result = Read-SetupDataEntry `
             -ExistingEntry @{ tableName = 'contact' } `
@@ -5364,7 +5371,7 @@ Describe 'Setup data configuration' {
     It 'edits FetchXML through the per-entry submenu' {
         $script:dataMenuSelections.Enqueue(1) # Query or FetchXML
         $script:dataMenuSelections.Enqueue(1) # Use a FetchXML query
-        $script:dataMenuSelections.Enqueue(8) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
         Mock Read-MultilineText { '<fetch><entity name="contact" /></fetch>' }
 
         $result = Read-SetupDataEntry `
@@ -5428,7 +5435,7 @@ Describe 'Setup data configuration' {
         )
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(1) # Select Contact
-        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
         $script:dataMenuSelections.Enqueue(7) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor `
@@ -5584,7 +5591,7 @@ public class AlmSetupDataTestConnection : System.IDisposable
         $entry = @{ path = 'data/queues'; fetchXml = $fetchXml; idProperties = @('name') }
         $script:dataMenuSelections.Enqueue(5) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Keep the default delete mode
-        $script:dataMenuSelections.Enqueue(8) # Done in the entry submenu
+        $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
 
         $edited = Read-SetupDataEntry -ExistingEntry $entry -OtherEntries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -7215,7 +7222,7 @@ Describe 'Setup build, export and deployment tuning' {
         Mock Read-TextWithDefault { $script:tuningTextAnswers.Dequeue() }
         Mock Read-YesNo { $true }
         # Version: branches > add > branch name > version > back > done.
-        foreach ($answer in @(1, 0, 3, 3)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(1, 0, 3, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $script:tuningTextAnswers.Enqueue('release/2.x')
         $script:tuningTextAnswers.Enqueue('2.0')
         $settings = [ordered]@{}
@@ -7228,7 +7235,7 @@ Describe 'Setup build, export and deployment tuning' {
         $result['buildVersion.branches']['release/2.x'] | Should -Be '2.0'
 
         # Version: branches > remove > select the entry > back > done.
-        foreach ($answer in @(1, 1, 0, 1, 3)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(1, 1, 0, 1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $result = Invoke-SetupBuildExportTuningEditor `
             -Settings $result `
             -Scope Version `
@@ -7297,5 +7304,238 @@ Describe 'Setup build, export and deployment tuning' {
 
         $state.BuildExportTuning['export.maxParallel'] | Should -Be 6
         $state.BuildExportTuningChanged | Should -BeTrue
+    }
+}
+
+Describe 'Configuration ownership reporting' {
+    It 'classifies managed, preserved and unsupported settings without executing values' {
+        $config = @{
+            provider            = 'GitHub'
+            repository          = 'owner/repo'
+            ref                 = 'main'
+            GitHubUseEnvironments = $true
+            buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
+            branches            = @{
+                main = @{
+                    developmentEnvironment = 'Dev-main'
+                    deploymentEnvironments = @('TEST')
+                    customBranchSetting    = 'keep'
+                    buildValidation        = @{ environmentName = 'Build-main'; baselineRelease = '@TEST'; legacyFlag = $true }
+                }
+            }
+            solutions           = @(
+                @{
+                    name          = 'Core'
+                    deployUnmanaged = $false
+                    legacySetting = 'keep'
+                    mappings      = @(
+                        @{ type = 'Folder'; source = 'web'; destination = 'WebResources'; customMapping = 'keep' }
+                    )
+                }
+            )
+            data                = @(
+                @{ tableName = 'contact'; filterValues = @(@{ 'name:Like' = 'A%' }); unknownDataKey = 'keep' }
+            )
+            hooks               = @{ preDeploy = @(); notAStage = @() }
+            mysteryKey          = 42
+        }
+
+        $ownership = @(Get-SetupConfigurationOwnership -Configuration $config)
+
+        ($ownership | Where-Object Path -eq 'provider').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'GitHubUseEnvironments').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'data[contact].unknownDataKey').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'buildValidation.handEdited').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'hooks.notAStage').Status | Should -Be 'Unsupported'
+        ($ownership | Where-Object Path -eq 'mysteryKey').Status | Should -Be 'Unsupported'
+        @($ownership | Where-Object Path -eq 'branches[main].developmentEnvironment').Count | Should -Be 0
+
+        Get-SetupConfigurationOwnershipSummary -Ownership $ownership | Should -Match 'setup-managed'
+        Get-SetupConfigurationOwnershipWarning -Configuration $config | Should -Match 'unsupported setting'
+    }
+
+    It 'preserves unknown branch properties when serializing setup settings' {
+        $existing = @{
+            branches = @{
+                main = @{
+                    customBranchSetting = 'keep'
+                    buildValidation     = @{ legacyFlag = 'keep'; baselineRelease = '@PROD' }
+                }
+            }
+        }
+        $branchState = [pscustomobject]@{
+            BranchName                            = 'main'
+            DevEnvironmentConfiguration           = [pscustomobject]@{ ShortName = 'Dev-main' }
+            DeploymentEnvironments                = @([pscustomobject]@{ ShortName = 'TEST' })
+            BuildValidationEnabled                = $false
+            BuildValidationEnvironmentName        = ''
+            BuildValidationBaselineRelease        = ''
+            BuildValidationEnvironmentConfiguration = $null
+        }
+
+        $settings = Get-AlmSetupConfiguration `
+            -Provider GitHub `
+            -Repository 'owner/shared' `
+            -Ref 'main' `
+            -BranchStates @($branchState) `
+            -ExistingConfiguration $existing
+
+        $settings.branches.main.customBranchSetting | Should -Be 'keep'
+        $settings.branches.main.buildValidation.legacyFlag | Should -Be 'keep'
+        $settings.branches.main.buildValidation.baselineRelease | Should -Be ''
+    }
+
+    It 'renders ownership in the console without throwing' {
+        { Show-SetupConfigurationOwnership -Configuration @{ provider = 'GitHub'; mysteryKey = 1 } } | Should -Not -Throw
+    }
+
+    It 'renders ownership as a browser table block' {
+        $script:ownershipBlocks = [System.Collections.Generic.List[object]]::new()
+        Mock Get-SetupWebHost { [pscustomobject]@{ Server = $null } }
+        Mock Add-SetupWebContentBlock { $script:ownershipBlocks.Add($Block) }
+        Show-SetupConfigurationOwnership -Configuration @{ provider = 'GitHub'; mysteryKey = 1 }
+        $script:ownershipBlocks[0].type | Should -Be 'table'
+        $script:ownershipBlocks[0].rows.Count | Should -Be 1
+        Remove-Variable -Name ownershipBlocks -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    It 'reports unreadable ownership files as guidance instead of failing' {
+        $path = Join-Path $TestDrive 'invalid-ownership.psd1'
+        Set-Content -LiteralPath $path -Value '@{ broken = '
+        { Show-SetupConfigurationOwnershipForPath -ConfigPath $path } | Should -Not -Throw
+        { Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $TestDrive 'missing.psd1') } | Should -Not -Throw
+    }
+
+    It 'handles absent and malformed nested configuration' {
+        @(Get-SetupConfigurationOwnership -Configuration $null).Count | Should -Be 0
+        Get-SetupConfigurationOwnershipWarning -Configuration @{} | Should -BeNullOrEmpty
+        $config = @{
+            branches   = 'not-a-map'
+            solutions  = @('string-entry')
+            data       = @('table-name')
+            dataJobs   = @{ maxParallel = 2; unknown = 1 }
+            hooks      = @{ preDeploy = @(); unknownStage = @() }
+            solutionCheck = @{ enabled = $true; unknownSetting = 1 }
+        }
+        $ownership = @(Get-SetupConfigurationOwnership -Configuration $config)
+        @($ownership | Where-Object Path -eq 'dataJobs.unknown').Count | Should -Be 1
+        @($ownership | Where-Object Path -eq 'solutionCheck.unknownSetting').Count | Should -Be 1
+        @($ownership | Where-Object Path -eq 'hooks.unknownStage').Status | Should -Be @('Unsupported')
+    }
+}
+
+Describe 'Legacy BUILD baseline tuning' {
+    It 'reads and validates the legacy baseline fallback' {
+        $settings = Get-SetupBuildExportTuningSettings -Config @{ buildValidation = @{ baselineRelease = '@TEST' } }
+        $settings['buildValidation.baselineRelease'] | Should -Be '@TEST'
+
+        { Test-SetupBuildExportTuningSettings -Settings ([ordered]@{ 'buildValidation.baselineRelease' = 'two words' }) } |
+            Should -Throw '*must not contain whitespace*'
+        Test-SetupBuildExportTuningSettings -Settings ([ordered]@{ 'buildValidation.baselineRelease' = '1.2.3' }) | Should -BeTrue
+    }
+
+    It 'updates the legacy baseline and preserves unknown siblings on reset' {
+        $configPath = Join-Path $TestDrive ('baseline-' + [guid]::NewGuid().ToString('N') + '.psd1')
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    buildValidation = @{
+        baselineRelease = '@TEST'
+        handEdited = 'keep'
+    }
+    unrelated = 'keep'
+}
+'@
+
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings ([ordered]@{ 'buildValidation.baselineRelease' = '@PROD' })
+        $config = Import-PowerShellDataFile -LiteralPath $configPath
+        $config.buildValidation.baselineRelease | Should -Be '@PROD'
+        $config.buildValidation.handEdited | Should -Be 'keep'
+        $config.unrelated | Should -Be 'keep'
+
+        Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings ([ordered]@{})
+        $config = Import-PowerShellDataFile -LiteralPath $configPath
+        $config.buildValidation.ContainsKey('baselineRelease') | Should -BeFalse
+        $config.buildValidation.handEdited | Should -Be 'keep'
+    }
+}
+
+Describe 'Data entry advanced fields' {
+    It 'edits filters, write behavior, deletion and parameter overrides' {
+        $script:advancedMenuAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:advancedTextAnswers = [System.Collections.Generic.Queue[object]]::new()
+        Mock Select-FromMenu {
+            $answer = $script:advancedMenuAnswers.Dequeue()
+            if ($answer -is [scriptblock]) { $answer = & $answer $Items }
+            $indices = @(
+                for ($index = 0; $index -lt @($Items).Count; $index++) {
+                    if ([string]$Items[$index] -like "$answer*") { $index }
+                }
+            )
+            if ($indices.Count -ne 1) { throw "Menu option '$answer' matched $($indices.Count) items in '$Title'." }
+            return $indices[0]
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -like 'Filter values*' -or $Prompt -like 'Top records*') { return $script:advancedTextAnswers.Dequeue() }
+            return $DefaultValue
+        }
+        Mock Read-MultilineText { $script:advancedTextAnswers.Dequeue() }
+
+        foreach ($answer in @(
+                'Filter values'
+                'Active records only'
+                'Active records only: $true'
+                'Create/update behavior'
+                'No create: '
+                'No create: $true'
+                'Custom deletion scriptblock'
+                'Export parameter overrides'
+                'Done'
+            )) {
+            $script:advancedMenuAnswers.Enqueue($answer)
+        }
+        foreach ($value in @(
+                "@(@{ 'name:Like' = 'A%' })"
+                '{ param($Records) $Records }'
+                '@{ PageSize = 500 }'
+            )) {
+            $script:advancedTextAnswers.Enqueue($value)
+        }
+
+        $entry = @{ tableName = 'contact' }
+        $result = Invoke-SetupDataAdvancedFieldEditor -Entry $entry -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+
+        $result.filterValues[0]['name:Like'] | Should -Be 'A%'
+        $result.activeOnly | Should -BeTrue
+        $result.noCreate | Should -BeTrue
+        $result.onDelete | Should -BeOfType ([scriptblock])
+        $result.exportParameters.PageSize | Should -Be 500
+    }
+
+    It 'rejects an invalid match set without dropping the previous value' {
+        $script:invalidMatchAnswers = [System.Collections.Generic.Queue[int]]::new()
+        $script:invalidMatchAnswers.Enqueue(7) # Target matching
+        $script:invalidMatchAnswers.Enqueue(16) # Done
+        Mock Select-FromMenu { $script:invalidMatchAnswers.Dequeue() }
+        Mock Read-MultilineText { 'this-is-not-a-value = = ' }
+        $entry = @{ tableName = 'contact'; matchOn = @('name') }
+        $result = Invoke-SetupDataAdvancedFieldEditor -Entry $entry -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+        $result.matchOn | Should -Be @('name')
+    }
+}
+
+Describe 'Configuration setting data values' {
+    It 'parses scriptblocks and typed values without executing them' {
+        Mock Read-MultilineText { '{ param($Context) $Context.HookType }' }
+        $result = Read-SetupConfigurationSettingDataValue -Name 'customValue' -CurrentValue '$null' -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+        $result.Changed | Should -BeTrue
+        $result.Value | Should -BeOfType ([scriptblock])
+
+        (ConvertFrom-AlmSetupPowerShellDataValue -Text '$true') | Should -BeTrue
+        (ConvertFrom-AlmSetupPowerShellDataValue -Text '@(1, 2)') | Should -Be @(1, 2)
+        Format-AlmSetupPowerShellDataValue -Value { param() 1 } | Should -Match '^\{'
     }
 }

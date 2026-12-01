@@ -32,7 +32,15 @@ then offers map, add, edit, remove, and refresh actions.
 ### Locating source files
 
 Each guided mapping first lets the user browse existing repository files, add files to
-the temporary setup checkout and refresh, enter a relative path, or skip the mapping.
+the temporary setup checkout and refresh, enter a relative path or an absolute or
+`%VARIABLE%` source, or skip the mapping.
+
+**Browser setup** opens a visual repository picker instead of a menu: clickable
+breadcrumbs, a filter box, an editable path field, up/refresh/fetch actions, and folder or
+file tiles with project and Code App badges. **Console setup** renders the current folder
+as a table above a searchable choice list, with the same markers and actions. Both rescan
+the live working tree, so files added in another window appear after **Refresh**. Remote
+refresh fast-forwards only when the checkout has no local changes.
 
 ![Source-file location choices](./screenshots/component-mapping-source-location.png)
 
@@ -52,8 +60,9 @@ and remains editable for custom or unusual unpacked solution layouts.
 
 ### BUILD command
 
-Mappings that need a project build can add a BUILD-only executable, argument list, and
-working directory. EXPORT never runs this command.
+Mappings that need a project build can add a BUILD-only executable, argument list,
+working directory, optional log name and optional parallel setting. EXPORT never runs this
+command, and editing a command preserves any other keys already present.
 
 ![BUILD command choice for a mapping](./screenshots/component-mapping-build-command.png)
 
@@ -83,8 +92,8 @@ is written until setup publishes the repository change.
 
 ### Folder browser and refresh
 
-The browser rescans the filesystem every time it renders. **Refresh folder list from
-disk** detects files added while setup is running. A separate remote-refresh action
+The browser rescans the filesystem every time it renders. **Refresh** (console:
+**Refresh folder list from disk**) detects files added while setup is running. A separate remote-refresh action
 fast-forwards a clean checkout after changes were committed and pushed elsewhere; it
 refuses to overwrite local changes.
 
@@ -111,7 +120,8 @@ build output.
 Setup uses a temporary clone or working tree of the selected application repository.
 Users can:
 
-1. Place files in that working tree and choose **Refresh folder list from disk**.
+1. Place files in that working tree and choose **Refresh** (console: **Refresh folder
+   list from disk**).
 2. Commit and push files from another checkout, then choose **Fetch `<branch>` from
    remote and refresh**.
 3. Enter a repository-relative path manually after the files exist.

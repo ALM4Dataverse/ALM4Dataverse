@@ -104,6 +104,13 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-plus" viewBox="0 0 20 20">
       <path d="M9.25 3.25h1.5v6h6v1.5h-6v6h-1.5v-6h-6v-1.5h6z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-folder" viewBox="0 0 20 20">
+      <path d="M2 5.5A1.5 1.5 0 0 1 3.5 4h3.6c.4 0 .78.16 1.06.44L9.4 5.68h7.1A1.5 1.5 0 0 1 18 7.18v7.32a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 14.5z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-file" viewBox="0 0 20 20">
+      <path d="M5 2.5A1.5 1.5 0 0 1 6.5 1h4.9L16 5.6v11.9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 5 17.5z" fill="currentColor" opacity="0.85"/>
+      <path d="M11.4 1.2 16 5.8h-3.1a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor"/>
+    </symbol>
     <symbol id="icon-mapping" viewBox="0 0 20 20">
       <path d="M7.2 4.1 5.8 5.5l3.2 3.2H3.5v2h5.5l-3.2 3.2 1.4 1.4 5.6-5.6zm5.6 1.4-1.4 1.4 1.4 1.4H15v4H7.5v2H17v-8h-.3z" fill="currentColor"/>
     </symbol>
@@ -2168,6 +2175,149 @@ body.device-signin #stage {
   color: var(--neutral-foreground-3);
 }
 
+
+.browse-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.browse-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.browse-crumb {
+  border: 0;
+  background: transparent;
+  color: var(--brand-foreground-1);
+  font: inherit;
+  font-size: 13px;
+  padding: 2px 4px;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.browse-crumb:hover,
+.browse-crumb:focus-visible {
+  background: var(--brand-background-2);
+}
+
+.browse-crumb.is-current {
+  color: var(--neutral-foreground-1);
+  font-weight: 600;
+  cursor: default;
+}
+
+.browse-crumb-sep {
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+}
+
+.browse-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.browse-path-form {
+  margin-bottom: 12px;
+}
+
+.browse-path-form .field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--neutral-foreground-2);
+}
+
+.browse-path-form .field-control {
+  display: flex;
+  gap: 8px;
+}
+
+.browse-path-form .field-input {
+  flex: 1;
+}
+
+.browse-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.browse-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-large);
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-1);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.browse-tile:hover,
+.browse-tile:focus-visible {
+  border-color: var(--brand-stroke-1);
+  background: var(--brand-background-2);
+  outline: none;
+}
+
+.browse-tile .browse-icon {
+  display: inline-flex;
+  color: var(--brand-foreground-1);
+}
+
+.browse-tile.is-file .browse-icon {
+  color: var(--neutral-foreground-2);
+}
+
+.browse-tile .browse-icon .icon {
+  width: 26px;
+  height: 26px;
+}
+
+.browse-name {
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.browse-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.browse-marker {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--brand-background-3);
+  color: var(--brand-foreground-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.browse-path {
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .busy-indicator {
   position: fixed;
   left: 50%;
@@ -2821,6 +2971,9 @@ $script:SetupWebUiJavaScript = @'
       case 'menu':
         html += renderMenu(prompt);
         break;
+      case 'browse':
+        html += renderBrowse(prompt);
+        break;
       case 'confirm':
         html += renderConfirm(prompt);
         break;
@@ -2938,6 +3091,65 @@ $script:SetupWebUiJavaScript = @'
       '<div class="choice-list" id="choice-list" role="listbox" aria-label="' + escapeAttribute(prompt.title || 'Options') + '">' + body + '</div>' +
       '<p class="field-hint no-results" id="choice-empty" hidden>No matching options. Try a different search.</p>' +
       promptFooter(prompt, '') + '</section>';
+  }
+
+  function renderBrowse(prompt) {
+    var current = prompt.path || '';
+    var crumbs = asArray(prompt.breadcrumbs);
+    var entries = asArray(prompt.entries);
+    var crumbHtml = crumbs.map(function (crumb, index) {
+      var label = escapeHtml(crumb.label || 'Repository root');
+      if (index === crumbs.length - 1) {
+        return '<span class="browse-crumb is-current" aria-current="location">' + label + '</span>';
+      }
+      return '<button class="browse-crumb" type="button" data-browse-enter="' + escapeAttribute(crumb.path || '') + '">' + label + '</button>';
+    }).join('<span class="browse-crumb-sep" aria-hidden="true">/</span>');
+
+    var tiles = entries.map(function (entry) {
+      var markers = asArray(entry.markers).map(function (marker) {
+        return '<span class="browse-marker">' + escapeHtml(marker) + '</span>';
+      }).join('');
+      var attribute = entry.directory ? 'data-browse-enter' : 'data-browse-select';
+      var parentPath = String(entry.path || '').indexOf('/') >= 0 ? String(entry.path).substring(0, String(entry.path).lastIndexOf('/')) : '';
+      return '<button class="browse-tile' + (entry.directory ? ' is-folder' : ' is-file') + '" type="button" role="option" aria-selected="false" ' + attribute + '="' + escapeAttribute(entry.path) + '">' +
+        '<span class="browse-icon" aria-hidden="true">' + icon(entry.directory ? 'folder' : 'file') + '</span>' +
+        '<span class="browse-name">' + escapeHtml(entry.name) + '</span>' +
+        (markers ? '<span class="browse-markers">' + markers + '</span>' : '') +
+        '<span class="browse-path">' + escapeHtml(entry.directory ? 'Folder' : 'File') + (parentPath ? ' in ' + escapeHtml(parentPath) : '') + '</span>' +
+        '</button>';
+    }).join('');
+
+    var errorHtml = prompt.error ? '<div class="field-error">' + escapeHtml(prompt.error) + '</div>' : '';
+    var useLabel = current ? 'Use this folder: ' + current : 'Use the repository root';
+    var upButton = current ? '<button class="btn btn-ghost" type="button" data-browse-up>Up one level</button>' : '';
+    var remoteButton = prompt.repositoryBranch
+      ? '<button class="btn btn-ghost" type="button" data-browse-remote>Fetch ' + escapeHtml(prompt.repositoryBranch) + ' and refresh</button>'
+      : '';
+    var filter = entries.length > 6
+      ? '<div class="field search-field"><label for="browse-filter">Filter this folder</label>' +
+        '<div class="search-control">' + icon('search', 'search-icon') +
+        '<input id="browse-filter" class="field-input search-input" type="search" autocomplete="off" placeholder="Type to filter files and folders" aria-describedby="browse-count" />' +
+        '<button class="search-clear" type="button" data-browse-clear-filter hidden>Clear</button></div>' +
+        '<span class="field-hint" id="browse-count">' + entries.length + ' entries</span></div>'
+      : '';
+
+    return '<section class="card">' + promptHeader(prompt, 'Browse repository') +
+      '<div class="browse-toolbar"><nav class="browse-crumbs" aria-label="Current folder">' + crumbHtml + '</nav>' +
+      '<div class="browse-actions">' + upButton +
+      '<button class="btn btn-ghost" type="button" data-browse-refresh>Refresh</button>' + remoteButton + '</div></div>' +
+      '<form class="browse-path-form" data-browse-form>' +
+      '<label class="field-label" for="browse-path">Path</label>' +
+      '<div class="field-control"><input id="browse-path" class="field-input" type="text" autocomplete="off" spellcheck="false" value="' + escapeAttribute(current) + '" placeholder="Type a repository-relative path" />' +
+      '<button class="btn btn-secondary" type="submit">Go</button></div></form>' +
+      filter +
+      '<div class="browse-grid" id="browse-grid" role="listbox" aria-label="Repository contents">' + tiles + '</div>' +
+      '<p class="field-hint no-results" id="browse-empty" hidden>No matching files or folders.</p>' +
+      (entries.length ? '' : '<p class="field-hint">This folder has no visible files or folders.</p>') +
+      errorHtml +
+      '<div class="prompt-actions"><button class="btn btn-primary" type="button" data-browse-use>' + escapeHtml(useLabel) + '</button>' +
+      (prompt.allowBack ? '<button class="btn btn-ghost" type="button" data-back>Back</button>' : '') +
+      (!prompt.allowBack && prompt.cancelLabel ? '<button class="btn btn-danger" type="button" data-cancel>' + escapeHtml(prompt.cancelLabel) + '</button>' : '') +
+      '</div></section>';
   }
 
   function renderConfirm(prompt) {
@@ -3281,6 +3493,8 @@ $script:SetupWebUiJavaScript = @'
       element = stage.querySelector('#prompt-value');
     } else if (prompt.kind === 'menu') {
       element = stage.querySelector('#choice-filter') || stage.querySelector('.choice');
+    } else if (prompt.kind === 'browse') {
+      element = stage.querySelector('#browse-filter') || stage.querySelector('.browse-tile') || stage.querySelector('[data-browse-use]');
     } else if (prompt.kind === 'review') {
       element = stage.querySelector('[data-review-done]');
     } else if (prompt.kind === 'diff') {
@@ -3332,6 +3546,39 @@ $script:SetupWebUiJavaScript = @'
       }
       if (target.hasAttribute('data-choice')) {
         submitChoice(Number(target.getAttribute('data-choice')));
+        return;
+      }
+      if (target.hasAttribute('data-browse-enter')) {
+        postAction({ action: 'enter', value: target.getAttribute('data-browse-enter') });
+        return;
+      }
+      if (target.hasAttribute('data-browse-select')) {
+        postAction({ action: 'select', value: target.getAttribute('data-browse-select') });
+        return;
+      }
+      if (target.hasAttribute('data-browse-up')) {
+        postAction({ action: 'up' });
+        return;
+      }
+      if (target.hasAttribute('data-browse-refresh')) {
+        postAction({ action: 'refresh' });
+        return;
+      }
+      if (target.hasAttribute('data-browse-remote')) {
+        postAction({ action: 'remote-refresh' });
+        return;
+      }
+      if (target.hasAttribute('data-browse-use')) {
+        postAction({ action: 'use-current' });
+        return;
+      }
+      if (target.hasAttribute('data-browse-clear-filter')) {
+        var browseFilterField = stage.querySelector('#browse-filter');
+        if (browseFilterField) {
+          browseFilterField.value = '';
+          browseFilterField.dispatchEvent(new Event('input', { bubbles: true }));
+          browseFilterField.focus();
+        }
         return;
       }
       if (target.hasAttribute('data-wizard-step')) {
@@ -3448,6 +3695,36 @@ $script:SetupWebUiJavaScript = @'
     });
 
     stage.addEventListener('input', function (event) {
+      if (!event.target || event.target.id !== 'browse-filter') {
+        if (!event.target || event.target.id !== 'prompt-value') {
+          return;
+        }
+      }
+      if (event.target.id === 'browse-filter') {
+        var browseText = event.target.value.trim().toLowerCase();
+        var browseTiles = Array.prototype.slice.call(stage.querySelectorAll('.browse-tile'));
+        var visibleTiles = 0;
+        browseTiles.forEach(function (tile) {
+          var matches = !browseText || tile.textContent.toLowerCase().indexOf(browseText) >= 0;
+          tile.hidden = !matches;
+          if (matches) {
+            visibleTiles++;
+          }
+        });
+        var browseCount = stage.querySelector('#browse-count');
+        if (browseCount) {
+          browseCount.textContent = browseText ? visibleTiles + ' of ' + browseTiles.length + ' entries' : browseTiles.length + ' entries';
+        }
+        var browseClear = stage.querySelector('[data-browse-clear-filter]');
+        if (browseClear) {
+          browseClear.hidden = !browseText;
+        }
+        var browseEmpty = stage.querySelector('#browse-empty');
+        if (browseEmpty) {
+          browseEmpty.hidden = visibleTiles > 0 || !browseText;
+        }
+        return;
+      }
       if (!event.target || event.target.id !== 'prompt-value') {
         return;
       }
@@ -3458,6 +3735,12 @@ $script:SetupWebUiJavaScript = @'
     });
 
     stage.addEventListener('submit', function (event) {
+      if (event.target.matches('[data-browse-form]')) {
+        event.preventDefault();
+        var browsePathField = stage.querySelector('#browse-path');
+        postAction({ action: 'manual', value: browsePathField ? browsePathField.value : '' });
+        return;
+      }
       if (!event.target.matches('[data-text-form]')) {
         return;
       }
@@ -3469,6 +3752,14 @@ $script:SetupWebUiJavaScript = @'
     document.addEventListener('keydown', function (event) {
       var tag = (event.target && event.target.tagName) || '';
       var isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (event.key === 'Escape' && event.target && event.target.id === 'browse-filter' && event.target.value) {
+        event.preventDefault();
+        var clearBrowseFilter = stage.querySelector('[data-browse-clear-filter]');
+        if (clearBrowseFilter) {
+          clearBrowseFilter.click();
+        }
+        return;
+      }
       if (event.key === 'Escape' && event.target && event.target.id === 'choice-filter' && event.target.value) {
         event.preventDefault();
         var clearFilter = stage.querySelector('[data-clear-filter]');
@@ -3492,6 +3783,29 @@ $script:SetupWebUiJavaScript = @'
           cancel.click();
         }
         return;
+      }
+      if (!isTyping && stage.querySelector('.browse-grid')) {
+        var browseTiles = Array.prototype.slice.call(stage.querySelectorAll('.browse-tile:not([hidden])'));
+        if (browseTiles.length) {
+          var browseIndex = browseTiles.indexOf(document.activeElement);
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            var nextBrowse = browseIndex + 1;
+            browseTiles[nextBrowse >= browseTiles.length ? 0 : nextBrowse].focus();
+            return;
+          }
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            var previousBrowse = browseIndex - 1;
+            browseTiles[previousBrowse < 0 ? browseTiles.length - 1 : previousBrowse].focus();
+            return;
+          }
+          if (event.key === 'Enter' && browseIndex >= 0) {
+            event.preventDefault();
+            browseTiles[browseIndex].click();
+            return;
+          }
+        }
       }
       if (event.target && event.target.id === 'choice-filter') {
         var firstVisibleChoice = stage.querySelector('.choice:not(.is-dimmed):not([hidden])');

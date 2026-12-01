@@ -459,9 +459,9 @@
             @{ Action = 'Wait'; Text = 'Add an asset'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Add an asset' }
             @{ Action = 'Wait'; Text = 'Choose an asset file or folder - repository root'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Folder: scripts' }
-            @{ Action = 'Wait'; Text = 'Select current folder: scripts'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Select current folder: scripts' }
+            @{ Action = 'Select'; Text = 'Open folder: scripts' }
+            @{ Action = 'Wait'; Text = 'Use this folder: scripts'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Use this folder: scripts' }
             @{ Action = 'Wait'; Text = 'Remove an asset'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Back to assets and hooks' }
             @{ Action = 'Wait'; Text = 'Edit hook stage: postDeploy'; TimeoutSeconds = 60 }
@@ -472,9 +472,9 @@
             @{ Action = 'Wait'; Text = 'Choose a postDeploy script'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Browse repository files' }
             @{ Action = 'Wait'; Text = 'Choose a postDeploy script - repository root'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Folder: scripts' }
+            @{ Action = 'Select'; Text = 'Open folder: scripts' }
             @{ Action = 'Wait'; Text = 'Choose a postDeploy script - scripts'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'File: e2e-post-deploy.ps1' }
+            @{ Action = 'Select'; Text = 'Select file: e2e-post-deploy.ps1' }
             @{ Action = 'Wait'; Text = 'Remove a script'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Back to assets and hooks' }
             @{ Action = 'Wait'; Text = 'Edit hook stage: preBuild'; TimeoutSeconds = 60 }

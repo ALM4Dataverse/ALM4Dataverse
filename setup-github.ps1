@@ -552,6 +552,7 @@ $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider GitHub)
+    Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1') -Heading 'Configuration ownership'
 }
 
 # ---------------------------------------------------------------------
@@ -849,7 +850,6 @@ $initialSetupSteps += [pscustomobject]@{
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
 $enableEnvironmentApprovals = $false
-$environmentApprovalReviewerIds = @()
 if ($ApplyConfig) {
     $useGitHubEnvironments = if ($existingConfiguration.Contains('GitHubUseEnvironments')) {
         if ($existingConfiguration.GitHubUseEnvironments -isnot [bool]) {
@@ -910,9 +910,6 @@ else {
         if ($environmentCapabilities.ApprovalsAvailable) {
             $enableEnvironmentApprovals = $true
             $deploymentPromotionMode = 'environment-approval'
-            if ($script:ghUserId) {
-                $environmentApprovalReviewerIds = @($script:ghUserId)
-            }
         }
 
         Write-Host 'Existing repository configuration already uses GitHub environments, so setup will preserve that as the baseline.' -ForegroundColor Green
@@ -933,9 +930,6 @@ else {
         if ($environmentCapabilities.ApprovalsAvailable) {
             $enableEnvironmentApprovals = $true
             $deploymentPromotionMode = 'environment-approval'
-            if ($script:ghUserId) {
-                $environmentApprovalReviewerIds = @($script:ghUserId)
-            }
 
             Write-Host "GitHub environments and required reviewers are available. Setup will configure environment credentials and approval gates." -ForegroundColor Green
         }
@@ -982,9 +976,6 @@ else {
             if ($enableEnvironmentApprovals -and (-not $useGitHubEnvironments -or -not $environmentCapabilities.ApprovalsAvailable)) {
                 throw 'alm-config.psd1 selects environment-approval promotion, but GitHub environments with required reviewers are unavailable.'
             }
-            if ($enableEnvironmentApprovals -and $script:ghUserId) {
-                $environmentApprovalReviewerIds = @($script:ghUserId)
-            }
         }
 
         if ($existingConfiguration.Contains('GitHubUseImmutableWifSubject')) {
@@ -1003,6 +994,28 @@ $providerOptions = [ordered]@{
     GitHubUseImmutableWifSubject        = [bool]$useImmutableWifSubject
 }
 
+$approvalsAvailable = [bool](Get-OptionalObjectPropertyValue -InputObject $environmentCapabilities -PropertyName 'ApprovalsAvailable')
+$branchCredentialsConfigured = @(
+    $existingSetupState.BranchStates | Where-Object {
+        $_.DevEnvironmentConfiguration -or @($_.DeploymentEnvironments).Count -gt 0
+    }
+).Count -gt 0
+$initialSetupSteps += [pscustomobject]@{
+    Name = 'Configure GitHub deployment strategy'
+    HelpDocRelativePath = 'docs/config/github-secrets.md'
+    Summary = { Get-SetupGitHubDeploymentStrategySummary -ProviderOptions $providerOptions }
+    Action = {
+        [void](Invoke-SetupGitHubDeploymentStrategyEditor `
+            -ProviderOptions $providerOptions `
+            -ApprovalsAvailable $approvalsAvailable `
+            -ApplyConfig:$ApplyConfig `
+            -BranchCredentialsConfigured $branchCredentialsConfigured `
+            -RepositoryDisplayName $repoFullName)
+    }
+    IsComplete = $true
+    IsLocked = [bool]$ApplyConfig
+}
+
 Write-Host "DEPLOY workflow promotion mode: $deploymentPromotionMode" -ForegroundColor DarkGray
 
 $postApplyAction = $null
@@ -1018,10 +1031,14 @@ if (-not $ApplyConfig) {
             -RepoFullName $repoFullName `
             -RepoOwnerId $repoOwnerId `
             -RepoId $repoId `
-            -UseGitHubEnvironments $useGitHubEnvironments `
-            -UseRepositoryVariablePrefix $useRepositoryVariablePrefix `
-            -EnableEnvironmentApprovals $enableEnvironmentApprovals `
-            -RequiredReviewerIds $environmentApprovalReviewerIds
+            -UseGitHubEnvironments ([bool]$providerOptions['GitHubUseEnvironments']) `
+            -UseRepositoryVariablePrefix ([bool]$providerOptions['GitHubUseRepositoryVariablePrefix']) `
+            -EnableEnvironmentApprovals ([string]$providerOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
+            -RequiredReviewerIds @(
+                if ([string]$providerOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval' -and $script:ghUserId) {
+                    $script:ghUserId
+                }
+            )
     }
 }
 
@@ -1057,8 +1074,6 @@ try {
         -SharedWorkflowRepositoryState $script:sharedWorkflowRepositoryState `
         -UpstreamGitSource $upstreamGitSource `
         -ALM4DataverseRef $ALM4DataverseRef `
-        -UseGitHubEnvironments $useGitHubEnvironments `
-        -DeploymentPromotionMode $deploymentPromotionMode `
         -ProviderOptions $providerOptions `
         -PrerequisiteSteps $initialSetupSteps `
         -PostApplyAction $postApplyAction `
@@ -1068,9 +1083,9 @@ try {
         -PreviewOnly:$PreviewOnly `
         -SkipChangeReview:$headlessMode `
         -Commit:$Commit `
-        -UseRepositoryVariablePrefix $useRepositoryVariablePrefix `
-        -EnableEnvironmentApprovals $enableEnvironmentApprovals `
-        -RequiredReviewerIds $environmentApprovalReviewerIds
+        -RequiredReviewerIds @(
+            if ($script:ghUserId) { $script:ghUserId }
+        )
 }
 catch {
     if (
@@ -1130,8 +1145,8 @@ Show-SetupCompletionScreen `
         'Configured branches'     = [string]$branchStates.Count
         'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($solutionSourceBranch)) { '<none>' } else { $solutionSourceBranch })
         'Repository publish'      = (Get-GitHubPublishSummaryText -PublishResults $repoPublishResults)
-        'Promotion mode'          = $deploymentPromotionMode
-        'Credential storage'      = $(if ($useGitHubEnvironments) { 'GitHub environments' } elseif ($useRepositoryVariablePrefix) { 'Environment-prefixed repository variables + environment secrets' } else { 'Unprefixed repository variables + environment secrets' })
+        'Promotion mode'          = [string]$providerOptions['GitHubDeploymentPromotionMode']
+        'Credential storage'      = $(if ([bool]$providerOptions['GitHubUseEnvironments']) { 'GitHub environments' } elseif ([bool]$providerOptions['GitHubUseRepositoryVariablePrefix']) { 'Environment-prefixed repository variables + environment secrets' } else { 'Unprefixed repository variables + environment secrets' })
         'BUILD validation'        = $(if ($buildValidationEnabled) { 'Enabled' } else { 'Disabled' })
         'BUILD validation environments' = $(if ($enabledBuildBranchStates.Count -gt 0) { @($enabledBuildBranchStates | ForEach-Object { "$($_.BranchName): $($_.BuildValidationEnvironmentName)" }) -join '; ' } else { '<none>' })
         'Configured environments' = [string]$allConfiguredEnvironments.Count

@@ -1476,7 +1476,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
                 PublishPlan = $script:publishPlan; CopyRoot = (Join-Path $repoRoot 'copy-to-your-repo')
                 Solutions = @(@{ name = 'Example'; deployUnmanaged = $false })
                 DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST' })
-                BuildValidationEnabled = $true; BuildValidationEnvironmentName = 'Build'; BuildValidationBaselineRelease = '@TEST'
+                BuildValidationEnabled = $true; BuildValidationEnvironmentName = 'Build'
             }
             if ($Provider -eq 'GitHub') {
                 $script:publicationHelper = 'Publish-GitHubBranchSetupChange'
