@@ -1119,6 +1119,41 @@ function Get-CaptureScene {
             WebWaitText = 'GitHub OIDC subject format for'
         },
         [pscustomobject]@{
+            Name = 'azdo-advanced-settings'
+            Provider = 'azdo'
+            ExpectedText = 'Advanced Azure DevOps settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'runtime-dependency-pac-cli'
+            Provider = 'common'
+            ExpectedText = 'PAC CLI version (current:'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'runtime-dependency-node'
+            Provider = 'common'
+            ExpectedText = 'Node.js version (current:'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'runtime-dependency-modules'
+            Provider = 'common'
+            ExpectedText = 'PowerShell module dependencies'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'runtime-dependency-nuget'
+            Provider = 'common'
+            ExpectedText = 'NuGet dependencies'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'github-deployment-environment-selection'
             Provider = 'github'
             ExpectedText = 'Contoso Test'
@@ -2920,6 +2955,30 @@ switch ($scene) {
                 IsComplete = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'PAC CLI version'
+                Summary = 'Shared default (2.16.1)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Node.js version'
+                Summary = 'Shared default (26)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'PowerShell module dependencies'
+                Summary = '2 shared module(s)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'NuGet dependencies'
+                Summary = '1 shared package(s)'
+                IsComplete = $true
+                Action = {}
+            }
         )
         Invoke-SetupWizard `
             -Title 'Advanced GitHub settings' `
@@ -2928,6 +2987,74 @@ switch ($scene) {
             -ApplyActionName 'Back to setup' `
             -ReturnToCaller `
             -HelpDocRelativePath 'docs/config/github-secrets.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'azdo-advanced-settings' {
+        $advancedSteps = @(
+            [pscustomobject]@{
+                Name = 'PAC CLI version'
+                Summary = 'Shared default (2.16.1)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Node.js version'
+                Summary = 'Shared default (26)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'PowerShell module dependencies'
+                Summary = '2 shared module(s)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'NuGet dependencies'
+                Summary = '1 shared package(s)'
+                IsComplete = $true
+                Action = {}
+            }
+        )
+        Invoke-SetupWizard `
+            -Title 'Advanced Azure DevOps settings' `
+            -Steps $advancedSteps `
+            -ApplyAction { return $true } `
+            -ApplyActionName 'Back to setup' `
+            -ReturnToCaller `
+            -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    { $_ -in @('runtime-dependency-pac-cli', 'runtime-dependency-node', 'runtime-dependency-modules', 'runtime-dependency-nuget') } {
+        $captureDependencyDefaults = [pscustomobject]@{
+            IsAvailable        = $true
+            PacCliVersion      = '2.16.1'
+            NodeVersion        = '26'
+            ScriptDependencies = [ordered]@{
+                'Rnwood.Dataverse.Data.PowerShell' = '3.5.5'
+                'Az.Accounts'                      = '5.5.0'
+            }
+            NuGetDependencies  = [ordered]@{ DotLiquid = '2.3.260' }
+        }
+        $captureDependencies = [pscustomobject]@{
+            PacCliVersion                = '2.15.0'
+            NodeVersion                  = '22'
+            ScriptDependencies           = [ordered]@{ 'PnP.PowerShell' = '1.12.0' }
+            NuGetDependencies            = [ordered]@{ 'Newtonsoft.Json' = '13.0.3' }
+            ScriptDependenciesShapeError = ''
+            NuGetDependenciesShapeError  = ''
+        }
+        $dependencyItem = switch ($scene) {
+            'runtime-dependency-pac-cli' { 'PacCliVersion' }
+            'runtime-dependency-node' { 'NodeVersion' }
+            'runtime-dependency-modules' { 'ScriptDependencies' }
+            'runtime-dependency-nuget' { 'NuGetDependencies' }
+        }
+        Invoke-SetupRuntimeDependencyEditor `
+            -Item $dependencyItem `
+            -Configuration $captureDependencies `
+            -Defaults $captureDependencyDefaults `
+            -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'github-oidc-identity' {

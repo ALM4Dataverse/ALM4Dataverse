@@ -161,6 +161,8 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -209,6 +211,8 @@ function Get-AzDoSetupArtifactsPreview {
             -BuildValidationEnvironments $buildValidationEnvironments `
             -SetupSettings $settings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
+            -RuntimeDependencies $RuntimeDependencies `
+            -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -273,6 +277,19 @@ function Invoke-AzDoBranchAwareSetupApply {
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
+    $runtimeDependencies = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependenciesChanged')) {
+        Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
+    }
+    else {
+        $null
+    }
+    # Validate the effective selection even when the user did not edit it: apply must not
+    # publish a hand-edited value that dependent jobs reject.
+    $runtimeDependencyConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
+    if ($null -ne $runtimeDependencyConfiguration) {
+        [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
+    }
     if ($null -ne $assetsAndHooks) {
         $dataPaths = @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $MainRepoWorkingRoot -Configuration $assetsAndHooks -DataPath $dataPaths | Where-Object { $_.Severity -eq 'Error' })
@@ -324,6 +341,8 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -BuildValidationEnvironments $buildValidationEnvironments `
                 -SetupSettings $setupSettings `
                 -SolutionCheckerSettings $solutionCheckerSettings `
+                -RuntimeDependencies $runtimeDependencies `
+                -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 

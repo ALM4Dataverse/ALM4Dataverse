@@ -1,0 +1,1197 @@
+function Get-SetupRuntimeDependencyVersionError {
+    <#
+    .SYNOPSIS
+        Returns why one runtime dependency version selector is invalid, or nothing.
+    .DESCRIPTION
+        Mirrors the selectors the pipeline dependency installer accepts. PAC CLI and
+        PowerShell module versions also accept '' for the latest stable release and
+        'prerelease' for the latest prerelease. Node.js accepts a major version or an
+        exact major.minor.patch release. NuGet packages and module pins must be exact
+        versions; wildcards and ranges are rejected before setup writes them.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependency', 'NuGetDependency')][string]$Kind,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value
+    )
+
+    $trimmed = if ($null -eq $Value) { '' } else { $Value.Trim() }
+    switch ($Kind) {
+        'PacCliVersion' {
+            if ($trimmed -eq '' -or $trimmed -eq 'prerelease') { return $null }
+            if ($trimmed -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?$') { return $null }
+            return "PAC CLI version '$Value' is invalid. Use '' for the latest stable release, 'prerelease', or an exact version such as '2.16.1'."
+        }
+        'NodeVersion' {
+            # The installer strips a leading v, so an existing hand-edited value with
+            # one remains valid even though the editor writes the normalized form.
+            $normalized = $trimmed -replace '^[vV]', ''
+            if ($normalized -match '^\d+$' -or $normalized -match '^\d+\.\d+\.\d+$') { return $null }
+            return "Node.js version '$Value' is invalid. Use a major version such as '26' or an exact version such as '26.0.0'."
+        }
+        'ScriptDependency' {
+            if ($trimmed -eq '' -or $trimmed -eq 'prerelease') { return $null }
+            if ($trimmed -match '^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?$') { return $null }
+            return "PowerShell module version '$Value' is invalid. Use '' for the latest stable release, 'prerelease', or an exact version such as '2.12.1' or '1.0.0-beta.1'."
+        }
+        'NuGetDependency' {
+            if ($trimmed -match '^\d+(?:\.\d+){1,3}(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?(?:\+[0-9A-Za-z][0-9A-Za-z\.-]*)?$') { return $null }
+            return "NuGet package version '$Value' is invalid. Use an exact version such as '2.3.260'."
+        }
+    }
+}
+
+function ConvertTo-SetupRuntimeDependencyNumericVersion {
+    # Returns the numeric part of an exact version for shared-default compatibility
+    # checks. Selectors such as '' and 'prerelease' have no comparable numeric value.
+    [CmdletBinding()]
+    [OutputType([version])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Value)
+
+    if ([string]::IsNullOrWhiteSpace($Value)) { return $null }
+    $numericPart = ($Value.Trim() -split '-', 2)[0]
+    try {
+        return [version]$numericPart
+    }
+    catch {
+        return $null
+    }
+}
+
+function ConvertTo-SetupRuntimeDependencyMap {
+    <#
+    .SYNOPSIS
+        Reads one configured dependency map and records an invalid shape.
+    .DESCRIPTION
+        Keeps entry order and converts values to text because the runtime stringifies
+        them. A non-hashtable value cannot be edited entry-by-entry, so it is replaced
+        by an empty map and the error is reported until the editor writes a valid map.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowNull()]$Value,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($null -eq $Value) {
+        return [pscustomobject]@{ Entries = [ordered]@{}; ShapeError = '' }
+    }
+    if ($Value -isnot [System.Collections.IDictionary]) {
+        return [pscustomobject]@{
+            Entries    = [ordered]@{}
+            ShapeError = "$Name must be a hashtable of names and exact versions."
+        }
+    }
+
+    $entries = [ordered]@{}
+    foreach ($key in $Value.Keys) {
+        $entries[[string]$key] = if ($null -eq $Value[$key]) { '' } else { [string]$Value[$key] }
+    }
+    return [pscustomobject]@{ Entries = $entries; ShapeError = '' }
+}
+
+function Get-SetupRuntimeDependencyDefaults {
+    <#
+    .SYNOPSIS
+        Reads the shared runtime versions that an omitted application override inherits.
+    .DESCRIPTION
+        Loads alm-config-defaults.psd1 from the ALM4Dataverse checkout. Setup treats a
+        missing key in the application configuration as an inheritance; the defaults
+        keep the effective values and power the reset actions. A missing file is
+        reported through IsAvailable instead of failing the setup menu, so a partial
+        download still lets most of setup run.
+    .PARAMETER Path
+        Explicit defaults file used by tests. Defaults to the checkout's file.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete shared defaults set as one value.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][string]$Path)
+
+    $defaultsPath = if (-not [string]::IsNullOrWhiteSpace($Path)) {
+        $Path
+    }
+    elseif ($script:SetupRepositoryRoot) {
+        Join-Path $script:SetupRepositoryRoot 'alm-config-defaults.psd1'
+    }
+    else {
+        $null
+    }
+
+    $defaults = [pscustomobject]@{
+        SourcePath        = [string]$defaultsPath
+        IsAvailable       = $false
+        PacCliVersion     = ''
+        NodeVersion       = ''
+        ScriptDependencies = [ordered]@{}
+        NuGetDependencies = [ordered]@{}
+    }
+    if ([string]::IsNullOrWhiteSpace($defaultsPath) -or -not (Test-Path -LiteralPath $defaultsPath -PathType Leaf)) {
+        return $defaults
+    }
+
+    $config = Import-PowerShellDataFile -LiteralPath $defaultsPath
+    if ($config.ContainsKey('pacCliVersion') -and $null -ne $config.pacCliVersion) {
+        $defaults.PacCliVersion = [string]$config.pacCliVersion
+    }
+    if ($config.ContainsKey('nodeVersion') -and $null -ne $config.nodeVersion) {
+        $defaults.NodeVersion = [string]$config.nodeVersion
+    }
+    if ($config.ContainsKey('scriptDependencies')) {
+        $defaults.ScriptDependencies = (ConvertTo-SetupRuntimeDependencyMap -Value $config.scriptDependencies -Name 'scriptDependencies').Entries
+    }
+    if ($config.ContainsKey('nugetDependencies')) {
+        $defaults.NuGetDependencies = (ConvertTo-SetupRuntimeDependencyMap -Value $config.nugetDependencies -Name 'nugetDependencies').Entries
+    }
+    $defaults.IsAvailable = $true
+    return $defaults
+}
+
+function Get-SetupRuntimeDependencyConfiguration {
+    <#
+    .SYNOPSIS
+        Reads the runtime dependency values from an imported alm-config.psd1 hashtable.
+    .DESCRIPTION
+        Returns explicit application values only. Null or missing scalar values mean
+        the shared default applies; the reset actions restore that state. Every
+        configured map entry is retained with its original text so an unrelated setup
+        change never rewrites a hand-edited version.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Config)
+
+    $pacCliVersion = $null
+    $nodeVersion = $null
+    if ($Config) {
+        if ($Config.Contains('pacCliVersion') -and $null -ne $Config['pacCliVersion']) {
+            $pacCliVersion = [string]$Config['pacCliVersion']
+        }
+        if ($Config.Contains('nodeVersion') -and $null -ne $Config['nodeVersion']) {
+            $nodeVersion = [string]$Config['nodeVersion']
+        }
+    }
+
+    $scriptDependencies = [ordered]@{}
+    $scriptDependencyShapeError = ''
+    $nugetDependencies = [ordered]@{}
+    $nugetDependencyShapeError = ''
+    if ($Config) {
+        if ($Config.Contains('scriptDependencies')) {
+            $scriptMap = ConvertTo-SetupRuntimeDependencyMap -Value $Config['scriptDependencies'] -Name 'scriptDependencies'
+            $scriptDependencies = $scriptMap.Entries
+            $scriptDependencyShapeError = $scriptMap.ShapeError
+        }
+        if ($Config.Contains('nugetDependencies')) {
+            $nugetMap = ConvertTo-SetupRuntimeDependencyMap -Value $Config['nugetDependencies'] -Name 'nugetDependencies'
+            $nugetDependencies = $nugetMap.Entries
+            $nugetDependencyShapeError = $nugetMap.ShapeError
+        }
+    }
+
+    return [pscustomobject]@{
+        PacCliVersion                 = $pacCliVersion
+        NodeVersion                   = $nodeVersion
+        ScriptDependencies            = $scriptDependencies
+        NuGetDependencies             = $nugetDependencies
+        ScriptDependenciesShapeError  = $scriptDependencyShapeError
+        NuGetDependenciesShapeError   = $nugetDependencyShapeError
+    }
+}
+
+function Copy-SetupRuntimeDependencyConfiguration {
+    <#
+    .SYNOPSIS
+        Copies a dependency configuration so an editor can be compared with its input.
+    .DESCRIPTION
+        Scalars and map entries are copied into fresh ordered maps; the returned object
+        shares no mutable state with the source.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][pscustomobject]$Configuration)
+
+    $scriptDependencies = [ordered]@{}
+    foreach ($moduleName in $Configuration.ScriptDependencies.Keys) {
+        $scriptDependencies[[string]$moduleName] = [string]$Configuration.ScriptDependencies[$moduleName]
+    }
+    $nugetDependencies = [ordered]@{}
+    foreach ($packageId in $Configuration.NuGetDependencies.Keys) {
+        $nugetDependencies[[string]$packageId] = [string]$Configuration.NuGetDependencies[$packageId]
+    }
+    return [pscustomobject]@{
+        PacCliVersion                = $Configuration.PacCliVersion
+        NodeVersion                  = $Configuration.NodeVersion
+        ScriptDependencies           = $scriptDependencies
+        NuGetDependencies            = $nugetDependencies
+        ScriptDependenciesShapeError = [string]$Configuration.ScriptDependenciesShapeError
+        NuGetDependenciesShapeError  = [string]$Configuration.NuGetDependenciesShapeError
+    }
+}
+
+function Get-SetupRuntimeDependencyDefaultValue {
+    # Case-insensitive lookup because module and package identifiers are compared
+    # without regard to case by their installers.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Map,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    foreach ($configuredName in $Map.Keys) {
+        if ([string]$configuredName -ieq $Name) {
+            return [string]$Map[$configuredName]
+        }
+    }
+    return $null
+}
+
+function Get-SetupRuntimeDependencyIssue {
+    <#
+    .SYNOPSIS
+        Validates runtime dependency selections and reports compatibility risks.
+    .DESCRIPTION
+        Errors stop setup because the pipeline installer rejects the same shape or
+        selector. Warnings describe consequences that remain valid choices: overriding
+        a shared default changes every consuming job, BUILD pins the resolved version in
+        scriptDependencies.lock.json, and a first use of a new version may download
+        uncached modules, PAC or NuGet libraries. Lowering a shared module below its
+        bundled minimum is an error because dependency installation fails that job.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults
+    )
+
+    $issues = [System.Collections.Generic.List[object]]::new()
+    $defaultsAvailable = $null -ne $Defaults -and [bool]$Defaults.IsAvailable
+
+    if (-not [string]::IsNullOrWhiteSpace([string]$Configuration.ScriptDependenciesShapeError)) {
+        $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = [string]$Configuration.ScriptDependenciesShapeError })
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Configuration.NuGetDependenciesShapeError)) {
+        $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = [string]$Configuration.NuGetDependenciesShapeError })
+    }
+
+    if ($null -ne $Configuration.PacCliVersion) {
+        $versionError = Get-SetupRuntimeDependencyVersionError -Kind PacCliVersion -Value $Configuration.PacCliVersion
+        if ($versionError) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'pacCliVersion'; Message = $versionError })
+        }
+        elseif ($defaultsAvailable -and $Configuration.PacCliVersion.Trim() -ne ([string]$Defaults.PacCliVersion).Trim()) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'pacCliVersion'; Message = "PAC CLI is overridden to '$($Configuration.PacCliVersion)'. BUILD records the installed version in scriptDependencies.lock.json, and every job that runs installdependencies.ps1 may download it when the tools cache misses." })
+        }
+    }
+    elseif ($defaultsAvailable -and [string]::IsNullOrWhiteSpace([string]$Defaults.PacCliVersion)) {
+        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'pacCliVersion'; Message = 'Neither the application configuration nor the shared defaults pin PAC CLI, so each job resolves the latest stable release.' })
+    }
+
+    if ($null -ne $Configuration.NodeVersion) {
+        $versionError = Get-SetupRuntimeDependencyVersionError -Kind NodeVersion -Value $Configuration.NodeVersion
+        if ($versionError) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nodeVersion'; Message = $versionError })
+        }
+        elseif ($defaultsAvailable -and $Configuration.NodeVersion.Trim() -ne ([string]$Defaults.NodeVersion).Trim()) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nodeVersion'; Message = "Node.js is overridden to '$($Configuration.NodeVersion)'. Only BUILD and IMPORT install it, and only when a solution configures codeApps; the first job may download the release when the tools cache misses." })
+        }
+    }
+    elseif ($defaultsAvailable -and [string]::IsNullOrWhiteSpace([string]$Defaults.NodeVersion)) {
+        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nodeVersion'; Message = 'Neither the application configuration nor the shared defaults set nodeVersion, so BUILD and IMPORT fail when a solution configures codeApps.' })
+    }
+
+    $scriptDependencyNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($moduleName in $Configuration.ScriptDependencies.Keys) {
+        $version = [string]$Configuration.ScriptDependencies[$moduleName]
+        if ([string]::IsNullOrWhiteSpace([string]$moduleName)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = 'A PowerShell module dependency has an empty module name.' })
+            continue
+        }
+        if (-not $scriptDependencyNames.Add([string]$moduleName)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = "PowerShell module '$moduleName' is listed more than once with different casing." })
+            continue
+        }
+
+        $versionError = Get-SetupRuntimeDependencyVersionError -Kind ScriptDependency -Value $version
+        if ($versionError) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = "Module '$moduleName': $versionError" })
+            continue
+        }
+        if (-not $defaultsAvailable) { continue }
+
+        $sharedVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.ScriptDependencies -Name $moduleName
+        if ($null -eq $sharedVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' is not provided by the shared defaults. Every job that runs installdependencies.ps1 installs it, and BUILD records the resolved version in scriptDependencies.lock.json." })
+            continue
+        }
+
+        $sharedNumericVersion = ConvertTo-SetupRuntimeDependencyNumericVersion -Value $sharedVersion
+        $configuredNumericVersion = ConvertTo-SetupRuntimeDependencyNumericVersion -Value $version
+        if ($null -ne $sharedNumericVersion -and $null -ne $configuredNumericVersion -and $configuredNumericVersion -lt $sharedNumericVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'scriptDependencies'; Message = "Module '$moduleName' is pinned to '$version', which is lower than the shared minimum '$sharedVersion'. Dependency installation fails when the installed version is below the shared default." })
+        }
+        elseif ($null -eq $configuredNumericVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' uses the floating selector '$version'. The selected release must still be at least the shared minimum '$sharedVersion', and BUILD records the exact outcome in scriptDependencies.lock.json." })
+        }
+        elseif ([string]$version -ne [string]$sharedVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'scriptDependencies'; Message = "Module '$moduleName' overrides the shared default '$sharedVersion' with '$version'. Every job that runs installdependencies.ps1 uses it; rebuild before deploying so the lock file records the change." })
+        }
+    }
+
+    $nugetDependencyNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($packageId in $Configuration.NuGetDependencies.Keys) {
+        $version = [string]$Configuration.NuGetDependencies[$packageId]
+        if ([string]::IsNullOrWhiteSpace([string]$packageId)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = 'A NuGet dependency has an empty package identifier.' })
+            continue
+        }
+        if ([string]$packageId -notmatch '^[A-Za-z0-9][A-Za-z0-9\._-]*$') {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = "NuGet package identifier '$packageId' must start with a letter or digit and contain only letters, digits, dots, underscores or hyphens." })
+            continue
+        }
+        if (-not $nugetDependencyNames.Add([string]$packageId)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId' is listed more than once with different casing." })
+            continue
+        }
+
+        $versionError = Get-SetupRuntimeDependencyVersionError -Kind NuGetDependency -Value $version
+        if ($versionError) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId': $versionError" })
+            continue
+        }
+        if (-not $defaultsAvailable) { continue }
+
+        $sharedVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.NuGetDependencies -Name $packageId
+        if ($null -eq $sharedVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId' is not provided by the shared defaults. Every job downloads it unless the tools cache has that exact version, and the package must contain an assembly named '$packageId'." })
+        }
+        elseif ([string]$version -ne [string]$sharedVersion) {
+            $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nugetDependencies'; Message = "NuGet package '$packageId' overrides the shared default '$sharedVersion' with '$version'. The tools cache is keyed by version, so the first job with the new version downloads it." })
+        }
+    }
+
+    if (-not $defaultsAvailable) {
+        $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'sharedDefaults'; Message = 'The shared alm-config-defaults.psd1 could not be read. Omitted values will not inherit a shared default, and reset actions remove the application override.' })
+    }
+
+    return $issues.ToArray()
+}
+
+function Get-SetupRuntimeDependencyWarning {
+    <#
+    .SYNOPSIS
+        Returns the setup-map warning for runtime dependency errors, or an empty string.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults
+    )
+
+    $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $Configuration -Defaults $Defaults | Where-Object { $_.Severity -eq 'Error' })
+    if ($errors.Count -eq 0) {
+        return ''
+    }
+    return "Fix $($errors.Count) runtime dependency issue(s) before applying: $($errors[0].Message)"
+}
+
+function Assert-SetupRuntimeDependencyConfiguration {
+    <#
+    .SYNOPSIS
+        Throws when a runtime dependency configuration would fail the pipeline installer.
+    .DESCRIPTION
+        Preview and apply call this before writing so a hand-edited invalid value cannot
+        reach the repository. It returns true for a valid configuration.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults
+    )
+
+    $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $Configuration -Defaults $Defaults | Where-Object { $_.Severity -eq 'Error' })
+    if ($errors.Count -gt 0) {
+        throw "Runtime dependencies have $($errors.Count) invalid value(s); fix them before applying: $($errors[0].Message)"
+    }
+    return $true
+}
+
+function Get-SetupRuntimeDependencyDisplayValue {
+    # Scalars need selector names rather than an empty menu row.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value
+    )
+
+    if ($null -eq $Value) { return 'not set' }
+    if ([string]::IsNullOrWhiteSpace($Value)) { return 'latest stable' }
+    if ($Value.Trim() -eq 'prerelease') { return 'prerelease' }
+    return $Value.Trim()
+}
+
+function Get-SetupRuntimeDependencyStepSummary {
+    <#
+    .SYNOPSIS
+        Summarizes one runtime dependency item for the Advanced submenu.
+    .DESCRIPTION
+        Explicit values are shown with the shared default they replace, so a revisited
+        submenu identifies which choices belong to the repository.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults
+    )
+
+    $defaultsAvailable = $null -ne $Defaults -and [bool]$Defaults.IsAvailable
+    switch ($Item) {
+        'PacCliVersion' {
+            if ($null -eq $Configuration.PacCliVersion) {
+                if ($defaultsAvailable) { return "Shared default ($(Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.PacCliVersion))" }
+                return 'Not set'
+            }
+            return Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.PacCliVersion
+        }
+        'NodeVersion' {
+            if ($null -eq $Configuration.NodeVersion) {
+                if ($defaultsAvailable) { return "Shared default ($(Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.NodeVersion))" }
+                return 'Not set'
+            }
+            return Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.NodeVersion
+        }
+        'ScriptDependencies' {
+            $entries = @($Configuration.ScriptDependencies.Keys)
+            if ($entries.Count -eq 0) {
+                $sharedCount = if ($defaultsAvailable) { @($Defaults.ScriptDependencies.Keys).Count } else { 0 }
+                if ($sharedCount -gt 0) { return "$sharedCount shared module(s)" }
+                return 'No modules'
+            }
+            return (@($entries | ForEach-Object { "$_ = $($Configuration.ScriptDependencies[$_])" }) -join '; ')
+        }
+        'NuGetDependencies' {
+            $entries = @($Configuration.NuGetDependencies.Keys)
+            if ($entries.Count -eq 0) {
+                $sharedCount = if ($defaultsAvailable) { @($Defaults.NuGetDependencies.Keys).Count } else { 0 }
+                if ($sharedCount -gt 0) { return "$sharedCount shared package(s)" }
+                return 'No packages'
+            }
+            return (@($entries | ForEach-Object { "$_ = $($Configuration.NuGetDependencies[$_])" }) -join '; ')
+        }
+    }
+}
+
+function Get-SetupRuntimeDependencySummary {
+    <#
+    .SYNOPSIS
+        Summarizes effective runtime dependency choices for setup menus and preview.
+    .PARAMETER Compact
+        Omits the per-value detail used by the preview summary.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults,
+        [Parameter()][switch]$Compact
+    )
+
+    $defaultsAvailable = $null -ne $Defaults -and [bool]$Defaults.IsAvailable
+    $parts = [System.Collections.Generic.List[string]]::new()
+
+    $pacValue = if ($null -ne $Configuration.PacCliVersion) {
+        Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.PacCliVersion
+    }
+    elseif ($defaultsAvailable) { 'shared default' }
+    else { 'not set' }
+    $parts.Add("PAC CLI: $pacValue")
+
+    $nodeValue = if ($null -ne $Configuration.NodeVersion) {
+        Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.NodeVersion
+    }
+    elseif ($defaultsAvailable) { 'shared default' }
+    else { 'not set' }
+    $parts.Add("Node.js: $nodeValue")
+
+    $moduleCount = @($Configuration.ScriptDependencies.Keys).Count
+    $moduleText = if ($moduleCount -eq 0) { 'shared defaults' } elseif ($moduleCount -eq 1) { '1 override' } else { "$moduleCount overrides" }
+    $parts.Add("Modules: $moduleText")
+
+    $packageCount = @($Configuration.NuGetDependencies.Keys).Count
+    $packageText = if ($packageCount -eq 0) { 'shared defaults' } elseif ($packageCount -eq 1) { '1 override' } else { "$packageCount overrides" }
+    $parts.Add("NuGet: $packageText")
+
+    if (-not $Compact) {
+        $details = [System.Collections.Generic.List[string]]::new()
+        foreach ($moduleName in $Configuration.ScriptDependencies.Keys) {
+            $details.Add("$moduleName=$($Configuration.ScriptDependencies[$moduleName])")
+        }
+        foreach ($packageId in $Configuration.NuGetDependencies.Keys) {
+            $details.Add("$packageId=$($Configuration.NuGetDependencies[$packageId])")
+        }
+        if ($details.Count -gt 0) {
+            $parts.Add($details -join ', ')
+        }
+    }
+
+    return $parts -join '; '
+}
+
+function Test-SetupRuntimeDependencyMapEqual {
+    # Compares entries in order and with case-sensitive names, matching how the
+    # serializer writes them. The installer's own lookups are case-insensitive.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Original,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Proposed
+    )
+
+    $originalKeys = @($Original.Keys | ForEach-Object { [string]$_ })
+    $proposedKeys = @($Proposed.Keys | ForEach-Object { [string]$_ })
+    if ($originalKeys.Count -ne $proposedKeys.Count) { return $false }
+    for ($index = 0; $index -lt $originalKeys.Count; $index++) {
+        if ($originalKeys[$index] -cne $proposedKeys[$index]) { return $false }
+        if ([string]$Original[$originalKeys[$index]] -cne [string]$Proposed[$proposedKeys[$index]]) { return $false }
+    }
+    return $true
+}
+
+function Test-SetupRuntimeDependencyEqual {
+    <#
+    .SYNOPSIS
+        Compares two dependency configurations, including map order and naming case.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Original,
+        [Parameter(Mandatory)][pscustomobject]$Proposed
+    )
+
+    # Null means inherit and an explicit empty string means latest stable; casting
+    # both to string would lose that distinction and skip the write.
+    if (($null -eq $Original.PacCliVersion) -ne ($null -eq $Proposed.PacCliVersion)) { return $false }
+    if ($null -ne $Original.PacCliVersion -and $Original.PacCliVersion -cne $Proposed.PacCliVersion) { return $false }
+    if (($null -eq $Original.NodeVersion) -ne ($null -eq $Proposed.NodeVersion)) { return $false }
+    if ($null -ne $Original.NodeVersion -and $Original.NodeVersion -cne $Proposed.NodeVersion) { return $false }
+    if ([string]$Original.ScriptDependenciesShapeError -cne [string]$Proposed.ScriptDependenciesShapeError) { return $false }
+    if ([string]$Original.NuGetDependenciesShapeError -cne [string]$Proposed.NuGetDependenciesShapeError) { return $false }
+
+    if (-not (Test-SetupRuntimeDependencyMapEqual -Original $Original.ScriptDependencies -Proposed $Proposed.ScriptDependencies)) { return $false }
+    if (-not (Test-SetupRuntimeDependencyMapEqual -Original $Original.NuGetDependencies -Proposed $Proposed.NuGetDependencies)) { return $false }
+    return $true
+}
+
+function Get-SetupRuntimeDependencyGuidance {
+    <#
+    .SYNOPSIS
+        Returns the editor guidance for one runtime dependency item.
+    .DESCRIPTION
+        States which jobs consume the value, how the lock file and caches change the
+        effect of an edit, and the compatibility limits that remain after validation.
+    #>
+    [CmdletBinding()]
+    # Single-string paths unroll to Object[], so both return shapes must be declared
+    # for PSUseOutputTypeCorrectly to accept every switch branch.
+    [OutputType([string[]])]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item
+    )
+
+    switch ($Item) {
+        'PacCliVersion' {
+            return @(
+                'BUILD, EXPORT, DEPLOY and IMPORT run installdependencies.ps1 and use this PAC CLI version.'
+                'BUILD records the installed version in scriptDependencies.lock.json; later jobs use the lock from the build artifact, so rebuild before deploying a changed version.'
+                'PAC is cached under HOME/.alm4dataverse/tools. A version change downloads it again on the first job that misses the cache.'
+                'Empty means the latest stable release and prerelease means the latest prerelease; pin an exact version for reproducible pipelines.'
+            )
+        }
+        'NodeVersion' {
+            return @(
+                'Only BUILD and IMPORT install Node.js, and only when at least one solution configures codeApps.'
+                'A major version such as 26 accepts an installed compatible release or downloads the latest stable patch. An exact version pins the release.'
+                'Node.js is cached under HOME/.alm4dataverse/tools. A version change downloads it again on the first BUILD or IMPORT job that misses the cache.'
+                'Reset to the shared default so changes to alm-config-defaults.psd1 also apply here.'
+            )
+        }
+        'ScriptDependencies' {
+            return @(
+                'BUILD, EXPORT, DEPLOY and IMPORT install these PowerShell modules before running pipeline scripts.'
+                'BUILD writes the exact loaded versions to scriptDependencies.lock.json; later jobs use the lock instead of resolving floating selectors again.'
+                'A module that is also a shared default must be at least the shared version. Lower versions fail dependency installation.'
+                'New or changed modules are downloaded on the first job that misses the module cache. Prerelease selectors can resolve differently over time.'
+                'Removing an override restores the shared default for that module; resetting removes every override.'
+            )
+        }
+        'NuGetDependencies' {
+            return @(
+                'BUILD, EXPORT, DEPLOY and IMPORT download these NuGet libraries before running pipeline scripts.'
+                'Versions must be exact. BUILD records them in scriptDependencies.lock.json and the tools cache is keyed by version.'
+                'Libraries are cached under HOME/.alm4dataverse/tools/nuget. A new version downloads on the first job that misses the cache.'
+                'The package must contain an assembly named after its identifier. Only add packages you trust because deployment loads the assembly.'
+                'Removing an override restores the shared default for that package; resetting removes every override.'
+            )
+        }
+    }
+}
+
+function Show-SetupRuntimeDependencyTable {
+    <#
+    .SYNOPSIS
+        Displays configured runtime versions with their shared defaults and consumers.
+    .DESCRIPTION
+        The browser host receives a table block and the console renders the same rows,
+        so the editor and preview identify which jobs each dependency affects.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Renders the runtime dependency collection as one table.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults
+    )
+
+    $defaultsAvailable = $null -ne $Defaults -and [bool]$Defaults.IsAvailable
+    $rows = [System.Collections.Generic.List[object]]::new()
+
+    $pacConfigured = if ($null -ne $Configuration.PacCliVersion) { Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.PacCliVersion } else { 'No override' }
+    $pacDefault = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.PacCliVersion } else { 'Unavailable' }
+    $rows.Add(@('PAC CLI version', $pacConfigured, $pacDefault, 'BUILD, EXPORT, DEPLOY, IMPORT'))
+
+    $nodeConfigured = if ($null -ne $Configuration.NodeVersion) { Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.NodeVersion } else { 'No override' }
+    $nodeDefault = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.NodeVersion } else { 'Unavailable' }
+    $rows.Add(@('Node.js version', $nodeConfigured, $nodeDefault, 'BUILD, IMPORT (code apps only)'))
+
+    $moduleConfigured = if (@($Configuration.ScriptDependencies.Keys).Count -eq 0) {
+        'No override'
+    }
+    else {
+        @($Configuration.ScriptDependencies.Keys | ForEach-Object { "$_=$($Configuration.ScriptDependencies[$_])" }) -join ', '
+    }
+    $moduleDefault = if ($defaultsAvailable -and @($Defaults.ScriptDependencies.Keys).Count -gt 0) {
+        @($Defaults.ScriptDependencies.Keys | ForEach-Object { "$_=$($Defaults.ScriptDependencies[$_])" }) -join ', '
+    }
+    else {
+        'None'
+    }
+    $rows.Add(@('PowerShell modules', $moduleConfigured, $moduleDefault, 'BUILD, EXPORT, DEPLOY, IMPORT'))
+
+    $nugetConfigured = if (@($Configuration.NuGetDependencies.Keys).Count -eq 0) {
+        'No override'
+    }
+    else {
+        @($Configuration.NuGetDependencies.Keys | ForEach-Object { "$_=$($Configuration.NuGetDependencies[$_])" }) -join ', '
+    }
+    $nugetDefault = if ($defaultsAvailable -and @($Defaults.NuGetDependencies.Keys).Count -gt 0) {
+        @($Defaults.NuGetDependencies.Keys | ForEach-Object { "$_=$($Defaults.NuGetDependencies[$_])" }) -join ', '
+    }
+    else {
+        'None'
+    }
+    $rows.Add(@('NuGet packages', $nugetConfigured, $nugetDefault, 'BUILD, EXPORT, DEPLOY, IMPORT'))
+
+    if ($null -ne (Get-SetupWebHost)) {
+        Add-SetupWebContentBlock -Block ([ordered]@{
+                type    = 'table'
+                heading = 'Runtime and dependency versions'
+                columns = @('Setting', 'Repository override', 'Shared default', 'Used by')
+                rows    = @($rows)
+            })
+        return
+    }
+
+    Initialize-SpectreConsole
+    $table = New-SpectreTable -Columns @('Setting', 'Repository override', 'Shared default', 'Used by')
+    foreach ($row in $rows) {
+        Add-SpectreTableRow -Table $table -Cells $row
+    }
+    [Spectre.Console.AnsiConsole]::Write($table)
+}
+
+function Select-SetupRuntimeDependencyMapEntry {
+    # Shared chooser for removing one module or package override.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Entries,
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    $names = @($Entries.Keys | ForEach-Object { [string]$_ })
+    if ($names.Count -eq 0) { return $null }
+    $title = if ($Item -eq 'ScriptDependencies') { 'Remove a module override' } else { 'Remove a NuGet package override' }
+    $selection = Select-FromMenu `
+        -Title $title `
+        -Items $names `
+        -PromptGuidanceLines @('Removing an override restores the shared default for that entry.') `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef `
+        -PreserveExistingContent
+    if ($null -eq $selection) { return $null }
+    return $names[$selection]
+}
+
+function Invoke-SetupRuntimeDependencyEditor {
+    <#
+    .SYNOPSIS
+        Edits one runtime dependency choice without changing unrelated configuration.
+    .DESCRIPTION
+        Scalar items accept exact versions and the selectors the dependency installer
+        supports. Map items add, update or remove individual entries and can reset every
+        override. Values are validated before they replace the current state, so a typo
+        leaves the previous choice intact. A null scalar or an empty map means the shared
+        default applies and is written by removing the application key. The input object
+        is updated in place and returned; the caller decides whether to persist it.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/runtime-dependencies.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $guidanceLines = @(Get-SetupRuntimeDependencyGuidance -Item $Item)
+    $defaultsAvailable = $null -ne $Defaults -and [bool]$Defaults.IsAvailable
+
+    switch ($Item) {
+        'PacCliVersion' {
+            while ($true) {
+                Write-Section `
+                    -Message 'PAC CLI version' `
+                    -GuidanceLines $guidanceLines `
+                    -GuidanceDocRelativePath $HelpDocRelativePath `
+                    -GuidanceRef $HelpRef
+                $currentText = if ($null -ne $Configuration.PacCliVersion) { Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.PacCliVersion } else { 'not set' }
+                $sharedText = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.PacCliVersion } else { 'unavailable' }
+                $items = [System.Collections.Generic.List[string]]::new()
+                $actions = [System.Collections.Generic.List[string]]::new()
+                $items.Add('Set exact version'); $actions.Add('Exact')
+                $items.Add('Use latest stable (empty)'); $actions.Add('Stable')
+                $items.Add('Use latest prerelease'); $actions.Add('Prerelease')
+                if ($null -ne $Configuration.PacCliVersion) {
+                    $items.Add('Reset to shared default'); $actions.Add('Reset')
+                }
+                $items.Add('Back to advanced settings'); $actions.Add('Back')
+
+                $selection = Select-FromMenu `
+                    -Title "PAC CLI version (current: $currentText; shared default: $sharedText)" `
+                    -Items $items.ToArray() `
+                    -ActionItems @('Back to advanced settings') `
+                    -PromptGuidanceLines $guidanceLines `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $selection) { return $Configuration }
+
+                switch ($actions[$selection]) {
+                    'Exact' {
+                        $defaultValue = if ($null -ne $Configuration.PacCliVersion -and $Configuration.PacCliVersion.Trim() -match '^\d+\.\d+\.\d+') { $Configuration.PacCliVersion.Trim() } else { '' }
+                        $value = Read-TextWithDefault `
+                            -Prompt 'Exact PAC CLI version' `
+                            -DefaultValue $defaultValue `
+                            -PromptGuidanceLines @('Enter an exact NuGet version such as 2.16.1 or 2.16.1-preview.1.', 'Use the latest stable or prerelease actions for a floating selector.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $value) { continue }
+                        $versionError = Get-SetupRuntimeDependencyVersionError -Kind PacCliVersion -Value $value
+                        if ($versionError -or [string]::IsNullOrWhiteSpace($value)) {
+                            Write-Host $(if ($versionError) { $versionError } else { 'Enter an exact PAC CLI version.' }) -ForegroundColor Yellow
+                            continue
+                        }
+                        $Configuration.PacCliVersion = ([string]$value).Trim()
+                    }
+                    'Stable' { $Configuration.PacCliVersion = '' }
+                    'Prerelease' { $Configuration.PacCliVersion = 'prerelease' }
+                    'Reset' { $Configuration.PacCliVersion = $null }
+                    'Back' { return $Configuration }
+                }
+            }
+        }
+        'NodeVersion' {
+            while ($true) {
+                Write-Section `
+                    -Message 'Node.js version' `
+                    -GuidanceLines $guidanceLines `
+                    -GuidanceDocRelativePath $HelpDocRelativePath `
+                    -GuidanceRef $HelpRef
+                $currentText = if ($null -ne $Configuration.NodeVersion) { Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.NodeVersion } else { 'not set' }
+                $sharedText = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.NodeVersion } else { 'unavailable' }
+                $items = [System.Collections.Generic.List[string]]::new()
+                $actions = [System.Collections.Generic.List[string]]::new()
+                $items.Add('Set version'); $actions.Add('Set')
+                if ($null -ne $Configuration.NodeVersion) {
+                    $items.Add('Reset to shared default'); $actions.Add('Reset')
+                }
+                $items.Add('Back to advanced settings'); $actions.Add('Back')
+
+                $selection = Select-FromMenu `
+                    -Title "Node.js version (current: $currentText; shared default: $sharedText)" `
+                    -Items $items.ToArray() `
+                    -ActionItems @('Back to advanced settings') `
+                    -PromptGuidanceLines $guidanceLines `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $selection) { return $Configuration }
+
+                switch ($actions[$selection]) {
+                    'Set' {
+                        $defaultValue = if ($null -ne $Configuration.NodeVersion) { [string]$Configuration.NodeVersion } else { [string]$Defaults.NodeVersion }
+                        $value = Read-TextWithDefault `
+                            -Prompt 'Node.js major or exact version' `
+                            -DefaultValue $defaultValue `
+                            -PromptGuidanceLines @('Enter a major version such as 26 or an exact version such as 26.0.0.', 'A leading v is accepted and removed.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $value) { continue }
+                        $normalizedValue = ([string]$value).Trim() -replace '^[vV]', ''
+                        $versionError = Get-SetupRuntimeDependencyVersionError -Kind NodeVersion -Value $normalizedValue
+                        if ($versionError) {
+                            Write-Host $versionError -ForegroundColor Yellow
+                            continue
+                        }
+                        $Configuration.NodeVersion = $normalizedValue
+                    }
+                    'Reset' { $Configuration.NodeVersion = $null }
+                    'Back' { return $Configuration }
+                }
+            }
+        }
+        'ScriptDependencies' {
+            while ($true) {
+                Write-Section `
+                    -Message 'PowerShell module dependencies' `
+                    -GuidanceLines $guidanceLines `
+                    -GuidanceDocRelativePath $HelpDocRelativePath `
+                    -GuidanceRef $HelpRef
+                Show-SetupRuntimeDependencyTable -Configuration $Configuration -Defaults $Defaults
+                $items = [System.Collections.Generic.List[string]]::new()
+                $actions = [System.Collections.Generic.List[string]]::new()
+                $items.Add('Add or update a module'); $actions.Add('Add')
+                if (@($Configuration.ScriptDependencies.Keys).Count -gt 0) {
+                    $items.Add('Remove a module override'); $actions.Add('Remove')
+                    $items.Add('Reset module overrides to shared defaults'); $actions.Add('Reset')
+                }
+                $items.Add('Back to advanced settings'); $actions.Add('Back')
+
+                $selection = Select-FromMenu `
+                    -Title 'PowerShell module dependencies' `
+                    -Items $items.ToArray() `
+                    -ActionItems @('Back to advanced settings') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef `
+                    -PreserveExistingContent `
+                    -SkipPromptGuidance
+                if ($null -eq $selection) { return $Configuration }
+
+                switch ($actions[$selection]) {
+                    'Add' {
+                        $moduleName = Read-TextWithDefault `
+                            -Prompt 'Module name' `
+                            -PromptGuidanceLines @('Enter the PowerShell Gallery module name, for example PnP.PowerShell.', 'Shared defaults are listed in the table above; entries with the same name override their version.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $moduleName) { continue }
+                        $moduleName = ([string]$moduleName).Trim()
+                        if ([string]::IsNullOrWhiteSpace($moduleName)) {
+                            Write-Host 'A module name is required.' -ForegroundColor Yellow
+                            continue
+                        }
+
+                        $existingVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Configuration.ScriptDependencies -Name $moduleName
+                        $sharedVersion = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.ScriptDependencies -Name $moduleName } else { $null }
+                        $defaultVersion = if ($null -ne $existingVersion) { $existingVersion } elseif ($null -ne $sharedVersion) { $sharedVersion } else { '' }
+                        $version = Read-TextWithDefault `
+                            -Prompt "Version for module '$moduleName'" `
+                            -DefaultValue $defaultVersion `
+                            -AllowEmpty `
+                            -PromptGuidanceLines @(
+                                'Enter an exact version such as 2.12.1 or 1.0.0-beta.1.'
+                                "Leave empty for the latest stable release, or type prerelease for the latest prerelease."
+                            ) `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $version) { continue }
+                        $version = ([string]$version).Trim()
+
+                        $candidate = [ordered]@{}
+                        foreach ($configuredName in $Configuration.ScriptDependencies.Keys) {
+                            $candidate[[string]$configuredName] = [string]$Configuration.ScriptDependencies[$configuredName]
+                        }
+                        $candidate[$moduleName] = $version
+                        $candidateConfiguration = [pscustomobject]@{
+                            PacCliVersion                 = $Configuration.PacCliVersion
+                            NodeVersion                   = $Configuration.NodeVersion
+                            ScriptDependencies            = $candidate
+                            NuGetDependencies             = $Configuration.NuGetDependencies
+                            ScriptDependenciesShapeError  = ''
+                            NuGetDependenciesShapeError   = $Configuration.NuGetDependenciesShapeError
+                        }
+                        $candidateErrors = @(Get-SetupRuntimeDependencyIssue -Configuration $candidateConfiguration -Defaults $Defaults | Where-Object { $_.Severity -eq 'Error' })
+                        if ($candidateErrors.Count -gt 0) {
+                            Write-Host "$($candidateErrors[0].Message) The module was not changed." -ForegroundColor Yellow
+                            continue
+                        }
+                        $Configuration.ScriptDependencies = $candidate
+                        $Configuration.ScriptDependenciesShapeError = ''
+                    }
+                    'Remove' {
+                        $entryName = Select-SetupRuntimeDependencyMapEntry -Item ScriptDependencies -Entries $Configuration.ScriptDependencies -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                        if ($null -eq $entryName) { continue }
+                        $Configuration.ScriptDependencies.Remove($entryName)
+                    }
+                    'Reset' {
+                        if (Read-YesNo -Prompt 'Remove every module override and use the shared defaults?' -DefaultNo) {
+                            $Configuration.ScriptDependencies = [ordered]@{}
+                            $Configuration.ScriptDependenciesShapeError = ''
+                        }
+                    }
+                    'Back' { return $Configuration }
+                }
+            }
+        }
+        'NuGetDependencies' {
+            while ($true) {
+                Write-Section `
+                    -Message 'NuGet dependencies' `
+                    -GuidanceLines $guidanceLines `
+                    -GuidanceDocRelativePath $HelpDocRelativePath `
+                    -GuidanceRef $HelpRef
+                Show-SetupRuntimeDependencyTable -Configuration $Configuration -Defaults $Defaults
+                $items = [System.Collections.Generic.List[string]]::new()
+                $actions = [System.Collections.Generic.List[string]]::new()
+                $items.Add('Add or update a package'); $actions.Add('Add')
+                if (@($Configuration.NuGetDependencies.Keys).Count -gt 0) {
+                    $items.Add('Remove a package override'); $actions.Add('Remove')
+                    $items.Add('Reset NuGet overrides to shared defaults'); $actions.Add('Reset')
+                }
+                $items.Add('Back to advanced settings'); $actions.Add('Back')
+
+                $selection = Select-FromMenu `
+                    -Title 'NuGet dependencies' `
+                    -Items $items.ToArray() `
+                    -ActionItems @('Back to advanced settings') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef `
+                    -PreserveExistingContent `
+                    -SkipPromptGuidance
+                if ($null -eq $selection) { return $Configuration }
+
+                switch ($actions[$selection]) {
+                    'Add' {
+                        $packageId = Read-TextWithDefault `
+                            -Prompt 'NuGet package identifier' `
+                            -PromptGuidanceLines @('Enter the package identifier from nuget.org, for example DotLiquid.', 'The package must contain an assembly named after the identifier.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $packageId) { continue }
+                        $packageId = ([string]$packageId).Trim()
+                        if ([string]::IsNullOrWhiteSpace($packageId)) {
+                            Write-Host 'A NuGet package identifier is required.' -ForegroundColor Yellow
+                            continue
+                        }
+
+                        $existingVersion = Get-SetupRuntimeDependencyDefaultValue -Map $Configuration.NuGetDependencies -Name $packageId
+                        $sharedVersion = if ($defaultsAvailable) { Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.NuGetDependencies -Name $packageId } else { $null }
+                        $defaultVersion = if ($null -ne $existingVersion) { $existingVersion } elseif ($null -ne $sharedVersion) { $sharedVersion } else { '' }
+                        $version = Read-TextWithDefault `
+                            -Prompt "Version for package '$packageId'" `
+                            -DefaultValue $defaultVersion `
+                            -PromptGuidanceLines @('Enter an exact version such as 2.3.260. Wildcards and ranges are rejected.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $version) { continue }
+                        $version = ([string]$version).Trim()
+
+                        $candidate = [ordered]@{}
+                        foreach ($configuredId in $Configuration.NuGetDependencies.Keys) {
+                            $candidate[[string]$configuredId] = [string]$Configuration.NuGetDependencies[$configuredId]
+                        }
+                        $candidate[$packageId] = $version
+                        $candidateConfiguration = [pscustomobject]@{
+                            PacCliVersion                 = $Configuration.PacCliVersion
+                            NodeVersion                   = $Configuration.NodeVersion
+                            ScriptDependencies            = $Configuration.ScriptDependencies
+                            NuGetDependencies             = $candidate
+                            ScriptDependenciesShapeError  = $Configuration.ScriptDependenciesShapeError
+                            NuGetDependenciesShapeError   = ''
+                        }
+                        $candidateErrors = @(Get-SetupRuntimeDependencyIssue -Configuration $candidateConfiguration -Defaults $Defaults | Where-Object { $_.Severity -eq 'Error' })
+                        if ($candidateErrors.Count -gt 0) {
+                            Write-Host "$($candidateErrors[0].Message) The package was not changed." -ForegroundColor Yellow
+                            continue
+                        }
+                        $Configuration.NuGetDependencies = $candidate
+                        $Configuration.NuGetDependenciesShapeError = ''
+                    }
+                    'Remove' {
+                        $entryName = Select-SetupRuntimeDependencyMapEntry -Item NuGetDependencies -Entries $Configuration.NuGetDependencies -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                        if ($null -eq $entryName) { continue }
+                        $Configuration.NuGetDependencies.Remove($entryName)
+                    }
+                    'Reset' {
+                        if (Read-YesNo -Prompt 'Remove every NuGet override and use the shared defaults?' -DefaultNo) {
+                            $Configuration.NuGetDependencies = [ordered]@{}
+                            $Configuration.NuGetDependenciesShapeError = ''
+                        }
+                    }
+                    'Back' { return $Configuration }
+                }
+            }
+        }
+    }
+}
+
+function New-SetupRuntimeDependencyWizardStep {
+    <#
+    .SYNOPSIS
+        Creates one Advanced submenu step for a runtime dependency item.
+    .DESCRIPTION
+        The step is already complete because it shows the current value and only changes
+        it when selected. The closures read WizardState each time they run, so an edit is
+        reflected in the summary and later preview. Create the step in the provider
+        function scope so the closure captures the mutable wizard state.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Builds an in-memory wizard step; it changes state only when its Action runs.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Item', Justification = 'Captured by the nested Summary and Action closures.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'WizardState', Justification = 'Captured by the nested Summary and Action closures.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'HelpDocRelativePath', Justification = 'Captured by the nested Action closure.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'HelpRef', Justification = 'Captured by the nested Action closure.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][pscustomobject]$WizardState,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/runtime-dependencies.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    # A closure can only resolve commands from its captured session state, so bind the
+    # helpers before creating the Summary and Action scriptblocks.
+    $summaryCommand = Get-SetupCommandBinding -Name Get-SetupRuntimeDependencyStepSummary
+    $copyCommand = Get-SetupCommandBinding -Name Copy-SetupRuntimeDependencyConfiguration
+    $editorCommand = Get-SetupCommandBinding -Name Invoke-SetupRuntimeDependencyEditor
+    $equalCommand = Get-SetupCommandBinding -Name Test-SetupRuntimeDependencyEqual
+
+    return [pscustomobject]@{
+        Name       = $Name
+        IsComplete = $true
+        Summary    = {
+            & $summaryCommand `
+                -Item $Item `
+                -Configuration $WizardState.RuntimeDependencies `
+                -Defaults $WizardState.RuntimeDependencyDefaults
+        }.GetNewClosure()
+        Action     = {
+            $originalDependencies = & $copyCommand -Configuration $WizardState.RuntimeDependencies
+            try {
+                [void](& $editorCommand `
+                        -Item $Item `
+                        -Configuration $WizardState.RuntimeDependencies `
+                        -Defaults $WizardState.RuntimeDependencyDefaults `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef)
+            }
+            finally {
+                # Escape and the wizard back marker unwind the nested editor without
+                # returning, so compare the in-place state before leaving the step.
+                if (-not (& $equalCommand -Original $originalDependencies -Proposed $WizardState.RuntimeDependencies)) {
+                    $WizardState.RuntimeDependenciesChanged = $true
+                }
+            }
+        }.GetNewClosure()
+    }
+}
+
+function Set-AlmConfigRuntimeDependenciesInFile {
+    <#
+    .SYNOPSIS
+        Writes runtime dependency overrides and removes reset values from alm-config.psd1.
+    .DESCRIPTION
+        Only items that differ from the file's current value are written or removed, so
+        an unrelated dependency edit does not rewrite a map's comments or remove an
+        existing empty map. Explicit scalars and non-empty maps are written through
+        Set-AlmConfigSetupSettingsInFile, which preserves unrelated configuration and
+        comments. A null scalar or empty map removes that application key so the shared
+        default applies again. Values are validated first. Returns whether the file text
+        changed; Setup does not write when ShouldProcess declines.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][pscustomobject]$Defaults,
+        [Parameter()][switch]$CreateIfMissing,
+        [Parameter()][string]$TemplatePath
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($ConfigPath, 'Update runtime dependency versions')) {
+        return $false
+    }
+
+    [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $Configuration -Defaults $Defaults)
+
+    $currentConfiguration = Get-SetupRuntimeDependencyConfiguration -Config $(if (Test-Path -LiteralPath $ConfigPath -PathType Leaf) {
+            Get-AlmConfigForSetup -ConfigPath $ConfigPath
+        }
+        else {
+            @{}
+        })
+
+    $settings = @{}
+    $removeSettings = [System.Collections.Generic.List[string]]::new()
+
+    $pacChanged = (($null -eq $currentConfiguration.PacCliVersion) -ne ($null -eq $Configuration.PacCliVersion)) -or
+        ($null -ne $Configuration.PacCliVersion -and $currentConfiguration.PacCliVersion -cne $Configuration.PacCliVersion)
+    if ($pacChanged) {
+        if ($null -ne $Configuration.PacCliVersion) { $settings['pacCliVersion'] = [string]$Configuration.PacCliVersion }
+        else { $removeSettings.Add('pacCliVersion') }
+    }
+
+    $nodeChanged = (($null -eq $currentConfiguration.NodeVersion) -ne ($null -eq $Configuration.NodeVersion)) -or
+        ($null -ne $Configuration.NodeVersion -and $currentConfiguration.NodeVersion -cne $Configuration.NodeVersion)
+    if ($nodeChanged) {
+        if ($null -ne $Configuration.NodeVersion) { $settings['nodeVersion'] = [string]$Configuration.NodeVersion }
+        else { $removeSettings.Add('nodeVersion') }
+    }
+
+    $scriptMapChanged = -not (Test-SetupRuntimeDependencyMapEqual -Original $currentConfiguration.ScriptDependencies -Proposed $Configuration.ScriptDependencies)
+    if (-not [string]::IsNullOrWhiteSpace([string]$currentConfiguration.ScriptDependenciesShapeError)) {
+        $scriptMapChanged = $true
+    }
+    if ($scriptMapChanged) {
+        if (@($Configuration.ScriptDependencies.Keys).Count -gt 0) { $settings['scriptDependencies'] = $Configuration.ScriptDependencies }
+        else { $removeSettings.Add('scriptDependencies') }
+    }
+
+    $nugetMapChanged = -not (Test-SetupRuntimeDependencyMapEqual -Original $currentConfiguration.NuGetDependencies -Proposed $Configuration.NuGetDependencies)
+    if (-not [string]::IsNullOrWhiteSpace([string]$currentConfiguration.NuGetDependenciesShapeError)) {
+        $nugetMapChanged = $true
+    }
+    if ($nugetMapChanged) {
+        if (@($Configuration.NuGetDependencies.Keys).Count -gt 0) { $settings['nugetDependencies'] = $Configuration.NuGetDependencies }
+        else { $removeSettings.Add('nugetDependencies') }
+    }
+
+    return Set-AlmConfigSetupSettingsInFile `
+        -ConfigPath $ConfigPath `
+        -Settings $settings `
+        -RemoveSetting $removeSettings.ToArray() `
+        -CreateIfMissing:$CreateIfMissing `
+        -TemplatePath $TemplatePath
+}

@@ -967,6 +967,21 @@ hooks = @{
 
 The placeholder is replaced with the absolute path before execution, allowing you to use custom hook scripts provided by the ALM4Dataverse fork.
 
+### Runtime and dependency versions
+
+`pacCliVersion`, `nodeVersion`, `scriptDependencies` and `nugetDependencies` are merged
+over [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1). Omit a key to inherit
+the shared default. The guided setup **Advanced** step edits application overrides, shows
+the shared value, and resets an item by removing its key. See
+[configure runtime and dependency versions in guided setup](../setup/runtime-dependencies.md).
+
+| Setting | Resolved by | Notes |
+| --- | --- | --- |
+| `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the installed version in `scriptDependencies.lock.json`. |
+| `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps`. |
+| `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the exact loaded versions in the lock file. |
+| `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Exact versions; DEPLOY and IMPORT load the assemblies for filtered placeholders. |
+
 ### Script Dependencies
 
 PowerShell modules required by the scripts, with optional version pinning.
