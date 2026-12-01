@@ -147,12 +147,13 @@ function Get-DataverseSolutionsSelection {
 
 function Update-AlmConfigInWorkingTree {
     # Null Solutions preserves the list (discovery skipped); an empty array clears it.
-    # An empty array for Data clears it, while null preserves it. solutionCheck.enabled
-    # tracks BUILD validation unless SolutionCheckerSettings is supplied, in which case
-    # the reviewed global checker settings, including enabled, win. A non-null
-    # RuntimeDependencies writes explicit versions and removes reset keys. Returns
-    # whether any helper changed the file, or false under WhatIf; shared helpers preserve
-    # unrelated configuration.
+    # An empty array for Data clears it, while null preserves it. A non-null
+    # DataJobSettings writes dataJobs.maxParallel and removes a reset key while
+    # preserving other scheduler settings. solutionCheck.enabled tracks BUILD validation
+    # unless SolutionCheckerSettings is supplied, in which case the reviewed global
+    # checker settings, including enabled, win. A non-null RuntimeDependencies writes
+    # explicit versions and removes reset keys. Returns whether any helper changed the
+    # file, or false under WhatIf; shared helpers preserve unrelated configuration.
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
@@ -165,7 +166,8 @@ function Update-AlmConfigInWorkingTree {
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
-        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()]$DataJobSettings
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -173,6 +175,7 @@ function Update-AlmConfigInWorkingTree {
     $configPath = Join-Path $RepoRoot 'alm-config.psd1'
     $templatePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'copy-to-your-repo\alm-config.psd1' } else { $null }
     $solutionsChanged = $false
+    $dataJobsChanged = $false
     if ($null -ne $Solutions) {
         $solutionsChanged = Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @($Solutions) -CreateIfMissing -TemplatePath $templatePath
     }
@@ -181,6 +184,9 @@ function Update-AlmConfigInWorkingTree {
     }
     if ($null -ne $Data) {
         [void](Set-AlmConfigDataInFile -ConfigPath $configPath -Data @($Data) -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $DataJobSettings) {
+        $dataJobsChanged = Set-AlmConfigDataJobSettingsInFile -ConfigPath $configPath -Settings $DataJobSettings -CreateIfMissing -TemplatePath $templatePath
     }
     if ($null -ne $AssetsAndHooks) {
         [void](Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $configPath -Configuration $AssetsAndHooks -CreateIfMissing -TemplatePath $templatePath)
@@ -204,7 +210,7 @@ function Update-AlmConfigInWorkingTree {
     }
     $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
     $baselineChanged = Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath
-    $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged)
+    $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged -or $dataJobsChanged)
 
     if ($changed) {
         Write-Host 'Updated alm-config.psd1 in the working tree.' -ForegroundColor Green

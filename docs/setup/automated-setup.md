@@ -558,10 +558,16 @@ This optional step manages the declarative `data` value that versions configurat
 records with the repository. Each data job is a selectable subitem with a data icon;
 **Add a data entry** adds another job directly from the setup map. The current jobs are
 listed above the menu, tables come from the selected DEV environment, and advanced options
-such as FetchXML are edited per entry. See
+such as FetchXML are edited per entry. **Advanced settings** edits
+`dataJobs.maxParallel`, the shared concurrency limit that applies only where `dependsOn`
+lets jobs run independently; `1` forces sequential processing. See
 [Configure data in guided setup](data-configuration.md).
 
 ![Configuration data menu](./screenshots/data-configuration.png)
+
+![Data scheduling settings](./screenshots/data-advanced-settings.png)
+
+![Setting the maximum parallel data jobs](./screenshots/data-advanced-max-parallel.png)
 
 ![Adding a data entry](./screenshots/data-entry-add.png)
 

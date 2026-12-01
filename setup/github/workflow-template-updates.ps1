@@ -162,18 +162,21 @@ function Update-AlmConfigInRepoClone {
         Updates the alm-config.psd1 file in a local clone with the selected solutions.
     .DESCRIPTION
         Null Solutions means selection was skipped and preserves the existing list;
-        an empty array explicitly clears it. Always updates the BUILD-validation
-        solutionCheck default and baseline release, and replaces the global checker
-        block when SolutionCheckerSettings is supplied. A non-null RuntimeDependencies
-        writes explicit versions and removes reset keys so shared defaults apply again.
-        Targeted shared setters retain extended config. ShouldProcess refusal returns
-        false; successful writes emit no result object.
+        an empty array explicitly clears it. A non-null DataJobSettings writes
+        dataJobs.maxParallel and removes a reset key while preserving other scheduler
+        settings. Always updates the BUILD-validation solutionCheck default and baseline
+        release, and replaces the global checker block when SolutionCheckerSettings is
+        supplied. A non-null RuntimeDependencies writes explicit versions and removes
+        reset keys so shared defaults apply again. Targeted shared setters retain
+        extended config. ShouldProcess refusal returns false; successful writes emit no
+        result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
@@ -200,6 +203,9 @@ function Update-AlmConfigInRepoClone {
 
     if ($null -ne $Data) {
         [void](Set-AlmConfigDataInFile -ConfigPath $configPath -Data @($Data) -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $DataJobSettings) {
+        [void](Set-AlmConfigDataJobSettingsInFile -ConfigPath $configPath -Settings $DataJobSettings -CreateIfMissing -TemplatePath $templatePath)
     }
     if ($null -ne $AssetsAndHooks) {
         [void](Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $configPath -Configuration $AssetsAndHooks -CreateIfMissing -TemplatePath $templatePath)

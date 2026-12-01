@@ -944,6 +944,39 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'data-advanced-settings'
+            Provider = 'common'
+            ExpectedText = 'Data scheduling settings'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+                [ordered]@{ waitText = 'Add a data entry'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Advanced settings' }
+            )
+            WebWaitText = 'Data scheduling settings'
+        },
+        [pscustomobject]@{
+            Name = 'data-advanced-max-parallel'
+            Provider = 'common'
+            ExpectedText = 'Maximum concurrent data jobs (1 through 8)'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Data scheduling settings'; Input = "`r" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+                [ordered]@{ waitText = 'Add a data entry'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ waitText = 'Data scheduling settings'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Max parallel data jobs' }
+            )
+            WebWaitText = 'Maximum concurrent data jobs (1 through 8)'
+        },
+        [pscustomobject]@{
             Name = 'assets-and-hooks-menu'
             Provider = 'common'
             ExpectedText = 'Configure assets and hooks'
@@ -2765,6 +2798,21 @@ switch ($scene) {
             -Entries $dataEntries `
             -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    { $_ -in @('data-advanced-settings', 'data-advanced-max-parallel') } {
+        $dataEntries = @(
+            @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }
+            @{ tableName = 'contoso_setting'; idProperties = @('contoso_name'); onDelete = 'deactivate' }
+        )
+        $dataJobSettings = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 4 } }
+        $action = {
+            Invoke-SetupDataConfigurationEditor `
+                -Entries $dataEntries `
+                -JobSettings $dataJobSettings `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     { $_ -in @('assets-and-hooks-menu', 'assets-and-hooks-editor', 'assets-and-hooks-asset-source', 'assets-and-hooks-hook-stage') } {
         $captureAssetRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-assets'

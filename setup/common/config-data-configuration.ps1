@@ -320,6 +320,202 @@ function Get-SetupDataEntriesFromConfig {
     return ConvertTo-SetupDataEntryArray -Data $configuration['data']
 }
 
+# The pipelines validate dataJobs.maxParallel as an Int32 from 1 to 8 and use 2 when
+# the key is missing, null or blank. Setup mirrors those checks so it cannot write a
+# value that EXPORT, BUILD or DEPLOY would reject.
+$script:SetupDataJobMinMaxParallel = 1
+$script:SetupDataJobMaxMaxParallel = 8
+$script:SetupDataJobDefaultMaxParallel = 2
+
+function Get-SetupDataJobSettings {
+    <#
+    .SYNOPSIS
+        Reads the dataJobs scheduler settings from an imported alm-config.psd1 hashtable.
+    .DESCRIPTION
+        MaxParallel is the explicit concurrency limit, or null when the key is missing,
+        null or blank and the shared default applies. An unsupported committed value is
+        retained in MaxParallelRaw with MaxParallelError so setup can report it and
+        refuse to publish instead of silently replacing hand-edited configuration.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the data job scheduler settings collection consumed by the setup editors.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Config)
+
+    $settings = [pscustomobject]@{
+        MaxParallel      = $null
+        MaxParallelRaw   = $null
+        MaxParallelError = ''
+    }
+    if ($null -eq $Config -or -not $Config.Contains('dataJobs') -or $null -eq $Config['dataJobs']) {
+        return $settings
+    }
+
+    $dataJobs = $Config['dataJobs']
+    if ($dataJobs -isnot [System.Collections.IDictionary]) {
+        $settings.MaxParallelRaw = $dataJobs
+        $settings.MaxParallelError = 'dataJobs must be a hashtable.'
+        return $settings
+    }
+    if (-not $dataJobs.Contains('maxParallel') -or $null -eq $dataJobs['maxParallel']) {
+        return $settings
+    }
+
+    $configuredValue = $dataJobs['maxParallel']
+    if ($configuredValue -is [string] -and [string]::IsNullOrEmpty($configuredValue)) {
+        return $settings
+    }
+
+    $settings.MaxParallelRaw = $configuredValue
+    if (
+        $configuredValue -is [int] -and
+        $configuredValue -ge $script:SetupDataJobMinMaxParallel -and
+        $configuredValue -le $script:SetupDataJobMaxMaxParallel
+    ) {
+        $settings.MaxParallel = $configuredValue
+    }
+    else {
+        $displayValue = if ($configuredValue -is [ValueType]) { [string]$configuredValue } else { 'a non-scalar value' }
+        $settings.MaxParallelError = "dataJobs.maxParallel must be an integer between 1 and 8; found '$displayValue'."
+    }
+    return $settings
+}
+
+function Get-SetupDataJobSettingsFromConfig {
+    <#
+    .SYNOPSIS
+        Reads the committed dataJobs scheduler settings for the setup editor.
+    .DESCRIPTION
+        A missing file reports the shared defaults. Import errors propagate with setup
+        context through Get-AlmConfigForSetup.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$ConfigPath)
+
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        return Get-SetupDataJobSettings -Config $null
+    }
+    return Get-SetupDataJobSettings -Config (Get-AlmConfigForSetup -ConfigPath $ConfigPath)
+}
+
+function Copy-SetupDataJobSettings {
+    # Copies the editable scheduler fields so an editor can compare its result with
+    # the state it opened without sharing mutable references.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Copies the data job scheduler settings collection consumed by the setup editors.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][AllowNull()]$Settings)
+
+    return [pscustomobject]@{
+        MaxParallel      = Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallel'
+        MaxParallelRaw   = Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallelRaw'
+        MaxParallelError = [string](Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallelError')
+    }
+}
+
+function Get-SetupDataJobEffectiveMaxParallel {
+    # Returns the value the pipelines use: the explicit limit or the shared default.
+    [CmdletBinding()]
+    [OutputType([int])]
+    param([Parameter()][AllowNull()]$Settings)
+
+    $maxParallel = Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallel'
+    if ($null -eq $maxParallel) {
+        return $script:SetupDataJobDefaultMaxParallel
+    }
+    return [int]$maxParallel
+}
+
+function Get-SetupDataJobSettingError {
+    <#
+    .SYNOPSIS
+        Returns the validation error for a scheduler settings value, or an empty string.
+    .DESCRIPTION
+        Reports an unsupported committed value retained by Get-SetupDataJobSettings and
+        validates values supplied by an editor with the same Int32 range the pipelines
+        enforce.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Settings)
+
+    if ($null -eq $Settings) {
+        return ''
+    }
+    $committedError = [string](Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallelError')
+    if (-not [string]::IsNullOrWhiteSpace($committedError)) {
+        return $committedError
+    }
+    $maxParallel = Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallel'
+    if ($null -eq $maxParallel) {
+        return ''
+    }
+    if (
+        $maxParallel -isnot [int] -or
+        $maxParallel -lt $script:SetupDataJobMinMaxParallel -or
+        $maxParallel -gt $script:SetupDataJobMaxMaxParallel
+    ) {
+        return "dataJobs.maxParallel must be an integer between $($script:SetupDataJobMinMaxParallel) and $($script:SetupDataJobMaxMaxParallel)."
+    }
+    return ''
+}
+
+function Test-SetupDataJobSettingsEqual {
+    # Compares the explicit limit only: null means the shared default applies, which
+    # differs from writing the same value explicitly so a reset still changes the file.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()]$Original,
+        [Parameter()][AllowNull()]$Proposed
+    )
+
+    $originalValue = Get-OptionalObjectPropertyValue -InputObject $Original -PropertyName 'MaxParallel'
+    $proposedValue = Get-OptionalObjectPropertyValue -InputObject $Proposed -PropertyName 'MaxParallel'
+    if ($null -eq $originalValue -and $null -eq $proposedValue) {
+        return $true
+    }
+    if ($null -eq $originalValue -or $null -eq $proposedValue) {
+        return $false
+    }
+    return ($originalValue -is [int] -and $proposedValue -is [int] -and $originalValue -eq $proposedValue)
+}
+
+function Get-SetupDataJobSettingsValueLabel {
+    # Formats the explicit limit for menu rows, including invalid committed values.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Settings)
+
+    if (-not [string]::IsNullOrWhiteSpace((Get-SetupDataJobSettingError -Settings $Settings))) {
+        return 'invalid (expected 1 through 8)'
+    }
+    $maxParallel = Get-SetupDataJobEffectiveMaxParallel -Settings $Settings
+    if ($maxParallel -eq 1) {
+        return '1 (sequential)'
+    }
+    if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallel')) {
+        return "$maxParallel (default)"
+    }
+    return [string]$maxParallel
+}
+
+function Get-SetupDataJobSettingsSummary {
+    <#
+    .SYNOPSIS
+        Summarises the scheduler limit for the setup map and preview.
+    .DESCRIPTION
+        Shows whether the limit is the shared default or an explicit override and calls
+        out the sequential mode so the data summary identifies the effective behavior.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()]$Settings)
+
+    return "max parallel data jobs: $(Get-SetupDataJobSettingsValueLabel -Settings $Settings)"
+}
+
 function ConvertFrom-SetupDataText {
     <#
     .SYNOPSIS
@@ -532,35 +728,264 @@ function Set-AlmConfigDataInFile {
     return $hasChanges
 }
 
-function Get-SetupDataConfigSummary {
+function Set-AlmConfigDataJobSettingsInFile {
+    <#
+    .SYNOPSIS
+        Writes dataJobs.maxParallel without rewriting other scheduler settings.
+    .DESCRIPTION
+        Updates only the maxParallel key inside a root dataJobs hashtable so other
+        scheduler keys, comments and unrelated configuration remain. A null MaxParallel
+        removes the key so the shared default applies again. A missing dataJobs block or
+        a non-hashtable value is replaced. Missing files require CreateIfMissing and use
+        TemplatePath when supplied. Unsupported values throw before I/O; writes are not
+        transactional. Returns whether the file text changed.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ConfigPath,
+        [Parameter()][AllowNull()]$Settings,
+        [Parameter()][switch]$CreateIfMissing,
+        [Parameter()][string]$TemplatePath
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($ConfigPath, 'Update data job scheduling')) { return $false }
+
+    $settingError = Get-SetupDataJobSettingError -Settings $Settings
+    if (-not [string]::IsNullOrWhiteSpace($settingError)) {
+        throw $settingError
+    }
+    $maxParallel = Get-OptionalObjectPropertyValue -InputObject $Settings -PropertyName 'MaxParallel'
+
+    if (-not (Test-Path -LiteralPath $ConfigPath)) {
+        if (-not $CreateIfMissing) {
+            throw "alm-config.psd1 not found: $ConfigPath"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($TemplatePath) -and (Test-Path -LiteralPath $TemplatePath)) {
+            Copy-Item -LiteralPath $TemplatePath -Destination $ConfigPath -Force
+        }
+        else {
+            Set-Content -LiteralPath $ConfigPath -Value "@{`n}`n" -NoNewline
+        }
+    }
+
+    $configContent = Get-Content -LiteralPath $ConfigPath -Raw
+    $currentSettings = Get-SetupDataJobSettings -Config (Get-AlmConfigForSetup -ConfigPath $ConfigPath)
+    if (
+        [string]::IsNullOrWhiteSpace($currentSettings.MaxParallelError) -and
+        (Test-SetupDataJobSettingsEqual -Original $currentSettings -Proposed $Settings)
+    ) {
+        return $false
+    }
+
+    $tokens = $null
+    $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($configContent, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        throw "Could not parse existing alm-config.psd1 '$ConfigPath': $($parseErrors[0].Message)"
+    }
+    $rootHashtable = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.HashtableAst]
+        }, $false)
+    if (-not $rootHashtable) {
+        throw "Could not find the root hashtable in '$ConfigPath'."
+    }
+
+    $lineEnding = if ($configContent -match "`r`n") { "`r`n" } else { "`n" }
+    $rootIndent = '    '
+    if (@($rootHashtable.KeyValuePairs).Count -gt 0) {
+        $rootIndent = Get-SetupConfigSourceLineIndent -Content $configContent -Offset $rootHashtable.KeyValuePairs[0].Item1.Extent.StartOffset
+        if ($null -eq $rootIndent) { $rootIndent = '    ' }
+    }
+    $nestedIndent = "$rootIndent    "
+
+    $dataJobsEntry = $rootHashtable.KeyValuePairs | Where-Object {
+        $_.Item1.Extent.Text.Trim().Trim("'").Trim('"') -ieq 'dataJobs'
+    } | Select-Object -First 1
+    $dataJobsHashtable = if ($dataJobsEntry) {
+        $dataJobsEntry.Item2.Find({
+                param($node)
+                $node -is [System.Management.Automation.Language.HashtableAst]
+            }, $false)
+    }
+    else {
+        $null
+    }
+    $maxParallelEntry = if ($dataJobsHashtable) {
+        $dataJobsHashtable.KeyValuePairs | Where-Object {
+            $_.Item1.Extent.Text.Trim().Trim("'").Trim('"') -ieq 'maxParallel'
+        } | Select-Object -First 1
+    }
+    else {
+        $null
+    }
+
+    if ($null -eq $maxParallel) {
+        if (-not $maxParallelEntry) {
+            return $false
+        }
+        $removal = Get-SetupConfigHashtableEntryRemovalExtent -Content $configContent -Entry $maxParallelEntry
+        $updatedContent = $configContent.Substring(0, $removal.StartOffset) + $configContent.Substring($removal.EndOffset)
+    }
+    elseif (-not $dataJobsHashtable) {
+        $dataJobsBlock = "@{$lineEnding${nestedIndent}maxParallel = $maxParallel$lineEnding$rootIndent}"
+        if ($dataJobsEntry) {
+            $valueExtent = $dataJobsEntry.Item2.Extent
+            $updatedContent = $configContent.Substring(0, $valueExtent.StartOffset) + $dataJobsBlock + $configContent.Substring($valueExtent.EndOffset)
+        }
+        else {
+            $insertOffset = $rootHashtable.Extent.EndOffset - 1
+            $prefix = if ($insertOffset -gt 0 -and $configContent.Substring(0, $insertOffset).EndsWith($lineEnding)) { '' } else { $lineEnding }
+            $insertText = "$prefix$rootIndent dataJobs = $dataJobsBlock$lineEnding"
+            $updatedContent = $configContent.Substring(0, $insertOffset) + $insertText + $configContent.Substring($insertOffset)
+        }
+    }
+    elseif ($maxParallelEntry) {
+        $valueExtent = $maxParallelEntry.Item2.Extent
+        $updatedContent = $configContent.Substring(0, $valueExtent.StartOffset) + [string]$maxParallel + $configContent.Substring($valueExtent.EndOffset)
+    }
+    else {
+        $insertOffset = $dataJobsHashtable.Extent.EndOffset - 1
+        $closingLineIndent = Get-SetupConfigSourceLineIndent -Content $configContent -Offset $insertOffset
+        if ($null -ne $closingLineIndent) {
+            $lineStart = $insertOffset - $closingLineIndent.Length
+            $insertText = "${nestedIndent}maxParallel = $maxParallel$lineEnding"
+            $updatedContent = $configContent.Substring(0, $lineStart) + $insertText + $configContent.Substring($lineStart)
+        }
+        else {
+            $prefix = if ($insertOffset -gt 0 -and $configContent.Substring(0, $insertOffset).EndsWith($lineEnding)) { '' } else { $lineEnding }
+            $insertText = "$prefix${nestedIndent}maxParallel = $maxParallel$lineEnding"
+            $updatedContent = $configContent.Substring(0, $insertOffset) + $insertText + $configContent.Substring($insertOffset)
+        }
+    }
+
+    $hasChanges = ($updatedContent -ne $configContent)
+    if ($hasChanges) {
+        Set-Content -LiteralPath $ConfigPath -Value $updatedContent -NoNewline
+    }
+    return $hasChanges
+}
+
+function Get-SetupConfigSourceLineIndent {
+    <#
+    .SYNOPSIS
+        Returns the indentation of the line containing an offset.
+    .DESCRIPTION
+        Returns whitespace when the text before the offset on its line is only
+        indentation; returns null when the offset follows other content. Callers use it
+        to insert settings at the indentation already used by the surrounding block.
+    #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+    param(
+        [Parameter(Mandatory)][string]$Content,
+        [Parameter(Mandatory)][int]$Offset
+    )
 
+    $lineStart = $Content.LastIndexOf("`n", [Math]::Max(0, $Offset - 1))
+    $lineStart = if ($lineStart -ge 0) { $lineStart + 1 } else { 0 }
+    $prefix = $Content.Substring($lineStart, $Offset - $lineStart)
+    if ($prefix -match '^[ \t]*$') {
+        return $prefix
+    }
+    return $null
+}
+
+function Get-SetupConfigHashtableEntryRemovalExtent {
+    <#
+    .SYNOPSIS
+        Returns the text range that removes one hashtable key/value entry.
+    .DESCRIPTION
+        Includes the entry's leading indentation, any same-line comment, the separator
+        and the line ending so removing a key leaves no blank line or trailing spaces.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Content,
+        [Parameter(Mandatory)]$Entry
+    )
+
+    $startOffset = $Entry.Item1.Extent.StartOffset
+    $lineStart = $Content.LastIndexOf("`n", [Math]::Max(0, $startOffset - 1))
+    $lineStart = if ($lineStart -ge 0) { $lineStart + 1 } else { 0 }
+    $prefixText = $Content.Substring($lineStart, $startOffset - $lineStart)
+    if ($prefixText -match '^[ \t]*$') {
+        $startOffset = $lineStart
+    }
+
+    $endOffset = $Entry.Item2.Extent.EndOffset
+    while ($endOffset -lt $Content.Length -and ($Content[$endOffset] -eq ' ' -or $Content[$endOffset] -eq "`t")) {
+        $endOffset++
+    }
+    if ($endOffset -lt $Content.Length -and $Content[$endOffset] -eq '#') {
+        $commentEnd = $Content.IndexOf("`n", $endOffset)
+        $endOffset = if ($commentEnd -lt 0) { $Content.Length } else { $commentEnd }
+    }
+    if ($endOffset -lt $Content.Length -and ($Content[$endOffset] -eq ',' -or $Content[$endOffset] -eq ';')) {
+        $endOffset++
+    }
+    while ($endOffset -lt $Content.Length -and ($Content[$endOffset] -eq ' ' -or $Content[$endOffset] -eq "`t")) {
+        $endOffset++
+    }
+    if ($endOffset -lt $Content.Length -and $Content[$endOffset] -eq "`r") {
+        $endOffset++
+    }
+    if ($endOffset -lt $Content.Length -and $Content[$endOffset] -eq "`n") {
+        $endOffset++
+    }
+
+    return [pscustomobject]@{
+        StartOffset = $startOffset
+        EndOffset   = $endOffset
+    }
+}
+
+function Get-SetupDataConfigSummary {
+    <#
+    .SYNOPSIS
+        Summarises the configured data entries and scheduler limit.
+    .DESCRIPTION
+        The summary appears on the setup map and preview, so it always reports the
+        effective dataJobs.maxParallel value even when no entries are configured yet.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
+        [Parameter()][AllowNull()]$JobSettings
+    )
+
+    $jobSettingsText = Get-SetupDataJobSettingsSummary -Settings $JobSettings
     $count = @($Entries).Count
     if ($count -eq 0) {
-        return 'Not configured'
+        return "Not configured; $jobSettingsText"
     }
     if ($count -eq 1) {
-        return "1 entry: $(Get-SetupDataEntryLabel -Entry $Entries[0])"
+        return "1 entry: $(Get-SetupDataEntryLabel -Entry $Entries[0]); $jobSettingsText"
     }
     $firstNames = @($Entries | Select-Object -First 2 | ForEach-Object { Get-SetupDataJobName -Entry $_ })
-    return "$count entries: $($firstNames -join ', ')"
+    return "$count entries: $($firstNames -join ', '); $jobSettingsText"
 }
 
 function Get-SetupDataMenuItems {
     <#
     .SYNOPSIS
-        Creates selectable entries for configured data jobs and adding another job.
+        Creates selectable entries for configured data jobs, scheduling and adding another job.
     .DESCRIPTION
-        Lists each data entry in configuration order and always appends an Add data
-        entry action. Selecting an entry opens its focused editor; the Add action
-        starts the data editor at its add flow.
+        Lists each data entry in configuration order, then the Advanced settings row that
+        opens the dataJobs scheduler editor, and always appends an Add data entry action.
+        Selecting an entry opens its focused editor; the Add action starts the data editor
+        at its add flow.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured data entries collection.')]
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
+        [Parameter()][AllowNull()]$JobSettings
+    )
 
     $menuItems = @()
     foreach ($entry in @($Entries)) {
@@ -579,6 +1004,14 @@ function Get-SetupDataMenuItems {
         }
     }
 
+    $menuItems += [pscustomobject]@{
+        Label  = "Advanced settings - $(Get-SetupDataJobSettingsSummary -Settings $JobSettings)"
+        Depth  = 1
+        Icon   = 'settings'
+        Target = [pscustomobject]@{
+            Kind = 'DataAdvancedSettings'
+        }
+    }
     $menuItems += [pscustomobject]@{
         Label  = 'Add a data entry'
         Depth  = 1
@@ -1361,41 +1794,180 @@ function Show-SetupDataEntryText {
         -ContinueLabel 'Continue'
 }
 
+function Read-SetupDataJobMaxParallel {
+    <#
+    .SYNOPSIS
+        Prompts for the maximum number of concurrent configuration data jobs.
+    .DESCRIPTION
+        Accepts an integer from 1 to 8 and rejects other values without changing the
+        setting. Blank input keeps the current effective value. Returns null when the
+        user goes back. The guidance explains that concurrency applies only where
+        dependsOn separates jobs and that 1 forces sequential processing.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter()][AllowNull()]$Settings,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $effectiveMaxParallel = Get-SetupDataJobEffectiveMaxParallel -Settings $Settings
+    while ($true) {
+        $value = Read-TextWithDefault `
+            -Prompt 'Maximum concurrent data jobs (1 through 8)' `
+            -DefaultValue ([string]$effectiveMaxParallel) `
+            -PromptGuidanceLines @(
+                'Concurrent jobs require dependsOn names that allow them to run independently; without dependsOn each job waits for the entry before it and the plan stays serial.'
+                'Set 1 to force sequential data job processing.'
+                'The limit applies to every configuration data job and is shared by EXPORT, BUILD and DEPLOY.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $value) {
+            return $null
+        }
+
+        $parsedValue = 0
+        if (
+            [int]::TryParse($value, [ref]$parsedValue) -and
+            $parsedValue -ge $script:SetupDataJobMinMaxParallel -and
+            $parsedValue -le $script:SetupDataJobMaxMaxParallel
+        ) {
+            return $parsedValue
+        }
+        Write-Host "'$value' is not a whole number from 1 to 8. The setting was not changed." -ForegroundColor Yellow
+    }
+}
+
+function Invoke-SetupDataAdvancedSettingsEditor {
+    <#
+    .SYNOPSIS
+        Edits the scheduling settings shared by every configuration data job.
+    .DESCRIPTION
+        Edits dataJobs.maxParallel with the current value on the menu. Removing an
+        explicit override restores the shipped default. The result stays in memory;
+        the caller writes it with the rest of setup. Returns the edited settings and
+        whether they differ from the values the editor opened, or null when cancelled.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the shared data job scheduling settings.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowNull()]$Settings,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $original = Copy-SetupDataJobSettings -Settings $Settings
+    $current = Copy-SetupDataJobSettings -Settings $Settings
+
+    while ($true) {
+        Write-Section `
+            -Message 'Configure data scheduling' `
+            -GuidanceLines @(
+                'These settings apply to every configuration data job in EXPORT, BUILD and DEPLOY.',
+                'Jobs run concurrently only where dependsOn permits; maxParallel = 1 keeps processing sequential.'
+            ) `
+            -GuidanceDocRelativePath $HelpDocRelativePath `
+            -GuidanceRef $HelpRef
+
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $items.Add("Max parallel data jobs: $(Get-SetupDataJobSettingsValueLabel -Settings $current)")
+        $actions.Add([pscustomobject]@{ Kind = 'MaxParallel' })
+        if ($null -ne (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'MaxParallel')) {
+            $items.Add("Use the shared default ($($script:SetupDataJobDefaultMaxParallel) concurrent jobs)")
+            $actions.Add([pscustomobject]@{ Kind = 'Reset' })
+        }
+        $items.Add('Done')
+        $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title 'Data scheduling settings' `
+            -Items $items.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                'maxParallel limits concurrent jobs only when dependsOn lets independent jobs overlap.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) {
+            return $null
+        }
+
+        switch ($actions[$selection].Kind) {
+            'MaxParallel' {
+                $value = Read-SetupDataJobMaxParallel `
+                    -Settings $current `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -ne $value) {
+                    $current.MaxParallel = $value
+                    $current.MaxParallelRaw = $value
+                    $current.MaxParallelError = ''
+                }
+            }
+            'Reset' {
+                $current.MaxParallel = $null
+                $current.MaxParallelRaw = $null
+                $current.MaxParallelError = ''
+            }
+            'Done' {
+                return [pscustomobject]@{
+                    Settings = $current
+                    Changed  = -not (Test-SetupDataJobSettingsEqual -Original $original -Proposed $current)
+                }
+            }
+        }
+    }
+}
+
 function Invoke-SetupDataConfigurationEditor {
     <#
     .SYNOPSIS
         Edits the declarative data entries for guided setup.
     .DESCRIPTION
-        Provides add/edit/remove actions for the common options and per-entry text
+        Provides add/edit/remove actions for the common options, per-entry text
         editing for advanced properties (FetchXML, filters, custom parameters and
-        scriptblocks). The current jobs table is shown above the menu. Returns the
-        edited entries and whether anything changed; returns null when the user
-        cancels the whole editor. The caller persists the result only when Changed
-        is true.
+        scriptblocks), and the Advanced settings menu for dataJobs.maxParallel. The
+        current jobs table is shown above the menu. Returns the edited entries,
+        scheduler settings, and whether either changed; returns null when the user
+        cancels the whole editor. The caller persists entries and scheduler settings
+        only when EntriesChanged or JobSettingsChanged is true.
     .PARAMETER AvailableTables
         Environment table metadata used by the table menu. Empty falls back to a
         typed logical name so the editor still works when metadata is unavailable.
     .PARAMETER ValidateFetchXml
         Optional callback that executes a FetchXML query against the DEV environment.
         The FetchXML editor shows its error and lets the user edit again or continue.
+    .PARAMETER JobSettings
+        The dataJobs scheduler settings the editor opens. Null starts from the shared
+        defaults. The returned JobSettings reflects the edited state even when invalid
+        committed values are retained for the apply-time error.
     .PARAMETER InitialEditTarget
         A data menu subitem target. AddDataEntry starts the add flow; DataEntry opens
-        the entry with the matching Label. After that focused action the editor returns
-        its result instead of showing its own menu, so a step subitem is a one-click
-        edit from the setup map.
+        the entry with the matching Label; DataAdvancedSettings opens the data
+        scheduling editor. After that focused action the editor returns its result
+        instead of showing its own menu, so a step subitem is a one-click edit from
+        the setup map.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$Entries = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$AvailableTables = @(),
         [Parameter()][scriptblock]$ValidateFetchXml,
+        [Parameter()][AllowNull()]$JobSettings,
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef,
         [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
     $current = @($Entries | ForEach-Object { Copy-SetupDataValue -Value $_ })
-    $changed = $false
+    $currentJobSettings = Copy-SetupDataJobSettings -Settings $JobSettings
+    $entriesChanged = $false
+    $jobSettingsChanged = $false
     $pendingTarget = $InitialEditTarget
 
     while ($true) {
@@ -1405,6 +1977,9 @@ function Invoke-SetupDataConfigurationEditor {
             $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
             if ($targetKind -eq 'AddDataEntry') {
                 $focusedAction = 'Add'
+            }
+            elseif ($targetKind -eq 'DataAdvancedSettings') {
+                $focusedAction = 'Advanced'
             }
             elseif ($targetKind -eq 'DataEntry') {
                 $targetLabel = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Label')
@@ -1423,7 +1998,8 @@ function Invoke-SetupDataConfigurationEditor {
             -Message 'Configure configuration data' `
             -GuidanceLines @(
                 'Configuration records are exported to JSON folders and deployed with your solutions.',
-                'Use the per-entry text actions for FetchXML, filters, custom parameters or deletion scriptblocks.'
+                'Use the per-entry text actions for FetchXML, filters, custom parameters or deletion scriptblocks.',
+                'Advanced settings control dataJobs.maxParallel, the concurrency limit shared by every job.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
@@ -1440,6 +2016,8 @@ function Invoke-SetupDataConfigurationEditor {
             $items.Add('Show the data entry as text'); $actions.Add([pscustomobject]@{ Kind = 'ShowEntry' })
             $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'EditEntry' })
         }
+        $items.Add("Advanced settings - $(Get-SetupDataJobSettingsSummary -Settings $currentJobSettings)")
+        $actions.Add([pscustomobject]@{ Kind = 'Advanced' })
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
         $selection = $null
@@ -1474,7 +2052,7 @@ function Invoke-SetupDataConfigurationEditor {
                     try {
                         Test-SetupDataEntry -Entries $candidate
                         $current = $candidate
-                        $changed = $true
+                        $entriesChanged = $true
                     }
                     catch {
                         Write-Host "The data entry was not added: $($_.Exception.Message)" -ForegroundColor Red
@@ -1505,7 +2083,7 @@ function Invoke-SetupDataConfigurationEditor {
                     try {
                         Test-SetupDataEntry -Entries $candidate
                         $current = $candidate
-                        $changed = $true
+                        $entriesChanged = $true
                     }
                     catch {
                         Write-Host "The data entry was not updated: $($_.Exception.Message)" -ForegroundColor Red
@@ -1521,7 +2099,7 @@ function Invoke-SetupDataConfigurationEditor {
                 if ($null -eq $entryIndex) { continue }
                 if (Read-YesNo -Prompt "Remove data entry '$(Get-SetupDataEntryLabel -Entry $current[$entryIndex])'?" -DefaultNo) {
                     $current = @($current | Where-Object { $_ -ne $current[$entryIndex] })
-                    $changed = $true
+                    $entriesChanged = $true
                 }
             }
             'Move' {
@@ -1573,7 +2151,7 @@ function Invoke-SetupDataConfigurationEditor {
                 }
                 $remaining.Insert($insertIndex, $entryToMove)
                 $current = @($remaining)
-                $changed = $true
+                $entriesChanged = $true
             }
             'ShowEntry' {
                 $entryIndex = Select-SetupDataEntryIndex `
@@ -1608,7 +2186,7 @@ function Invoke-SetupDataConfigurationEditor {
                     try {
                         Test-SetupDataEntry -Entries $candidate
                         $current = $candidate
-                        $changed = $true
+                        $entriesChanged = $true
                         break
                     }
                     catch {
@@ -1616,10 +2194,26 @@ function Invoke-SetupDataConfigurationEditor {
                     }
                 }
             }
+            'Advanced' {
+                $advancedResult = Invoke-SetupDataAdvancedSettingsEditor `
+                    -Settings $currentJobSettings `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -ne $advancedResult) {
+                    $currentJobSettings = $advancedResult.Settings
+                    $jobSettingsChanged = $jobSettingsChanged -or [bool]$advancedResult.Changed
+                }
+            }
             'Done' {
                 try {
                     Test-SetupDataEntry -Entries @($current)
-                    return [pscustomobject]@{ Entries = @($current); Changed = $changed }
+                    return [pscustomobject]@{
+                        Entries            = @($current)
+                        JobSettings        = $currentJobSettings
+                        EntriesChanged     = $entriesChanged
+                        JobSettingsChanged = $jobSettingsChanged
+                        Changed            = ($entriesChanged -or $jobSettingsChanged)
+                    }
                 }
                 catch {
                     Write-Host "Fix the data configuration before continuing: $($_.Exception.Message)" -ForegroundColor Red
@@ -1628,7 +2222,13 @@ function Invoke-SetupDataConfigurationEditor {
         }
 
         if (-not [string]::IsNullOrWhiteSpace($focusedAction)) {
-            return [pscustomobject]@{ Entries = @($current); Changed = $changed }
+            return [pscustomobject]@{
+                Entries            = @($current)
+                JobSettings        = $currentJobSettings
+                EntriesChanged     = $entriesChanged
+                JobSettingsChanged = $jobSettingsChanged
+                Changed            = ($entriesChanged -or $jobSettingsChanged)
+            }
         }
     }
 }

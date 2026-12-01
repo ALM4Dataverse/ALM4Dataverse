@@ -293,6 +293,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
@@ -316,6 +317,7 @@ function Invoke-GitHubSetupArtifactGeneration {
     Update-AlmConfigInRepoClone `
         -Solutions $Solutions `
         -Data $Data `
+        -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
@@ -401,6 +403,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter(Mandatory)][string]$PromotionMode,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
@@ -515,6 +518,7 @@ function Publish-GitHubBranchSetupChange {
             -PromotionMode $PromotionMode `
             -Solutions $Solutions `
             -Data $Data `
+            -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
@@ -640,6 +644,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -680,6 +685,7 @@ function Get-GitHubSetupArtifactsPreview {
             -PromotionMode $PromotionMode `
             -Solutions $solutions `
             -Data $Data `
+            -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
@@ -754,6 +760,12 @@ function Invoke-GitHubBranchAwareSetupApply {
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
+    $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
+        Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
+    }
+    else {
+        $null
+    }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
     $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
@@ -802,6 +814,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -PromotionMode $PromotionMode `
                 -Solutions $solutions `
                 -Data $data `
+                -DataJobSettings $dataJobSettings `
                 -AssetsAndHooks $assetsAndHooks `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployDefinitions `

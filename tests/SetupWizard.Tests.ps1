@@ -166,10 +166,22 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
         Mock Invoke-SetupDataConfigurationEditor {
-            param($AvailableTables)
+            param($AvailableTables, $JobSettings)
             $script:dataAvailableTables = @($AvailableTables)
             $entries = if ($script:dataEditorChanged) { @(@{ tableName = 'contact' }) } else { @() }
-            [pscustomobject]@{ Entries = @($entries); Changed = [bool]$script:dataEditorChanged }
+            $editedJobSettings = if ($script:dataJobSettingsChanged) {
+                Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 5 } }
+            }
+            else {
+                $JobSettings
+            }
+            [pscustomobject]@{
+                Entries            = @($entries)
+                JobSettings        = $editedJobSettings
+                EntriesChanged     = [bool]$script:dataEditorChanged
+                JobSettingsChanged = [bool]$script:dataJobSettingsChanged
+                Changed            = ([bool]$script:dataEditorChanged -or [bool]$script:dataJobSettingsChanged)
+            }
         }
         Mock Invoke-SetupDeploymentAssetAndHookEditor {
             param($Configuration, $DataPath, $InitialEditTarget)
@@ -239,6 +251,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardStepSummary = @{}
         $script:allSetupWizardSteps = $null
         $script:dataEditorChanged = $false
+        $script:dataJobSettingsChanged = $false
         $script:assetsAndHooksEditorChanged = $false
         $script:assetHookEditorCalls = 0
         $script:assetHookEditorDataPath = @()
@@ -252,6 +265,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:dataAvailableTables = @()
         $script:previewData = '<not called>'
         $script:publishedData = '<not called>'
+        $script:previewDataJobSettings = '<not called>'
+        $script:publishedDataJobSettings = '<not called>'
         $script:branchEditorCallbacks = $null
         $script:reviewResourceChanges = @()
         $script:reviewResourceChangeNote = $null
@@ -260,8 +275,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:previewData = $Data
+                $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
@@ -277,8 +293,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:publishedData = $Data
+                $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
@@ -311,8 +328,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:previewData = $Data
+                $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
@@ -329,8 +347,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:publishedData = $Data
+                $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
@@ -433,11 +452,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
     }
 
-    It 'preserves committed data when the Configure data step is unchanged' {
+    It 'preserves committed data and scheduling when the Configure data step is unchanged' {
         $null = & $Wizard @script:wizardParameters
 
         $script:previewData | Should -BeNullOrEmpty
         $script:publishedData | Should -BeNullOrEmpty
+        $script:previewDataJobSettings | Should -BeNullOrEmpty
+        $script:publishedDataJobSettings | Should -BeNullOrEmpty
     }
 
     It 'passes edited data through preview and apply' {
@@ -450,6 +471,35 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:previewData[0].tableName | Should -Be 'contact'
         @($script:publishedData).Count | Should -Be 1
         $script:publishedData[0].tableName | Should -Be 'contact'
+        $script:publishedDataJobSettings | Should -BeNullOrEmpty
+    }
+
+    It 'passes edited scheduling settings through preview and apply' {
+        $script:dataJobSettingsChanged = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewData | Should -BeNullOrEmpty
+        $script:previewDataJobSettings.MaxParallel | Should -Be 5
+        $script:publishedData | Should -BeNullOrEmpty
+        $script:publishedDataJobSettings.MaxParallel | Should -Be 5
+    }
+
+    It 'rejects an invalid committed scheduler limit before preview' {
+        $configPath = Join-Path $workingRoot 'alm-config.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{`n    dataJobs = @{ maxParallel = 12 }`n}"
+        Mock Write-Host { $script:dataSchedulerWarning = [string]$Object }
+        $script:dataSchedulerWarning = ''
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:dataSchedulerWarning | Should -Match 'Fix the data scheduling setting before previewing'
+        if ($Provider -eq 'GitHub') {
+            Should -Invoke Get-GitHubSetupArtifactsPreview -Times 0 -Exactly
+        }
+        else {
+            Should -Invoke Get-AzDoSetupArtifactsPreview -Times 0 -Exactly
+        }
     }
 
     It 'keeps assets and hooks as an optional step with a direct add subitem' {

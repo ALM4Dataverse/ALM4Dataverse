@@ -708,7 +708,8 @@ The scheduler applies the same dependency graph to export, upsert and deletion p
   historical serial order and needs no connection cloning.
 - With `dependsOn`, an entry waits only for the named jobs. Independent entries can run
   concurrently up to `dataJobs.maxParallel` (1 to 8; default 2). `maxParallel = 1`
-  forces sequential execution.
+  forces sequential execution. Guided setup edits this value under the data step's
+  **Advanced settings** subitem and preserves other `dataJobs` keys.
 - Deletion inverts the graph: an entry is processed only after every entry that depends
   on it. The default chain therefore deletes in reverse listed order.
 - Entries with a custom `onDelete` scriptblock disable parallel execution for the
