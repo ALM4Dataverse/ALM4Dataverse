@@ -12,8 +12,8 @@ mapping** and **Add a Code App** start those add flows directly from the setup m
 
 ## Menu and prompt sequence
 
-The complete browser surfaces are shown below. Console setup uses the same labels and
-actions in the terminal menu.
+The browser and console use the same labels and actions. The examples below show the
+key screens.
 
 ### Main setup menu warning
 
@@ -42,21 +42,15 @@ as a table above a searchable choice list, with the same markers and actions. Bo
 the live working tree, so files added in another window appear after **Refresh**. Remote
 refresh fast-forwards only when the checkout has no local changes.
 
-![Source-file location choices](./screenshots/component-mapping-source-location.png)
-
 ### Mapping type
 
 Custom plug-in and web-resource mappings can use `FileToFile`, `Folder`, or
-`FileToPath`, matching the SolutionPackager contract.
-
-![SolutionPackager mapping type choices](./screenshots/component-mapping-type.png)
+`FileToPath`, the mapping types supported by SolutionPackager.
 
 ### Solution destination
 
 The destination prompt is prefilled from discovered component metadata when possible,
 and remains editable for custom or unusual unpacked solution layouts.
-
-![Solution package destination prompt](./screenshots/component-mapping-destination.png)
 
 ### BUILD command
 
@@ -64,17 +58,13 @@ Mappings that need a project build can add a BUILD-only executable, argument lis
 working directory, optional log name and optional parallel setting. EXPORT never runs this
 command, and editing a command preserves any other keys already present.
 
-![BUILD command choice for a mapping](./screenshots/component-mapping-build-command.png)
-
 ### Code App publish method
 
 Code Apps can patch the solution package before import (the default) or use PAC code
 push after import.
 
-![Code App publish method choices](./screenshots/component-code-app-publish-method.png)
-
 The same Code App paths and publish method can be edited from a solution's **Advanced
-settings** in the [Configure solutions](automated-setup.md#6-configure-solutions) step.
+settings** in the [Configure solutions](automated-setup.md#3-choose-solutions) step.
 Changes made in either place persist to the same `codeApps` and `codeAppPublishMethod`
 values.
 
@@ -87,8 +77,6 @@ selection is visible before you edit it.
 
 Leaving the step with **Done** or **Back** keeps the mappings added in that visit; nothing
 is written until setup publishes the repository change.
-
-![Editing a configured component mapping](./screenshots/component-mapping-edit.png)
 
 ### Folder browser and refresh
 
@@ -166,4 +154,4 @@ solutions = @(
 ```
 
 See the [configuration reference](../config/alm-config.md#guided-component-mappings)
-for runtime validation and the full accepted mapping contract.
+for validation and all supported mapping options.

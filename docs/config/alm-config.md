@@ -47,9 +47,9 @@ you want to version.
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
-| `data` | Array of table-name strings or hashtables | Empty in the template; declarative configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
+| `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
-| `assets` | Array of paths | `@()` in the template; declarative `data` folders are packaged automatically. |
+| `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. |
 | `hooks` | Hashtable of script-path arrays | Empty in the template. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
@@ -175,7 +175,7 @@ Setup classifies every key present in `alm-config.psd1` before preview and Apply
 - **Preserved-but-not-editable**: supported runtime configuration that setup does
   not rewrite, such as an extra property beside a managed block or a branch,
   mapping or data-entry member that has no guided editor.
-- **Unsupported**: a root key that no guided editor or runtime contract recognizes,
+- **Unsupported**: a root key that neither guided setup nor the automation recognizes,
   or a hook stage the runtime never invokes.
 
 The Preview step and the Advanced **Configuration ownership** item list every
@@ -441,7 +441,7 @@ Remote refresh refuses to overwrite local changes. A repository path can also be
 but it must exist below the repository root before Apply; an absolute or `%VARIABLE%`
 source is accepted without browsing because it exists only during BUILD.
 
-The generated configuration uses the existing runtime contracts:
+The generated configuration uses the following supported format:
 
 ```powershell
 solutions = @(
@@ -677,7 +677,7 @@ option remains available for the complete PowerShell expression, including Fetch
 
 Use `data` to version small, intentional sets of configuration or reference records
 with your solutions. EXPORT writes each entry to a folder of JSON files, BUILD packages
-those folders, and DEPLOY, IMPORT and BUILD validation upsert them after solutions are
+those folders, and DEPLOY, IMPORT and BUILD validation create or update them after solutions are
 imported. The operations use `Get-DataverseRecord`, `Set-DataverseRecordsFolder`,
 `Get-DataverseRecordsFolder`, `Set-DataverseRecord` and `Remove-DataverseRecord`, so the
 folder format remains compatible with existing hook scripts.
@@ -713,7 +713,7 @@ For a task-focused guide, including migration from hooks, see
 ```
 
 Each entry is a table logical name string or a hashtable. Entries deploy in the listed
-order, which must be dependency order: upsert referenced tables before the tables that
+order, which must be dependency order: create or update referenced tables before the tables that
 look them up. Deletion markers are processed in reverse order.
 
 | Property | Phase | Behavior |
@@ -738,7 +738,7 @@ EXPORT runs the entries after all solutions are exported, unpacked and versioned
 before the `postExport` hook. BUILD validates the entries and copies every existing
 folder into the artifact even when it is not listed in `assets`; a folder that does not
 exist yet is skipped, so you can commit the configuration before the first export.
-DEPLOY, IMPORT and BUILD validation upsert the entries after customizations are
+DEPLOY, IMPORT and BUILD validation create or update the entries after customizations are
 published, then process deletion markers, and finally run the `postDeploy` hook. A
 missing folder is skipped at deployment, so an older artifact still deploys.
 
@@ -908,11 +908,11 @@ Scripts can use the built-in `Rnwood.Dataverse.Data.PowerShell` PowerShell modul
 
 You can also include any other PowerShell module from the [PowerShell Gallery](https://powershellgallery.com) by including it in the `scriptDependencies` section. See below.
 
-For configuration or reference records, prefer the declarative
+For configuration or reference records, prefer the
 [`data`](#configuration-data) setting over a hook; see
 [Version configuration data](../usage/versioning-configuration-data.md). Example hooks:
 
-- [Advanced data import and export with hooks](example-hooks/data-import-export.md) (hook-driven data moves for cases the declarative setting cannot express)
+- [Advanced data import and export with hooks](example-hooks/data-import-export.md) (hook-driven data moves for cases the `data` setting cannot express)
 
 ```powershell
 hooks = @{
@@ -937,12 +937,12 @@ hooks = @{
 | `preExportSolution` | EXPORT | Before each solution's package exports begin. |
 | `parallelExportSolution` | EXPORT | Started alongside each solution's package exports. EXPORT waits for it before unpacking and comparing that solution. With sequential export, it runs synchronously before the solution is exported. |
 | `postExportSolution` | EXPORT | After each solution is unpacked and compared. With parallel export, hooks for different solutions can run concurrently with remaining exports. |
-| `postExport` | EXPORT | After all solutions are exported, unpacked and versioned, and after declarative `data` entries are exported. |
+| `postExport` | EXPORT | After all solutions are exported, unpacked and versioned, and after configured `data` entries are exported. |
 | `preBuild` | BUILD, IMPORT | Before solutions are packed. |
 | `postBuild` | BUILD, IMPORT | After solutions are packed and assets copied. |
 | `preDeploy` | DEPLOY, IMPORT, BUILD validation | Before solutions are staged or imported. |
 | `dataMigrations` | DEPLOY, IMPORT, BUILD validation | After solutions are staged, before upgrades are applied. Use it to relocate data before columns are removed. |
-| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and declarative `data` entries are deployed. |
+| `postDeploy` | DEPLOY, IMPORT, BUILD validation | After customizations are published, processes activated, and configured `data` entries are deployed. |
 
 Hooks run in their listed order, and a missing or failing hook fails the operation. `IMPORT` runs the build hooks and then the deployment hooks; it does not run export hooks. BUILD validation runs the selected package's deployment hooks, including data migrations, and also runs the baseline package's hooks when a baseline is configured.
 

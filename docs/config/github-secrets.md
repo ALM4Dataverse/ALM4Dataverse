@@ -1,10 +1,11 @@
 # GitHub Secrets & Variables Reference
 
-This is the canonical reference for credentials and target-specific values used by
+This is the reference for credentials and target-specific values used by
 the GitHub Actions integration. Follow the [configuration checklist](../setup/github-variables.md)
 when adding an environment, and the [setup guide](../setup/automated-setup.md) for initial setup.
 
-Make three separate choices: how the app authenticates (WIF or client secret), where
+Make three separate choices: how the app authenticates (using workload identity
+federation, also called WIF, or a client secret), where
 values are stored (environment or repository values), and how promotion is
 controlled (environment approval or manual gate tags). Storage location does not determine
 authentication or grant approval capabilities.
@@ -235,7 +236,7 @@ a generic example.
 
 For an existing legacy repository, setup offers to enable immutable subjects when WIF
 is selected. Review the [GitHub changelog](https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories)
-first because other repository consumers that trust legacy subjects may need updates.
+first because other applications that trust legacy subjects may need updates.
 The repository OIDC setting requires repository admin permission, so the
 `APPLY-CONFIG` workflow cannot change it: it keeps the existing setting and assumes it
 matches `GitHubUseImmutableWifSubject` in `alm-config.psd1`. Run setup interactively to

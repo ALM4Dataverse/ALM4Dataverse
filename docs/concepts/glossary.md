@@ -83,9 +83,9 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 ## Repositories
 
 - **Application repository**: your repository, holding solution source, `alm-config.psd1`,
-  data, hooks and small caller files. See [application repository layout](application-repository.md).
+  data, hooks and small workflow or pipeline files. See [application repository layout](application-repository.md).
 - **Shared repository**: ALM4Dataverse itself, or your fork, holding the reusable scripts,
-  templates and actions. Azure DevOps imports a copy into your project; GitHub callers
+  templates and actions. Azure DevOps imports a copy into your project; GitHub workflows
   reference it directly.
 - **Caller**: the small workflow or pipeline file in your application repository that
   triggers an operation and passes its settings to the shared implementation.

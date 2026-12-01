@@ -8,7 +8,7 @@ post access tokens, client secrets, connection strings, or exported personal dat
 
 | Symptom | Check |
 | --- | --- |
-| Setup fails after creating some resources | Inspect what already exists before rerunning. Setup is interactive, not an all-or-nothing transaction. Preserve custom caller files and existing checks. |
+| Setup fails after creating some resources | Inspect what already exists before rerunning. Setup does not undo changes that have already succeeded. Preserve custom workflow or pipeline files and existing checks. |
 | Azure DevOps resource not found/authorized | Check the shared repository alias/name, service connection, `Environment-<name>` group, deployment environment, and their pipeline permissions. |
 | Azure DevOps DEPLOY cannot resolve BUILD | Set the `build` resource `source` to the full BUILD pipeline name including its folder. Confirm branch filters and artifact read access. |
 | A hosted job will not start or expires early | Check purchased/granted runner capacity and the platform's job limit. An import timeout cannot extend the hosted job limit. |
@@ -32,7 +32,7 @@ References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-
 > Do not print entire variable/secret JSON documents for diagnosis.
 >
 > On Azure DevOps, secrets reach scripts only when their names are listed in the
-> template's `secretVariables` parameter for that caller or stage. The runner normalizes
+> template's `secretVariables` parameter for that pipeline or stage. The runner normalizes
 > nonsecret names; deployment resolves its supported settings case-insensitively through
 > uppercase names.
 
@@ -63,8 +63,8 @@ and [IMPORT](importing-changes.md).
 - A later manually selected job must use a status-aware condition such as the supplied `!cancelled()` guard; otherwise skipped dependencies can suppress it.
 - A missing predecessor gate means that build has not completed the required prior target. Do not create a tag to bypass that check.
 
-Check job permissions against the [action contracts](../config/pipelines.md). Regenerate
-stale or customized caller workflows by re-running setup from `alm-config.psd1` instead of
+Check job permissions against the [action reference](../config/pipelines.md). Regenerate
+stale or customized workflows by re-running setup from `alm-config.psd1` instead of
 patching them by hand.
 
 ## Packaging, Hooks, Or Checker Failure
@@ -86,7 +86,7 @@ patching them by hand.
 | Symptom | Check before retrying |
 | --- | --- |
 | Same-version import skipped | Compare source/package and installed versions. A redeploy still runs surrounding hooks; it does not force the package to import again. |
-| Missing solution dependency | Order configured solutions with dependencies first and provision required external/first-party dependencies. |
+| Missing solution dependency | Order configured solutions with dependencies first and install required external or first-party dependencies. |
 | Pending/holding solution or conflicting import | Check Dataverse solution history and active operations. Determine whether staging or upgrade completed before taking recovery action. |
 | Timeout or cancellation | The server-side import may still be running. Raising a timeout does not make concurrent retries safe. |
 | Process owner not found or activation fails | Verify `DataverseServiceAccountUpn` or the solution's custom owner key, enabled user, roles/licenses, and access to target connections. |

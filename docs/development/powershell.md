@@ -2,7 +2,7 @@
 
 ## Commenting Standard
 
-Review every entry point, helper and embedded program when changing a contract.
+Review every entry point, helper and embedded program when changing documented behavior.
 Comments are written individually after reading the implementation, callers and
 tests. Do not generate help blocks from names, bulk-insert comments, or use scripts
 to draft prose. Automated inventories and validation are useful; automated comment
@@ -10,8 +10,8 @@ authorship is not part of this repository's workflow.
 
 - Give executable entry points accurate comment-based help for purpose, meaningful
   parameters, prerequisites, side effects, outputs and errors. Examples must match
-  actual invocation contracts and must not include credentials.
-- Document shared and non-trivial helpers where their contract is not evident:
+  actual usage and must not include credentials.
+- Document shared and non-trivial helpers where their behavior is not evident:
   return shape, sentinel/null behavior, ordering, caller-owned state, failure
   propagation and mutation/confirmation boundaries.
 - Use short inline comments for non-obvious reasons, invariants and compatibility
@@ -23,7 +23,7 @@ authorship is not part of this repository's workflow.
   templates and generators together, using the correct host/embedded comment
   syntax. Do not accidentally change a YAML scalar or a here-string's emitted code.
 - Keep comment-only work behavior-neutral: preserve executable tokens, literals,
-  configuration, test assertions and generated contracts. Run existing validation,
+  configuration, test assertions and generated interfaces. Run existing validation,
   including the changed-file coverage gate, rather than assuming prose cannot
   affect parsing or help discovery.
 - Never claim complete dry-run support, runtime compatibility, security assurance
@@ -222,7 +222,7 @@ entrypoints are orchestration scripts and are exempt from command coverage;
 syntax and analyzer checks still apply, and release tests validate both generated
 standalone installers.
 
-Setup tests cover prompt and rendering contracts, configuration editing, wizard
+Setup tests cover prompt and rendering behavior, configuration editing, wizard
 steps, branch/environment mapping, identity reuse and creation, service-account
 ownership, Dataverse solution discovery, provider permissions, generated files,
 repository publication, cleanup and mutation guards. Service and native-command
@@ -254,16 +254,16 @@ setup progress. Data returned to callers should still use the success output str
 
 Naming, aliases, unused parameters, output types, empty catches, encoding,
 whitespace, and state-changing function checks remain enabled. A high finding
-count is not justification for excluding a rule. Contract-specific false positives
+count is not justification for excluding a rule. False positives for specific interfaces
 should be reviewed individually rather than hidden by a global exclusion.
 
 Fix findings where the intended behavior is clear. Do not introduce exceptions
 solely to make CI pass.
 
-Nine existing credential-contract exceptions are recorded individually in
+Nine existing credential-related exceptions are recorded individually in
 `scripts/powershell-validation.psd1`. Two concern credential display names rather
 than secret values. The others preserve existing structured authentication and
-OAuth token contracts pending a separate credential-handling audit. These
+OAuth token interfaces pending a separate credential-handling audit. These
 exceptions are not a claim that all credential handling has been security-reviewed.
 
 Eighteen state-change findings have exact exceptions for console rendering,

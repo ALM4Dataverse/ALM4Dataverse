@@ -9,7 +9,7 @@ This guide covers writing, registering, testing and debugging a hook. The
 that run it, and the exact `$Context` values it receives.
 
 > [!TIP]
-> Check for a declarative option before writing a hook. Configuration data,
+> Check the available settings before writing a hook. Configuration data,
 > organization settings, SolutionPackager mappings, Code Apps and connection references
 > are all configured directly in [`alm-config.psd1`](../config/alm-config.md). Most
 > configuration-record versioning needs the `data` setting, not a hook; see
@@ -24,7 +24,7 @@ that run it, and the exact `$Context` values it receives.
 
 | You want to... | Use |
 | --- | --- |
-| Capture simple configuration records into source control | The declarative [`data`](../config/alm-config.md#configuration-data) setting, not a hook |
+| Capture simple configuration records into source control | The [`data`](../config/alm-config.md#configuration-data) setting, not a hook |
 | Do per-solution work during export, such as extra files for that solution | `postExportSolution` or `parallelExportSolution` |
 | Generate or validate files before packing | `preBuild` |
 | Inspect or add to the packed artifact | `postBuild` |
@@ -65,7 +65,7 @@ Rules that keep hooks predictable:
 - **Resolve paths from the script.** Use `$PSScriptRoot` or `$Context.BaseDirectory`.
   Deployment hooks run from the build artifact, not from your repository checkout.
 - **Make it safe to repeat.** Retries, redeployments, BUILD validation and IMPORT all
-  rerun deployment hooks, even when every solution import is skipped. Prefer upserts,
+  rerun deployment hooks, even when every solution import is skipped. Prefer creating or updating records,
   `-IfExists` deletes and checks for work that's already done.
 - **Never log secrets.** Don't print whole environment-variable or configuration
   collections, and don't put secret values on a native command line.
@@ -193,7 +193,7 @@ For local BUILD and DEPLOY runs of the full scripts, see
 
 ## Share Hooks Across Applications
 
-A shared fork of ALM4Dataverse can ship hooks for every consuming repository. Reference
+A shared fork of ALM4Dataverse can provide hooks for every application repository that uses it. Reference
 them with the `[alm]` placeholder, for example `'[alm]/custom-hooks/audit.ps1'`, and add
 them to the fork's `alm-config-defaults.psd1`. See
 [hook script paths](../config/alm-config.md#hook-script-path-placeholder) and
@@ -201,4 +201,4 @@ them to the fork's `alm-config-defaults.psd1`. See
 
 ## Examples
 
-- [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative `data` setting is not enough.
+- [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md): hook-based configuration-data moves when the `data` setting is not enough.

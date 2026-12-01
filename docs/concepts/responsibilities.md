@@ -34,7 +34,7 @@ before production depends on the automation.
 - **Testing your application.** A successful deployment means the automation completed,
   not that the application works. Solution Checker checks package quality, not
   behavior.
-- **Reviewing changes before they reach a deployment branch.** The supplied callers
+- **Reviewing changes before they reach a deployment branch.** The generated workflows and pipelines
   don't require pull requests or status checks. Configure branch policies or rulesets
   yourself; see [branching strategies](../usage/branching-strategies.md).
 - **Making hooks safe to repeat.** Retries and redeployments run hooks again. See
@@ -73,7 +73,7 @@ before production depends on the automation.
 
 ### Shared Code
 
-- **Choosing and upgrading the shared version.** Callers reference a specific ref of
+- **Choosing and upgrading the shared version.** Workflows and pipelines reference a specific ref of
   the shared code. Upgrade deliberately; see [updating](../usage/updating.md) and the
   [upgrade notes](../usage/upgrade-notes.md).
 - **Re-running setup.** Setup keeps some customizations and replaces others; see

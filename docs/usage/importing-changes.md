@@ -26,7 +26,7 @@ The `IMPORT` pipeline for each repo is used:
 1. EXPORT any uncommitted maker work first. IMPORT is not a merge of target-only changes with source control.
 2. Merge/rebase the desired upstream changes into the development branch and resolve conflicts in source control.
 3. Confirm the branch's development target and its connection references, Dataverse values, and process-owner UPN.
-4. Ensure external dependencies, connections, users, and required licenses exist in the target. IMPORT does not provision a Dataverse environment or those dependencies.
+4. Ensure external dependencies, connections, users, and required licenses exist in the target. IMPORT does not create a Dataverse environment or those dependencies.
 5. Inspect configured build/deployment hooks; they may modify data or organization settings.
 
 > [!NOTE]
@@ -62,7 +62,7 @@ The `IMPORT` pipeline for each repo is used:
 The script connects to the development target, runs the normal build process, then
 deploys every solution with `UseUnmanagedSolutions`. That switch overrides individual
 `deployUnmanaged` settings. Enabled checker rules and `preBuild`/`postBuild` hooks run,
-followed by `preDeploy`, `dataMigrations`, declarative
+followed by `preDeploy`, `dataMigrations`, configured
 [`data`](versioning-configuration-data.md) deployment, and `postDeploy`. There
 are no separate `preImport` or `postImport` hooks.
 

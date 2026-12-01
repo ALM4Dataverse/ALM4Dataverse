@@ -14,7 +14,10 @@ flowchart LR
     style B fill:#fff3e0
 ```
 
-The `BUILD` pipeline collates a numbered release by extracting and building the assets required to deploy from source control. This can then be used later to deploy to any number of environments using the exact same, unchanged assets. When configured, BUILD also deploys its generated artifacts to a Dataverse validation environment, exercising the deployment process before promotion. BUILD can additionally run PAC Solution Checker against packed solutions.
+The `BUILD` workflow or pipeline creates a numbered package from your repository. You can
+deploy that same package to multiple environments without rebuilding it. You can also
+configure BUILD to deploy the package to a validation environment or run PAC Solution
+Checker on the packed solutions.
 
 See the [Git tag catalog](../config/git-tags.md) for the source BUILD tag,
 solution content claims, deployment baseline pointers, and stable product

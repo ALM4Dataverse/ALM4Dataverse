@@ -10,7 +10,7 @@ EXPORT, BUILD and DEPLOY.
 
 ## Choose A Setup Route
 
-Both routes end the same way: the caller workflows in `.github/workflows/` are generated
+Both routes end the same way: the workflows in `.github/workflows/` are generated
 automatically from `alm-config.psd1` — you never edit them by hand. The difference is who
 creates everything else.
 
@@ -18,7 +18,7 @@ creates everything else.
 | --- | --- | --- |
 | Who does the work | One guided script, run in PowerShell locally or in Azure Cloud Shell with internet access | You create the repository settings, environments and credentials yourself, step by step |
 | `alm-config.psd1` | Setup writes it from your answers | You write and commit it yourself |
-| Caller workflows | Generated from `alm-config.psd1` by setup at the end | Generated from `alm-config.psd1` by the APPLY-CONFIG workflow (or `-ApplyConfig` locally) |
+| Workflows | Generated from `alm-config.psd1` by setup at the end | Generated from `alm-config.psd1` by the APPLY-CONFIG workflow (or `-ApplyConfig` locally) |
 | Choose when | Recommended: any computer or Azure Cloud Shell can run it | Running PowerShell locally is restricted, or you want to create each resource yourself |
 
 The automated route is the default. Its prerequisites and guided steps are in
@@ -43,7 +43,7 @@ instead. In Azure Cloud Shell, setup prints the port to expose through the **Web
 menu and the wizard opens in the new tab.
 
 You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
-choose PowerShell and use the one-line bootstrap there.
+choose PowerShell and download and run the script as described there.
 
 Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
 deployment, choose your solutions in dependency order, your test environment first, a

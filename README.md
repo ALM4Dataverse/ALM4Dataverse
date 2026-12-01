@@ -29,7 +29,7 @@ flowchart LR
 | [IMPORT](docs/usage/importing-changes.md) | Synchronize a development environment | A build from source deployed unmanaged, including normal build/deployment hooks. |
 
 Each application gets its own repository holding solution source, configuration, data
-and small caller files; the shared automation stays here or in your fork. See the
+and small workflow or pipeline files; the shared automation stays here or in your fork. See the
 [application repository layout](docs/concepts/application-repository.md) and the
 [glossary](docs/concepts/glossary.md).
 
@@ -56,7 +56,7 @@ Not sure which platform? Read
 
 - Zero, one, or multiple solutions per application, ordered by dependency; managed deployment by default with per-solution unmanaged options.
 - Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, and process ownership/activation.
-- Declarative configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
+- Configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
 - Pinned module/PAC dependencies, cache-aware installation, and a per-build dependency lock.
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
@@ -69,6 +69,10 @@ Not sure which platform? Read
 | --- | --- |
 | GitHub Actions | [Quickstart](docs/getting-started/quickstart-github.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/github-manual-setup.md), [environment checklist](docs/setup/github-variables.md) |
 | Azure DevOps | [Quickstart](docs/getting-started/quickstart-azdo.md), [requirements](docs/setup/azdo-organisation-requirements.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/azdo-manual-setup.md) |
+
+For optional wizard settings and other setup modes, see
+[advanced guided setup](docs/setup/advanced-setup.md) and
+[console setup](docs/setup/console-setup.md).
 
 ### Use It Day To Day
 
