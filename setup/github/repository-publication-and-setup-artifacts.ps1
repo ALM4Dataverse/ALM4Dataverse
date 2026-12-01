@@ -305,6 +305,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -325,7 +326,8 @@ function Invoke-GitHubSetupArtifactGeneration {
         -SetupSettings $SetupSettings `
         -SolutionCheckerSettings $SolutionCheckerSettings `
         -RuntimeDependencies $RuntimeDependencies `
-        -RuntimeDependencyDefaults $RuntimeDependencyDefaults | Out-Null
+        -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
+        -BuildExportTuning $BuildExportTuning | Out-Null
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
@@ -415,6 +417,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -530,6 +533,7 @@ function Publish-GitHubBranchSetupChange {
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
+            -BuildExportTuning $BuildExportTuning `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -648,7 +652,8 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
-        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -693,7 +698,8 @@ function Get-GitHubSetupArtifactsPreview {
             -SetupSettings $settings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
-            -RuntimeDependencyDefaults $RuntimeDependencyDefaults
+            -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
+            -BuildExportTuning $BuildExportTuning
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -781,6 +787,12 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $runtimeDependencyConfiguration) {
         [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
     }
+    $buildExportTuning = if ($WizardState.BuildExportTuningChanged) { $WizardState.BuildExportTuning } else { $null }
+    # Validate the effective selection even when the user did not edit it: apply must not
+    # publish a hand-edited value that BUILD, EXPORT or DEPLOY rejects.
+    if ($null -ne $WizardState.BuildExportTuning) {
+        [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
+    }
     if ($null -ne $assetsAndHooks) {
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
         if ($assetAndHookErrors.Count -gt 0) {
@@ -824,7 +836,8 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -SetupSettings $setupSettings `
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `
-                -RuntimeDependencyDefaults $runtimeDependencyDefaults
+                -RuntimeDependencyDefaults $runtimeDependencyDefaults `
+                -BuildExportTuning $buildExportTuning
         }
 
     $publishResults += [pscustomobject]@{

@@ -1,0 +1,91 @@
+# Configure build, export and deployment tuning
+
+The guided setup **Advanced** step edits the build, export and deployment settings that
+control reliability, concurrency and solution versioning. Both GitHub Actions and Azure
+DevOps offer the same editors alongside the shared
+[runtime and dependency versions](runtime-dependencies.md); GitHub adds the
+repository-wide [OIDC subject choice](../config/github-secrets.md) to the same step.
+
+Every value is optional. A setting you do not override inherits
+[`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), including fork defaults.
+The editor shows the effective value and marks inherited rows with **default**. Clearing
+a value, or using the reset action, removes the application override so the shared
+default applies again.
+
+![Export concurrency editor](./screenshots/build-export-tuning-editor.png)
+
+## Before you start
+
+- Use a test environment or a disposable repository for large concurrency changes.
+- Review [BUILD SemVer](../usage/building-releases.md) and
+  [branching strategies](../usage/branching-strategies.md) before changing version bases.
+- Confirm the pipeline agents and Dataverse environments can sustain higher concurrency.
+  Raising limits increases throughput and service load together.
+
+## Version base and branch overrides
+
+**Default version base** sets `buildVersion.default`. **Branch version overrides** maps
+full branch names to their own `MAJOR.MINOR` release base. BUILD uses the CI run number
+for the PATCH component, so the base only controls the release line.
+
+Values must be two non-negative integers without leading zeroes, for example `1.4`.
+Each component must fit a 32-bit integer because it becomes part of the Dataverse
+solution version. Branch keys are full branch names such as `main` or `release/1.x`;
+`refs/heads/` prefixes and names Git disallows are rejected.
+
+BUILD and EXPORT fail early when a branch resolves to an invalid base. An invalid value
+also blocks Preview and Apply, so a pipeline cannot start with a configuration that will
+fail at the first export.
+
+## Export concurrency
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Export in parallel | `$true` | Exports managed and unmanaged packages concurrently. `$false` keeps sequential export. |
+| Maximum parallel exports | `2` | Limits simultaneous package exports, including both packages of one solution. |
+| Maximum concurrent export operations | `4` | Shares a limit between package exports and environment version updates. Per-solution parallel hooks can share the same budget. |
+
+Parallel export shortens runs but increases concurrent Dataverse calls. Lower the limits
+when exports time out, when the environment throttles requests, or when agents run out of
+resources. Hooks are not counted in the operation limit.
+
+## Build concurrency and version collision guard
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Build in parallel | `$true` | Runs eligible build commands and solution packing concurrently. `$false` runs both stages sequentially. |
+| Maximum parallel build tasks | `2` | Limits concurrent build commands or solution packs within each stage. |
+| Version collision guard | `$true` | Rejects different solution content that shares one solution version. |
+
+All build commands finish before packing starts. Build-command and packing limits apply
+independently of Solution Checker concurrency.
+
+The version collision guard prevents two different packages from sharing one version.
+Disabling it saves a content comparison but permits silent overwrites in the artifact.
+Disable it only when another process guarantees unique solution versions.
+
+## Import timeout
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Import timeout (seconds) | `10800` | Timeout for each individual solution import. |
+
+A client-side import timeout does not stop the server-side Dataverse operation. Increase
+the timeout for large or complex environments, and check the environment after a timed-out
+import before retrying. See [import timeout](../config/alm-config.md#import-timeout).
+
+Concurrent configuration data jobs are limited by `dataJobs.maxParallel`. Edit that value
+from **Configure data** > **Advanced settings** so it stays with the data entries it
+affects; see [configuration data](../usage/versioning-configuration-data.md).
+
+## Validate, preview and apply
+
+Each typed value is validated before it replaces the previous value, so an invalid entry
+leaves the existing setting intact. The Advanced step shows a warning and blocks Preview
+and Apply while any setting is invalid, including when the value was hand-edited in
+`alm-config.psd1`.
+
+The setup preview shows a table of every effective value and whether it is an application
+override or an inherited default. Only changed settings are written. Existing values,
+unknown sibling keys, unrelated configuration and comments outside the edited value
+are preserved. Reset values remove the application key so shared defaults apply again.

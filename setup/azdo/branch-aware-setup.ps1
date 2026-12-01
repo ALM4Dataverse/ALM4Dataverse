@@ -129,6 +129,8 @@ function Invoke-AzDoBranchAwareSetup {
         DataJobSettingsChanged = $false
         AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         AssetsAndHooksChanged = $false
+        BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        BuildExportTuningChanged = $false
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
@@ -157,6 +159,13 @@ function Invoke-AzDoBranchAwareSetup {
                 -WizardState $wizardState `
                 -HelpRef $ALM4DataverseRef
         }
+    )
+
+    $buildExportTuningSteps = @(
+        New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $wizardState -HelpRef $ALM4DataverseRef
+        New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $wizardState -HelpRef $ALM4DataverseRef
+        New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
+        New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
     )
 
     # Existing repositories do not need to visit this step when the saved mappings
@@ -845,27 +854,33 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Advanced'
-            HelpDocRelativePath = 'docs/setup/runtime-dependencies.md'
+            HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
-                Get-SetupRuntimeDependencySummary `
+                $dependencySummary = Get-SetupRuntimeDependencySummary `
                     -Configuration $wizardState.RuntimeDependencies `
                     -Defaults $wizardState.RuntimeDependencyDefaults `
                     -Compact
+                $tuningSummary = Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning
+                "$dependencySummary; $tuningSummary"
             }
             Warning = {
-                Get-SetupRuntimeDependencyWarning `
-                    -Configuration $wizardState.RuntimeDependencies `
-                    -Defaults $wizardState.RuntimeDependencyDefaults
+                $warnings = @(
+                    Get-SetupRuntimeDependencyWarning `
+                        -Configuration $wizardState.RuntimeDependencies `
+                        -Defaults $wizardState.RuntimeDependencyDefaults
+                    Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+                $warnings -join ' '
             }
             Action = {
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps $runtimeDependencySteps `
+                    -Steps (@($runtimeDependencySteps) + @($buildExportTuningSteps)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
-                    -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
+                    -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                     -HelpRef $ALM4DataverseRef
             }
         },
@@ -874,7 +889,8 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             Action = {
                 # Preview cannot report a thrown validation error the way Apply does,
-                # so an invalid hand-edited dependency returns to the menu instead.
+                # so an invalid hand-edited dependency or tuning value returns to the
+                # menu instead.
                 $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
                         -Configuration $wizardState.RuntimeDependencies `
                         -Defaults $wizardState.RuntimeDependencyDefaults |
@@ -886,6 +902,11 @@ function Invoke-AzDoBranchAwareSetup {
                 $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
                 if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
                     Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
+                    return
+                }
+                $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
+                if ($tuningErrors.Count -gt 0) {
+                    Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
                     return
                 }
 
@@ -906,6 +927,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
+                    -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
@@ -956,6 +978,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Data configuration'        = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Runtime dependencies'      = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
+                        'Build and export tuning'   = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                         'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
@@ -998,6 +1021,7 @@ function Invoke-AzDoBranchAwareSetup {
                     Show-SetupRuntimeDependencyTable `
                         -Configuration $wizardState.RuntimeDependencies `
                         -Defaults $wizardState.RuntimeDependencyDefaults
+                    Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
                 }
                 Show-SetupChangeReview `
                     -FileChanges @($artifactPreview.FileChanges) `

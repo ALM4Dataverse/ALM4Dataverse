@@ -164,6 +164,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -215,6 +216,7 @@ function Get-AzDoSetupArtifactsPreview {
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
+            -BuildExportTuning $BuildExportTuning `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -298,6 +300,12 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $runtimeDependencyConfiguration) {
         [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
     }
+    $buildExportTuning = if ($WizardState.BuildExportTuningChanged) { $WizardState.BuildExportTuning } else { $null }
+    # Validate the effective selection even when the user did not edit it: apply must not
+    # publish a hand-edited value that BUILD, EXPORT or DEPLOY rejects.
+    if ($null -ne $WizardState.BuildExportTuning) {
+        [void](Test-SetupBuildExportTuningSettings -Settings $WizardState.BuildExportTuning)
+    }
     if ($null -ne $assetsAndHooks) {
         $dataPaths = @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ })
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $MainRepoWorkingRoot -Configuration $assetsAndHooks -DataPath $dataPaths | Where-Object { $_.Severity -eq 'Error' })
@@ -352,6 +360,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
+                -BuildExportTuning $buildExportTuning `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 

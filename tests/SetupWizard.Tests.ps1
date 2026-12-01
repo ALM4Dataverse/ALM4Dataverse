@@ -150,9 +150,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
         Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
-        # Advanced dependency steps bind their editor before creating closures. Return
-        # the current value so the setup menu never waits for terminal input.
+        # Advanced dependency and tuning steps bind their editors before creating
+        # closures. Return the current values so the setup menu never waits for
+        # terminal input.
         $script:runtimeDependencyEdit = $false
+        $script:buildExportTuningEdit = $false
         Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
             'Invoke-SetupRuntimeDependencyEditor' = {
                 [CmdletBinding()]
@@ -162,6 +164,20 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     $Configuration.NodeVersion = '22'
                 }
                 $Configuration
+            }
+            'Invoke-SetupBuildExportTuningEditor' = {
+                [CmdletBinding()]
+                param($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
+                $null = @($Scope, $HelpDocRelativePath, $HelpRef)
+                $edited = [ordered]@{}
+                foreach ($key in $Settings.Keys) {
+                    $edited[$key] = $Settings[$key]
+                }
+                if ($script:buildExportTuningEdit) {
+                    $edited['export.maxParallel'] = 6
+                    $edited['build.versionCollisionGuard'] = $false
+                }
+                return $edited
             }
         }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
@@ -262,6 +278,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:previewRuntimeDependencyDefaults = '<not called>'
         $script:publishedRuntimeDependencies = '<not called>'
         $script:publishedRuntimeDependencyDefaults = '<not called>'
+        $script:previewBuildExportTuning = '<not called>'
+        $script:publishedBuildExportTuning = '<not called>'
         $script:dataAvailableTables = @()
         $script:previewData = '<not called>'
         $script:publishedData = '<not called>'
@@ -275,12 +293,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
+                $script:previewBuildExportTuning = $BuildExportTuning
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $Repository
                     Ref = $Ref
@@ -293,12 +312,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
+                $script:publishedBuildExportTuning = $BuildExportTuning
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -328,12 +348,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
+                $script:previewBuildExportTuning = $BuildExportTuning
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $SharedRepositoryName
                     Ref = $SharedRepositoryRef
@@ -347,12 +368,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
+                $script:publishedBuildExportTuning = $BuildExportTuning
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -371,6 +393,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 ProviderOptions = [ordered]@{ azDOUseAlm4DataverseExtension = $true }
             }
         }
+    }
+
+    AfterAll {
+        Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'retains configured branches and uses their DEV environment for solutions' {
@@ -580,6 +606,40 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:previewRuntimeDependencies.NodeVersion | Should -Be '22'
         $script:publishedRuntimeDependencies.NodeVersion | Should -Be '22'
         $script:publishedRuntimeDependencyDefaults.NodeVersion | Should -Be '26'
+    }
+
+    It 'exposes build, export and deployment tuning in the Advanced submenu' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        foreach ($stepName in @(
+                'Version base and branch overrides'
+                'Export concurrency'
+                'Build concurrency and version collision guard'
+                'Import timeout'
+            )) {
+            $script:allSetupWizardSteps | Should -Contain $stepName
+        }
+        $advancedStep = $script:setupWizardStepByName['Advanced']
+        $advancedStep | Should -Not -BeNullOrEmpty
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'export parallel \(max 2/4\)'
+    }
+
+    It 'preserves committed tuning when the Advanced step is unchanged' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewBuildExportTuning | Should -BeNullOrEmpty
+        $script:publishedBuildExportTuning | Should -BeNullOrEmpty
+    }
+
+    It 'passes edited tuning through preview and apply' {
+        $script:buildExportTuningEdit = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewBuildExportTuning['export.maxParallel'] | Should -Be 6
+        $script:publishedBuildExportTuning['export.maxParallel'] | Should -Be 6
+        $script:publishedBuildExportTuning['build.versionCollisionGuard'] | Should -BeFalse
     }
 
     It 'uses the editable shared repository selection for artifact previews' {
@@ -1022,6 +1082,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
                 $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
                 $Configuration
+            }
+            'Invoke-SetupBuildExportTuningEditor' = {
+                [CmdletBinding()]
+                param($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
+                $null = @($Scope, $HelpDocRelativePath, $HelpRef)
+                return $Settings
             }
         }
 

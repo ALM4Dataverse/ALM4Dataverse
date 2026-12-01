@@ -78,6 +78,16 @@ dependency values and retains any module entries the repository already had. Run
 `github-runtime-dependencies-reset` next to reset every item; confirm the four application
 keys are removed so the shared defaults apply again.
 
+`github-build-export-tuning` expects an existing configured repository and an unchanged
+shared repository. It accepts the suggested shared workflow repository update strategy
+when one is pending, edits the default version base, adds a `release/1.x` branch override,
+raises export parallelism, disables the version collision guard and changes the import
+timeout, then previews the `alm-config.psd1` diff and applies it with a direct commit.
+Inspect the committed file to confirm the new values and that unrelated solutions, data,
+assets and hooks were preserved. Run `github-build-export-tuning-reset` next to reset every
+override; confirm the supported keys are removed, unknown sibling keys remain, and the
+shared defaults apply again.
+
 Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
 
 | File | Content |
