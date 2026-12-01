@@ -1,9 +1,9 @@
 # Version Configuration Data
 
-Use the declarative `data` setting in `alm-config.psd1` to version small, intentional
+Use the `data` setting in `alm-config.psd1` to keep small, selected
 sets of configuration or reference records with your solutions. EXPORT writes the records
 to JSON folders in source control, BUILD packages them, and DEPLOY, IMPORT and BUILD
-validation upsert them after solutions are imported. The underlying operations use the
+validation create or update them after solutions are imported. The underlying operations use the
 `Rnwood.Dataverse.Data.PowerShell` cmdlets `Get-DataverseRecord`,
 `Set-DataverseRecordsFolder`, `Get-DataverseRecordsFolder`, `Set-DataverseRecord` and
 `Remove-DataverseRecord`, so existing record folders remain compatible.
@@ -31,7 +31,7 @@ that the setting cannot express, see
 2. **BUILD** validates the entries and copies every existing data folder into the
    artifact. A folder that has not been exported yet is skipped, so you can commit the
    configuration before the first export.
-3. **DEPLOY**, **IMPORT** and **BUILD validation** upsert entries in configured order
+3. **DEPLOY**, **IMPORT** and **BUILD validation** create or update records in configured order
    after customizations are published, then process deletion markers in reverse order,
    and finally run the `postDeploy` hook. A folder missing from the artifact is skipped.
 
@@ -188,8 +188,8 @@ serial. Add `dependsOn` to opt into dependency-aware execution:
   previous entries.
 - `dataJobs.maxParallel` (1 to 8, default 2) caps concurrent jobs. Set it to 1 to keep
   execution deterministic while still declaring dependencies.
-- The graph applies to export, upsert and deletion. Deletion reverses the edges, so
-  dependents are removed before the entries they reference.
+- These dependencies apply to export and to creating or updating records. For deletion
+  they are reversed, so dependent records are removed before the entries they reference.
 - Jobs with a custom `onDelete` scriptblock disable parallel deletion for that phase.
 
 Dependencies are advisory for correctness: list a lookup's target table before the table
@@ -205,7 +205,7 @@ is written to the entry's `deletions` subfolder unless `onDelete = 'none'`. Set
 run a scriptblock that receives `($Records, $Entry, $Context)`.
 
 Deletion markers run from the last entry to the first because deletes may need the reverse
-of the upsert dependency order. Test them, repeated runs, and deactivation
+of the order used to create or update records. Test them, repeated runs, and deactivation
 state/status combinations in a non-production environment before enabling them in
 production. See [removed records](../config/alm-config.md#removed-records) for every
 option.

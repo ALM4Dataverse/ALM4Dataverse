@@ -10,13 +10,14 @@ flowchart LR
     style B fill:#fff3e0
 ```
 
-The `EXPORT` pipeline for each repo takes the state of the solution(s) (and other assets like data if you include them) in your development environment, and exports them to the source control repo.
+The `EXPORT` workflow or pipeline copies your configured solutions and any selected data
+from the development environment into your repository.
 
 ## Before You Export
 
 - Save and publish the intended maker changes, and confirm the configured solutions contain all required components.
 - Check the selected branch and its development Dataverse URL. EXPORT writes to that branch directly; it does not open a pull request.
-- Coordinate with other makers using the same development environment. All configured solution changes are exported, not just the caller's changes.
+- Coordinate with other makers using the same development environment. All configured solution changes are exported, not just yours.
 
 > [!IMPORTANT]
 > Ensure the automation identity can export solutions, update solution versions,
@@ -73,16 +74,16 @@ with other makers sharing that environment.
 2. `preExport` hooks run.
 3. Each configured solution is exported to `solutions/<unique-name>`, including unpacked canvas-app content. Existing source is replaced by the export.
 4. Solution changes are compared with the prior source; changed solutions reserve a unique version tag, then have their versions updated in both source and Dataverse.
-5. Declarative [`data`](versioning-configuration-data.md) entries are exported, then `postExport` hooks run.
+5. Configured [`data`](versioning-configuration-data.md) entries are exported, then `postExport` hooks run.
 6. All working-tree changes are committed with the supplied message and pushed. Azure DevOps uses the requesting user's name/email; GitHub uses the triggering actor and a GitHub noreply address.
 
-No detected changes means no new commit. Data-only changes, from declarative `data` entries or hooks, can create a commit without incrementing any solution version.
+No detected changes means no new commit. Data-only changes, from `data` entries or hooks, can create a commit without incrementing any solution version.
 
 > [!NOTE]
 > **Advanced: triggering BUILD.** On Azure DevOps the push triggers BUILD. On GitHub,
 > EXPORT explicitly sends a repository-dispatch event after pushing, because a push made
 > with `GITHUB_TOKEN` does not normally trigger another push workflow. BUILD checks out
-> the exact exported commit; the BUILD caller must exist on the default branch.
+> the exact exported commit; the BUILD workflow must exist on the default branch.
 
 ### Version Increments
 

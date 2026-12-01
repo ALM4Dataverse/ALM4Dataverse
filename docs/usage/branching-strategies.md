@@ -18,14 +18,14 @@ and environment credentials for your own organization.
 | `develop` | `Dev-develop` | `Dev-develop` |
 | `feature/customer-import` | `Dev-feature/customer-import` | `Dev-customer-import` |
 
-GitHub uses `github.ref_name`, while the Azure DevOps callers use the final component
+GitHub uses `github.ref_name`, while Azure DevOps pipelines use the final component
 `Build.SourceBranchName`. Avoid duplicate leaf names across Azure DevOps branches.
 Names in the examples below use the GitHub full-branch convention; apply the table
 when configuring Azure DevOps.
 
 For every development branch, configure credentials, target settings, and any WIF
 subject before using EXPORT/IMPORT. Feature environments are not created automatically
-when you create a branch. A deployment caller is only needed if that branch must also
+when you create a branch. A deployment workflow or pipeline is only needed if that branch must also
 promote numbered builds to downstream targets.
 
 BUILD versions use the configured `buildVersion.branches` MAJOR.MINOR value for the
@@ -43,8 +43,8 @@ entry when a branch begins a distinct release line; see the
 > **Advanced: branch-specific triggers.** GitHub dispatch-driven BUILD/DEPLOY definitions
 > must be present on the default branch. For a new deployment branch, update its dispatch
 > token, `trigger-branch`, job conditions, credentials, and target list together. Azure
-> DevOps deployment callers instead filter their BUILD pipeline resource by branch.
-> See [pipeline contracts](../config/pipelines.md).
+> DevOps deployment pipelines instead filter their BUILD pipeline resource by branch.
+> See the [pipeline reference](../config/pipelines.md).
 
 ## Build validation and pull requests
 

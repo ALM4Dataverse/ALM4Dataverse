@@ -1,6 +1,9 @@
 # Pipeline, Action, And Script Reference
 
-Use this reference when customizing the supplied callers. For ordinary operation, follow the [usage guides](../../README.md#documentation). Solution and hook settings are in the [ALM configuration reference](alm-config.md).
+Use this reference when customizing workflows or pipelines that call the shared
+automation. These files are sometimes called *callers*. For ordinary operation, follow
+the [usage guides](../../README.md#documentation). Solution and hook settings are in
+the [ALM configuration reference](alm-config.md).
 
 ## GitHub Composite Actions
 
@@ -16,7 +19,7 @@ Setup substitutes its selected ALM4Dataverse ref.
 > [!TIP]
 > Pin a tested release tag or commit for controlled upgrades. Update all four action
 > references and the cleanup workflow consistently. A private fork must also allow
-> consuming repositories to use its actions.
+> application repositories to use its actions.
 
 ### Common Inputs
 
@@ -234,7 +237,7 @@ Download a released script to review it and pass parameters. For example, after 
 To regenerate files from configuration that has already been committed to the
 application repository, run `.\setup-github.ps1 -ApplyConfig` or
 `.\setup-azdo.ps1 -ApplyConfig`. The scripts require an existing repository and do not
-create or provision provider resources in this mode. Branches, environments, solutions,
+create provider resources in this mode. Branches, environments, solutions,
 BUILD validation and OIDC settings are not editable in this mode: change them in
 `alm-config.psd1`, commit it, then run the command again.
 

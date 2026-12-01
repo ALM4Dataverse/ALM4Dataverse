@@ -2,7 +2,7 @@
 
 Use this guide to create the GitHub and Dataverse resources yourself. The
 [automated setup](automated-setup.md) performs the same steps interactively. Both routes
-generate the caller workflows automatically from `alm-config.psd1` at the end; this guide
+generate the workflows automatically from `alm-config.psd1` at the end; this guide
 covers the resource creation only. For Azure DevOps, use
 [Azure DevOps manual setup](azdo-manual-setup.md).
 
@@ -72,9 +72,9 @@ Copy these items from a consistent ALM4Dataverse release into your application r
 | [alm-config.psd1](../../copy-to-your-repo/alm-config.psd1) | Repository root |
 | [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the repository root |
 
-The caller workflows are generated from `alm-config.psd1`, not copied or edited by hand:
+The workflows that call the shared automation are generated from `alm-config.psd1`, not copied or edited by hand:
 applying the configuration writes BUILD, EXPORT, IMPORT and DEPLOY-<branch> into
-`.github/workflows/` (CLEANUP-RELEASES and the static APPLY-CONFIG caller are the only
+`.github/workflows/` (CLEANUP-RELEASES and the static APPLY-CONFIG workflow are the only
 workflows copied from the shared scaffold). Set the setup metadata in `alm-config.psd1` —
 `provider = 'GitHub'`, the shared repository name in `repository`, its ref in `ref`, the
 application branches with their environments under `branches`, and the GitHub options
@@ -82,13 +82,13 @@ such as `GitHubDeploymentPromotionMode` — commit it, and then apply the config
 
 1. Open the repository's **Actions** tab and run the **APPLY-CONFIG** workflow
    (`workflow_dispatch`). It runs the shared setup source at the ref this workflow
-   references, regenerates every caller workflow for every configured branch, and opens a
+   references, regenerates every workflow for every configured branch, and opens a
    pull request into the default branch with the changes. Enable the **preview** input to
    see the generated file diffs in the run output without opening a pull request. GitHub
    blocks the built-in Actions token from changing workflow files, so the pull request puts
    them in `replace-github-workflows/`. Merge it, then replace `.github/workflows` with that
    folder and commit; BUILD fails until you do. This is how manual setup generates the
-   caller workflows.
+   workflows.
    Before the first run, enable **Allow GitHub Actions to create and approve pull requests**
    under **Settings > Actions > General > Workflow permissions**. Guided setup does this for
    you, but manual setup does not.
@@ -101,7 +101,7 @@ See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
 and [setup script parameters](../config/pipelines.md#setup-script-parameters).
 
-Do not copy the Azure DevOps `pipelines` callers unless you also configure that platform.
+Do not copy the Azure DevOps `pipelines` files unless you also configure that platform.
 Keep `AGENTS.md` and ask an AI agent to read it before changing Dataverse components or
 ALM configuration. See [application repository layout](../concepts/application-repository.md).
 
@@ -222,13 +222,13 @@ credentials to untrusted PR code. See
 
 ## Permissions And Timeouts
 
-Keep the caller's explicit job-level permissions, described in the
+Keep the workflows' explicit job-level permissions, described in the
 [permissions reference](../config/pipelines.md#caller-settings-and-permissions), and
 verify that organization and repository policy permit them. EXPORT pushes source changes;
 BUILD publishes tags and Releases; DEPLOY writes success and pointer tags; cleanup deletes
 managed Releases. Branch and tag rules must permit these intended operations.
 
-Caller jobs run on `ubuntu-latest` and request `timeout-minutes: 360` at job level. Do not
+Workflow jobs run on `ubuntu-latest` and request `timeout-minutes: 360` at job level. Do not
 pass a timeout as a composite-action input. DEPLOY's example concurrency groups use
 `cancel-in-progress: true`; EXPORT and IMPORT use a shared development-environment group
 with cancellation disabled. Review the consequences of cancellation for server-side

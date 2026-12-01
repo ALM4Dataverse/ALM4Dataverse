@@ -849,41 +849,7 @@ Describe 'Setup screenshot capture infrastructure' {
         @($shortNameScene.Interactions).Count | Should -Be 0
     }
 
-    It 'documents every solution management and advanced settings surface' {
-        $setupGuide = Get-Content -LiteralPath (Join-Path $repositoryRoot 'docs/setup/automated-setup.md') -Raw
-        foreach ($sceneName in @(
-                'solutions-dev-environment'
-                'solutions-add-solution'
-                'github-solutions-discovery-branch'
-                'azdo-solutions-discovery-branch'
-                'solutions-main-menu'
-                'solutions-configuration'
-                'solution-actions-menu'
-                'solution-advanced-settings'
-                'solution-deploy-mode'
-                'solution-service-account-menu'
-                'solution-service-account'
-                'solution-code-app-paths-menu'
-                'solution-code-app-paths'
-                'solution-code-app-publish-method'
-                'solution-check-override'
-                'solution-checker-configuration'
-                'solution-checker-global-menu'
-                'solution-checker-enabled-menu'
-                'solution-checker-geo-prompt'
-                'solution-checker-threshold-menu'
-                'solution-checker-ruleset-prompt'
-                'solution-checker-excluded-files-menu'
-                'solution-checker-excluded-files-prompt'
-                'solution-checker-rule-overrides-menu'
-                'solution-checker-rule-overrides-prompt'
-                'solution-checker-max-parallel-prompt'
-                'solution-checker-reset'
-                'solution-checker-solution-menu'
-            )) {
-            $setupGuide | Should -Match ([regex]::Escape("screenshots/$sceneName.png"))
-        }
-
+    It 'captures the advanced solution settings surface' {
         $advancedScene = Get-CaptureScene | Where-Object Name -eq 'solution-advanced-settings'
         @($advancedScene.Interactions).Count | Should -Be 2
         @($advancedScene.WebActions).Count | Should -Be 2

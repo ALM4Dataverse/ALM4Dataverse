@@ -75,7 +75,7 @@ pipelines use it by default (`useAlm4DataverseExtension: true`).
 
 - **Required** with the default `useAlm4DataverseExtension: true`
 - **Required** when using Workload Identity Federation (WIF)
-- **Not needed** only if you set `useAlm4DataverseExtension: false` in every caller and deployment stage; pipelines then use the Power Platform Build Tools Set Connection Variables task and support client-secret authentication only
+- **Not needed** only if you set `useAlm4DataverseExtension: false` in every pipeline and deployment stage; pipelines then use the Power Platform Build Tools Set Connection Variables task and support client-secret authentication only
 
 1. Navigate to the Azure DevOps Marketplace: [ALM4Dataverse Azure DevOps Extensions](https://marketplace.visualstudio.com/items?itemName=ALM4Dataverse.alm4dataverse-azdo-extensions)
 2. Click "Get it free"

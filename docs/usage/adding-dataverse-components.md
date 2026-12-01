@@ -38,8 +38,8 @@ complete public catalog; inspect the PPAC request in your browser's Network tab.
 ## Configuration Data
 
 Configuration and reference records that are not solution components can be versioned
-with the declarative `data` setting. EXPORT writes them to JSON folders, BUILD packages
-the folders, and DEPLOY, IMPORT and BUILD validation upsert them after solutions are
+with the `data` setting. EXPORT writes them to JSON folders, BUILD packages
+the folders, and DEPLOY, IMPORT and BUILD validation create or update them after solutions are
 imported. List referenced tables before the tables that look them up:
 
 ```powershell

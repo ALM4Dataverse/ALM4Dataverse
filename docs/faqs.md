@@ -116,7 +116,7 @@ Yes. Both automated setup scripts can run in [Azure Cloud Shell](https://shell.a
 Cloud Shell has no local browser, so setup prints the port to expose through the
 Cloud Shell **Web preview** menu; the guided wizard opens in the new browser tab.
 Stop setup and run it again with `-Console` to use the console menu instead. Choose
-**PowerShell** and use the one-line bootstrap in
+**PowerShell** and follow the instructions in
 [GitHub automated setup](setup/automated-setup.md#run-in-azure-cloud-shell) or
 [Azure DevOps automated setup](setup/automated-setup.md#run-in-azure-cloud-shell).
 Any other machine can use `-Console` when the browser page is not reachable.
@@ -138,17 +138,17 @@ and [setup choices](../README.md#getting-started).
 It supplies shared implementations for packing, dependency-aware solution deployment,
 connection references, Dataverse values, process ownership/activation, release selection,
 and extension hooks. You configure those behaviors instead of maintaining copies of
-each step. Review the [configuration](config/alm-config.md) and [pipeline contracts](config/pipelines.md)
+each step. Review the [configuration](config/alm-config.md) and [pipeline reference](config/pipelines.md)
 to decide whether the existing behavior fits; hooks and forks remain options where it does not.
 
 ## Do I Need A Second Repository For The Shared Code?
 
 On Azure DevOps, yes; on GitHub, no. The application repository owns solution source,
-configuration, data, and caller files. The shared repository owns reusable automation,
-so multiple applications can consume one tested implementation.
+configuration, data, and workflows or pipelines. The shared repository holds reusable
+automation, so multiple applications can use the same tested code.
 
-- **Azure DevOps:** setup imports a shared repository into your project and callers reference it as `ALM4Dataverse`.
-- **GitHub:** callers can use the public shared actions directly; you do not need a second repository in your organization unless you maintain a fork.
+- **Azure DevOps:** setup imports a shared repository into your project and the pipelines reference it as `ALM4Dataverse`.
+- **GitHub:** workflows can use the public shared actions directly; you do not need a second repository in your organization unless you maintain a fork.
 
 > [!NOTE]
 > **Advanced: packaged automation.** Each build includes the shared deployment scripts

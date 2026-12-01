@@ -40,8 +40,6 @@ current application value or the shared default it inherits.
 
 ![Advanced GitHub settings with runtime dependency items](./screenshots/github-advanced-settings.png)
 
-![Advanced Azure DevOps settings](./screenshots/azdo-advanced-settings.png)
-
 The GitHub Advanced step also contains the repository-wide OIDC subject choice. Azure
 DevOps has no equivalent because its authentication is configured per service connection.
 
@@ -49,8 +47,6 @@ DevOps has no equivalent because its authentication is configured per service co
 
 Select **PAC CLI version** to set an exact version, use the latest stable release (an empty
 value), use the latest prerelease, or reset to the shared default.
-
-![PAC CLI version editor](./screenshots/runtime-dependency-pac-cli.png)
 
 An exact version must be a three-part numeric version with an optional prerelease suffix,
 for example `2.16.1` or `2.16.1-preview.1`. Ranges and wildcards are rejected.
@@ -60,8 +56,6 @@ for example `2.16.1` or `2.16.1-preview.1`. Ranges and wildcards are rejected.
 Select **Node.js version** to set a major version such as `26` or an exact version such as
 `26.3.1`. A leading `v` is accepted and removed. Reset the item to inherit the shared
 default again.
-
-![Node.js version editor](./screenshots/runtime-dependency-node.png)
 
 Node.js is installed only for BUILD and IMPORT that include code apps. A repository
 without code apps keeps the value but does not install Node.js.
@@ -119,7 +113,7 @@ choices:
 
 Dependency changes are written to `alm-config.psd1` like any other setup setting. The
 preview diff shows the changed keys, and the review summary shows the effective values
-with their shared defaults and consuming jobs.
+with their shared defaults and the jobs that use them.
 
 Resetting an item removes its application key rather than writing today's default value.
 That keeps the repository aligned with future changes to `alm-config-defaults.psd1`.

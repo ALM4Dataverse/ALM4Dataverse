@@ -1,14 +1,14 @@
 # Advanced Data Import and Export with Hooks
 
 > [!NOTE]
-> **Advanced.** For most configuration data, use the declarative `data` setting. It
+> **Advanced.** For most configuration data, use the `data` setting. It
 > exports, packages and deploys configuration records without custom scripts. Start with
 > [Version configuration data](../../usage/versioning-configuration-data.md) and the
 > [configuration data reference](../alm-config.md#configuration-data).
 >
-> Use the hook approach on this page only when you need custom logic the declarative
-> entries cannot express, such as conditional exports, cross-table transformations, or
-> bespoke deletion/deactivation handling.
+> Use the hook approach on this page only when you need custom logic the `data` setting
+> cannot express, such as conditional exports, cross-table transformations, or custom
+> deletion or deactivation handling.
 
 Use hooks to version small, intentional sets of configuration or lookup records with
 your solutions.
@@ -38,7 +38,7 @@ EXPORT commits the record files, BUILD copies the asset folder, and DEPLOY/IMPOR
 import hook. BUILD validation also runs deployment hooks against its validation
 environment.
 
-Unlike declarative `data` folders, hook scripts and the folders they read or write must be
+Unlike configured `data` folders, hook scripts and the folders they read or write must be
 listed in `assets`. Listing a hook does not package its script or record folders.
 
 ## Exporting
@@ -71,24 +71,24 @@ can specify a list of column names to `-idproperties` instead. For example
 `-withdeletions` is optional. It records removed records in a subfolder called
 `deletions` so you can mirror that as deletions or deactivations. See
 [handle removed records](../../usage/versioning-configuration-data.md#handle-removed-records)
-for the declarative equivalent.
+for the equivalent `data` setting.
 
 > [!NOTE]
 > **Advanced: record identity.** Primary IDs work when the same logical records are
 > created with the same IDs across environments. Natural-key matching may be needed for
-> pre-existing target records. The same matching rules apply to declarative entries; see
+> existing target records. The same matching rules apply to `data` entries; see
 > [use natural keys](../../usage/versioning-configuration-data.md#use-natural-keys).
 
 ## Importing/Deploying
 
-Add your tables with the pattern below, reproducing the block for each table. Upsert
-referenced tables before the tables that depend on them. For circular dependencies, break
+Add your tables with the pattern below, repeating the block for each table. Create or update
+referenced records before the records that depend on them. For circular dependencies, break
 the chain first, then set the remaining lookup field in a second step.
 
 > [!CAUTION]
 > The example's second phase deletes target records. Review dependency order, test
 > deletion markers in non-production, and make repeated runs safe before enabling it for
-> production data. Deletes may need the reverse order from upserts.
+> production data. Deletes may need the reverse order from creating or updating records.
 
 Edit `data/settings/import.ps1`:
 
@@ -114,14 +114,14 @@ Get-DataverseRecordsFolder -InputPath $PSScriptRoot/new_exampleconfigtable -dele
   Remove-DataverseRecord -TableName new_exampleconfigtable -Verbose -IfExists
 ```
 
-The first phase creates or updates records. The standard process upserts records matching
-them to existing records on the primary ID. Vary this with `-matchon` on
+The first phase creates or updates records, matching existing records by their primary ID.
+Change this with `-matchon` on
 `Set-DataverseRecord`, for example `-matchon firstname, lastname`.
 
 The second phase deals with records removed from the source. You can delete them,
 deactivate them, or add custom logic to rename them with a prefix.
 
-Review deletion order for related tables: upserts normally follow dependency order, while
+Review deletion order for related tables: creating or updating records normally follows dependency order, while
 deletes may need the reverse. Deletion markers can replay on later releases, so use
 repeatable operations such as `-IfExists` and retain the intended history. For
 deactivation, use that table's valid `statecode`/`statuscode` combination instead of
@@ -132,7 +132,7 @@ assuming one status value works for every table.
 > needed. Resolve record folders from `$PSScriptRoot` so the same script works from source
 > and packaged artifacts. Keep related scripts and files in `assets` and fail on errors.
 
-Test upserts, relationships, deletion markers, and a second run against a non-production
+Test record creation and updates, relationships, deletion markers, and a second run against a non-production
 target before enabling deletion in production.
 
 For schema-changing migrations that need both old and new columns, use the

@@ -168,7 +168,7 @@ Do not echo secrets or include them in a command line. Variable-group approvals 
 
 ## Permissions And Checks
 
-Authorize each consuming pipeline under the group's **Pipeline permissions**. Add an **Exclusive lock** for operations sharing a target. Add **Approvals** for controlled deployment targets; BUILD's disposable validation environment normally should not require deployment approval. Review existing checks when reusing a group because setup leaves them in place.
+Authorize each pipeline that uses the group under **Pipeline permissions**. Add an **Exclusive lock** for operations sharing a target. Add **Approvals** for controlled deployment targets; BUILD's disposable validation environment normally should not require deployment approval. Review existing checks when reusing a group because setup leaves them in place.
 
 ## Reference
 

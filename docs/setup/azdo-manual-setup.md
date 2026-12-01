@@ -2,7 +2,7 @@
 
 Use this guide to create the Azure DevOps resources yourself. The
 [automated setup](automated-setup.md) performs the same steps interactively. Both
-routes generate the caller pipelines automatically from `alm-config.psd1` at the end;
+routes generate the pipelines automatically from `alm-config.psd1` at the end;
 this guide covers the resource creation only. For GitHub, use
 [GitHub automated setup](automated-setup.md).
 
@@ -74,14 +74,14 @@ release:
 | [Configuration template](../../copy-to-your-repo/alm-config.psd1) | `alm-config.psd1` at the root |
 | [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the root |
 
-The caller pipelines are generated from `alm-config.psd1`, not copied or edited by hand:
+The pipelines that call the shared automation are generated from `alm-config.psd1`, not copied or edited by hand:
 applying the configuration writes `pipelines/BUILD.yml`, `pipelines/EXPORT.yml`,
 `pipelines/IMPORT.yml` and `pipelines/DEPLOY-<branch>.yml` (the static
-`APPLY-CONFIG.yml` caller is the only pipeline copied from the shared scaffold). Set the setup metadata in
+`APPLY-CONFIG.yml` is the only pipeline copied from the shared scaffold). Set the setup metadata in
 `alm-config.psd1` — `provider = 'azDO'`, the shared repository name in `repository`, its
 branch in `ref`, and the application branches with their environments under `branches` —
 commit it, then create the APPLY-CONFIG pipeline described in
-[pipeline creation](#8-pipeline-creation) and run it to generate and publish the caller
+[pipeline creation](#8-pipeline-creation) and run it to generate and publish the pipeline
 files; set the pipeline's **preview** parameter to see the generated file diffs in the
 run output without committing them. Alternatively, run `setup-azdo.ps1 -ApplyConfig`
 from the application repository root on a workstation; add `-PreviewOnly` to review the
@@ -173,7 +173,7 @@ controls or exclusive locks required by your policy.
 ## 8. Pipeline Creation
 
 Create a pipeline using **New pipeline > Azure Repos Git > Existing Azure Pipelines YAML**
-for each caller in the application repository:
+for each pipeline file in the application repository:
 
 | Pipeline name | YAML path | Trigger |
 | --- | --- | --- |
@@ -187,7 +187,7 @@ for each caller in the application repository:
 
 Create the APPLY-CONFIG pipeline first, authorize the shared repository resource at its
 first run, and run it: it applies the committed `alm-config.psd1` and commits the
-generated caller files to the default branch. After that, create the BUILD, EXPORT,
+generated pipeline files to the default branch. After that, create the BUILD, EXPORT,
 IMPORT and DEPLOY pipelines from the generated files.
 
 Create one DEPLOY pipeline per configured deployment branch. Qualify every pipeline name
@@ -206,13 +206,13 @@ are separate controls.
 
 | Resource | Access to arrange |
 | --- | --- |
-| Shared repository | Read access and pipeline resource authorization for consumers |
+| Shared repository | Read access and resource authorization for pipelines that use it |
 | Application repository | Read; Contribute for EXPORT; Create tag for BUILD; tag creation/update permissions for DEPLOY pointers |
 | Moving deployment tags | Force-update permission as narrowly scoped as your Git security model allows; do not grant source-branch rewrite access unnecessarily |
 | Development service connection/group | EXPORT and IMPORT |
 | BUILD validation connection/group | BUILD when enabled |
 | Deployment connections/groups/environments | Relevant DEPLOY pipelines |
-| BUILD artifacts | Read permission for DEPLOY and baseline-validation consumers |
+| BUILD artifacts | Read permission for DEPLOY and baseline validation |
 
 Authorize service connections and variable groups through their **Pipeline permissions**,
 and deployment environments through their security settings. Resolve first-run resource
@@ -272,7 +272,7 @@ Use the exact names configured in [service connections](#5-service-connections) 
 target. See [BUILD validation](../usage/building-releases.md#build-validation).
 
 After changing and committing `alm-config.psd1`, run `setup-azdo.ps1 -ApplyConfig` again
-to regenerate the caller files; they are never edited by hand. See
+to regenerate the pipeline files; they are never edited by hand. See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
 and the [template reference](../config/pipelines.md#azure-devops-templates).
 

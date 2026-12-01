@@ -12,17 +12,17 @@ safely.
 ### Caller Pipelines And Workflows Are Generated From `alm-config.psd1`
 
 **You'll see:** BUILD, DEPLOY, EXPORT or IMPORT stops with a shared template version error
-naming the setup script and ref, because the caller file is missing the expected version or
+naming the setup script and ref, because the workflow or pipeline file is missing the expected version or
 carries an older one. Interactive setup no longer creates or edits these files by hand.
 
-**Do this:** change configuration only in `alm-config.psd1`, then regenerate the callers by
+**Do this:** change configuration only in `alm-config.psd1`, then regenerate the workflows or pipelines by
 running `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`, or the
 APPLY-CONFIG pipeline or workflow. See [GitHub manual setup](../setup/github-manual-setup.md)
 or [Azure DevOps manual setup](../setup/azdo-manual-setup.md).
 
 ### Branch Environments Must Be Configured In `alm-config.psd1`
 
-**You'll see:** only branches in the `branches` map get DEPLOY callers and BUILD validation,
+**You'll see:** only branches in the `branches` map get DEPLOY workflows or pipelines and BUILD validation,
 so a repository that still relies on settings inside old DEPLOY or BUILD files gets no
 deployment stages. The first interactive run converts those files once and offers the result
 for review; if conversion fails, it starts with no branches.
@@ -54,7 +54,7 @@ Build Service can create branches and pull requests. See
 BUILD completion no longer starts DEPLOY.
 
 **Do this:** run interactive setup once so it renames the matching pipelines and rewrites the
-DEPLOY caller's BUILD reference. `-ApplyConfig` does not change pipeline definitions; rename
+DEPLOY pipeline's BUILD reference. `-ApplyConfig` does not change pipeline definitions; rename
 manually created pipelines yourself.
 
 ## v1.19.2

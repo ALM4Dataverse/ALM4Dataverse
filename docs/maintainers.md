@@ -25,18 +25,18 @@ Application teams should start with [updating and customizing](usage/updating.md
 | [Upstream release tracking](../scripts/upstream-release) | Fork automation that opens pull requests merging upstream releases, for GitHub and Azure DevOps forks; see [upstream release tracking](#upstream-release-tracking). |
 
 > [!IMPORTANT]
-> Change a contract's runtime implementation, supplied caller, setup generator, and
-> [reference](config/pipelines.md) together. Preserve documentation entry paths where
+> When changing behavior, update its runtime implementation, generated workflow or
+> pipeline, setup generator, and [reference](config/pipelines.md) together. Preserve documentation entry paths where
 > practical. Treat generated workflow expressions and YAML as executable configuration.
 
 ## Configuration Format Changes
 
-`alm-config.psd1` is an application contract, not only a runtime input. Guided setup is
-the primary editor for that contract, so adding, renaming or removing a key spans the
+`alm-config.psd1` is part of the application-facing configuration, not only a runtime
+input. Guided setup is its primary editor, so adding, renaming or removing a key spans the
 runtime, setup, documentation and tests. Treat a key as complete only when all of the
 following are true.
 
-1. **Runtime contract.** The reader under [pipelines/scripts](../pipelines/scripts)
+1. **Runtime behavior.** The reader under [pipelines/scripts](../pipelines/scripts)
    validates the value, defines defaults and failure behavior, and is covered by a
    focused test.
 2. **Template and defaults.** Add a shared default to

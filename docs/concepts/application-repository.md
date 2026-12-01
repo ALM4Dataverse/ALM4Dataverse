@@ -1,7 +1,7 @@
 # Application Repository Layout
 
 An application repository holds everything specific to one application: solution
-source, its ALM configuration, data, hooks and the small caller files that run the
+source, its ALM configuration, data, hooks and the small workflow or pipeline files that run the
 shared automation. This page shows what a typical repository contains after setup and
 a first EXPORT, and who changes each part.
 
@@ -16,15 +16,15 @@ solutions/
     ...
   ContosoApp/
 data/
-  contoso_category/             # Example declarative data folder, written by EXPORT
+  contoso_category/             # Example configuration data folder, written by EXPORT
     <record-id>.json
     deletions/                  # Removed records, processed at deployment
-.github/workflows/              # GitHub Actions callers: BUILD, EXPORT, IMPORT,
+.github/workflows/              # GitHub Actions workflows: BUILD, EXPORT, IMPORT,
                                 #   DEPLOY-<branch>, CLEANUP-RELEASES
-pipelines/                      # Azure DevOps callers: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
+pipelines/                      # Azure DevOps pipelines: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
 ```
 
-Only one platform's callers run: `.github/workflows/` on GitHub, `pipelines/` on Azure
+Only one platform's files run: `.github/workflows/` on GitHub, `pipelines/` on Azure
 DevOps. Setup generates them from `alm-config.psd1`; the other platform's
 folder is inert, and you can delete it. Setup adds it back on a re-run.
 Additional folders are yours to add, for example `plugins/`, `webresources/` or
@@ -41,7 +41,7 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |
-| Caller workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
+| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
 ## What Never Goes In The Repository
