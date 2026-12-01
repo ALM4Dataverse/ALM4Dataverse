@@ -69,10 +69,12 @@ catalogs to the main guide. Keep important prerequisites, security warnings, sid
 and recovery information easy to find. Use expandable sections for optional detail when
 helpful, but do not hide essential steps or safety warnings inside them.
 
-Use screenshots selectively: show a meaningful decision or orientation point, not every
-prompt, provider variation, or error. Prefer one representative image and clear text
-when screens are similar. Do not add screenshot-count or per-screen documentation
-requirements to tests.
+Maintain a generated screenshot for every guided setup step, whether or not it appears
+in a guide. Add capture scenes for new steps and update affected scenes and screenshots
+when setup changes. Include screenshots in documentation selectively: show a meaningful
+decision or orientation point, not every prompt, provider variation, or error. Prefer
+one representative image and clear text when screens are similar. Tests may verify
+capture coverage, but must not require every generated screenshot to appear in the docs.
 
 Add only breaking changes that force action when upgrading to
 [upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that
@@ -88,13 +90,13 @@ Keep every user-visible step documented across those guides without putting ever
 in the basic guide. Update [Automated Setup](docs/setup/automated-setup.md) when its
 first-run instructions or links are affected.
 
-When a screenshot is needed or an existing referenced screenshot is affected, capture
-it from the current setup implementation; never use illustrative, reconstructed, or
-mock screenshots. Remove an image instead if it no longer adds useful guidance. For
+Capture screenshots from the current setup implementation; never use illustrative,
+reconstructed, or mock screenshots. Remove a screenshot's documentation reference if
+it no longer adds useful guidance, but keep the generated screenshot set complete. For
 text-only output, include verbatim output captured from the current setup helpers or
 preview generators rather than hand-authored approximations. Use reserved example values
 and exclude credentials and real tenant, environment, or user identifiers.
-When a full screenshot set is needed, regenerate it with
+Regenerate the full screenshot set with
 `pwsh -NoLogo -NoProfile -File ./tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1`;
 use `-Scene <name>` for one image and `-ListScenes` to list scene names. This
 tool runs the real setup helpers, starts the real loopback browser setup, and
