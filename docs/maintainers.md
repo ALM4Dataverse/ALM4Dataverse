@@ -61,9 +61,11 @@ following are true.
    the Advanced **Configuration ownership** item report it. Unknown keys and unsupported
    hook stages stay visible rather than being silently dropped.
 6. **Documentation.** Update the exhaustive reference in
-   [docs/config/alm-config.md](config/alm-config.md) and the task-focused guide under
-   [docs/setup](setup/automated-setup.md). Regenerate affected setup screenshots with the
-   [screenshot capture tool](#source-map); text-only output must be captured verbatim.
+   [docs/config/alm-config.md](config/alm-config.md) and the relevant
+   [setup guide](setup/automated-setup.md) or linked focused guide. Keep advanced detail
+   out of the basic first-run path. Regenerate affected referenced screenshots with the
+   [screenshot capture tool](#source-map), or remove them if they no longer help; text-only
+   output must be captured verbatim. See the [documentation guidelines](../AGENTS.md#documentation).
 7. **Tests and checks.** Cover the runtime parse/round-trip, setup validation and
    serialization, ownership classification, the preview summary and both provider
    flows. Run `./scripts/Test-PowerShell.ps1`,

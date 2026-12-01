@@ -55,9 +55,24 @@ files. See [local checks](docs/maintainers.md#local-checks) and
 
 ## Documentation
 
-Keep end-user guides task-focused and put exhaustive detail in the `docs/config`
-references; link rather than repeat facts. Preserve existing documentation file paths,
-because setup output and application `AGENTS.md` files link to them.
+Write all documentation in clear, friendly language for its intended reader. Explain
+necessary technical terms on first use and prefer familiar words to internal jargon.
+Keep guides task-focused and put exhaustive detail in the `docs/config` references;
+link rather than repeat facts. Preserve existing documentation file paths, because
+setup output and application `AGENTS.md` files link to them.
+
+Keep [Automated Setup](docs/setup/automated-setup.md) focused on the basic first-run
+journey for both providers. The quickstarts take readers through the first deployment.
+Link optional and advanced choices to [Advanced Guided Setup](docs/setup/advanced-setup.md),
+existing focused guides, or configuration references instead of adding detailed prompt
+catalogs to the main guide. Keep important prerequisites, security warnings, side effects,
+and recovery information easy to find. Use expandable sections for optional detail when
+helpful, but do not hide essential steps or safety warnings inside them.
+
+Use screenshots selectively: show a meaningful decision or orientation point, not every
+prompt, provider variation, or error. Prefer one representative image and clear text
+when screens are similar. Do not add screenshot-count or per-screen documentation
+requirements to tests.
 
 Add only breaking changes that force action when upgrading to
 [upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that
@@ -68,14 +83,18 @@ UX changes, and fixes whose only action is updating the ref in the release notes
 not restate values that live in `alm-config-defaults.psd1`.
 
 When a change affects guided setup steps, prompts, navigation, previews, or generated
-artifacts, update the affected step-by-step guide in the same change:
-[Automated Setup](docs/setup/automated-setup.md). Keep every user-visible step
-documented. Capture screenshots from the current setup implementation; never use
-illustrative, reconstructed, or mock screenshots. For text-only output, include
-verbatim output captured from the current setup helpers or preview generators rather
-than hand-authored approximations. Use reserved example values and exclude credentials
-and real tenant, environment, or user identifiers.
-Regenerate the full screenshot set with
+artifacts, update the relevant setup guide or linked focused guide in the same change.
+Keep every user-visible step documented across those guides without putting every detail
+in the basic guide. Update [Automated Setup](docs/setup/automated-setup.md) when its
+first-run instructions or links are affected.
+
+When a screenshot is needed or an existing referenced screenshot is affected, capture
+it from the current setup implementation; never use illustrative, reconstructed, or
+mock screenshots. Remove an image instead if it no longer adds useful guidance. For
+text-only output, include verbatim output captured from the current setup helpers or
+preview generators rather than hand-authored approximations. Use reserved example values
+and exclude credentials and real tenant, environment, or user identifiers.
+When a full screenshot set is needed, regenerate it with
 `pwsh -NoLogo -NoProfile -File ./tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1`;
 use `-Scene <name>` for one image and `-ListScenes` to list scene names. This
 tool runs the real setup helpers, starts the real loopback browser setup, and
