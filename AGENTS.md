@@ -27,6 +27,13 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
+- **Configuration format changes require guided setup exposure.** A new, renamed or
+  removed `alm-config.psd1` key is not complete until setup can read, validate and
+  write it. Update the runtime reader, the template, a setup editor, the ownership
+  classification, both provider flows, the configuration reference and the focused
+  setup guide in the same change. When a key stays manual on purpose, classify it as
+  preserved in setup and explain why in the docs. See
+  [configuration format changes](docs/maintainers.md#configuration-format-changes).
 
 ## Checks
 

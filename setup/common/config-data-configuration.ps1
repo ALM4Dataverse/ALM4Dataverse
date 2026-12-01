@@ -1505,6 +1505,385 @@ function Read-SetupDataDependency {
     }
 }
 
+function ConvertFrom-SetupDataPowerShellValue {
+    <#
+    .SYNOPSIS
+        Parses a typed PowerShell data value without executing it.
+    .DESCRIPTION
+        Wraps the text in a temporary data file so Import-PowerShellDataFile supplies
+        hashtables, arrays, scriptblocks and literals. Scriptblocks come back as data
+        values and are never invoked here.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param([Parameter()][AllowEmptyString()][string]$Text = '')
+
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    return ConvertFrom-AlmSetupPowerShellDataValue -Text $Text
+}
+
+function Format-SetupDataFieldValue {
+    # Formats a configured entry value for a menu row.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return 'not set' }
+    if ($Value -is [bool]) { return $(if ($Value) { '$true' } else { '$false' }) }
+    if ($Value -is [scriptblock]) { return 'custom scriptblock' }
+    if ($Value -is [System.Collections.IList] -and $Value -isnot [string]) {
+        if ($Value.Count -eq 0) { return 'none' }
+        return (@($Value | ForEach-Object { Format-SetupDataFieldValue -Value $_ }) -join ', ')
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        if ($Value.Count -eq 0) { return 'none' }
+        return (@($Value.Keys | ForEach-Object { "$_=$($Value[$_])" }) -join '; ')
+    }
+    return [string]$Value
+}
+
+function Read-SetupDataStringListField {
+    # Reads a comma-separated list into a string array; blank removes the property.
+    [CmdletBinding()]
+    [OutputType([string[]], [object[]])]
+    param(
+        [Parameter()][AllowNull()]$Entry,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Label,
+        [Parameter()][string[]]$Guidance = @()
+    )
+
+    $existing = Get-SetupDataValue -Entry $Entry -Name $Name
+    $defaultText = if ($null -eq $existing -or @($existing).Count -eq 0) { '' } else { @($existing) -join ', ' }
+    $value = Read-TextWithDefault `
+        -Prompt "$Label (comma-separated; enter --remove-- to remove the setting)" `
+        -DefaultValue $defaultText `
+        -AllowEmpty `
+        -PromptGuidanceLines (@($Guidance) + @('Enter --remove-- to remove the override.'))
+    if ($null -eq $value -or [string]::IsNullOrWhiteSpace($value) -or $value.Trim() -ieq '--remove--') { return @() }
+    return @($value.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+}
+
+function Read-SetupDataBooleanField {
+    <#
+    .SYNOPSIS
+        Reads a tri-state Boolean field and reports which state was chosen.
+    .DESCRIPTION
+        Returns a record with Provided=$false when the setting should inherit its
+        runtime default, otherwise Provided=$true and Value as the chosen Boolean.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowNull()]$Entry,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Label,
+        [Parameter()][string]$Description = ''
+    )
+
+    $existing = Get-SetupDataValue -Entry $Entry -Name $Name
+    $currentText = if ($null -eq $existing) { 'not set' } else { Format-SetupDataFieldValue -Value $existing }
+    $items = @(
+        "${Label}: use the default"
+        "${Label}: " + '$true'
+        "${Label}: " + '$false'
+    )
+    $selection = Select-FromMenu `
+        -Title "$Label (current: $currentText)" `
+        -Items $items `
+        -PromptGuidanceLines @(
+            $(if ([string]::IsNullOrWhiteSpace($Description)) { 'Leave the setting unset to keep the runtime default.' } else { $Description })
+        )
+    if ($null -eq $selection) { return $null }
+    switch ($selection) {
+        0 { return [pscustomobject]@{ Provided = $false; Value = $null } }
+        1 { return [pscustomobject]@{ Provided = $true; Value = $true } }
+        default { return [pscustomobject]@{ Provided = $true; Value = $false } }
+    }
+}
+
+function Read-SetupDataDataValueField {
+    <#
+    .SYNOPSIS
+        Reads one PowerShell data value for an advanced data entry field.
+    .DESCRIPTION
+        The current value is prefilled as a data literal. Blank input removes the
+        property. Invalid data keeps the previous value and returns a status that lets
+        the caller continue the menu.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowNull()]$Entry,
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Label,
+        [Parameter(Mandatory)][string]$TypeDescription,
+        [Parameter()][string[]]$Guidance = @()
+    )
+
+    $existing = Get-SetupDataValue -Entry $Entry -Name $Name
+    $defaultText = if ($null -eq $existing) { '' } else { ConvertTo-SetupPowerShellDataLiteral -Value $existing }
+    $text = Read-MultilineText `
+        -Prompt "$Label (PowerShell data value)" `
+        -DefaultValue $defaultText `
+        -AllowEmpty `
+        -PromptGuidanceLines (@(
+                "Enter $TypeDescription. Enter --remove-- on the first line to remove the setting."
+            ) + @($Guidance))
+    if ($null -eq $text) { return [pscustomobject]@{ Changed = $false; Remove = $false; Value = $null } }
+    $trimmed = $text.Trim()
+    if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed -ieq '--remove--') {
+        return [pscustomobject]@{ Changed = $true; Remove = $true; Value = $null }
+    }
+    try {
+        $value = ConvertFrom-SetupDataPowerShellValue -Text $trimmed
+    }
+    catch {
+        Write-Host "The value could not be read as PowerShell data: $($_.Exception.Message) The setting was not changed." -ForegroundColor Yellow
+        return [pscustomobject]@{ Changed = $false; Remove = $false; Value = $null }
+    }
+    return [pscustomobject]@{ Changed = $true; Remove = $false; Value = $value }
+}
+
+function Invoke-SetupDataAdvancedFieldEditor {
+    <#
+    .SYNOPSIS
+        Edits advanced query, matching, deletion and cmdlet parameter fields.
+    .DESCRIPTION
+        Each row shows the current value. Typed fields validate before replacing the
+        value, and --remove-- removes an override. Nested arrays and hashtables use
+        PowerShell data text so a fallback match set or grouped filter remains possible
+        without the raw whole-entry editor. Scriptblock values are parsed as data and
+        are never executed. Returns the edited entry when the user chooses Done or
+        cancels the nested menu.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        $Entry,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $result = $Entry
+    while ($true) {
+        $hasFetchXml = -not [string]::IsNullOrWhiteSpace([string](Get-SetupDataValue -Entry $result -Name 'fetchXml'))
+        $onDelete = Get-SetupDataValue -Entry $result -Name 'onDelete'
+        $items = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+
+        if (-not $hasFetchXml) {
+            $items.Add("Excluded columns: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'excludeColumns'))"); $actions.Add('excludeColumns')
+            $items.Add("Filter values: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'filterValues'))"); $actions.Add('filterValues')
+            $items.Add("Exclude filter values: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'excludeFilterValues'))"); $actions.Add('excludeFilterValues')
+            $items.Add("Exclude filters use OR: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'excludeFilterOr'))"); $actions.Add('excludeFilterOr')
+            $items.Add("Active records only: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'activeOnly'))"); $actions.Add('activeOnly')
+            $items.Add("Order by: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'orderBy'))"); $actions.Add('orderBy')
+            $items.Add("Top records: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'top'))"); $actions.Add('top')
+        }
+        $items.Add("Target matching (matchOn): $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'matchOn'))"); $actions.Add('matchOn')
+        $items.Add("Lookup columns: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'lookupColumns'))"); $actions.Add('lookupColumns')
+        $items.Add("Ignore properties: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'ignoreProperties'))"); $actions.Add('ignoreProperties')
+        $items.Add("No-update columns: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'noUpdateColumns'))"); $actions.Add('noUpdateColumns')
+        $items.Add("Create/update behavior: noCreate=$(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'noCreate')), noUpdate=$(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'noUpdate')), createOnly=$(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'createOnly')), upsert=$(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'upsert'))"); $actions.Add('writeBehavior')
+        if ($onDelete -eq 'deactivate') {
+            $items.Add("Deactivation state: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'deleteState'))"); $actions.Add('deleteState')
+        }
+        $items.Add("Custom deletion scriptblock: $(if ($onDelete -is [scriptblock]) { 'configured' } else { 'not set' })"); $actions.Add('customDelete')
+        $items.Add("Export parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'exportParameters'))"); $actions.Add('exportParameters')
+        $items.Add("Deploy parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'deployParameters'))"); $actions.Add('deployParameters')
+        $items.Add("Delete parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'deleteParameters'))"); $actions.Add('deleteParameters')
+        $items.Add('Done'); $actions.Add('Done')
+
+        $selection = Select-FromMenu `
+            -Title 'Advanced data entry fields' `
+            -Items $items.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                'Export fields apply only to column-and-filter queries; FetchXML controls its own query.'
+                'Match and lookup settings determine how existing target records are found.'
+                'Scriptblocks are trusted deployment code. Setup parses them as data and never runs them.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) { return $result }
+
+        $action = $actions[$selection]
+        switch ($action) {
+            'excludeColumns' {
+                $values = @(Read-SetupDataStringListField -Entry $result -Name 'excludeColumns' -Label 'Excluded columns' -Guidance @('Do not combine excluded columns with an explicit columns list.'))
+                if ($values.Count -eq 0) { $result.Remove('excludeColumns') } else { $result['excludeColumns'] = @($values) }
+            }
+            'filterValues' {
+                $field = Read-SetupDataDataValueField -Entry $result -Name 'filterValues' -Label 'Filter values' -TypeDescription 'a hashtable or array of hashtables for Get-DataverseRecord -FilterValues' -Guidance @("Example: @(@{ 'contoso_name:Like' = 'App.%' })")
+                if ($field.Changed) {
+                    if ($field.Remove) { $result.Remove('filterValues') }
+                    elseif ($field.Value -is [System.Collections.IDictionary] -or ($field.Value -is [System.Collections.IEnumerable] -and $field.Value -isnot [string])) { $result['filterValues'] = $field.Value }
+                    else { Write-Host 'Filter values must be a hashtable or an array of hashtables. The setting was not changed.' -ForegroundColor Yellow }
+                }
+            }
+            'excludeFilterValues' {
+                $field = Read-SetupDataDataValueField -Entry $result -Name 'excludeFilterValues' -Label 'Exclude filter values' -TypeDescription 'a hashtable or array of hashtables for Get-DataverseRecord -ExcludeFilterValues'
+                if ($field.Changed) {
+                    if ($field.Remove) { $result.Remove('excludeFilterValues') }
+                    elseif ($field.Value -is [System.Collections.IDictionary] -or ($field.Value -is [System.Collections.IEnumerable] -and $field.Value -isnot [string])) { $result['excludeFilterValues'] = $field.Value }
+                    else { Write-Host 'Exclude filter values must be a hashtable or an array of hashtables. The setting was not changed.' -ForegroundColor Yellow }
+                }
+            }
+            'excludeFilterOr' {
+                $boolean = Read-SetupDataBooleanField -Entry $result -Name 'excludeFilterOr' -Label 'Exclude filters use OR' -Description 'The default combines exclude filters with AND.'
+                if ($null -ne $boolean) {
+                    if ($boolean.Provided) { $result['excludeFilterOr'] = [bool]$boolean.Value } else { $result.Remove('excludeFilterOr') }
+                }
+            }
+            'activeOnly' {
+                $boolean = Read-SetupDataBooleanField -Entry $result -Name 'activeOnly' -Label 'Active records only' -Description 'The default exports active and inactive records.'
+                if ($null -ne $boolean) {
+                    if ($boolean.Provided) { $result['activeOnly'] = [bool]$boolean.Value } else { $result.Remove('activeOnly') }
+                }
+            }
+            'orderBy' {
+                $values = @(Read-SetupDataStringListField -Entry $result -Name 'orderBy' -Label 'Order by' -Guidance @('Append - to a column name to sort descending.'))
+                if ($values.Count -eq 0) { $result.Remove('orderBy') } else { $result['orderBy'] = @($values) }
+            }
+            'top' {
+                $existingTop = Get-SetupDataValue -Entry $result -Name 'top'
+                $value = Read-TextWithDefault `
+                    -Prompt "Top records (current: $(if ($null -eq $existingTop) { 'not set' } else { $existingTop }))" `
+                    -DefaultValue ([string]$existingTop) `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @('Enter a positive whole number, or --remove-- to remove the limit.')
+                if ($null -ne $value) {
+                    if ([string]::IsNullOrWhiteSpace($value) -or $value.Trim() -ieq '--remove--') { $result.Remove('top') }
+                    else {
+                        $parsedTop = 0
+                        if ([int]::TryParse($value.Trim(), [ref]$parsedTop) -and $parsedTop -gt 0) { $result['top'] = $parsedTop }
+                        else { Write-Host "'$value' is not a positive whole number. The setting was not changed." -ForegroundColor Yellow }
+                    }
+                }
+            }
+            'matchOn' {
+                $field = Read-SetupDataDataValueField -Entry $result -Name 'matchOn' -Label 'Target matching columns' -TypeDescription 'a column name, an array of column names, or nested arrays of fallback match sets' -Guidance @("Example: @('contoso_name') or @(@('emailaddress1'), @('firstname', 'lastname'))")
+                if ($field.Changed) {
+                    if ($field.Remove) { $result.Remove('matchOn') }
+                    elseif ($field.Value -is [string] -or ($field.Value -is [System.Collections.IEnumerable] -and $field.Value -isnot [System.Collections.IDictionary])) { $result['matchOn'] = $field.Value }
+                    else { Write-Host 'Target matching must be a column name or an array of column names or match sets. The setting was not changed.' -ForegroundColor Yellow }
+                }
+            }
+            'lookupColumns' {
+                $field = Read-SetupDataDataValueField -Entry $result -Name 'lookupColumns' -Label 'Lookup columns' -TypeDescription 'a hashtable of target lookup columns to referred-table columns' -Guidance @("Example: @{ 'contoso_categoryid' = 'contoso_categoryid' }")
+                if ($field.Changed) {
+                    if ($field.Remove) { $result.Remove('lookupColumns') }
+                    elseif ($field.Value -is [System.Collections.IDictionary]) { $result['lookupColumns'] = $field.Value }
+                    else { Write-Host 'Lookup columns must be a hashtable. The setting was not changed.' -ForegroundColor Yellow }
+                }
+            }
+            'ignoreProperties' {
+                $values = @(Read-SetupDataStringListField -Entry $result -Name 'ignoreProperties' -Label 'Ignore properties' -Guidance @('Use it to break circular lookup assignments, then set those lookups in a later entry.'))
+                if ($values.Count -eq 0) { $result.Remove('ignoreProperties') } else { $result['ignoreProperties'] = @($values) }
+            }
+            'noUpdateColumns' {
+                $values = @(Read-SetupDataStringListField -Entry $result -Name 'noUpdateColumns' -Label 'No-update columns' -Guidance @('These columns are written on create but not on update.'))
+                if ($values.Count -eq 0) { $result.Remove('noUpdateColumns') } else { $result['noUpdateColumns'] = @($values) }
+            }
+            'writeBehavior' {
+                $behaviorItems = @(
+                    "No create: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'noCreate'))"
+                    "No update: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'noUpdate'))"
+                    "Create only: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'createOnly'))"
+                    "Alternate-key upsert: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'upsert'))"
+                    'Done'
+                )
+                $behaviorActions = @('noCreate', 'noUpdate', 'createOnly', 'upsert', 'Done')
+                $behaviorSelection = Select-FromMenu -Title 'Create and update behavior' -Items $behaviorItems -ActionItems @('Done') -ActionSectionTitle '---'
+                if ($null -eq $behaviorSelection -or $behaviorActions[$behaviorSelection] -eq 'Done') { continue }
+                $behaviorName = $behaviorActions[$behaviorSelection]
+                $boolean = Read-SetupDataBooleanField -Entry $result -Name $behaviorName -Label $behaviorItems[$behaviorSelection].Split(':')[0] -Description 'Leave unset to use the runtime default.'
+                if ($null -ne $boolean) {
+                    if ($boolean.Provided) { $result[$behaviorName] = [bool]$boolean.Value } else { $result.Remove($behaviorName) }
+                    if ($behaviorName -eq 'upsert' -and $boolean.Provided -and $boolean.Value) {
+                        Write-Host 'upsert requires a single alternate-key match set and cannot be combined with noCreate, noUpdate or createOnly.' -ForegroundColor Yellow
+                    }
+                }
+            }
+            'deleteState' {
+                $state = Get-SetupDataValue -Entry $result -Name 'deleteState'
+                $stateMap = [ordered]@{}
+                if ($state -is [System.Collections.IDictionary]) {
+                    foreach ($key in $state.Keys) { $stateMap[[string]$key] = $state[$key] }
+                }
+                if (-not $stateMap.Contains('statecode')) { $stateMap['statecode'] = 1 }
+                $stateCodeText = Read-TextWithDefault -Prompt 'Deactivation statecode' -DefaultValue ([string]$stateMap['statecode']) -PromptGuidanceLines @('statecode 1 is inactive. Use 2 for active state when the status requires it.')
+                if ($null -eq $stateCodeText) { continue }
+                $parsedStateCode = 0
+                if (-not [int]::TryParse($stateCodeText, [ref]$parsedStateCode)) {
+                    Write-Host "'$stateCodeText' is not a whole number. The deletion state was not changed." -ForegroundColor Yellow
+                    continue
+                }
+                $stateMap['statecode'] = $parsedStateCode
+                $statusCodeDefault = [string](Get-OptionalObjectPropertyValue -InputObject $stateMap -PropertyName 'statuscode')
+                $statusCodeText = Read-TextWithDefault -Prompt 'Deactivation statuscode (optional)' -DefaultValue $statusCodeDefault -AllowEmpty -PromptGuidanceLines @('Use the status name or numeric value accepted by the target environment. Enter --remove-- to omit it.')
+                if ($null -eq $statusCodeText) { continue }
+                if ([string]::IsNullOrWhiteSpace($statusCodeText) -or $statusCodeText.Trim() -ieq '--remove--') { $stateMap.Remove('statuscode') } else { $stateMap['statuscode'] = $statusCodeText.Trim() }
+                $result['deleteState'] = $stateMap
+            }
+            'customDelete' {
+                $existingScript = Get-SetupDataValue -Entry $result -Name 'onDelete'
+                $currentText = if ($existingScript -is [scriptblock]) { $existingScript.ToString() } else { '' }
+                $text = Read-MultilineText `
+                    -Prompt 'Custom onDelete scriptblock' `
+                    -DefaultValue $currentText `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @(
+                        'Enter a scriptblock that receives ($Records, $Entry, $Context).'
+                        'Enter --remove-- on the first line to remove the custom handler and use the default delete behavior.'
+                        'A custom handler disables parallel deletion so it can use the shared context.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -eq $text) { continue }
+                $trimmed = $text.Trim()
+                if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed -ieq '--remove--') {
+                    $result.Remove('onDelete')
+                    $result.Remove('deleteState')
+                    continue
+                }
+                try {
+                    $parsedScript = ConvertFrom-SetupDataPowerShellValue -Text $trimmed
+                }
+                catch {
+                    Write-Host "The scriptblock could not be read as PowerShell data: $($_.Exception.Message) The setting was not changed." -ForegroundColor Yellow
+                    continue
+                }
+                if ($parsedScript -isnot [scriptblock]) {
+                    Write-Host 'Enter one scriptblock, for example { param($Records, $Entry, $Context) ... }.' -ForegroundColor Yellow
+                    continue
+                }
+                $result['onDelete'] = $parsedScript
+                $result.Remove('deleteState')
+            }
+            { $_ -in @('exportParameters', 'deployParameters', 'deleteParameters') } {
+                $field = Read-SetupDataDataValueField -Entry $result -Name $action -Label "$($action.Substring(0,1).ToUpperInvariant())$($action.Substring(1))" -TypeDescription 'a hashtable of extra cmdlet parameters' -Guidance @('Reserved keys are supplied by the pipeline and cannot be overridden.')
+                if ($field.Changed) {
+                    if ($field.Remove) { $result.Remove($action) }
+                    elseif ($field.Value -is [System.Collections.IDictionary]) { $result[$action] = $field.Value }
+                    else { Write-Host "$action must be a hashtable of cmdlet parameters. The setting was not changed." -ForegroundColor Yellow }
+                }
+            }
+            'Done' {
+                try {
+                    Test-SetupDataEntry -Entries @($result)
+                    return $result
+                }
+                catch {
+                    Write-Host "$($_.Exception.Message) Fix the advanced fields before continuing." -ForegroundColor Yellow
+                }
+            }
+        }
+    }
+}
+
 function Get-SetupDataEntrySummaryValue {
     param($Entry)
 
@@ -1549,7 +1928,8 @@ function Read-SetupDataEntry {
     .DESCRIPTION
         Shows a summary of the current entry and a menu for each editable part:
         table, query or FetchXML, dependency name, folder, columns, natural key,
-        removal behavior, dependencies and advanced PowerShell editing. New entries
+        removal behavior, dependencies, typed advanced fields and advanced PowerShell
+        editing. New entries
         prompt for a table first. The menu returns to the summary after each field so
         the configuration stays visible. Returning null cancels.
     #>
@@ -1584,7 +1964,8 @@ function Read-SetupDataEntry {
             -Message 'Configure data entry' `
             -GuidanceLines @(
                 'Each item shows the current value. Choose a field to change it.',
-                'Use Advanced editing for FetchXML, filters, custom parameters or deletion scriptblocks.'
+                'Use Advanced query, matching and deletion fields for typed filters and deployment options.'
+                'Use Advanced editing for FetchXML or the whole entry as PowerShell text.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
@@ -1603,6 +1984,13 @@ function Read-SetupDataEntry {
         $items.Add("Natural key: $($summaryValues['Natural key'])"); $actions.Add([pscustomobject]@{ Kind = 'NaturalKey' })
         $items.Add("Removed records: $($summaryValues['Removed records'])"); $actions.Add([pscustomobject]@{ Kind = 'Removal' })
         $items.Add("Dependencies: $($summaryValues['Depends on'])"); $actions.Add([pscustomobject]@{ Kind = 'Dependencies' })
+        $advancedFieldNames = @('excludeColumns', 'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top',
+            'matchOn', 'lookupColumns', 'ignoreProperties', 'noUpdateColumns', 'noCreate', 'noUpdate', 'createOnly', 'upsert',
+            'deleteState', 'exportParameters', 'deployParameters', 'deleteParameters')
+        $advancedFieldCount = @($advancedFieldNames | Where-Object { $null -ne (Get-SetupDataValue -Entry $entry -Name $_) }).Count
+        if ($entry.Contains('onDelete') -and $entry['onDelete'] -is [scriptblock]) { $advancedFieldCount++ }
+        $items.Add("Advanced query, matching and deletion fields: $(if ($advancedFieldCount -eq 0) { 'none set' } else { "$advancedFieldCount set" })")
+        $actions.Add([pscustomobject]@{ Kind = 'AdvancedFields' })
         $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'Advanced' })
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
@@ -1719,6 +2107,9 @@ function Read-SetupDataEntry {
                 else {
                     $entry['dependsOn'] = @($dependencies.Names)
                 }
+            }
+            'AdvancedFields' {
+                $entry = Invoke-SetupDataAdvancedFieldEditor -Entry $entry -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
             }
             'Advanced' {
                 try {

@@ -58,6 +58,14 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Not -Match '\.wizard-progress'
         $js | Should -Not -Match 'wizard-progress'
         $js | Should -Match 'renderPromptContext'
+        $js | Should -Match 'renderBrowse'
+        $js | Should -Match 'data-browse-enter'
+        $js | Should -Match 'data-browse-select'
+        $js | Should -Match 'data-browse-use'
+        $html | Should -Match 'icon-folder'
+        $html | Should -Match 'icon-file'
+        $css | Should -Match '\.browse-grid'
+        $css | Should -Match '\.browse-tile'
         $js | Should -Match "if \(prompt\.kind === 'review'\) \{"
         $css | Should -Match '\.context-card \.blocks'
         $css | Should -Match 'data-theme="dark"'
@@ -291,6 +299,37 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts[0].kind | Should -Be 'menu'
         $script:publishedPrompts[0].items.Count | Should -Be 3
         $script:publishedPrompts[0].guidance | Should -Contain 'Pick one.'
+    }
+
+    It 'browses folders visually and returns the selected folder' {
+        $root = Join-Path $TestDrive 'browse-repo'
+        $portal = Join-Path $root 'code-apps/portal'
+        New-Item -ItemType Directory -Path $portal -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $portal 'power.config.json') -Value '{}'
+
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'enter'; value = 'code-apps/portal' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'use-current' })
+
+        Read-SetupWebRepositoryPath -RepositoryRoot $root -InitialRelativePath 'code-apps' -Title 'Browse project' -RepositoryBranch '' |
+            Should -Be 'code-apps/portal'
+
+        $script:publishedPrompts[0].kind | Should -Be 'browse'
+        $script:publishedPrompts[0].path | Should -Be 'code-apps'
+        $script:publishedPrompts[0].entries[0].name | Should -Be 'portal'
+        $script:publishedPrompts[0].entries[0].markers | Should -Contain 'Code App'
+        $script:publishedPrompts[1].path | Should -Be 'code-apps/portal'
+        $script:publishedPrompts[1].breadcrumbs[-1].label | Should -Be 'portal'
+    }
+
+    It 'reports a typed path error and stays in the browser' {
+        $root = Join-Path $TestDrive 'browse-error-repo'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'manual'; value = '../outside' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'use-current' })
+
+        Read-SetupWebRepositoryPath -RepositoryRoot $root -Title 'Browse' -RepositoryBranch '' | Should -Be ''
+        $script:publishedPrompts.Count | Should -Be 2
+        $script:publishedPrompts[1].error | Should -Match 'inside'
     }
 
     It 'carries the current branch configuration summary into the edit menu prompt' {

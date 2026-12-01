@@ -112,9 +112,27 @@ will fail again unless the environment changes.
 
 ![FetchXML validation failure with the Dataverse error](./screenshots/data-entry-fetchxml-error.png)
 
+## Advanced Fields
+
+Choose **Advanced query, matching and deletion fields** for typed editors that cover the
+remaining documented entry properties:
+
+- export filters (`excludeColumns`, `filterValues`, `excludeFilterValues`,
+  `excludeFilterOr`, `activeOnly`), ordering and `top`;
+- target matching (`matchOn`, including fallback match sets), `lookupColumns`,
+  `ignoreProperties` and `noUpdateColumns`;
+- write behavior (`noCreate`, `noUpdate`, `createOnly`, `upsert`);
+- deactivation `deleteState` and a custom `onDelete` scriptblock;
+- `exportParameters`, `deployParameters` and `deleteParameters` overrides.
+
+Export rows are hidden when the entry uses FetchXML because FetchXML owns its query.
+Every row shows the current value; enter `--remove--` to remove an override. Scriptblocks and nested
+maps are entered as PowerShell data text, parsed without execution, and validated by the
+same entry checks used before apply.
+
 ## Advanced Editing
 
-Basic fields do not cover filters, extra cmdlet parameters, or custom deletion handlers.
+The advanced-field editors do not cover the whole entry as a single expression.
 Choose **Show the data entry as text** to inspect one entry, or **Advanced editing
 (PowerShell text)** to change it. The prompt is labelled **Advanced editing** and links to
 the guidance doc. The value is one PowerShell hashtable expression and must use literal

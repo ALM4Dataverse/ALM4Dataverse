@@ -42,6 +42,17 @@ Describe 'Component mapping discovery and repository browser' {
         { Get-SetupComponentRelativePath -RepositoryRoot $root -Path 'plugins/.GIT/hooks' } | Should -Throw '*Git metadata*'
     }
 
+    It 'builds breadcrumb segments from the repository root' {
+        $rootCrumbs = @(Get-SetupRepositoryBreadcrumb -RelativePath '')
+        $rootCrumbs.Count | Should -Be 1
+        $rootCrumbs[0].Label | Should -Be 'Repository root'
+        $rootCrumbs[0].Path | Should -Be ''
+
+        $crumbs = @(Get-SetupRepositoryBreadcrumb -RelativePath 'webresources/core')
+        @($crumbs.Label) | Should -Be @('Repository root', 'webresources', 'core')
+        @($crumbs.Path) | Should -Be @('', 'webresources', 'webresources/core')
+    }
+
     It 'adds the first mapping and Code App without a null array entry' {
         $solution = @{ name = 'Contoso' }
 
@@ -151,8 +162,8 @@ Describe 'Component mapping discovery and repository browser' {
         $portal = Join-Path $root 'code-apps/portal'
         New-Item -ItemType Directory -Path $portal -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $portal 'power.config.json') -Value '{}'
-        $script:componentMenuChoices.Enqueue('Folder: portal')
-        $script:componentMenuChoices.Enqueue('Select current folder: code-apps/portal')
+        $script:componentMenuChoices.Enqueue('Open folder: portal')
+        $script:componentMenuChoices.Enqueue('Use this folder: code-apps/portal')
 
         Select-SetupRepositoryPath -RepositoryRoot $root -InitialRelativePath 'code-apps' -Title 'Browse project' -RepositoryBranch '' | Should -Be 'code-apps/portal'
     }
@@ -167,7 +178,7 @@ Describe 'Component mapping discovery and repository browser' {
             return @()
         }
         $script:componentMenuChoices.Enqueue('Refresh folder list from disk')
-        $script:componentMenuChoices.Enqueue('Select current folder: plugins')
+        $script:componentMenuChoices.Enqueue('Use this folder: plugins')
 
         Select-SetupRepositoryPath -RepositoryRoot $root -InitialRelativePath 'plugins' -Title 'Browse' -RepositoryBranch '' | Should -Be 'plugins'
         $script:folderScanCount | Should -Be 2
@@ -187,7 +198,7 @@ Describe 'Component mapping discovery and repository browser' {
     It 'accepts a manual path and returns null on cancellation' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path (Join-Path $root 'plugins/Contoso') -Force | Out-Null
-        $script:componentMenuChoices.Enqueue('Enter a repository-relative path')
+        $script:componentMenuChoices.Enqueue('Type a path')
         Mock Read-TextWithDefault { 'plugins/Contoso' }
         Select-SetupRepositoryPath -RepositoryRoot $root -Title 'Browse' | Should -Be 'plugins/Contoso'
 
@@ -472,6 +483,45 @@ Describe 'Component mapping prompt flows' {
         $script:componentMenuChoices.Enqueue('Enter a repository-relative path manually')
         Mock Read-TextWithDefault { 'missing/folder' }
         Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -BeNullOrEmpty
+    }
+
+    It 'accepts an absolute or %VARIABLE% mapping source without browsing' {
+        $root = Join-Path $TestDrive 'repo-external'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        $script:componentMenuChoices.Enqueue('Enter an absolute path or %VARIABLE% reference')
+        Mock Read-TextWithDefault { '/build/output/Contoso.Plugin.dll' }
+        Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -Be '/build/output/Contoso.Plugin.dll'
+
+        $script:componentMenuChoices.Enqueue('Enter an absolute path or %VARIABLE% reference')
+        Mock Read-TextWithDefault { '%BUILD_OUTPUT%/plugin.dll' }
+        Read-SetupComponentSourcePath -RepositoryRoot $root -Title 'plugin' -RepositoryBranch '' | Should -Be '%BUILD_OUTPUT%/plugin.dll'
+    }
+
+    It 'keeps the parallel flag, display name and unknown build-command keys' {
+        $script:buildYesNoAnswers = [System.Collections.Generic.Queue[bool]]::new()
+        $script:buildYesNoAnswers.Enqueue($true)   # Configure a BUILD command
+        $script:buildYesNoAnswers.Enqueue($false)  # Run in parallel
+        Mock Read-YesNo { $script:buildYesNoAnswers.Dequeue() }
+        Mock Read-TextWithDefault {
+            switch -Wildcard ($Prompt) {
+                'Build executable' { 'dotnet' }
+                'Build arguments*' { 'build, Plugin.csproj' }
+                'Build working directory' { 'plugins/example' }
+                'Build command display name*' { 'Build plugin' }
+            }
+        }
+        $existing = @{
+            name             = 'Old name'
+            executable       = 'dotnet'
+            arguments        = @('build')
+            workingDirectory = '.'
+            parallel         = $true
+            customSetting    = 'keep'
+        }
+        $command = Read-SetupComponentBuildCommand -ExistingCommand $existing -DefaultWorkingDirectory '.' -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
+        $command.name | Should -Be 'Build plugin'
+        $command.parallel | Should -BeFalse
+        $command.customSetting | Should -Be 'keep'
     }
 
     It 'creates, updates, and declines a BUILD command' {

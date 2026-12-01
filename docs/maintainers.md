@@ -29,6 +29,55 @@ Application teams should start with [updating and customizing](usage/updating.md
 > [reference](config/pipelines.md) together. Preserve documentation entry paths where
 > practical. Treat generated workflow expressions and YAML as executable configuration.
 
+## Configuration Format Changes
+
+`alm-config.psd1` is an application contract, not only a runtime input. Guided setup is
+the primary editor for that contract, so adding, renaming or removing a key spans the
+runtime, setup, documentation and tests. Treat a key as complete only when all of the
+following are true.
+
+1. **Runtime contract.** The reader under [pipelines/scripts](../pipelines/scripts)
+   validates the value, defines defaults and failure behavior, and is covered by a
+   focused test.
+2. **Template and defaults.** Add a shared default to
+   [alm-config-defaults.psd1](../alm-config-defaults.psd1) only when every application
+   should inherit it; otherwise keep the documented example in
+   [copy-to-your-repo/alm-config.psd1](../copy-to-your-repo/alm-config.psd1). The
+   template comment states accepted values and whether guided setup owns the key.
+   Fork defaults merge under the application file, so never move application-specific
+   values into the shared defaults.
+3. **Setup editor.** Add or extend the editor in [setup/common](../setup/common) using
+   the existing definition, validation, menu and writer patterns. The writer must change
+   only the selected value and preserve unrelated keys, comments and formatting. Use
+   `Read-TextWithDefault`, `Read-YesNo`, `Read-MultilineText`, `Select-FromMenu` and the
+   data-value parser rather than ad-hoc input; never execute scriptblocks.
+4. **Provider wiring.** Add the editor to both the GitHub and Azure DevOps flows, either
+   as an Advanced submenu step or a dedicated step, and decide explicitly what
+   `-ApplyConfig` does (usually read-only). Serialization must produce the same file from
+   both providers and preserve unknown branch properties.
+5. **Ownership classification.** Add the root or nested path to
+   [configuration-ownership.ps1](../setup/common/configuration-ownership.ps1). A key that
+   is intentionally manual must be classified as preserved, not omitted, so Preview and
+   the Advanced **Configuration ownership** item report it. Unknown keys and unsupported
+   hook stages stay visible rather than being silently dropped.
+6. **Documentation.** Update the exhaustive reference in
+   [docs/config/alm-config.md](config/alm-config.md) and the task-focused guide under
+   [docs/setup](setup/automated-setup.md). Regenerate affected setup screenshots with the
+   [screenshot capture tool](#source-map); text-only output must be captured verbatim.
+7. **Tests and checks.** Cover the runtime parse/round-trip, setup validation and
+   serialization, ownership classification, the preview summary and both provider
+   flows. Run `./scripts/Test-PowerShell.ps1`,
+   `./.github/scripts/test-documentation.ps1` and `git diff --check`.
+8. **Compatibility.** Prefer an optional key with a safe default. Renames and removals
+   need a migration path and an entry in
+   [upgrade notes](usage/upgrade-notes.md) only when they force action; otherwise use
+   release notes. Keep the old reader working long enough for generated callers to be
+   regenerated with the shared template version.
+
+Mappings are the documented exception: setup maps individual components, code apps and
+build commands, but it does not offer a raw mapping-table editor. Keep them classified as
+preserved/manual and documented as such.
+
 ## Shared Template Version
 
 Application caller pipelines and workflows embed the shared template version their

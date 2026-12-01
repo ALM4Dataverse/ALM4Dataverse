@@ -159,9 +159,31 @@ retained; branch publications that already succeeded are not rolled back.
 
 The legacy top-level `buildValidation.baselineRelease` remains a fallback for
 older configurations. New setup writes the baseline under each branch's
-`buildValidation` entry. `solutionCheck.enabled` remains the global switch for
+`buildValidation` entry. The legacy fallback is edited by the Advanced
+[build, export and deployment tuning](../setup/build-export-tuning.md) editor, and
+apply no longer resets it. `solutionCheck.enabled` remains the global switch for
 running Solution Checker; setup enables it when BUILD validation is enabled for at
 least one branch unless you review and save the guided Solution Checker step.
+
+#### Configuration ownership
+
+Setup classifies every key present in `alm-config.psd1` before preview and Apply:
+
+- **Setup-managed**: a guided editor writes the value, including the GitHub
+  deployment strategy, branches, solutions, data, assets, hooks, settings maps and
+  runtime tuning.
+- **Preserved-but-not-editable**: supported runtime configuration that setup does
+  not rewrite, such as an extra property beside a managed block or a branch,
+  mapping or data-entry member that has no guided editor.
+- **Unsupported**: a root key that no guided editor or runtime contract recognizes,
+  or a hook stage the runtime never invokes.
+
+The Preview step and the Advanced **Configuration ownership** item list every
+preserved and unsupported entry, and the setup-map summary warns when unsupported
+keys exist. Setup reports the status but never executes scriptblocks or rewrites a
+preserved value. Unknown properties on an existing branch entry and inside its
+`buildValidation` block are copied into the regenerated branches block, so a later
+setup edit cannot silently drop them.
 
 ### Organization Settings
 
@@ -410,11 +432,14 @@ entry. Select the step to review the component table, map an individual componen
 a custom mapping, edit or remove an existing entry, or refresh discovery.
 
 The source-path browser is rooted at the temporary repository working tree used by
-setup. It is deliberately live: **Refresh folder list from disk** rescans files added
-while setup is open, and **Fetch `<branch>` from remote and refresh** fast-forwards a
-clean checkout after files were committed and pushed from another window. Remote
-refresh refuses to overwrite local changes. A path can also be entered manually, but
-the source must exist below the repository root before Apply.
+setup. It is deliberately live: browser setup shows breadcrumbs, filterable folder and
+file tiles with component markers, and a path field; console setup shows a breadcrumb,
+the current folder as a table, and a searchable list. **Refresh** (console: **Refresh folder list
+from disk**) rescans files added while setup is open, and **Fetch `<branch>` and refresh**
+fast-forwards a clean checkout after files were committed and pushed from another window.
+Remote refresh refuses to overwrite local changes. A repository path can also be typed,
+but it must exist below the repository root before Apply; an absolute or `%VARIABLE%`
+source is accepted without browsing because it exists only during BUILD.
 
 The generated configuration uses the existing runtime contracts:
 
@@ -565,14 +590,17 @@ Each entry has these properties:
   SolutionPackager directive.
 - `source` (required): Path to the source file or folder. Relative paths are
   resolved from the repository root; absolute paths and `%variable%`
-  environment-variable references are also supported.
+  environment-variable references are also supported. The guided source picker can
+  browse repository paths or accept an absolute path or `%VARIABLE%` reference that
+  only exists in the build environment.
 - `destination` (required): Path or pattern in the solution package. Relative
   paths are resolved from that solution's folder; absolute paths and
   `%variable%` references are also supported.
 - `buildCommand` (optional): Command to run before packing this mapping's
   source during BUILD. EXPORT does not run build commands. It uses `executable`,
   an `arguments` array, optional `workingDirectory`, optional `parallel`
-  (default `$true`), and an optional `name` used in build logs.
+  (default `$true`), and an optional `name` used in build logs. Guided setup edits
+  all five fields and preserves any other keys in the existing command.
 
 Source paths are checked after build commands run. The mapping array's order is
 preserved in the generated mapping XML and therefore determines precedence
@@ -641,6 +669,11 @@ variable is missing; an existing empty variable is accepted by the simple form a
 is replaced by `default` in the filtered form.
 
 See the task-focused [organization and Power Platform settings setup guide](../setup/configuration-settings.md).
+
+Guided setup edits the common fields and a typed **Advanced query, matching and
+deletion fields** submenu for filters, ordering, matching, lookup, write behavior,
+deletion state and cmdlet parameter overrides. The per-entry **Advanced editing**
+option remains available for the complete PowerShell expression, including FetchXML.
 
 Use `data` to version small, intentional sets of configuration or reference records
 with your solutions. EXPORT writes each entry to a folder of JSON files, BUILD packages

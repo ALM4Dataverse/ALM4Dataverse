@@ -474,6 +474,36 @@ function Get-SetupRepositoryPathEntry {
     return @($entries.ToArray())
 }
 
+function Get-SetupRepositoryBreadcrumb {
+    <#
+    .SYNOPSIS
+        Builds the path segments used by the console and browser file pickers.
+    .DESCRIPTION
+        The first segment is always the repository root so both front ends can offer a
+        one-click return. Empty paths produce only the root segment.
+    .PARAMETER RelativePath
+        Normalized repository-relative path.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowEmptyString()][string]$RelativePath = '')
+
+    $crumbs = [System.Collections.Generic.List[object]]::new()
+    $crumbs.Add([pscustomobject]@{ Label = 'Repository root'; Path = '' })
+    $normalized = ($RelativePath -replace '\\', '/').Trim('/')
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        return @($crumbs.ToArray())
+    }
+
+    $accumulated = ''
+    foreach ($segment in $normalized.Split('/')) {
+        if ([string]::IsNullOrWhiteSpace($segment)) { continue }
+        $accumulated = if ([string]::IsNullOrWhiteSpace($accumulated)) { $segment } else { "$accumulated/$segment" }
+        $crumbs.Add([pscustomobject]@{ Label = $segment; Path = $accumulated })
+    }
+    return @($crumbs.ToArray())
+}
+
 function Sync-SetupRepositoryWorkingTreeFromRemote {
     <#
     .SYNOPSIS
@@ -512,11 +542,13 @@ function Sync-SetupRepositoryWorkingTreeFromRemote {
 function Select-SetupRepositoryPath {
     <#
     .SYNOPSIS
-        Browses folders/files below the setup repository root.
+        Browses folders and files below the setup repository root.
     .DESCRIPTION
-        The menu deliberately refreshes the live filesystem on every loop. Users can
-        add files in another window, choose disk refresh, and continue without leaving
-        setup. Remote refresh is separate and refuses to overwrite local changes.
+        Browser setup renders a visual picker with breadcrumbs, search and per-entry
+        markers. The console renders the current directory as a table above a
+        searchable choice list. Both rescan the live filesystem on every refresh, so
+        files added in another window appear without leaving setup. Remote refresh is
+        separate and refuses to overwrite local changes.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -531,50 +563,85 @@ function Select-SetupRepositoryPath {
     )
 
     $currentPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $InitialRelativePath
+    if ($null -ne (Get-SetupWebHost)) {
+        return Read-SetupWebRepositoryPath `
+            -RepositoryRoot $RepositoryRoot `
+            -InitialRelativePath $currentPath `
+            -Title $Title `
+            -AllowFiles:$AllowFiles `
+            -RepositoryBranch $RepositoryBranch `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef
+    }
+
     while ($true) {
-            $entries = @(Get-SetupRepositoryPathEntry -RepositoryRoot $RepositoryRoot -RelativePath $currentPath)
+        $entries = @(Get-SetupRepositoryPathEntry -RepositoryRoot $RepositoryRoot -RelativePath $currentPath)
+        $breadcrumb = @(Get-SetupRepositoryBreadcrumb -RelativePath $currentPath)
+        $pathLabel = if ([string]::IsNullOrWhiteSpace($currentPath)) { 'repository root' } else { $currentPath }
+
+        Write-Section -Message "$Title - $pathLabel" -GuidanceLines @(
+            'Choose a folder to open it, or use the current folder.'
+            'Markers identify projects, Code Apps and npm packages.'
+            'Refresh rescans the working tree; remote refresh is fast-forward only and never overwrites local changes.'
+        ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
+
+        $trail = @($breadcrumb | ForEach-Object { $_.Label }) -join ' / '
+        Write-Host "Location: $trail" -ForegroundColor DarkGray
+
+        if ($entries.Count -eq 0) {
+            Write-Host 'This folder has no visible files or folders.' -ForegroundColor DarkGray
+        }
+        else {
+            $table = New-SpectreTable -Columns @('Type', 'Name', 'Hints')
+            foreach ($entry in $entries) {
+                if (-not $entry.IsDirectory -and -not $AllowFiles) { continue }
+                $hints = if (@($entry.Markers).Count -gt 0) { @($entry.Markers) -join ', ' } else { '' }
+                Add-SpectreTableRow -Table $table -Cells @(
+                    $(if ($entry.IsDirectory) { 'Folder' } else { 'File' }),
+                    [string]$entry.Name,
+                    $hints
+                )
+            }
+            [Spectre.Console.AnsiConsole]::Write($table)
+        }
+
         $labels = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
+        $actionLabels = [System.Collections.Generic.List[string]]::new()
 
-        $selectLabel = if ([string]::IsNullOrWhiteSpace($currentPath)) { 'Select repository root' } else { "Select current folder: $currentPath" }
+        $selectLabel = if ([string]::IsNullOrWhiteSpace($currentPath)) { 'Use the repository root' } else { "Use this folder: $currentPath" }
         $labels.Add($selectLabel)
         $actions.Add([pscustomobject]@{ Kind = 'Select'; Path = $currentPath })
-
-        foreach ($entry in $entries) {
-            if (-not $entry.IsDirectory -and -not $AllowFiles) {
-                continue
-            }
-            $kind = if ($entry.IsDirectory) { 'Folder' } else { 'File' }
-            $markerText = if (@($entry.Markers).Count -gt 0) { " [$(@($entry.Markers) -join ', ')]" } else { '' }
-            $labels.Add("${kind}: $($entry.Name)$markerText")
-            $actions.Add([pscustomobject]@{ Kind = if ($entry.IsDirectory) { 'Enter' } else { 'Select' }; Path = $entry.RelativePath })
-        }
 
         if (-not [string]::IsNullOrWhiteSpace($currentPath)) {
             $parentPath = Split-Path -Path $currentPath -Parent
             if ([string]::IsNullOrWhiteSpace($parentPath)) { $parentPath = '' }
-            $labels.Add("Up to $(if ([string]::IsNullOrWhiteSpace($parentPath)) { 'repository root' } else { $parentPath })")
+            $labels.Add("Up one level: $(if ([string]::IsNullOrWhiteSpace($parentPath)) { 'repository root' } else { $parentPath })")
             $actions.Add([pscustomobject]@{ Kind = 'Enter'; Path = $parentPath.Replace('\', '/') })
         }
-        $labels.Add('Refresh folder list from disk')
-        $actions.Add([pscustomobject]@{ Kind = 'Refresh' })
-        if (-not [string]::IsNullOrWhiteSpace($RepositoryBranch)) {
-            $labels.Add("Fetch '$RepositoryBranch' from remote and refresh")
-            $actions.Add([pscustomobject]@{ Kind = 'RemoteRefresh' })
+
+        foreach ($entry in $entries) {
+            if (-not $entry.IsDirectory -and -not $AllowFiles) { continue }
+            $kindLabel = if ($entry.IsDirectory) { 'Open folder' } else { 'Select file' }
+            $markerText = if (@($entry.Markers).Count -gt 0) { " [$(@($entry.Markers) -join ', ')]" } else { '' }
+            $labels.Add("$kindLabel`: $($entry.Name)$markerText")
+            $actions.Add([pscustomobject]@{ Kind = if ($entry.IsDirectory) { 'Enter' } else { 'Select' }; Path = $entry.RelativePath })
         }
-        $labels.Add('Enter a repository-relative path')
-        $actions.Add([pscustomobject]@{ Kind = 'Manual' })
-        $labels.Add('Back')
-        $actions.Add([pscustomobject]@{ Kind = 'Back' })
+
+        $labels.Add('Refresh folder list from disk'); $actions.Add([pscustomobject]@{ Kind = 'Refresh' }); $actionLabels.Add('Refresh folder list from disk')
+        if (-not [string]::IsNullOrWhiteSpace($RepositoryBranch)) {
+            $labels.Add("Fetch '$RepositoryBranch' from remote and refresh"); $actions.Add([pscustomobject]@{ Kind = 'RemoteRefresh' }); $actionLabels.Add("Fetch '$RepositoryBranch' from remote and refresh")
+        }
+        $labels.Add('Type a path'); $actions.Add([pscustomobject]@{ Kind = 'Manual' }); $actionLabels.Add('Type a path')
+        $labels.Add('Back'); $actions.Add([pscustomobject]@{ Kind = 'Back' }); $actionLabels.Add('Back')
 
         $selected = Select-FromMenu `
-            -Title "$Title - $(if ([string]::IsNullOrWhiteSpace($currentPath)) { 'repository root' } else { $currentPath })" `
+            -Title $Title `
             -Items $labels.ToArray() `
-            -PromptGuidanceLines @(
-                'Choose a folder or file below the application repository.',
-                'Refresh from disk after adding files while setup is open.',
-                'Remote refresh is fast-forward only and never overwrites local changes.'
-            ) `
+            -ActionItems $actionLabels.ToArray() `
+            -ActionSectionTitle '---' `
+            -PreserveExistingContent `
+            -SkipPromptGuidance `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ($null -eq $selected) {
@@ -927,16 +994,37 @@ function Read-SetupComponentSourcePath {
             'Browse files already in the repository'
             'I will add files to the repository now, then refresh'
             'Enter a repository-relative path manually'
+            'Enter an absolute path or %VARIABLE% reference'
             'Skip this mapping for now'
         ) `
         -PromptGuidanceLines @(
-            'Setup works in a temporary clone of the selected repository.',
+            'Setup works in a temporary clone of the selected repository.'
             'You can add files there or push them to the configured branch, then refresh the browser.'
+            'Absolute and %VARIABLE% sources are passed to already-built output and are not checked until BUILD.'
         ) `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
         -PromptGuidanceRef $HelpRef
-    if ($null -eq $locationChoice -or $locationChoice -eq 3) {
+    if ($null -eq $locationChoice -or $locationChoice -eq 4) {
         return $null
+    }
+
+    if ($locationChoice -eq 3) {
+        $externalPath = Read-TextWithDefault `
+            -Prompt 'Absolute path or %VARIABLE% source' `
+            -DefaultValue $InitialRelativePath `
+            -PromptGuidanceLines @(
+                'Use an absolute path or a %VARIABLE% reference accepted by SolutionPackager.'
+                'BUILD resolves the value; setup cannot browse or validate it here.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ([string]::IsNullOrWhiteSpace($externalPath)) { return $null }
+        $trimmedExternalPath = $externalPath.Trim()
+        if (-not [System.IO.Path]::IsPathRooted($trimmedExternalPath) -and $trimmedExternalPath -notmatch '%[^%]+%') {
+            Write-Host 'Enter an absolute path or a %VARIABLE% reference, or use the repository browser instead.' -ForegroundColor Yellow
+            return $null
+        }
+        return $trimmedExternalPath
     }
 
     if ($locationChoice -eq 1) {
@@ -985,17 +1073,31 @@ function Read-SetupComponentBuildCommand {
     $existingExecutable = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'executable')
     $existingArguments = @((Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'arguments')) -join ', '
     $existingWorkingDirectory = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'workingDirectory')
+    $existingName = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'name')
+    $existingParallel = Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'parallel'
     $executable = Read-TextWithDefault -Prompt 'Build executable' -DefaultValue $(if ($existingExecutable) { $existingExecutable } else { 'dotnet' }) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
     $argumentsText = Read-TextWithDefault -Prompt 'Build arguments (comma-separated)' -DefaultValue $existingArguments -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
     $workingDirectory = Read-TextWithDefault -Prompt 'Build working directory' -DefaultValue $(if ($existingWorkingDirectory) { $existingWorkingDirectory } else { $DefaultWorkingDirectory }) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-    $command = [ordered]@{
-        executable = $executable.Trim()
-        arguments = @($argumentsText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-        workingDirectory = $workingDirectory.Trim()
+    $displayName = Read-TextWithDefault -Prompt 'Build command display name (optional)' -DefaultValue $existingName -AllowEmpty -PromptGuidanceLines @(
+        'The name identifies the command in BUILD logs.'
+        'Enter --remove-- to omit the display name.'
+    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    $runParallel = Read-YesNo -Prompt 'Run this command concurrently with adjacent commands that also allow parallel execution?' -PromptGuidanceLines @(
+        'Consecutive commands with the same parallel setting are grouped; a sequential command starts a new group.'
+    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -DefaultNo:($null -ne $existingParallel -and -not [bool]$existingParallel)
+
+    # Start from the existing command so unknown or hand-edited keys survive an edit.
+    $command = [ordered]@{}
+    if ($ExistingCommand -is [System.Collections.IDictionary]) {
+        foreach ($key in $ExistingCommand.Keys) { $command[[string]$key] = $ExistingCommand[$key] }
     }
-    if ($ExistingCommand -and $null -ne (Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'name')) {
-        $command['name'] = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCommand -PropertyName 'name')
+    $command['executable'] = $executable.Trim()
+    $command['arguments'] = @($argumentsText.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $command['workingDirectory'] = $workingDirectory.Trim()
+    if ($null -ne $displayName) {
+        if ([string]::IsNullOrWhiteSpace($displayName) -or $displayName.Trim() -ieq '--remove--') { $command.Remove('name') } else { $command['name'] = $displayName.Trim() }
     }
+    if ($runParallel) { $command.Remove('parallel') } else { $command['parallel'] = $false }
     return $command
 }
 
@@ -1047,17 +1149,21 @@ function Read-SetupComponentMapping {
         Write-Host 'The repository root cannot be a mapping source; choose a folder or file inside it.' -ForegroundColor Yellow
         return $null
     }
-    # The pipeline requires a file for FileToFile and a directory for the other types.
-    $sourceFullPath = Join-Path $RepositoryRoot $source
-    if ($mappingType -eq 'FileToFile') {
-        if (-not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf)) {
-            Write-Host "FileToFile mapping source '$source' must be a file." -ForegroundColor Yellow
+    # The pipeline requires a file for FileToFile and a directory for the other types,
+    # but absolute and %VARIABLE% sources only exist in the build environment.
+    $sourceIsExternal = [System.IO.Path]::IsPathRooted($source) -or $source -match '%[^%]+%'
+    if (-not $sourceIsExternal) {
+        $sourceFullPath = Join-Path $RepositoryRoot $source
+        if ($mappingType -eq 'FileToFile') {
+            if (-not (Test-Path -LiteralPath $sourceFullPath -PathType Leaf)) {
+                Write-Host "FileToFile mapping source '$source' must be a file." -ForegroundColor Yellow
+                return $null
+            }
+        }
+        elseif (-not (Test-Path -LiteralPath $sourceFullPath -PathType Container)) {
+            Write-Host "Mapping source '$source' must be a folder for a $mappingType mapping." -ForegroundColor Yellow
             return $null
         }
-    }
-    elseif (-not (Test-Path -LiteralPath $sourceFullPath -PathType Container)) {
-        Write-Host "Mapping source '$source' must be a folder for a $mappingType mapping." -ForegroundColor Yellow
-        return $null
     }
 
     $defaultDestination = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingMapping -PropertyName 'destination')
@@ -1075,7 +1181,10 @@ function Read-SetupComponentMapping {
         }
     }
 
-    $sourceFolder = if (Test-Path -LiteralPath (Join-Path -Path $RepositoryRoot -ChildPath $source) -PathType Container) { $source } else { Split-Path -Path $source -Parent }
+    $sourceFolder = if ($sourceIsExternal) {
+        '.'
+    }
+    elseif (Test-Path -LiteralPath (Join-Path -Path $RepositoryRoot -ChildPath $source) -PathType Container) { $source } else { Split-Path -Path $source -Parent }
     if ([string]::IsNullOrWhiteSpace($sourceFolder)) { $sourceFolder = '.' }
     # The mapping contract allows buildCommand on every type, and non-npm sources such as
     # .NET plug-in folders also need a BUILD step, so always offer it.

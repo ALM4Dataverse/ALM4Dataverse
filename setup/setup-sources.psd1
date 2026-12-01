@@ -16,6 +16,7 @@
         'common/deployment-assets-and-hooks.ps1'
         'common/runtime-dependencies.ps1'
         'common/build-export-tuning.ps1'
+        'common/configuration-ownership.ps1'
         'common/branch-environment-selection.ps1'
         'common/branch-validation-mapping.ps1'
         'common/module-management.ps1'
@@ -44,6 +45,7 @@
     )
     GitHub = @(
         'github/repository-api-and-access.ps1'
+        'github/deployment-strategy.ps1'
         'github/repository-setup-state.ps1'
         'github/repository-forks-and-creation.ps1'
         'github/identity-provisioning.ps1'

@@ -1921,6 +1921,171 @@ function Read-SetupWebMenu {
     }
 }
 
+function Read-SetupWebRepositoryPath {
+    <#
+    .SYNOPSIS
+        Browser file picker used by component mapping and asset selection.
+    .DESCRIPTION
+        Publishes one visual browse prompt at a time with breadcrumbs, entries and
+        per-entry markers. Folders open in place; files return when the caller allows
+        them. Refresh rescans the working tree, remote refresh fast-forwards when the
+        checkout is clean, and typed paths accept either a folder or a file. Back and
+        Cancel follow the same wizard navigation contract as the menu prompts.
+    .PARAMETER RepositoryRoot
+        Working tree that setup may read.
+    .PARAMETER InitialRelativePath
+        Folder to open first, relative to the repository root.
+    .PARAMETER Title
+        Prompt heading.
+    .PARAMETER AllowFiles
+        Whether files can be selected in addition to folders.
+    .PARAMETER RepositoryBranch
+        Branch used by the remote refresh action.
+    .OUTPUTS
+        System.String repository-relative path, or null when the user cancels.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][switch]$AllowFiles,
+        [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    $currentPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $InitialRelativePath
+    $navigation = Get-SetupWebPromptNavigation
+    Write-SetupWebPromptFrame `
+        -PromptText $Title `
+        -PromptKind 'Menu' `
+        -PromptGuidanceLines @(
+            'Open folders to browse the repository without leaving setup.'
+            'Markers identify projects, Code Apps and npm packages.'
+            'Refresh rescans the working tree; remote refresh is fast-forward only.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+
+    $errorMessage = $null
+    while ($true) {
+        $entries = @(Get-SetupRepositoryPathEntry -RepositoryRoot $RepositoryRoot -RelativePath $currentPath)
+        $breadcrumbs = @(Get-SetupRepositoryBreadcrumb -RelativePath $currentPath | ForEach-Object {
+                [ordered]@{ label = [string]$_.Label; path = [string]$_.Path }
+            })
+        $displayEntries = @(
+            foreach ($entry in $entries) {
+                if (-not $entry.IsDirectory -and -not $AllowFiles) { continue }
+                [ordered]@{
+                    name      = [string]$entry.Name
+                    path      = [string]$entry.RelativePath
+                    directory = [bool]$entry.IsDirectory
+                    markers   = @($entry.Markers)
+                }
+            }
+        )
+
+        $promptState = Get-SetupWebPromptBase -Kind 'browse' -Title $Title -AllowBack:$navigation.AllowBack -CancelLabel $navigation.CancelLabel
+        $promptState['path'] = $currentPath
+        $promptState['breadcrumbs'] = @($breadcrumbs)
+        $promptState['entries'] = @($displayEntries)
+        $promptState['allowFiles'] = [bool]$AllowFiles
+        $promptState['repositoryBranch'] = [string]$RepositoryBranch
+        $promptState['error'] = $errorMessage
+        $promptStateId = Publish-SetupWebPrompt -Prompt $promptState
+        $errorMessage = $null
+
+        $navigationAction = $null
+        while ($true) {
+            $action = Read-SetupWebPromptAction -PromptId $promptStateId
+            $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')
+            $actionValue = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'value')
+
+            switch ($actionName) {
+                'enter' {
+                    try {
+                        $targetPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $actionValue
+                        if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $targetPath) -PathType Container)) {
+                            throw "Folder '$targetPath' does not exist."
+                        }
+                        $currentPath = $targetPath
+                        $navigationAction = 'refresh'
+                    }
+                    catch {
+                        $errorMessage = $_.Exception.Message
+                        $navigationAction = 'refresh'
+                    }
+                }
+                'select' {
+                    try {
+                        $targetPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $actionValue
+                        $fullPath = Join-Path $RepositoryRoot $targetPath
+                        if (-not (Test-Path -LiteralPath $fullPath)) {
+                            throw "Path '$targetPath' does not exist."
+                        }
+                        if ((Test-Path -LiteralPath $fullPath -PathType Leaf) -and -not $AllowFiles) {
+                            throw 'Select a folder, not a file, for this component.'
+                        }
+                        Complete-SetupWebPrompt -Message "Selected $targetPath."
+                        return $targetPath
+                    }
+                    catch {
+                        $errorMessage = $_.Exception.Message
+                        $navigationAction = 'refresh'
+                    }
+                }
+                'use-current' {
+                    Complete-SetupWebPrompt -Message 'Folder selected.'
+                    return $currentPath
+                }
+                'up' {
+                    $parentPath = Split-Path -Path $currentPath -Parent
+                    $currentPath = if ([string]::IsNullOrWhiteSpace($parentPath)) { '' } else { $parentPath.Replace('\', '/') }
+                    $navigationAction = 'refresh'
+                }
+                'manual' {
+                    try {
+                        $targetPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $actionValue
+                        $fullPath = Join-Path $RepositoryRoot $targetPath
+                        if (-not (Test-Path -LiteralPath $fullPath)) {
+                            throw "Path '$targetPath' does not exist in the repository."
+                        }
+                        if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
+                            if (-not $AllowFiles) {
+                                throw 'Select a folder, not a file, for this component.'
+                            }
+                            Complete-SetupWebPrompt -Message "Selected $targetPath."
+                            return $targetPath
+                        }
+                        $currentPath = $targetPath
+                        $navigationAction = 'refresh'
+                    }
+                    catch {
+                        $errorMessage = $_.Exception.Message
+                        $navigationAction = 'refresh'
+                    }
+                }
+                'remote-refresh' {
+                    try {
+                        Sync-SetupRepositoryWorkingTreeFromRemote -RepositoryRoot $RepositoryRoot -Branch $RepositoryBranch
+                        Add-SetupWebActivity -Text "Fetched '$RepositoryBranch' and refreshed the repository browser." -Tone 'success'
+                    }
+                    catch {
+                        $errorMessage = "Remote refresh failed: $($_.Exception.Message)"
+                    }
+                    $navigationAction = 'refresh'
+                }
+                'refresh' { $navigationAction = 'refresh' }
+                'back' { Invoke-SetupWebBackNavigation }
+                'cancel' { Invoke-SetupWebCancelNavigation }
+            }
+            if ($null -ne $navigationAction) { break }
+        }
+    }
+}
+
 function Read-SetupWebYesNo {
     <#
     .SYNOPSIS

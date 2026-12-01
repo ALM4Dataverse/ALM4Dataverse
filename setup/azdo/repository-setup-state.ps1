@@ -163,7 +163,6 @@ function Update-AlmConfigInWorkingTree {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
-        [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
@@ -215,9 +214,7 @@ function Update-AlmConfigInWorkingTree {
     if ($null -ne $SolutionCheckerSettings) {
         $solutionCheckChanged = (Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath) -or $solutionCheckChanged
     }
-    $effectiveBaselineRelease = if ($SetupSettings) { '' } else { $BuildValidationBaselineRelease }
-    $baselineChanged = Set-AlmConfigBuildValidationBaselineReleaseInFile -ConfigPath $configPath -BaselineRelease $effectiveBaselineRelease -CreateIfMissing -TemplatePath $templatePath
-    $changed = ($solutionsChanged -or $solutionCheckChanged -or $baselineChanged -or $dataJobsChanged -or $tuningChanged)
+    $changed = ($solutionsChanged -or $solutionCheckChanged -or $dataJobsChanged -or $tuningChanged)
 
     if ($changed) {
         Write-Host 'Updated alm-config.psd1 in the working tree.' -ForegroundColor Green

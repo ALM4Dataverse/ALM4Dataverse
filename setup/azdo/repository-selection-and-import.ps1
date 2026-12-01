@@ -966,6 +966,7 @@ function Initialize-AzDoProjectAndRepository {
     if ($ApplyConfig) {
         $applyConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
         [void](Assert-AlmSetupConfigurationForApply -Configuration $applyConfiguration -Provider azDO)
+        Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
     }
 
     if ($ApplyConfig) {

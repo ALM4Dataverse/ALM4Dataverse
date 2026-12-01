@@ -86,6 +86,13 @@ function Get-SetupBuildExportTuningDefinition {
             Maximum     = 2147483647
             Description = 'Timeout for each solution import.'
         }
+        [pscustomobject]@{
+            Path        = 'buildValidation.baselineRelease'
+            Scope       = 'Version'
+            Label       = 'Legacy BUILD baseline fallback'
+            Kind        = 'Baseline'
+            Description = 'Baseline selector used only by branches without their own buildValidation.baselineRelease.'
+        }
     )
 }
 
@@ -136,6 +143,7 @@ function Get-SetupBuildExportTuningBlockDefinition {
         [pscustomobject]@{ Kind = 'Block'; Name = 'export'; Keys = @('parallel', 'maxParallel', 'maxConcurrentOperations') }
         [pscustomobject]@{ Kind = 'Block'; Name = 'build'; Keys = @('parallel', 'maxParallel', 'versionCollisionGuard') }
         [pscustomobject]@{ Kind = 'Root'; Name = 'importTimeoutSeconds'; Keys = @() }
+        [pscustomobject]@{ Kind = 'Block'; Name = 'buildValidation'; Keys = @('baselineRelease') }
     )
 }
 
@@ -252,6 +260,15 @@ function Get-SetupBuildExportTuningSettingError {
         }
         'Version' {
             return Get-SetupBuildExportTuningVersionError -Value $Value -Context "Setting '$($Definition.Path)'"
+        }
+        'Baseline' {
+            if ($Value -isnot [string]) {
+                return "Setting '$($Definition.Path)' must be text: an empty value, '@environment-name', a BUILD run ID or build number, or a release tag."
+            }
+            if ($Value -match '\s') {
+                return "Setting '$($Definition.Path)' must not contain whitespace."
+            }
+            return $null
         }
         'BranchVersions' {
             if ($Value -isnot [System.Collections.IDictionary]) {
@@ -570,6 +587,10 @@ function Format-SetupBuildExportTuningValue {
 
     switch ($Definition.Kind) {
         'Boolean' { return $(if ([bool]$Value) { '$true' } else { '$false' }) }
+        'Baseline' {
+            if ([string]::IsNullOrWhiteSpace([string]$Value)) { return 'none' }
+            return [string]$Value
+        }
         'BranchVersions' {
             if ($Value -isnot [System.Collections.IDictionary] -or $Value.Count -eq 0) {
                 return 'none'
@@ -940,6 +961,7 @@ function Invoke-SetupBuildExportTuningEditor {
             @(
                 'The version base maps to the Dataverse solution Major.Build components; the CI run number supplies PATCH.'
                 'Branch overrides use full branch names and must match the branch BUILD and EXPORT report.'
+                'The legacy BUILD baseline fallback applies only to branches without their own buildValidation.baselineRelease.'
                 'BUILD and EXPORT fail early when a selected value is invalid.'
             )
         }
@@ -1064,6 +1086,26 @@ function Invoke-SetupBuildExportTuningEditor {
                             -PromptGuidanceLines @(
                                 $definition.Description
                                 'Use two non-negative integers without leading zeroes, for example 1.4. Leave empty to use the shipped default.'
+                            ) `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $value) {
+                            continue
+                        }
+                        if ([string]::IsNullOrWhiteSpace($value)) {
+                            [void](Set-SetupBuildExportTuningSetting -Settings $current -Path $definition.Path -Remove)
+                            continue
+                        }
+                        [void](Set-SetupBuildExportTuningSetting -Settings $current -Path $definition.Path -Value $value.Trim())
+                    }
+                    'Baseline' {
+                        $value = Read-TextWithDefault `
+                            -Prompt "$($definition.Label) (current: $currentDisplay)" `
+                            -AllowEmpty `
+                            -PromptGuidanceLines @(
+                                $definition.Description
+                                'Leave empty to remove the override. Use @environment-name, a BUILD run ID or build number, or a release tag.'
+                                'Branches with their own buildValidation.baselineRelease ignore this fallback.'
                             ) `
                             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                             -PromptGuidanceRef $HelpRef

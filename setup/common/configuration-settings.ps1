@@ -263,9 +263,10 @@ function Get-SetupConfigurationSettingMenuItems {
     param([Parameter()][AllowNull()][System.Collections.IDictionary]$Settings)
 
     $menuItems = @()
+    $formatCommand = Get-SetupCommandBinding -Name Format-AlmSetupPowerShellDataValue
     foreach ($mapName in $Settings.Keys) {
         foreach ($name in $Settings[$mapName].Keys) {
-            $value = [string]$Settings[$mapName][$name]
+            $value = & $formatCommand -Value $Settings[$mapName][$name]
             $menuItems += [pscustomobject]@{
                 Label  = "$mapName`: $name = $value"
                 Depth  = 1
@@ -409,6 +410,83 @@ function Get-SetupConfigurationSettingDevDefaults {
     return [pscustomobject]$defaults
 }
 
+function Read-SetupConfigurationSettingDataValue {
+    <#
+    .SYNOPSIS
+        Reads a typed PowerShell data value or scriptblock for one environment setting.
+    .DESCRIPTION
+        Offers the current value as a data literal in a multiline prompt. Parsing uses
+        the alm-config data-file importer, so values and scriptblocks are validated
+        without being executed. A parse error keeps the previous value and reports the
+        problem. InitialOnly asks whether to use the data form instead of returning a
+        changed value, for the add flow.
+    .PARAMETER Name
+        Setting name shown in the prompt.
+    .PARAMETER CurrentValue
+        Value to prefill; scriptblocks render with their braces.
+    .PARAMETER ValueGuidance
+        Type guidance shown with the prompt.
+    .PARAMETER InitialOnly
+        Returns a UseDataValue flag instead of a changed value.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter()][AllowNull()][object]$CurrentValue,
+        [Parameter()][string[]]$ValueGuidance = @(),
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef,
+        [Parameter()][switch]$InitialOnly
+    )
+
+    $defaultText = Format-AlmSetupPowerShellDataValue -Value $CurrentValue
+    $guidance = @(
+        'Enter a PowerShell data value: $true, a number, a quoted string, an array, a hashtable, or a scriptblock.'
+        'The value is parsed as data and is never executed during setup.'
+        'Scriptblocks receive $Context at deployment time.'
+    ) + @($ValueGuidance)
+
+    if ($InitialOnly) {
+        # Plain text such as a geography or rule-set name needs no second question;
+        # typed values and scriptblocks do because they change the stored type.
+        if ($defaultText -notmatch '^\s*([@\$\[\{\(\-0-9'']|")') {
+            return [pscustomobject]@{ UseDataValue = $false; Changed = $false; Value = $null }
+        }
+        $choice = Select-FromMenu `
+            -Title "Store '$Name' as plain text or as a PowerShell data value?" `
+            -Items @(
+                'Store the text exactly as entered'
+                'Store a typed value or scriptblock (for example $true or { ... })'
+            ) `
+            -PromptGuidanceLines $guidance `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $choice -or $choice -eq 0) { return [pscustomobject]@{ UseDataValue = $false; Changed = $false; Value = $null } }
+    }
+
+    while ($true) {
+        $text = Read-MultilineText `
+            -Prompt "$Name value (PowerShell data)" `
+            -DefaultValue $defaultText `
+            -AllowEmpty `
+            -PromptGuidanceLines $guidance `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $text) { return [pscustomobject]@{ UseDataValue = $true; Changed = $false; Value = $null } }
+        if ([string]::IsNullOrWhiteSpace($text)) {
+            return [pscustomobject]@{ UseDataValue = $true; Changed = $true; Value = '' }
+        }
+        try {
+            $parsed = ConvertFrom-AlmSetupPowerShellDataValue -Text $text.Trim()
+            return [pscustomobject]@{ UseDataValue = $true; Changed = $true; Value = $parsed }
+        }
+        catch {
+            Write-Host "The value could not be read as PowerShell data: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+}
+
 function Invoke-SetupConfigurationSettingsEditor {
     <#
     .SYNOPSIS
@@ -458,28 +536,41 @@ function Invoke-SetupConfigurationSettingsEditor {
         }
         $toggleMapName = if ($isPostDeploy) { $baseMapName } else { "postDeploy$($baseMapName.Substring(0, 1).ToUpperInvariant())$($baseMapName.Substring(1))" }
         $toggleLabel = if ($isPostDeploy) { 'Move to before deployment' } else { 'Move to after post-deployment hook' }
+        $currentDisplay = Format-AlmSetupPowerShellDataValue -Value $settings[$target.MapName][$target.Name]
         $action = Select-FromMenu `
-            -Title "Manage setting: $($target.MapName): $($target.Name) = $([string]$settings[$target.MapName][$target.Name])" `
-            -Items @('Edit setting', 'Remove setting', $toggleLabel, 'Cancel') `
+            -Title "Manage setting: $($target.MapName): $($target.Name) = $currentDisplay" `
+            -Items @('Edit setting', 'Edit as a PowerShell data value or scriptblock', 'Remove setting', $toggleLabel, 'Cancel') `
             -PromptGuidanceLines @(
                 'Edit keeps the setting in the selected deployment phase.',
+                'Scriptblocks and typed literals are parsed as data and are never run by setup.',
                 'Remove deletes the setting from the configuration.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
-        if ($null -eq $action -or $action -eq 3) {
+        if ($null -eq $action -or $action -eq 4) {
             return
         }
 
         if ($action -eq 0) {
             $value = & $readTextCommand `
                 -Prompt "$($target.Name) value" `
-                -DefaultValue ([string]$settings[$target.MapName][$target.Name]) `
+                -DefaultValue $currentDisplay `
                 -PromptGuidanceLines $valueGuidance `
                 -AllowEmpty
             $settings[$target.MapName][$target.Name] = $value
         }
         elseif ($action -eq 1) {
+            $parsed = Read-SetupConfigurationSettingDataValue `
+                -Name $target.Name `
+                -CurrentValue $settings[$target.MapName][$target.Name] `
+                -ValueGuidance $valueGuidance `
+                -HelpDocRelativePath $HelpDocRelativePath `
+                -HelpRef $HelpRef
+            if ($parsed.Changed) {
+                $settings[$target.MapName][$target.Name] = $parsed.Value
+            }
+        }
+        elseif ($action -eq 2) {
             $settings[$target.MapName].Remove($target.Name)
         }
         else {
@@ -523,12 +614,25 @@ function Invoke-SetupConfigurationSettingsEditor {
         else {
             ''
         }
+        $valueGuidanceForEntry = Get-SetupConfigurationSettingValueGuidance -ValueType $entry.ValueType
         $value = & $readTextCommand `
             -Prompt "$($entry.Name) value" `
             -DefaultValue $defaultValue `
-            -PromptGuidanceLines (Get-SetupConfigurationSettingValueGuidance -ValueType $entry.ValueType) `
+            -PromptGuidanceLines $valueGuidanceForEntry `
             -AllowEmpty
-        $settings[$mapName][$entry.Name] = $value
+        $dataValue = Read-SetupConfigurationSettingDataValue `
+            -Name $entry.Name `
+            -CurrentValue $(if ([string]::IsNullOrWhiteSpace([string]$value)) { $defaultValue } else { $value }) `
+            -ValueGuidance $valueGuidanceForEntry `
+            -InitialOnly `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef
+        if ($dataValue.UseDataValue -and $dataValue.Changed) {
+            $settings[$mapName][$entry.Name] = $dataValue.Value
+        }
+        else {
+            $settings[$mapName][$entry.Name] = $value
+        }
     }
 
     while ($true) {

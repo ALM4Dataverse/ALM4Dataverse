@@ -166,7 +166,8 @@ a repository that predates the `branches` map:
   expiring Actions artifact.
 
 Setup asks for a baseline source deployment environment separately
-from the Dataverse validation target. It also offers a no-baseline choice.
+from the Dataverse validation target. It also offers a no-baseline choice and a typed
+fixed BUILD run ID, build number, or release tag.
 On initial use, the selected source may not yet have a successful deployment;
 the first BUILD then warns and deploys only the candidate. After a successful
 `DEPLOY` to the source, subsequent builds use that deployed version as the

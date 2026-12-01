@@ -299,7 +299,6 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
-        [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
@@ -321,7 +320,6 @@ function Invoke-GitHubSetupArtifactGeneration {
         -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
         -BuildValidationEnabled $BuildValidationEnabled `
-        -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
         -SolutionCheckerSettings $SolutionCheckerSettings `
@@ -411,7 +409,6 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
-        [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
@@ -527,7 +524,6 @@ function Publish-GitHubBranchSetupChange {
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `
             -BuildValidationEnvironmentName $BuildValidationEnvironmentName `
-            -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
@@ -662,7 +658,8 @@ function Get-GitHubSetupArtifactsPreview {
         -Ref $Ref `
         -BranchStates $BranchStates `
         -ProviderOptions $ProviderOptions `
-        -ConfigurationSettings $ConfigurationSettings
+        -ConfigurationSettings $ConfigurationSettings `
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $BranchStates `
@@ -737,6 +734,8 @@ function Invoke-GitHubBranchAwareSetupApply {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
     )
 
+    Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
+
     $branchStates = @($WizardState.BranchStates)
     $removedBranchNames = @(Get-GitHubSetupRemovedBranchName `
             -BranchStates $branchStates `
@@ -760,7 +759,8 @@ function Invoke-GitHubBranchAwareSetupApply {
         -Ref $SharedWorkflowReference `
         -BranchStates $branchStates `
         -ProviderOptions $ProviderOptions `
-        -ConfigurationSettings $ConfigurationSettings
+        -ConfigurationSettings $ConfigurationSettings `
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames

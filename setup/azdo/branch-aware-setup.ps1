@@ -870,13 +870,26 @@ function Invoke-AzDoBranchAwareSetup {
                         -Configuration $wizardState.RuntimeDependencies `
                         -Defaults $wizardState.RuntimeDependencyDefaults
                     Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                    Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
                 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                 $warnings -join ' '
             }
             Action = {
+                $ownershipStep = [pscustomobject]@{
+                    Name = 'Configuration ownership'
+                    IsComplete = $true
+                    Summary = {
+                        Get-SetupConfigurationOwnershipSummary -Ownership @(
+                            Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+                        )
+                    }
+                    Action = {
+                        Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+                    }
+                }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($runtimeDependencySteps) + @($buildExportTuningSteps)) `
+                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
@@ -909,6 +922,10 @@ function Invoke-AzDoBranchAwareSetup {
                     Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
                     return
                 }
+
+                Show-SetupConfigurationOwnershipForPath `
+                    -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1') `
+                    -Heading 'Configuration ownership'
 
                 $artifactPreview = Get-AzDoSetupArtifactsPreview `
                     -RepoRoot $MainRepoWorkingRoot `

@@ -301,14 +301,14 @@ function Get-CaptureScene {
             Name = 'github-menu-existing-repository'
             Provider = 'common'
             ExpectedText = 'Deployment: PROD -'
-            Rows = 48
+            Rows = 84
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'github-menu-unavailable-shared-repository'
             Provider = 'common'
             ExpectedText = 'Unavailable:'
-            Rows = 48
+            Rows = 84
             Interactions = @()
         },
         [pscustomobject]@{
@@ -2713,10 +2713,12 @@ switch ($scene) {
             'Browse files already in the repository'
             'I will add files to the repository now, then refresh'
             'Enter a repository-relative path manually'
+            'Enter an absolute path or %VARIABLE% reference'
             'Skip this mapping for now'
         ) -PromptGuidanceLines @(
             'Setup works in a temporary clone of the selected repository.'
-            'Add files now, then refresh the folder browser without leaving setup.'
+            'You can add files there or push them to the configured branch, then refresh the browser.'
+            'Absolute and %VARIABLE% sources are passed to already-built output and are not checked until BUILD.'
         ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'component-mapping-type' {
@@ -3045,6 +3047,23 @@ switch ($scene) {
                 IsComplete = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configuration ownership'
+                Summary = (Get-SetupConfigurationOwnershipSummary -Ownership @(
+                    Get-SetupConfigurationOwnership -Configuration @{
+                        provider = 'GitHub'
+                        repository = 'example-org/alm-templates'
+                        ref = 'stable'
+                        GitHubUseEnvironments = $true
+                        GitHubDeploymentPromotionMode = 'manual-gate-tag'
+                        GitHubUseRepositoryVariablePrefix = $true
+                        branches = @{}
+                        solutions = @()
+                        data = @()
+                    }))
+                IsComplete = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -3089,6 +3108,21 @@ switch ($scene) {
             [pscustomobject]@{
                 Name = 'NuGet dependencies'
                 Summary = '1 shared package(s)'
+                IsComplete = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Configuration ownership'
+                Summary = (Get-SetupConfigurationOwnershipSummary -Ownership @(
+                    Get-SetupConfigurationOwnership -Configuration @{
+                        provider = 'azDO'
+                        repository = 'ALM4Dataverse'
+                        ref = 'stable'
+                        azDOUseAlm4DataverseExtension = $true
+                        branches = @{}
+                        solutions = @()
+                        data = @()
+                    }))
                 IsComplete = $true
                 Action = {}
             }
@@ -3357,6 +3391,17 @@ switch ($scene) {
             Action = {}
             IsComplete = -not $isSharedRepositoryUnavailable
         }
+        $strategyStep = if ($isGitHubSetup) {
+            [pscustomobject]@{
+                Name = 'Configure GitHub deployment strategy'
+                Summary = 'GitHub environments; manual-gate-tag'
+                Action = {}
+                IsComplete = $true
+            }
+        }
+        else {
+            $null
+        }
         $publicationStep = [pscustomobject]@{
             Name = 'Choose publication method'
             Summary = 'main: direct commit for all branches'
@@ -3427,7 +3472,7 @@ switch ($scene) {
                 $step
             }
         )
-        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep, $publicationStep) + $branchSteps
+        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + @($publicationStep) + $branchSteps
         Invoke-SetupWizard `
             -Title $setupTitle `
             -Steps $setupSteps `
