@@ -5233,7 +5233,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
         $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(6) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(7) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -5319,7 +5319,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(3) # Move a data entry
         $script:dataMenuSelections.Enqueue(0) # Select the first entry (now queue)
         $script:dataMenuSelections.Enqueue(3) # To the bottom
-        $script:dataMenuSelections.Enqueue(6) # Done
+        $script:dataMenuSelections.Enqueue(7) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -5334,7 +5334,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(2) # Select the third entry
         $script:dataMenuSelections.Enqueue(0) # Above another entry
         $script:dataMenuSelections.Enqueue(0) # Above the first entry
-        $script:dataMenuSelections.Enqueue(6) # Done
+        $script:dataMenuSelections.Enqueue(7) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -5350,7 +5350,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(0) # Select the first entry
         $script:dataMenuSelections.Enqueue(1) # Below another entry
         $script:dataMenuSelections.Enqueue(0) # Below the first remaining entry
-        $script:dataMenuSelections.Enqueue(6) # Done
+        $script:dataMenuSelections.Enqueue(7) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -5382,7 +5382,7 @@ Describe 'Setup data configuration' {
         Mock Show-SetupFilePreview { $script:showPreviewPath = $Path }
         $script:dataMenuSelections.Enqueue(4) # Show the data entry as text
         $script:dataMenuSelections.Enqueue(0) # select the first entry
-        $script:dataMenuSelections.Enqueue(6) # Done
+        $script:dataMenuSelections.Enqueue(7) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -5400,7 +5400,7 @@ Describe 'Setup data configuration' {
         }
         $script:dataMenuSelections.Enqueue(5) # Advanced editing
         $script:dataMenuSelections.Enqueue(0) # select the first entry
-        $script:dataMenuSelections.Enqueue(6) # Done
+        $script:dataMenuSelections.Enqueue(7) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -5411,7 +5411,7 @@ Describe 'Setup data configuration' {
     }
 
     It 'returns an unchanged result for Done and null for Cancel' {
-        $script:dataMenuSelections.Enqueue(1) # Done with no entries
+        $script:dataMenuSelections.Enqueue(2) # Done with no entries
         $done = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
         $done.Changed | Should -BeFalse
         $done.Entries.Count | Should -Be 0
@@ -5429,7 +5429,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(1) # Select Contact
         $script:dataMenuSelections.Enqueue(9) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(6) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(7) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @() `
@@ -5603,25 +5603,203 @@ public class AlmSetupDataTestConnection : System.IDisposable
             ) } | Should -Not -Throw
     }
 
-    It 'summarizes the configured entries' {
-        Get-SetupDataConfigSummary -Entries @() | Should -Be 'Not configured'
-        Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact' }) | Should -Be '1 entry: contact -> data/contact'
+    It 'summarizes the configured entries and scheduler limit' {
+        Get-SetupDataConfigSummary -Entries @() | Should -Be 'Not configured; max parallel data jobs: 2 (default)'
+        Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact' }) |
+            Should -Be '1 entry: contact -> data/contact; max parallel data jobs: 2 (default)'
         Get-SetupDataConfigSummary -Entries @(@{ tableName = 'contact'; name = 'people'; path = 'data/people' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) |
-            Should -Be '3 entries: people, account'
+            Should -Be '3 entries: people, account; max parallel data jobs: 2 (default)'
+        Get-SetupDataConfigSummary `
+            -Entries @(@{ tableName = 'contact' }) `
+            -JobSettings (Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 4 } }) |
+            Should -Be '1 entry: contact -> data/contact; max parallel data jobs: 4'
+        Get-SetupDataConfigSummary `
+            -Entries @(@{ tableName = 'contact' }) `
+            -JobSettings (Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 1 } }) |
+            Should -Be '1 entry: contact -> data/contact; max parallel data jobs: 1 (sequential)'
     }
 
-    It 'creates data subitems with typed icons and a direct add action' {
+    It 'creates data subitems with typed icons, scheduling and a direct add action' {
         $items = @(Get-SetupDataMenuItems -Entries @(
                 @{ tableName = 'contact' }
                 @{ tableName = 'account' }
             ))
 
-        $items.Count | Should -Be 3
-        $items.Icon | Should -Be @('data', 'data', 'plus')
+        $items.Count | Should -Be 4
+        $items.Icon | Should -Be @('data', 'data', 'settings', 'plus')
         $items[0].Target.Kind | Should -Be 'DataEntry'
         $items[0].Target.Label | Should -Be $items[0].Label
-        $items[2].Label | Should -Be 'Add a data entry'
-        $items[2].Target.Kind | Should -Be 'AddDataEntry'
+        $items[2].Label | Should -Be 'Advanced settings - max parallel data jobs: 2 (default)'
+        $items[2].Target.Kind | Should -Be 'DataAdvancedSettings'
+        $items[3].Label | Should -Be 'Add a data entry'
+        $items[3].Target.Kind | Should -Be 'AddDataEntry'
+    }
+
+    It 'reads default, explicit and invalid dataJobs.maxParallel values' {
+        $defaults = Get-SetupDataJobSettings -Config @{}
+        $defaults.MaxParallel | Should -BeNullOrEmpty
+        $defaults.MaxParallelError | Should -BeNullOrEmpty
+        Get-SetupDataJobEffectiveMaxParallel -Settings $defaults | Should -Be 2
+        Get-SetupDataJobSettingsSummary -Settings $defaults | Should -Be 'max parallel data jobs: 2 (default)'
+
+        $blank = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = '' } }
+        $blank.MaxParallel | Should -BeNullOrEmpty
+        $blank.MaxParallelError | Should -BeNullOrEmpty
+
+        $explicit = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 6 } }
+        $explicit.MaxParallel | Should -Be 6
+        $explicit.MaxParallelError | Should -BeNullOrEmpty
+        Get-SetupDataJobSettingsSummary -Settings $explicit | Should -Be 'max parallel data jobs: 6'
+        Get-SetupDataJobSettingsSummary -Settings (Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 1 } }) |
+            Should -Be 'max parallel data jobs: 1 (sequential)'
+
+        $invalid = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 9 } }
+        $invalid.MaxParallel | Should -BeNullOrEmpty
+        $invalid.MaxParallelError | Should -Match 'between 1 and 8'
+        Get-SetupDataJobSettingError -Settings $invalid | Should -Match 'between 1 and 8'
+        Get-SetupDataJobSettingsSummary -Settings $invalid | Should -Be 'max parallel data jobs: invalid (expected 1 through 8)'
+
+        $wrongShape = Get-SetupDataJobSettings -Config @{ dataJobs = 'parallel' }
+        $wrongShape.MaxParallelError | Should -Match 'hashtable'
+
+        $path = Join-Path $TestDrive 'scheduler-invalid.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    dataJobs = @{ maxParallel = 12 }`n}"
+        Get-SetupDataJobSettingsFromConfig -ConfigPath $path |
+            Select-Object -ExpandProperty MaxParallelError | Should -Match 'between 1 and 8'
+    }
+
+    It 'writes, replaces, inserts and resets dataJobs.maxParallel without rewriting other settings' {
+        $path = Join-Path $TestDrive 'scheduler.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    # provider comment
+    provider = 'GitHub'
+    dataJobs = @{
+        # keeps the scheduler history
+        maxParallel = 3
+        auditTrail = 'keep'
+    }
+    branches = @{ main = @{} }
+}
+'@
+
+        $explicit = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 5 } }
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit | Should -BeTrue
+        $content = Get-Content -LiteralPath $path -Raw
+        $content | Should -Match '# provider comment'
+        $content | Should -Match '# keeps the scheduler history'
+        $configuration = Import-PowerShellDataFile -LiteralPath $path
+        $configuration.provider | Should -Be 'GitHub'
+        $configuration.dataJobs.maxParallel | Should -Be 5
+        $configuration.dataJobs.auditTrail | Should -Be 'keep'
+        $configuration.branches.ContainsKey('main') | Should -BeTrue
+
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit | Should -BeFalse
+
+        $reset = Copy-SetupDataJobSettings -Settings $explicit
+        $reset.MaxParallel = $null
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $reset | Should -BeTrue
+        $configuration = Import-PowerShellDataFile -LiteralPath $path
+        $configuration.dataJobs.ContainsKey('maxParallel') | Should -BeFalse
+        $configuration.dataJobs.auditTrail | Should -Be 'keep'
+
+        Set-Content -LiteralPath $path -Value "@{`n    dataJobs = @{`n        auditTrail = 'keep'`n    }`n}"
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit | Should -BeTrue
+        $configuration = Import-PowerShellDataFile -LiteralPath $path
+        $configuration.dataJobs.maxParallel | Should -Be 5
+        $configuration.dataJobs.auditTrail | Should -Be 'keep'
+
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'azDO'`n}"
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit | Should -BeTrue
+        $configuration = Import-PowerShellDataFile -LiteralPath $path
+        $configuration.provider | Should -Be 'azDO'
+        $configuration.dataJobs.maxParallel | Should -Be 5
+
+        Set-Content -LiteralPath $path -Value "@{`n    dataJobs = 'parallel'`n}"
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit | Should -BeTrue
+        (Import-PowerShellDataFile -LiteralPath $path).dataJobs.maxParallel | Should -Be 5
+
+        $invalid = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 0 } }
+        { Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $invalid } |
+            Should -Throw '*between 1 and 8*'
+        Set-AlmConfigDataJobSettingsInFile -ConfigPath $path -Settings $explicit -WhatIf | Should -BeFalse
+        { Set-AlmConfigDataJobSettingsInFile -ConfigPath (Join-Path $TestDrive 'missing-scheduler.psd1') -Settings $explicit } |
+            Should -Throw '*not found*'
+    }
+
+    It 'edits the scheduler limit through the advanced settings editor' {
+        Mock Read-TextWithDefault { '5' }
+        $script:dataMenuSelections.Enqueue(0) # Max parallel data jobs
+        $script:dataMenuSelections.Enqueue(2) # Done, now that a reset action is offered
+
+        $result = Invoke-SetupDataAdvancedSettingsEditor `
+            -Settings (Get-SetupDataJobSettings -Config @{}) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        $result.Settings.MaxParallel | Should -Be 5
+        Get-SetupDataJobSettingError -Settings $result.Settings | Should -BeNullOrEmpty
+    }
+
+    It 'rejects an invalid scheduler value and keeps prompting' {
+        $script:schedulerValues = [System.Collections.Generic.Queue[string]]::new()
+        $script:schedulerValues.Enqueue('9')
+        $script:schedulerValues.Enqueue('3')
+        Mock Read-TextWithDefault { $script:schedulerValues.Dequeue() }
+        $script:dataMenuSelections.Enqueue(0) # Max parallel data jobs
+        $script:dataMenuSelections.Enqueue(2) # Done, now that a reset action is offered
+
+        $result = Invoke-SetupDataAdvancedSettingsEditor `
+            -Settings (Get-SetupDataJobSettings -Config @{}) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Settings.MaxParallel | Should -Be 3
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'resets an explicit scheduler limit to the shared default' {
+        $settings = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 4 } }
+        Mock Read-YesNo { $true }
+        $script:dataMenuSelections.Enqueue(1) # Use the shared default
+        $script:dataMenuSelections.Enqueue(1) # Done, now that the reset action is gone
+
+        $result = Invoke-SetupDataAdvancedSettingsEditor `
+            -Settings $settings `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        $result.Settings.MaxParallel | Should -BeNullOrEmpty
+        Get-SetupDataJobSettingsSummary -Settings $result.Settings | Should -Be 'max parallel data jobs: 2 (default)'
+    }
+
+    It 'returns null when the advanced settings editor is cancelled' {
+        Mock Select-FromMenu { $null }
+        Invoke-SetupDataAdvancedSettingsEditor `
+            -Settings (Get-SetupDataJobSettings -Config @{}) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' | Should -BeNullOrEmpty
+    }
+
+    It 'opens the scheduler editor from a data advanced subitem' {
+        Mock Read-TextWithDefault { '6' }
+        $script:dataMenuSelections.Enqueue(0) # Max parallel data jobs
+        $script:dataMenuSelections.Enqueue(2) # Done, now that a reset action is offered
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -JobSettings (Get-SetupDataJobSettings -Config @{}) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'DataAdvancedSettings' })
+
+        $result.JobSettingsChanged | Should -BeTrue
+        $result.EntriesChanged | Should -BeFalse
+        $result.Changed | Should -BeTrue
+        $result.JobSettings.MaxParallel | Should -Be 6
+        $result.Entries[0].tableName | Should -Be 'contact'
     }
 }
 

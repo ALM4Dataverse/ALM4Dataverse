@@ -619,6 +619,51 @@ Describe 'Provider mutation guards in <ScriptName>: <Helper>' -ForEach @(
     }
 }
 
+Describe 'Provider alm-config writers' {
+    BeforeAll {
+        foreach ($target in @(
+                @{ Source = 'setup-azdo.ps1'; Helper = 'Update-AlmConfigInWorkingTree' }
+                @{ Source = 'setup-github.ps1'; Helper = 'Update-AlmConfigInRepoClone' }
+            )) {
+            $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint $target.Source
+            $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $target.Helper
+                }, $false)
+            Set-Item -Path "Function:$($target.Helper)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    It 'serializes the same dataJobs.maxParallel block for both providers' {
+        $settings = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 5 } }
+        $outputs = @{}
+        foreach ($provider in @('azdo', 'github')) {
+            $root = Join-Path $TestDrive $provider
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    provider = 42
+    data = @()
+    dataJobs = @{
+        auditTrail = 'keep'
+    }
+}
+'@
+            if ($provider -eq 'azdo') {
+                Update-AlmConfigInWorkingTree -RepoRoot $root -BuildValidationEnabled $false -DataJobSettings $settings | Out-Null
+            }
+            else {
+                Update-AlmConfigInRepoClone -RepoRoot $root -BuildValidationEnabled $false -DataJobSettings $settings | Out-Null
+            }
+            $outputs[$provider] = Get-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Raw
+            $configuration = Import-PowerShellDataFile -LiteralPath (Join-Path $root 'alm-config.psd1')
+            $configuration.dataJobs.maxParallel | Should -Be 5
+            $configuration.dataJobs.auditTrail | Should -Be 'keep'
+        }
+        $outputs['azdo'] | Should -Be $outputs['github']
+    }
+}
+
 Describe 'GitHub credential writes: <Helper>' -ForEach @(
     @{ Helper = 'Set-GitHubEnvironmentSecret'; Settings = @{ Owner = 'owner'; Repo = 'repo'; EnvironmentName = 'TEST'; SecretName = 'CLIENT_SECRET'; SecretValue = "fake-secret`r`n" }; ExpectedValue = 'fake-secret' }
     @{ Helper = 'Set-GitHubRepoSecret'; Settings = @{ Owner = 'owner'; Repo = 'repo'; SecretName = 'CLIENT_SECRET'; SecretValue = "fake-secret`n" }; ExpectedValue = 'fake-secret' }

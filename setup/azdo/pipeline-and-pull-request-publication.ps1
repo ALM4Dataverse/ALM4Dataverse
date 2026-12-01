@@ -337,6 +337,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
@@ -360,6 +361,7 @@ function Invoke-AzDoSetupArtifactGeneration {
     Update-AlmConfigInWorkingTree `
         -Solutions $Solutions `
         -Data $Data `
+        -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
         -BuildValidationEnabled $BuildValidationEnabled `
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
@@ -438,6 +440,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
@@ -557,6 +560,7 @@ function Publish-AzDoBranchSetupChange {
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $Solutions `
             -Data $Data `
+            -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `

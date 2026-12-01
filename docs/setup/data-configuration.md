@@ -29,6 +29,26 @@ Choose **Add a data entry**, **Edit a data entry**, **Remove a data entry**, or
 **Move a data entry** to change the plan. The list is updated after every action. Moving
 asks whether the entry goes above or below another entry, or to the top or bottom.
 
+## Configure Data Scheduling
+
+Select **Advanced settings** to edit `dataJobs.maxParallel`, the limit shared by every
+configuration data job. The menu shows whether the limit is the shipped default or an
+explicit override, and the data step summary and preview report the same value.
+
+![Data scheduling settings](./screenshots/data-advanced-settings.png)
+
+Parallelism applies only where `dependsOn` allows independent jobs to overlap. Entries
+without `dependsOn` wait for every entry listed before them, so the plan stays serial
+regardless of the limit. Set `1` to force sequential processing; valid values are `1`
+through `8`. Choosing **Use the shared default** removes the override so the shipped
+default of `2` applies again.
+
+![Setting the maximum parallel data jobs](./screenshots/data-advanced-max-parallel.png)
+
+An unsupported hand-edited value is shown as invalid and blocks preview and apply until
+it is corrected. Setup writes the value only when it differs from the committed
+configuration and preserves other `dataJobs` keys and unrelated settings.
+
 ## Choose A Table
 
 **Add a data entry** and **Edit a data entry** list every table in the selected DEV

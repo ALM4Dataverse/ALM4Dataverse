@@ -159,6 +159,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][object]$SolutionData,
         [Parameter()][AllowNull()][array]$Data,
+        [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -204,6 +205,7 @@ function Get-AzDoSetupArtifactsPreview {
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $solutions `
             -Data $Data `
+            -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
             -DeploymentEnvironments @() `
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
@@ -275,6 +277,12 @@ function Invoke-AzDoBranchAwareSetupApply {
         -ConfigurationSettings $ConfigurationSettings
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
+    $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
+        Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
+    }
+    else {
+        $null
+    }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
     $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
@@ -333,6 +341,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
                 -Solutions $solutions `
                 -Data $data `
+                -DataJobSettings $dataJobSettings `
                 -AssetsAndHooks $assetsAndHooks `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `

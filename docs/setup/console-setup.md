@@ -196,6 +196,10 @@
 
 ![data-configuration](./screenshots/console/data-configuration.png)
 
+![data-advanced-settings](./screenshots/console/data-advanced-settings.png)
+
+![data-advanced-max-parallel](./screenshots/console/data-advanced-max-parallel.png)
+
 ![data-entry-add](./screenshots/console/data-entry-add.png)
 
 ![data-entry-edit](./screenshots/console/data-entry-edit.png)

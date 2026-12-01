@@ -156,6 +156,8 @@ function Invoke-GitHubBranchAwareSetup {
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
+            DataJobSettings = Get-SetupDataJobSettingsFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+            DataJobSettingsChanged = $false
             AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             AssetsAndHooksChanged = $false
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
@@ -980,13 +982,20 @@ function Invoke-GitHubBranchAwareSetup {
                 HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
                 IsOptional = $true
                 InputSignature = {
-                    @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
+                    @(
+                        @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
+                        Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings
+                    ) -join ';'
                 }
                 Summary = {
-                    Get-SetupDataConfigSummary -Entries @($wizardState.DataEntries)
+                    Get-SetupDataConfigSummary `
+                        -Entries @($wizardState.DataEntries) `
+                        -JobSettings $wizardState.DataJobSettings
                 }
                 SubItems = {
-                    Get-SetupDataMenuItems -Entries @($wizardState.DataEntries)
+                    Get-SetupDataMenuItems `
+                        -Entries @($wizardState.DataEntries) `
+                        -JobSettings $wizardState.DataJobSettings
                 }
                 Action = {
                     param($menuTarget)
@@ -1023,6 +1032,7 @@ function Invoke-GitHubBranchAwareSetup {
                     }
                     $dataResult = Invoke-SetupDataConfigurationEditor `
                         -Entries @($wizardState.DataEntries) `
+                        -JobSettings $wizardState.DataJobSettings `
                         -AvailableTables $availableTables `
                         -ValidateFetchXml $validateFetchXml `
                         -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
@@ -1033,7 +1043,9 @@ function Invoke-GitHubBranchAwareSetup {
                         return
                     }
                     $wizardState.DataEntries = @($dataResult.Entries)
-                    $wizardState.DataEntriesChanged = [bool]$wizardState.DataEntriesChanged -or [bool]$dataResult.Changed
+                    $wizardState.DataEntriesChanged = [bool]$wizardState.DataEntriesChanged -or [bool]$dataResult.EntriesChanged
+                    $wizardState.DataJobSettings = $dataResult.JobSettings
+                    $wizardState.DataJobSettingsChanged = [bool]$wizardState.DataJobSettingsChanged -or [bool]$dataResult.JobSettingsChanged
                 }
             },
             [pscustomobject]@{
@@ -1209,6 +1221,11 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
                         return
                     }
+                    $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
+                    if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
+                        Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
+                        return
+                    }
 
                     $artifactPreview = Get-GitHubSetupArtifactsPreview `
                         -RepoRoot $CloneRoot `
@@ -1223,6 +1240,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -ConfigurationSettings $wizardState.ConfigurationSettings `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
+                        -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
                         -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                         -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                         -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
@@ -1286,7 +1304,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
-                            'Data entries'            = [string]@($wizardState.DataEntries).Count
+                            'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
