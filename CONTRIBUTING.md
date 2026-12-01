@@ -58,9 +58,13 @@ test; they change real resources.
   [commenting standard](docs/development/powershell.md#commenting-standard). Write each
   comment by hand after reading the code, its callers and its tests.
 - **Documentation:** update the affected guide and reference pages in the same pull
-  request. Keep guides task-focused, keep exhaustive detail in `docs/config`, and link
-  rather than repeat facts. Don't rename existing documentation files; setup output and
-  application repositories link to them.
+  request. Write in friendly, clear language, keep guides task-focused, and link to
+  advanced guides and `docs/config` instead of repeating details. Maintain screenshots
+  for every guided setup step, but include them in guides sparingly. Use expandable
+  sections for optional information, not essential steps or safety warnings. Follow the
+  [documentation guidelines](AGENTS.md#documentation).
+  Don't rename existing documentation files; setup output and application repositories
+  link to them.
 - **Upgrade impact:** add an [upgrade note](docs/usage/upgrade-notes.md) only when the
   change breaks an existing application upgrade and the user must act. Put it under the
   version that introduces the change, newest first, with `Unreleased` until that version is
