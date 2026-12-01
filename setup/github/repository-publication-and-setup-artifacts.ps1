@@ -302,6 +302,8 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -319,7 +321,9 @@ function Invoke-GitHubSetupArtifactGeneration {
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
-        -SolutionCheckerSettings $SolutionCheckerSettings | Out-Null
+        -SolutionCheckerSettings $SolutionCheckerSettings `
+        -RuntimeDependencies $RuntimeDependencies `
+        -RuntimeDependencyDefaults $RuntimeDependencyDefaults | Out-Null
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
@@ -406,6 +410,8 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -518,6 +524,8 @@ function Publish-GitHubBranchSetupChange {
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
+            -RuntimeDependencies $RuntimeDependencies `
+            -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -633,7 +641,9 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
-        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks
+        [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -675,7 +685,9 @@ function Get-GitHubSetupArtifactsPreview {
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
             -SetupSettings $settings `
-            -SolutionCheckerSettings $SolutionCheckerSettings
+            -SolutionCheckerSettings $SolutionCheckerSettings `
+            -RuntimeDependencies $RuntimeDependencies `
+            -RuntimeDependencyDefaults $RuntimeDependencyDefaults
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -744,6 +756,19 @@ function Invoke-GitHubBranchAwareSetupApply {
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
+    $runtimeDependencies = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependenciesChanged')) {
+        Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
+    }
+    else {
+        $null
+    }
+    # Validate the effective selection even when the user did not edit it: apply must not
+    # publish a hand-edited value that dependent jobs reject.
+    $runtimeDependencyConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
+    if ($null -ne $runtimeDependencyConfiguration) {
+        [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
+    }
     if ($null -ne $assetsAndHooks) {
         $assetAndHookErrors = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $CloneRoot -Configuration $assetsAndHooks -DataPath @($WizardState.DataEntries | ForEach-Object { Get-SetupDataEntryPath -Entry $_ }) | Where-Object { $_.Severity -eq 'Error' })
         if ($assetAndHookErrors.Count -gt 0) {
@@ -784,7 +809,9 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
                 -SetupSettings $setupSettings `
-                -SolutionCheckerSettings $solutionCheckerSettings
+                -SolutionCheckerSettings $solutionCheckerSettings `
+                -RuntimeDependencies $runtimeDependencies `
+                -RuntimeDependencyDefaults $runtimeDependencyDefaults
         }
 
     $publishResults += [pscustomobject]@{

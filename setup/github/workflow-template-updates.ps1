@@ -164,9 +164,10 @@ function Update-AlmConfigInRepoClone {
         Null Solutions means selection was skipped and preserves the existing list;
         an empty array explicitly clears it. Always updates the BUILD-validation
         solutionCheck default and baseline release, and replaces the global checker
-        block when SolutionCheckerSettings is supplied. Targeted shared setters retain
-        extended config. ShouldProcess refusal returns false; successful writes emit no
-        result object.
+        block when SolutionCheckerSettings is supplied. A non-null RuntimeDependencies
+        writes explicit versions and removes reset keys so shared defaults apply again.
+        Targeted shared setters retain extended config. ShouldProcess refusal returns
+        false; successful writes emit no result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -178,7 +179,9 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][AllowEmptyString()][string]$BuildValidationBaselineRelease = '',
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -203,6 +206,14 @@ function Update-AlmConfigInRepoClone {
     }
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $RuntimeDependencies) {
+        [void](Set-AlmConfigRuntimeDependenciesInFile `
+                -ConfigPath $configPath `
+                -Configuration $RuntimeDependencies `
+                -Defaults $RuntimeDependencyDefaults `
+                -CreateIfMissing `
+                -TemplatePath $templatePath)
     }
     # BUILD validation owns solutionCheck.enabled only until the user reviews the
     # global checker settings; the reviewed block then replaces enabled and the other

@@ -346,6 +346,8 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -363,7 +365,9 @@ function Invoke-AzDoSetupArtifactGeneration {
         -BuildValidationBaselineRelease $BuildValidationBaselineRelease `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
-        -SolutionCheckerSettings $SolutionCheckerSettings | Out-Null
+        -SolutionCheckerSettings $SolutionCheckerSettings `
+        -RuntimeDependencies $RuntimeDependencies `
+        -RuntimeDependencyDefaults $RuntimeDependencyDefaults | Out-Null
 
     Update-AzDoBuildPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
@@ -443,6 +447,8 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
+        [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -560,6 +566,8 @@ function Publish-AzDoBranchSetupChange {
             -BuildValidationEnvironments $BuildValidationEnvironments `
             -SetupSettings $SetupSettings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
+            -RuntimeDependencies $RuntimeDependencies `
+            -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

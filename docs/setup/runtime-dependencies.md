@@ -1,0 +1,129 @@
+# Configure runtime and dependency versions in guided setup
+
+Both provider choices in [automated setup](automated-setup.md) include an **Advanced**
+step for the runtime versions that pipelines resolve:
+
+- `pacCliVersion`
+- `nodeVersion`
+- `scriptDependencies`
+- `nugetDependencies`
+
+The step edits application overrides only. Values you leave unset inherit
+[`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), so a shared default change
+still reaches every repository that did not override it. Closing the step without a change
+leaves the committed value in place, and nothing is written until setup publishes the
+repository change. `-ApplyConfig` reads the committed values without opening the editor.
+
+For the complete property rules, see
+[script dependencies](../config/alm-config.md#script-dependencies),
+[NuGet dependencies](../config/alm-config.md#nuget-dependencies),
+[PAC CLI version](../config/alm-config.md#pac-cli-version) and
+[`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
+
+## Which jobs resolve each dependency
+
+Every job that runs `installdependencies.ps1` reads the merged application and shared
+configuration. A `scriptDependencies.lock.json` in a build artifact takes precedence over
+floating selectors for later jobs.
+
+| Setting | Jobs that resolve it | Runtime effect |
+| --- | --- | --- |
+| `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Installs `Microsoft.PowerApps.CLI.Tool` under `HOME/.alm4dataverse/tools`. BUILD records the installed version in `scriptDependencies.lock.json`. |
+| `nodeVersion` | BUILD, IMPORT | Installs Node.js only when at least one solution configures `codeApps`. A major version accepts an installed compatible release or downloads the latest stable patch; an exact version pins it. |
+| `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Installs PowerShell Gallery modules before pipeline scripts run. Default modules must remain at or above their shared version. BUILD records the exact loaded versions in the lock file. |
+| `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Downloads exact NuGet packages under `HOME/.alm4dataverse/tools/nuget`. DEPLOY and IMPORT load the assembly for filtered placeholders such as `$(NAME \| url_encode)`. |
+
+## Open the Advanced step
+
+Select **Advanced** on the setup map. The submenu lists each dependency item with its
+current application value or the shared default it inherits.
+
+![Advanced GitHub settings with runtime dependency items](./screenshots/github-advanced-settings.png)
+
+![Advanced Azure DevOps settings](./screenshots/azdo-advanced-settings.png)
+
+The GitHub Advanced step also contains the repository-wide OIDC subject choice. Azure
+DevOps has no equivalent because its authentication is configured per service connection.
+
+## PAC CLI version
+
+Select **PAC CLI version** to set an exact version, use the latest stable release (an empty
+value), use the latest prerelease, or reset to the shared default.
+
+![PAC CLI version editor](./screenshots/runtime-dependency-pac-cli.png)
+
+An exact version must be a three-part numeric version with an optional prerelease suffix,
+for example `2.16.1` or `2.16.1-preview.1`. Ranges and wildcards are rejected.
+
+## Node.js version
+
+Select **Node.js version** to set a major version such as `26` or an exact version such as
+`26.3.1`. A leading `v` is accepted and removed. Reset the item to inherit the shared
+default again.
+
+![Node.js version editor](./screenshots/runtime-dependency-node.png)
+
+Node.js is installed only for BUILD and IMPORT that include code apps. A repository
+without code apps keeps the value but does not install Node.js.
+
+## PowerShell modules
+
+Select **PowerShell module dependencies** to add, update or remove application overrides.
+The table shows each repository override, the shared default for the same name, and the
+jobs that install it.
+
+![PowerShell module dependency editor](./screenshots/runtime-dependency-modules.png)
+
+Versions accept `''` for the latest stable release, `prerelease`, or an exact version such
+as `2.12.1` or `1.0.0-beta.1`. A module that is also a shared default cannot be pinned
+below the shared version because dependency installation fails that job. Removing an
+override restores the shared default for that module; **Reset module overrides to shared
+defaults** removes every override after confirmation.
+
+## NuGet packages
+
+Select **NuGet dependencies** to add, update or remove package overrides. Package versions
+must be exact. The package must contain an assembly named after its identifier, and the
+downloaded assembly is loaded by deployment, so only add packages you trust.
+
+![NuGet dependency editor](./screenshots/runtime-dependency-nuget.png)
+
+Removing an override restores the shared default for that package. **Reset NuGet overrides
+to shared defaults** removes every override after confirmation.
+
+## Validation and warnings
+
+Each typed value is validated before it replaces the current one, so an invalid entry
+leaves the previous value intact. Apply and preview also reject a hand-edited
+`alm-config.psd1` that the dependency installer would fail, including:
+
+- a PAC CLI selector that is not empty, `prerelease`, or an exact version;
+- a Node.js selector that is not a major or exact version;
+- a module or package version that is a range, wildcard or malformed value;
+- a dependency value that is not a hashtable;
+- a shared module pinned below its bundled minimum.
+
+The editor guidance and the preview summary call out the effects that remain valid
+choices:
+
+- **Compatibility.** Overriding a shared module below its minimum fails
+  `installdependencies.ps1`. A floating selector must still resolve to a release at or
+  above that minimum.
+- **Lock files.** BUILD records resolved versions in `scriptDependencies.lock.json`. Later
+  DEPLOY or IMPORT jobs use the lock from the build artifact, so changing a version
+  affects the next BUILD and that build's deployment, not an older artifact.
+- **Caching.** Modules, PAC and NuGet libraries are cached per version. The first job that
+  misses the cache downloads a changed version; hosted runners start without the cache.
+
+## Preview and reset behavior
+
+Dependency changes are written to `alm-config.psd1` like any other setup setting. The
+preview diff shows the changed keys, and the review summary shows the effective values
+with their shared defaults and consuming jobs.
+
+Resetting an item removes its application key rather than writing today's default value.
+That keeps the repository aligned with future changes to `alm-config-defaults.psd1`.
+Overrides that remain in the file are preserved exactly unless you edit that item.
+
+Maintainers who need centralized control can keep using fork defaults in
+`alm-config-defaults.psd1` or edit `alm-config.psd1` directly.

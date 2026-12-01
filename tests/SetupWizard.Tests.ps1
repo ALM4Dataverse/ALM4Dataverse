@@ -150,6 +150,20 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
         Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
+        # Advanced dependency steps bind their editor before creating closures. Return
+        # the current value so the setup menu never waits for terminal input.
+        $script:runtimeDependencyEdit = $false
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupRuntimeDependencyEditor' = {
+                [CmdletBinding()]
+                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
+                if ($script:runtimeDependencyEdit) {
+                    $Configuration.NodeVersion = '22'
+                }
+                $Configuration
+            }
+        }
         Mock Get-SetupDataverseTableList { @([pscustomobject]@{ LogicalName = 'contact'; DisplayName = 'Contact' }) }
         Mock Invoke-SetupDataConfigurationEditor {
             param($AvailableTables)
@@ -231,6 +245,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:assetHookEditorTarget = $null
         $script:previewAssetsAndHooks = '<not called>'
         $script:publishedAssetsAndHooks = '<not called>'
+        $script:previewRuntimeDependencies = '<not called>'
+        $script:previewRuntimeDependencyDefaults = '<not called>'
+        $script:publishedRuntimeDependencies = '<not called>'
+        $script:publishedRuntimeDependencyDefaults = '<not called>'
         $script:dataAvailableTables = @()
         $script:previewData = '<not called>'
         $script:publishedData = '<not called>'
@@ -242,9 +260,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data, $AssetsAndHooks)
+                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:previewData = $Data
                 $script:previewAssetsAndHooks = $AssetsAndHooks
+                $script:previewRuntimeDependencies = $RuntimeDependencies
+                $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $Repository
                     Ref = $Ref
@@ -257,9 +277,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data, $AssetsAndHooks)
+                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:publishedData = $Data
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
+                $script:publishedRuntimeDependencies = $RuntimeDependencies
+                $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -289,9 +311,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data, $AssetsAndHooks)
+                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:previewData = $Data
                 $script:previewAssetsAndHooks = $AssetsAndHooks
+                $script:previewRuntimeDependencies = $RuntimeDependencies
+                $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:sharedRepositoryPreview = [pscustomobject]@{
                     Repository = $SharedRepositoryName
                     Ref = $SharedRepositoryRef
@@ -305,9 +329,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data, $AssetsAndHooks)
+                param($Data, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults)
                 $script:publishedData = $Data
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
+                $script:publishedRuntimeDependencies = $RuntimeDependencies
+                $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 [pscustomobject]@{ BranchName = $ConfiguredBranch; TargetBranch = $ConfiguredBranch; PullRequestUrl = $null; Mode = 'Direct'; HasChanges = $true }
             }
             $script:wizardParameters = @{
@@ -472,6 +498,38 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardSteps | Should -Contain 'Advanced'
         $script:setupWizardSteps | Should -Not -Contain 'Configure GitHub OIDC identity'
         $script:allSetupWizardSteps | Should -Contain 'GitHub OIDC subject format'
+    }
+
+    It 'exposes runtime dependency editors in the Advanced submenu' {
+        $null = & $Wizard @script:wizardParameters
+
+        foreach ($stepName in @('PAC CLI version', 'Node.js version', 'PowerShell module dependencies', 'NuGet dependencies')) {
+            $script:allSetupWizardSteps | Should -Contain $stepName
+        }
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'PAC CLI'
+        if ($Provider -eq 'Azure DevOps') {
+            $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
+        }
+    }
+
+    It 'preserves committed runtime dependencies when the editor is unchanged' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewRuntimeDependencies | Should -BeNullOrEmpty
+        $script:publishedRuntimeDependencies | Should -BeNullOrEmpty
+        $script:previewRuntimeDependencyDefaults.IsAvailable | Should -BeTrue
+        $script:publishedRuntimeDependencyDefaults.IsAvailable | Should -BeTrue
+    }
+
+    It 'passes edited runtime dependencies through preview and apply' {
+        $script:runtimeDependencyEdit = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewRuntimeDependencies.NodeVersion | Should -Be '22'
+        $script:publishedRuntimeDependencies.NodeVersion | Should -Be '22'
+        $script:publishedRuntimeDependencyDefaults.NodeVersion | Should -Be '26'
     }
 
     It 'uses the editable shared repository selection for artifact previews' {
@@ -908,6 +966,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 $null = @($Prompt, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
                 if ($DefaultValue) { return $DefaultValue }
                 return 'UAT'
+            }
+            'Invoke-SetupRuntimeDependencyEditor' = {
+                [CmdletBinding()]
+                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $Configuration
             }
         }
 

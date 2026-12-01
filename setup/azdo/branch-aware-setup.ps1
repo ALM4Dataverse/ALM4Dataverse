@@ -128,6 +128,9 @@ function Invoke-AzDoBranchAwareSetup {
         AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         AssetsAndHooksChanged = $false
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
+        RuntimeDependenciesChanged = $false
         # Checker rows are explicit global overrides read from the same config as the
         # other editors. The configured flag keeps the BUILD-validation default in
         # charge of solutionCheck.enabled until the user deliberately reviews it.
@@ -139,6 +142,20 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     $ProviderOptions['azDOUseAlm4DataverseExtension'] = $UseAlm4DataverseExtension
+    $runtimeDependencySteps = @(
+        foreach ($dependencyItem in @(
+                [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
+                [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
+                [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
+                [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
+            )) {
+            New-SetupRuntimeDependencyWizardStep `
+                -Item $dependencyItem.Item `
+                -Name $dependencyItem.Name `
+                -WizardState $wizardState `
+                -HelpRef $ALM4DataverseRef
+        }
+    )
 
     # Existing repositories do not need to visit this step when the saved mappings
     # already contain every value it would prompt for; new repositories start empty.
@@ -815,9 +832,46 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Advanced'
+            HelpDocRelativePath = 'docs/setup/runtime-dependencies.md'
+            IsOptional = $true
+            Summary = {
+                Get-SetupRuntimeDependencySummary `
+                    -Configuration $wizardState.RuntimeDependencies `
+                    -Defaults $wizardState.RuntimeDependencyDefaults `
+                    -Compact
+            }
+            Warning = {
+                Get-SetupRuntimeDependencyWarning `
+                    -Configuration $wizardState.RuntimeDependencies `
+                    -Defaults $wizardState.RuntimeDependencyDefaults
+            }
+            Action = {
+                $null = Invoke-SetupWizard `
+                    -Title 'Advanced Azure DevOps settings' `
+                    -Steps $runtimeDependencySteps `
+                    -ApplyAction { return $true } `
+                    -ApplyActionName 'Back to setup' `
+                    -ReturnToCaller `
+                    -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
+                    -HelpRef $ALM4DataverseRef
+            }
+        },
+        [pscustomobject]@{
             Name = 'Preview changes'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             Action = {
+                # Preview cannot report a thrown validation error the way Apply does,
+                # so an invalid hand-edited dependency returns to the menu instead.
+                $runtimeDependencyErrors = @(Get-SetupRuntimeDependencyIssue `
+                        -Configuration $wizardState.RuntimeDependencies `
+                        -Defaults $wizardState.RuntimeDependencyDefaults |
+                        Where-Object { $_.Severity -eq 'Error' })
+                if ($runtimeDependencyErrors.Count -gt 0) {
+                    Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
+                    return
+                }
+
                 $artifactPreview = Get-AzDoSetupArtifactsPreview `
                     -RepoRoot $MainRepoWorkingRoot `
                     -CopyRoot $SharedRepositoryState.CopyRoot `
@@ -832,6 +886,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
+                    -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
+                    -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
@@ -881,6 +937,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                         'Data entries'              = [string]@($wizardState.DataEntries).Count
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
+                        'Runtime dependencies'      = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                         'Files to modify'           = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count
@@ -920,6 +977,9 @@ function Invoke-AzDoBranchAwareSetup {
                     Show-SetupSolutionCheckerSettings `
                         -GlobalSettings $wizardState.SolutionCheckerSettings `
                         -SolutionEntries @(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions) } else { @() })
+                    Show-SetupRuntimeDependencyTable `
+                        -Configuration $wizardState.RuntimeDependencies `
+                        -Defaults $wizardState.RuntimeDependencyDefaults
                 }
                 Show-SetupChangeReview `
                     -FileChanges @($artifactPreview.FileChanges) `

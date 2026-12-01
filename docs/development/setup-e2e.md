@@ -70,6 +70,14 @@ threshold and enabled override were written, `assets` and `hooks` were added, an
 After the apply, run BUILD and confirm its log contains both E2E hook messages, which
 proves the packaged repository hook and the shared `[alm]` hook executed.
 
+`github-runtime-dependencies` expects an existing configured repository and leaves the
+shared workflow repository unchanged. It rejects an invalid PAC CLI version, then writes
+explicit PAC, Node.js, module and NuGet overrides, previews the `alm-config.psd1` change,
+and applies it with a direct commit. Confirm the committed file contains the four
+dependency values and retains any module entries the repository already had. Run
+`github-runtime-dependencies-reset` next to reset every item; confirm the four application
+keys are removed so the shared defaults apply again.
+
 Each run writes to `TestResults/setup-e2e/<timestamp>-<provider>-<mode>/`:
 
 | File | Content |

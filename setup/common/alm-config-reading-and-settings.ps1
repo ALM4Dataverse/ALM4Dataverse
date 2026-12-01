@@ -301,17 +301,23 @@ function Set-AlmConfigSetupSettingsInFile {
     .PARAMETER Settings
         A hashtable of provider, repository, ref, provider options and branch settings.
         Values must be PowerShell data types; scriptblocks and arbitrary objects fail.
+    .PARAMETER RemoveSetting
+        Root setting names to delete so an omitted value can inherit a shared default.
+        A name cannot appear in both Settings and RemoveSetting. Missing names are
+        ignored, and an attached trailing comment and line ending are removed with the
+        entry.
     .DESCRIPTION
-        Replaces only the selected root values or inserts missing keys. Existing
-        comments and unrelated configuration remain untouched. Missing files require
-        CreateIfMissing. Parse, shape and unsupported-value errors throw; writes are
-        not transactional. Returns whether the file text changed.
+        Replaces only the selected root values, inserts missing keys or removes selected
+        keys. Existing comments and unrelated configuration remain untouched. Missing
+        files require CreateIfMissing. Parse, shape and unsupported-value errors throw;
+        writes are not transactional. Returns whether the file text changed.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$ConfigPath,
         [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
+        [Parameter()][AllowEmptyCollection()][string[]]$RemoveSetting = @(),
         [Parameter()][switch]$CreateIfMissing,
         [Parameter()][string]$TemplatePath
     )
@@ -358,7 +364,9 @@ function Set-AlmConfigSetupSettingsInFile {
             throw 'ALM setup setting names cannot be empty.'
         }
 
-        $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $setting.Value
+        # Root entries are indented four spaces, so nested maps and arrays must use the
+        # same base indentation instead of starting every continuation line at column zero.
+        $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $setting.Value -Indent 4
         $settingEntry = $rootHashtable.KeyValuePairs | Where-Object {
             $keyText = $_.Item1.Extent.Text.Trim()
             $keyText.Trim("'").Trim('"') -ieq $keyName
@@ -373,8 +381,68 @@ function Set-AlmConfigSetupSettingsInFile {
             }
         }
         else {
-            $escapedKey = $keyName.Replace("'", "''")
-            $insertions += "    '$escapedKey' = $serializedValue"
+            # Match the generated template: simple names stay unquoted and only names
+            # that would not parse as bare keys are quoted.
+            $keyText = if ($keyName -match '^[A-Za-z_][A-Za-z0-9_]*$') { $keyName } else { "'" + $keyName.Replace("'", "''") + "'" }
+            $insertions += "    $keyText = $serializedValue"
+        }
+    }
+
+    foreach ($removeKeyName in @($RemoveSetting)) {
+        if ([string]::IsNullOrWhiteSpace($removeKeyName)) {
+            continue
+        }
+        if ($Settings.Contains($removeKeyName)) {
+            throw "ALM setup setting '$removeKeyName' cannot be written and removed in one update."
+        }
+
+        $settingEntry = $rootHashtable.KeyValuePairs | Where-Object {
+            $keyText = $_.Item1.Extent.Text.Trim()
+            $keyText.Trim("'").Trim('"') -ieq $removeKeyName
+        } | Select-Object -First 1
+        if (-not $settingEntry) {
+            continue
+        }
+
+        # Include the entry's indentation and line ending so removing a key does not
+        # leave a blank line or trailing spaces behind. A comment on the same line
+        # belongs to the removed value.
+        $removalStart = $settingEntry.Item1.Extent.StartOffset
+        $lineStart = 0
+        $previousLineEnd = $configContent.LastIndexOf("`n", [Math]::Max(0, $removalStart - 1))
+        if ($previousLineEnd -ge 0) {
+            $lineStart = $previousLineEnd + 1
+        }
+        $prefixText = $configContent.Substring($lineStart, $removalStart - $lineStart)
+        if ($prefixText -match '^[ \t]*$') {
+            $removalStart = $lineStart
+        }
+
+        $removalEnd = $settingEntry.Item2.Extent.EndOffset
+        while ($removalEnd -lt $configContent.Length -and ($configContent[$removalEnd] -eq ' ' -or $configContent[$removalEnd] -eq "`t")) {
+            $removalEnd++
+        }
+        if ($removalEnd -lt $configContent.Length -and $configContent[$removalEnd] -eq '#') {
+            $commentEnd = $configContent.IndexOf("`n", $removalEnd)
+            $removalEnd = if ($commentEnd -lt 0) { $configContent.Length } else { $commentEnd }
+        }
+        if ($removalEnd -lt $configContent.Length -and ($configContent[$removalEnd] -eq ',' -or $configContent[$removalEnd] -eq ';')) {
+            $removalEnd++
+        }
+        while ($removalEnd -lt $configContent.Length -and ($configContent[$removalEnd] -eq ' ' -or $configContent[$removalEnd] -eq "`t")) {
+            $removalEnd++
+        }
+        if ($removalEnd -lt $configContent.Length -and $configContent[$removalEnd] -eq "`r") {
+            $removalEnd++
+        }
+        if ($removalEnd -lt $configContent.Length -and $configContent[$removalEnd] -eq "`n") {
+            $removalEnd++
+        }
+
+        $replacements += [pscustomobject]@{
+            StartOffset = $removalStart
+            EndOffset   = $removalEnd
+            Value       = ''
         }
     }
 

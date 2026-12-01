@@ -214,6 +214,16 @@
 
 ![github-advanced-settings](./screenshots/console/github-advanced-settings.png)
 
+![azdo-advanced-settings](./screenshots/console/azdo-advanced-settings.png)
+
+![runtime-dependency-pac-cli](./screenshots/console/runtime-dependency-pac-cli.png)
+
+![runtime-dependency-node](./screenshots/console/runtime-dependency-node.png)
+
+![runtime-dependency-modules](./screenshots/console/runtime-dependency-modules.png)
+
+![runtime-dependency-nuget](./screenshots/console/runtime-dependency-nuget.png)
+
 ![github-oidc-identity](./screenshots/console/github-oidc-identity.png)
 
 ## Validation messages

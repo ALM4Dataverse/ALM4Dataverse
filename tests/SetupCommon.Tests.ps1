@@ -6074,3 +6074,697 @@ Describe 'Setup deployment assets and hooks' {
             -HelpRef 'test' | Should -BeNullOrEmpty
     }
 }
+
+Describe 'Setup runtime dependencies' {
+    BeforeAll {
+        # Filtered runs do not execute the shared renderer fixture; define only the
+        # members these table tests call when neither the real nor the shared fake
+        # Spectre types are loaded.
+        if (-not ('Spectre.Console.Table' -as [type])) {
+            Add-Type -TypeDefinition @'
+namespace Spectre.Console.Rendering { public interface IRenderable {} }
+namespace Spectre.Console {
+    public class Markup : Rendering.IRenderable { public Markup(string text) {} }
+    public class TableColumn { public TableColumn(string text) {} }
+    public class Table {
+        public System.Collections.Generic.List<Rendering.IRenderable[]> Rows = new System.Collections.Generic.List<Rendering.IRenderable[]>();
+        public void AddColumn(TableColumn column) {}
+    }
+    public static class AnsiConsole { public static void Write(object value) {} }
+}
+'@
+        }
+
+        function Get-SetupRuntimeDependencyTestDefaultsFile {
+            param([Parameter(Mandatory)][string]$Path)
+            Set-Content -LiteralPath $Path -Value @'
+@{
+    scriptDependencies = @{
+        'Rnwood.Dataverse.Data.PowerShell' = '3.5.5'
+        'Az.Accounts' = '5.5.0'
+    }
+    pacCliVersion = '2.16.1'
+    nugetDependencies = @{
+        DotLiquid = '2.3.260'
+    }
+    nodeVersion = '26'
+}
+'@ -NoNewline
+            return $Path
+        }
+    }
+
+    BeforeEach {
+        Mock Initialize-SpectreConsole {}
+        Mock Write-Section {}
+        $script:runtimeMenuAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:runtimeTextAnswers = [System.Collections.Generic.Queue[string]]::new()
+        $script:runtimeMenuItems = @()
+        Mock Select-FromMenu {
+            if ($script:runtimeMenuAnswers.Count -eq 0) { throw "Unexpected menu: $Title" }
+            $script:runtimeMenuItems = @($Items)
+            $answer = $script:runtimeMenuAnswers.Dequeue()
+            if ($answer -is [scriptblock]) { $answer = & $answer $Items }
+            $index = [array]::IndexOf($Items, $answer)
+            if ($index -lt 0) { throw "Unavailable answer '$answer' in '$Title': $($Items -join ', ')" }
+            $index
+        }
+        Mock Read-TextWithDefault {
+            if ($script:runtimeTextAnswers.Count -eq 0) { throw "Unexpected text prompt: $Prompt" }
+            $script:runtimeTextAnswers.Dequeue()
+        }
+        Mock Read-YesNo { $true }
+        $script:runtimeDefaultsPath = Get-SetupRuntimeDependencyTestDefaultsFile -Path (Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.psd1'))
+        $script:runtimeDefaults = Get-SetupRuntimeDependencyDefaults -Path $script:runtimeDefaultsPath
+    }
+
+    It 'reads shared versions and dependency maps' {
+        $script:runtimeDefaults.IsAvailable | Should -BeTrue
+        $script:runtimeDefaults.PacCliVersion | Should -Be '2.16.1'
+        $script:runtimeDefaults.NodeVersion | Should -Be '26'
+        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '3.5.5'
+        $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
+        $script:runtimeDefaults.NuGetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
+
+    It 'reports unavailable shared defaults without failing the setup menu' {
+        $defaults = Get-SetupRuntimeDependencyDefaults -Path (Join-Path $TestDrive 'missing-defaults.psd1')
+
+        $defaults.IsAvailable | Should -BeFalse
+        $defaults.PacCliVersion | Should -Be ''
+        @($defaults.ScriptDependencies.Keys).Count | Should -Be 0
+        $issue = @(Get-SetupRuntimeDependencyIssue -Configuration (Get-SetupRuntimeDependencyConfiguration -Config @{}) -Defaults $defaults)
+        @($issue | Where-Object Key -eq 'sharedDefaults').Count | Should -Be 1
+    }
+
+    It 'reads explicit application values only and preserves map order' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = ''
+            nodeVersion = '22'
+            scriptDependencies = [ordered]@{ 'Z.Module' = '2.0.0'; 'A.Module' = '1.0.0' }
+            nugetDependencies = @{ 'Some.Package' = '9.9.9' }
+            unrelated = 'keep'
+        }
+
+        $configuration.PacCliVersion | Should -Be ''
+        $configuration.NodeVersion | Should -Be '22'
+        @($configuration.ScriptDependencies.Keys) | Should -Be @('Z.Module', 'A.Module')
+        $configuration.NuGetDependencies['Some.Package'] | Should -Be '9.9.9'
+    }
+
+    It 'records dependency values that are not hashtables' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            scriptDependencies = 'not-a-map'
+            nugetDependencies = @('a')
+        }
+
+        $configuration.ScriptDependenciesShapeError | Should -Match 'hashtable'
+        $configuration.NuGetDependenciesShapeError | Should -Match 'hashtable'
+        $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Error')
+        $errors.Count | Should -Be 2
+    }
+
+    It 'validates <Kind> selector <Value>' -ForEach @(
+        @{ Kind = 'PacCliVersion'; Value = ''; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = 'prerelease'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.16.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.16.1-preview.1'; Valid = $true }
+        @{ Kind = 'PacCliVersion'; Value = '2.16'; Valid = $false }
+        @{ Kind = 'PacCliVersion'; Value = 'latest'; Valid = $false }
+        @{ Kind = 'NodeVersion'; Value = '26'; Valid = $true }
+        @{ Kind = 'NodeVersion'; Value = '26.3.1'; Valid = $true }
+        @{ Kind = 'NodeVersion'; Value = '26.3'; Valid = $false }
+        @{ Kind = 'NodeVersion'; Value = 'v26'; Valid = $true }
+        @{ Kind = 'ScriptDependency'; Value = ''; Valid = $true }
+        @{ Kind = 'ScriptDependency'; Value = 'prerelease'; Valid = $true }
+        @{ Kind = 'ScriptDependency'; Value = '1.2.3'; Valid = $true }
+        @{ Kind = 'ScriptDependency'; Value = '1.2.3-beta.1'; Valid = $true }
+        @{ Kind = 'ScriptDependency'; Value = '1.*'; Valid = $false }
+        @{ Kind = 'ScriptDependency'; Value = '1.2.3 - 2.0.0'; Valid = $false }
+        @{ Kind = 'NuGetDependency'; Value = '2.3.260'; Valid = $true }
+        @{ Kind = 'NuGetDependency'; Value = '2.3.260+build.1'; Valid = $true }
+        @{ Kind = 'NuGetDependency'; Value = '[2.3.260]'; Valid = $false }
+        @{ Kind = 'NuGetDependency'; Value = 'latest'; Valid = $false }
+    ) {
+        $errorText = Get-SetupRuntimeDependencyVersionError -Kind $Kind -Value $Value
+        if ($Valid) {
+            $errorText | Should -BeNullOrEmpty
+        }
+        else {
+            $errorText | Should -Not -BeNullOrEmpty
+        }
+    }
+
+    It 'rejects a shared module below the bundled minimum' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '3.5.4' }
+        }
+
+        $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Error')
+        $errors.Count | Should -Be 1
+        $errors[0].Key | Should -Be 'scriptDependencies'
+        $errors[0].Message | Should -Match 'lower than the shared minimum'
+        { Assert-SetupRuntimeDependencyConfiguration -Configuration $configuration -Defaults $script:runtimeDefaults } |
+            Should -Throw '*lower than the shared minimum*'
+    }
+
+    It 'accepts the shared minimum or a higher module version' {
+        foreach ($version in @('3.5.5', '3.6.0', '4.0.0-preview.1')) {
+            $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+                scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = $version }
+            }
+            @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Error').Count |
+                Should -Be 0
+        }
+    }
+
+    It 'warns about lock files, caches and modules outside the shared defaults' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.15.0'
+            nodeVersion = '22'
+            scriptDependencies = @{ 'Custom.Module' = '1.0.0' }
+            nugetDependencies = @{ 'Custom.Package' = '1.0.0' }
+        }
+
+        $warnings = @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Warning')
+        $warningText = $warnings.Message -join ' '
+        $warningText | Should -Match 'scriptDependencies.lock.json'
+        $warningText | Should -Match 'cache'
+        $warningText | Should -Match 'not provided by the shared defaults'
+        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults | Should -Be ''
+    }
+
+    It 'rejects invalid NuGet identifiers and versions' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            nugetDependencies = [ordered]@{
+                'bad package' = '1.0.0'
+                'Good.Package' = 'not-a-version'
+            }
+        }
+
+        $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Error')
+        $errors.Count | Should -Be 2
+        ($errors.Message -join ' ') | Should -Match 'must start with a letter or digit'
+        ($errors.Message -join ' ') | Should -Match 'exact version'
+    }
+
+    It 'reports the first dependency error for the setup map warning' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = 'latest' }
+
+        Get-SetupRuntimeDependencyWarning -Configuration $configuration -Defaults $script:runtimeDefaults |
+            Should -Match 'Fix 1 runtime dependency issue'
+        Get-SetupRuntimeDependencyWarning -Configuration (Get-SetupRuntimeDependencyConfiguration -Config @{}) -Defaults $script:runtimeDefaults |
+            Should -Be ''
+    }
+
+    It 'summarizes shared and explicit dependency values' {
+        $shared = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $shared -Defaults $script:runtimeDefaults |
+            Should -Be 'Shared default (2.16.1)'
+        Get-SetupRuntimeDependencyStepSummary -Item NodeVersion -Configuration $shared -Defaults $script:runtimeDefaults |
+            Should -Be 'Shared default (26)'
+        Get-SetupRuntimeDependencyStepSummary -Item ScriptDependencies -Configuration $shared -Defaults $script:runtimeDefaults |
+            Should -Be '2 shared module(s)'
+        Get-SetupRuntimeDependencyStepSummary -Item NuGetDependencies -Configuration $shared -Defaults $script:runtimeDefaults |
+            Should -Be '1 shared package(s)'
+
+        $explicit = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = ''
+            nodeVersion = '22'
+            scriptDependencies = @{ 'A.Module' = '1.0.0'; 'B.Module' = '2.0.0' }
+            nugetDependencies = @{ 'A.Package' = '3.0.0' }
+        }
+        Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $explicit -Defaults $script:runtimeDefaults |
+            Should -Be 'latest stable'
+        Get-SetupRuntimeDependencyStepSummary -Item NodeVersion -Configuration $explicit -Defaults $script:runtimeDefaults |
+            Should -Be '22'
+        $scriptSummary = Get-SetupRuntimeDependencyStepSummary -Item ScriptDependencies -Configuration $explicit -Defaults $script:runtimeDefaults
+        $scriptSummary | Should -Match 'A\.Module = 1\.0\.0'
+        $scriptSummary | Should -Match 'B\.Module = 2\.0\.0'
+        Get-SetupRuntimeDependencySummary -Configuration $explicit -Defaults $script:runtimeDefaults |
+            Should -Match 'PAC CLI: latest stable; Node.js: 22; Modules: 2 overrides; NuGet: 1 override'
+    }
+
+    It 'copies a dependency configuration and detects every change' {
+        $original = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.16.1'
+            nodeVersion = '26'
+            scriptDependencies = [ordered]@{ 'A.Module' = '1.0.0'; 'B.Module' = '2.0.0' }
+            nugetDependencies = @{ 'A.Package' = '3.0.0' }
+        }
+        $copy = Copy-SetupRuntimeDependencyConfiguration -Configuration $original
+
+        Test-SetupRuntimeDependencyEqual -Original $original -Proposed $copy | Should -BeTrue
+        $copy.PacCliVersion = '2.15.0'
+        Test-SetupRuntimeDependencyEqual -Original $original -Proposed $copy | Should -BeFalse
+        $copy = Copy-SetupRuntimeDependencyConfiguration -Configuration $original
+        $copy.ScriptDependencies['A.Module'] = '1.0.1'
+        Test-SetupRuntimeDependencyEqual -Original $original -Proposed $copy | Should -BeFalse
+        $copy = Copy-SetupRuntimeDependencyConfiguration -Configuration $original
+        $copy.NuGetDependencies.Clear()
+        $copy.NuGetDependencies['A.Package'] = '3.0.0'
+        Test-SetupRuntimeDependencyEqual -Original $original -Proposed $copy | Should -BeTrue
+        $copy.NuGetDependencies.Remove('A.Package')
+        Test-SetupRuntimeDependencyEqual -Original $original -Proposed $copy | Should -BeFalse
+
+        # Unset means inherit and an explicit empty string means latest stable.
+        $inherited = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        $latestStable = Copy-SetupRuntimeDependencyConfiguration -Configuration $inherited
+        $latestStable.PacCliVersion = ''
+        $latestStable.NodeVersion = ''
+        Test-SetupRuntimeDependencyEqual -Original $inherited -Proposed $latestStable | Should -BeFalse
+        Test-SetupRuntimeDependencyEqual -Original $latestStable -Proposed $inherited | Should -BeFalse
+    }
+
+    It 'edits and resets the PAC CLI version' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        foreach ($answer in @('Set exact version', 'Reset to shared default', 'Use latest stable (empty)', 'Use latest prerelease', 'Back to advanced settings')) {
+            $script:runtimeMenuAnswers.Enqueue($answer)
+        }
+        foreach ($answer in @('2.15.0')) { $script:runtimeTextAnswers.Enqueue($answer) }
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item PacCliVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+        $configuration.PacCliVersion | Should -Be 'prerelease'
+
+        $script:runtimeMenuAnswers.Enqueue('Reset to shared default')
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+        [void](Invoke-SetupRuntimeDependencyEditor -Item PacCliVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+        $configuration.PacCliVersion | Should -BeNullOrEmpty
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+        $script:runtimeTextAnswers.Count | Should -Be 0
+    }
+
+    It 'returns from a dependency editor without unwinding the wizard' {
+        # Select-FromMenu treats a literal 'Back' item as wizard navigation and throws
+        # before the step action can compare the edited state, so every nested editor
+        # needs its own label.
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+
+        $result = Invoke-SetupRuntimeDependencyEditor -Item NodeVersion -Configuration $configuration -Defaults $script:runtimeDefaults
+
+        [object]::ReferenceEquals($result, $configuration) | Should -BeTrue
+        $script:runtimeMenuItems | Should -Contain 'Back to advanced settings'
+        $script:runtimeMenuItems | Should -Not -Contain 'Back'
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+    }
+
+    It 'records an edit made before the nested editor navigates back' {
+        $state = [pscustomobject]@{
+            RuntimeDependencies        = Get-SetupRuntimeDependencyConfiguration -Config @{}
+            RuntimeDependencyDefaults  = $script:runtimeDefaults
+            RuntimeDependenciesChanged = $false
+        }
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupRuntimeDependencyEditor' = {
+                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $Configuration.NodeVersion = '22'
+                throw [System.InvalidOperationException]::new('__ALM4DATAVERSE_WIZARD_BACK__')
+            }
+        }
+        try {
+            $step = New-SetupRuntimeDependencyWizardStep -Item NodeVersion -Name 'Node.js version' -WizardState $state
+            { & $step.Action } | Should -Throw
+        }
+        finally {
+            Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        # The editor mutates the shared state in place, so the step must still mark the
+        # edit as changed even though the back marker stopped the normal return path.
+        $state.RuntimeDependencies.NodeVersion | Should -Be '22'
+        $state.RuntimeDependenciesChanged | Should -BeTrue
+    }
+
+    It 'keeps the PAC CLI version when an exact version is invalid' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = '2.16.1' }
+        foreach ($answer in @('Set exact version', 'Back to advanced settings')) { $script:runtimeMenuAnswers.Enqueue($answer) }
+        $script:runtimeTextAnswers.Enqueue('not-a-version')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item PacCliVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        $configuration.PacCliVersion | Should -Be '2.16.1'
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+        $script:runtimeTextAnswers.Count | Should -Be 0
+    }
+
+    It 'normalizes and resets the Node.js version' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        foreach ($answer in @('Set version', 'Reset to shared default', 'Back to advanced settings')) { $script:runtimeMenuAnswers.Enqueue($answer) }
+        $script:runtimeTextAnswers.Enqueue('v22.14.0')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item NodeVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+        $configuration.NodeVersion | Should -BeNullOrEmpty
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+        $script:runtimeTextAnswers.Count | Should -Be 0
+    }
+
+    It 'keeps the Node.js version when a major or exact version is invalid' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ nodeVersion = '26' }
+        foreach ($answer in @('Set version', 'Back to advanced settings')) { $script:runtimeMenuAnswers.Enqueue($answer) }
+        $script:runtimeTextAnswers.Enqueue('22.1')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item NodeVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        $configuration.NodeVersion | Should -Be '26'
+    }
+
+    It 'adds, updates and removes PowerShell module overrides' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            scriptDependencies = [ordered]@{ 'A.Module' = '1.0.0' }
+        }
+        $removeModule = { param($items) @($items | Where-Object { $_ -eq 'A.Module' })[0] }
+        foreach ($answer in @(
+                'Add or update a module'
+                'Add or update a module'
+                'Add or update a module'
+                'Remove a module override'
+                $removeModule
+                'Back to advanced settings'
+            )) { $script:runtimeMenuAnswers.Enqueue($answer) }
+        # First add B, then update A above the shared defaults, then try an invalid
+        # version for the shared module so the previous value is retained.
+        foreach ($answer in @('B.Module', '2.0.0', 'A.Module', '1.5.0', 'Rnwood.Dataverse.Data.PowerShell', '3.5.4')) {
+            $script:runtimeTextAnswers.Enqueue($answer)
+        }
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item ScriptDependencies -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        @($configuration.ScriptDependencies.Keys) | Should -Be @('B.Module')
+        $configuration.ScriptDependencies['B.Module'] | Should -Be '2.0.0'
+        $configuration.ScriptDependencies.Contains('Rnwood.Dataverse.Data.PowerShell') | Should -BeFalse
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+        $script:runtimeTextAnswers.Count | Should -Be 0
+    }
+
+    It 'preserves shared module entries that are not overridden' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        $script:runtimeMenuAnswers.Enqueue('Add or update a module')
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+        $script:runtimeTextAnswers.Enqueue('PnP.PowerShell')
+        $script:runtimeTextAnswers.Enqueue('1.12.0')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item ScriptDependencies -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        $configuration.ScriptDependencies['PnP.PowerShell'] | Should -Be '1.12.0'
+        @($configuration.ScriptDependencies.Keys).Count | Should -Be 1
+        { Set-AlmConfigRuntimeDependenciesInFile -ConfigPath (Join-Path $TestDrive 'unused.psd1') -Configuration $configuration -Defaults $script:runtimeDefaults -WhatIf } |
+            Should -Not -Throw
+    }
+
+    It 'resets every module override after confirmation' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            scriptDependencies = @{ 'A.Module' = '1.0.0'; 'B.Module' = '2.0.0' }
+        }
+        $script:runtimeMenuAnswers.Enqueue('Reset module overrides to shared defaults')
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item ScriptDependencies -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        @($configuration.ScriptDependencies.Keys).Count | Should -Be 0
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+    }
+
+    It 'adds, updates and removes NuGet overrides and rejects invalid versions' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+        $removePackage = { param($items) @($items | Where-Object { $_ -eq 'A.Package' })[0] }
+        foreach ($answer in @(
+                'Add or update a package'
+                'Add or update a package'
+                'Add or update a package'
+                'Remove a package override'
+                $removePackage
+                'Back to advanced settings'
+            )) { $script:runtimeMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @('A.Package', '1.0.0', 'A.Package', '1.1.0', 'B.Package', 'not-a-version')) {
+            $script:runtimeTextAnswers.Enqueue($answer)
+        }
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item NuGetDependencies -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        @($configuration.NuGetDependencies.Keys).Count | Should -Be 0
+        $script:runtimeMenuAnswers.Count | Should -Be 0
+        $script:runtimeTextAnswers.Count | Should -Be 0
+    }
+
+    It 'resets every NuGet override and keeps shared packages enabled' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            nugetDependencies = @{ 'A.Package' = '1.0.0' }
+        }
+        $script:runtimeMenuAnswers.Enqueue('Reset NuGet overrides to shared defaults')
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item NuGetDependencies -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        @($configuration.NuGetDependencies.Keys).Count | Should -Be 0
+        $script:runtimeDefaults.NuGetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
+
+    It 'preserves other dependency items when one item is edited' {
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.15.0'
+            scriptDependencies = @{ 'A.Module' = '1.0.0' }
+        }
+        $script:runtimeMenuAnswers.Enqueue('Set version')
+        $script:runtimeMenuAnswers.Enqueue('Back to advanced settings')
+        $script:runtimeTextAnswers.Enqueue('22')
+
+        [void](Invoke-SetupRuntimeDependencyEditor -Item NodeVersion -Configuration $configuration -Defaults $script:runtimeDefaults)
+
+        $configuration.PacCliVersion | Should -Be '2.15.0'
+        $configuration.ScriptDependencies['A.Module'] | Should -Be '1.0.0'
+    }
+
+    It 'writes explicit values and removes keys reset to shared defaults' {
+        $path = Join-Path $TestDrive 'alm-config.psd1'
+        @'
+@{
+    provider = 'GitHub'
+    # keep this comment
+    pacCliVersion = '2.15.0'
+    nodeVersion = '22'
+    scriptDependencies = @{
+        'A.Module' = '1.0.0'
+    }
+    unrelated = 'keep'
+}
+'@ | Set-Content -LiteralPath $path -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $configuration.PacCliVersion = $null
+        $configuration.NodeVersion = '26'
+        $configuration.ScriptDependencies['B.Module'] = '2.0.0'
+        $configuration.NuGetDependencies['DotLiquid'] = '2.3.260'
+
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $content = Get-Content -LiteralPath $path -Raw
+        $content | Should -Not -Match 'pacCliVersion'
+        $content | Should -Match '# keep this comment'
+        $content | Should -Match "unrelated = 'keep'"
+        # Root entries stay at four spaces, so a rewritten or inserted map keeps its
+        # entries at eight spaces and its closing brace at four.
+        $content | Should -Match "(?m)^    scriptDependencies = @\{\r?\n        'A\.Module' = '1\.0\.0'\r?\n        'B\.Module' = '2\.0\.0'\r?\n    \}"
+        $content | Should -Match "(?m)^    nugetDependencies = @\{\r?\n        'DotLiquid' = '2\.3\.260'\r?\n    \}"
+        $updated = Import-PowerShellDataFile -LiteralPath $path
+        $updated.nodeVersion | Should -Be '26'
+        $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
+        $updated.scriptDependencies['B.Module'] | Should -Be '2.0.0'
+        $updated.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
+
+    It 'leaves an unchanged dependency map and its comments intact' {
+        $path = Join-Path $TestDrive 'alm-config-preserve-map.psd1'
+        @'
+@{
+    provider = 'GitHub'
+    scriptDependencies = @{
+        # pinned by the application team
+        'A.Module' = '1.0.0'
+    }
+}
+'@ | Set-Content -LiteralPath $path -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $configuration.PacCliVersion = '2.16.1'
+
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $content = Get-Content -LiteralPath $path -Raw
+        $content | Should -Match '# pinned by the application team'
+        $content | Should -Match "'A.Module' = '1.0.0'"
+        $updated = Import-PowerShellDataFile -LiteralPath $path
+        $updated.pacCliVersion | Should -Be '2.16.1'
+        $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
+    }
+
+    It 'keeps an existing empty dependency map when it is unchanged' {
+        $path = Join-Path $TestDrive 'alm-config-empty-map.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n    scriptDependencies = @{}`n}`n" -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $configuration.NodeVersion = '26'
+
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $updated = Import-PowerShellDataFile -LiteralPath $path
+        $updated.ContainsKey('scriptDependencies') | Should -BeTrue
+        @($updated.scriptDependencies.Keys).Count | Should -Be 0
+        $updated.nodeVersion | Should -Be '26'
+    }
+
+    It 'writes and then removes an explicit latest-stable selector' {
+        $path = Join-Path $TestDrive 'alm-config-latest-stable.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+
+        $configuration.PacCliVersion = ''
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+        (Import-PowerShellDataFile -LiteralPath $path).pacCliVersion | Should -Be ''
+
+        $configuration.PacCliVersion = $null
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+        (Import-PowerShellDataFile -LiteralPath $path).ContainsKey('pacCliVersion') | Should -BeFalse
+    }
+
+    It 'removes every dependency key when each value is reset' {
+        $path = Join-Path $TestDrive 'alm-config-reset.psd1'
+        @'
+@{
+    pacCliVersion = '2.15.0'
+    nodeVersion = '22'
+    scriptDependencies = @{ 'A.Module' = '1.0.0' }
+    nugetDependencies = @{ 'A.Package' = '1.0.0' }
+}
+'@ | Set-Content -LiteralPath $path -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $configuration.PacCliVersion = $null
+        $configuration.NodeVersion = $null
+        $configuration.ScriptDependencies = [ordered]@{}
+        $configuration.NuGetDependencies = [ordered]@{}
+
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $updated = Import-PowerShellDataFile -LiteralPath $path
+        $updated.ContainsKey('pacCliVersion') | Should -BeFalse
+        $updated.ContainsKey('nodeVersion') | Should -BeFalse
+        $updated.ContainsKey('scriptDependencies') | Should -BeFalse
+        $updated.ContainsKey('nugetDependencies') | Should -BeFalse
+    }
+
+    It 'restores shared defaults after a reset and follows changed defaults' {
+        $path = Join-Path $TestDrive 'alm-config-shared-default.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    pacCliVersion = '2.15.0'`n}`n" -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $configuration.PacCliVersion = $null
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $reloaded = Get-SetupRuntimeDependencyConfiguration -Config (Import-PowerShellDataFile -LiteralPath $path)
+        $reloaded.PacCliVersion | Should -BeNullOrEmpty
+        Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $reloaded -Defaults $script:runtimeDefaults |
+            Should -Be 'Shared default (2.16.1)'
+
+        $changedDefaultsPath = Join-Path $TestDrive 'changed-defaults.psd1'
+        Set-Content -LiteralPath $changedDefaultsPath -Value "@{`n    pacCliVersion = '2.17.0'`n}" -NoNewline
+        $changedDefaults = Get-SetupRuntimeDependencyDefaults -Path $changedDefaultsPath
+        Get-SetupRuntimeDependencyStepSummary -Item PacCliVersion -Configuration $reloaded -Defaults $changedDefaults |
+            Should -Be 'Shared default (2.17.0)'
+    }
+
+    It 'declines to write invalid dependencies or under WhatIf' {
+        $path = Join-Path $TestDrive 'alm-config-invalid.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
+        $before = (Get-FileHash -LiteralPath $path).Hash
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ pacCliVersion = 'latest' }
+
+        { Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults } |
+            Should -Throw '*invalid value*'
+        (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
+
+        $configuration.PacCliVersion = '2.16.1'
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults -WhatIf |
+            Should -BeFalse
+        (Get-FileHash -LiteralPath $path).Hash | Should -Be $before
+    }
+
+    It 'inserts dependency keys into an existing configuration' {
+        $path = Join-Path $TestDrive 'alm-config-insert.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
+            pacCliVersion = '2.15.0'
+            nodeVersion = '22'
+            scriptDependencies = @{ 'A.Module' = '1.0.0' }
+            nugetDependencies = @{ 'A.Package' = '1.0.0' }
+        }
+
+        Set-AlmConfigRuntimeDependenciesInFile -ConfigPath $path -Configuration $configuration -Defaults $script:runtimeDefaults | Should -BeTrue
+
+        $updated = Import-PowerShellDataFile -LiteralPath $path
+        $updated.pacCliVersion | Should -Be '2.15.0'
+        $updated.nodeVersion | Should -Be '22'
+        $updated.scriptDependencies['A.Module'] | Should -Be '1.0.0'
+        $updated.nugetDependencies['A.Package'] | Should -Be '1.0.0'
+        $updated.provider | Should -Be 'GitHub'
+    }
+
+    It 'rejects writing and removing the same dependency key' {
+        $path = Join-Path $TestDrive 'alm-config-conflict.psd1'
+        Set-Content -LiteralPath $path -Value "@{`n    provider = 'GitHub'`n}`n" -NoNewline
+
+        { Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings @{ pacCliVersion = '2.16.1' } -RemoveSetting @('pacCliVersion') } |
+            Should -Throw '*cannot be written and removed*'
+    }
+
+    It 'renders the dependency table for the browser host' {
+        Mock Get-SetupWebHost { [pscustomobject]@{ Active = $true } }
+        Mock Add-SetupWebContentBlock { $script:runtimeWebBlocks += ,$Block }
+        $script:runtimeWebBlocks = @()
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{ nodeVersion = '22' }
+
+        Show-SetupRuntimeDependencyTable -Configuration $configuration -Defaults $script:runtimeDefaults
+
+        $script:runtimeWebBlocks.Count | Should -Be 1
+        $script:runtimeWebBlocks[0].columns | Should -Be @('Setting', 'Repository override', 'Shared default', 'Used by')
+        $nodeRow = @($script:runtimeWebBlocks[0].rows | Where-Object { $_[0] -eq 'Node.js version' })[0]
+        $nodeRow[1] | Should -Be '22'
+        $nodeRow[2] | Should -Be '26'
+        $nodeRow[3] | Should -Match 'BUILD, IMPORT'
+    }
+
+    It 'renders the dependency table in the console' {
+        Mock Get-SetupWebHost { $null }
+        $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
+
+        { Show-SetupRuntimeDependencyTable -Configuration $configuration -Defaults $script:runtimeDefaults } | Should -Not -Throw
+    }
+
+    It 'creates a complete Advanced step that reports edits' {
+        $wizardState = [pscustomobject]@{
+            RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config @{}
+            RuntimeDependencyDefaults = $script:runtimeDefaults
+            RuntimeDependenciesChanged = $false
+        }
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupRuntimeDependencyEditor' = {
+                [CmdletBinding()]
+                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
+                $Configuration.NodeVersion = '22'
+                $Configuration
+            }
+        }
+        try {
+            $step = New-SetupRuntimeDependencyWizardStep -Item NodeVersion -Name 'Node.js version' -WizardState $wizardState -HelpRef 'test'
+
+            $step.IsComplete | Should -BeTrue
+            (& $step.Summary) | Should -Be 'Shared default (26)'
+
+            & $step.Action
+        }
+        finally {
+            Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
+        }
+
+        $wizardState.RuntimeDependencies.NodeVersion | Should -Be '22'
+        $wizardState.RuntimeDependenciesChanged | Should -BeTrue
+        (& $step.Summary) | Should -Be '22'
+    }
+}

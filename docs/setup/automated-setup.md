@@ -153,8 +153,9 @@ with a message if the browser page cannot start.
 
 ![Guided setup map when the configured GitHub shared workflow repository is inaccessible](./screenshots/github-menu-unavailable-shared-repository.png)
 
-The Azure DevOps map uses the same cards; its shared-repository labels differ and it
-omits the GitHub-only **Advanced** step.
+The Azure DevOps map uses the same cards; its shared-repository labels differ. Both maps
+offer an **Advanced** step: GitHub also contains the repository-wide OIDC subject choice,
+while Azure DevOps contains only the shared runtime dependency items.
 
 ### 1. New or existing repository
 
@@ -592,16 +593,26 @@ not packaged by `assets` or `data`, or a stage name is not recognized.
 See [configure deployment assets and hooks](assets-and-hooks.md) for the editor sequence,
 the shared `[alm]` script option, and the packaging rules.
 
-### 12. Advanced (GitHub Actions only)
+### 12. Advanced
 
 **Advanced** groups repository-wide settings that most projects keep at their defaults.
-Choose **GitHub OIDC subject format** to use immutable subjects (recommended) or legacy
-subjects when at least one credential uses workload identity federation. The setting is
-changed during Apply. Review other applications that trust the repository before changing
-this repository-wide setting; switching to immutable subjects can stop workflows that
-still expect legacy subjects.
+Both providers list `pacCliVersion`, `nodeVersion`, `scriptDependencies` and
+`nugetDependencies`; each row shows the current application value or the shared default it
+inherits. Choose an item to set an exact value, use a floating selector where supported,
+or reset it to the shared default. Existing dependency entries are preserved unless you
+change them, and invalid versions or dependency shapes are rejected before Apply. See
+[configure runtime and dependency versions](runtime-dependencies.md) for the item
+walkthrough, consuming jobs and reset behavior.
 
 ![Advanced GitHub settings submenu](./screenshots/github-advanced-settings.png)
+
+![Advanced Azure DevOps settings](./screenshots/azdo-advanced-settings.png)
+
+For GitHub, choose **GitHub OIDC subject format** to use immutable subjects (recommended)
+or legacy subjects when at least one credential uses workload identity federation. The
+setting is changed during Apply. Review other applications that trust the repository
+before changing this repository-wide setting; switching to immutable subjects can stop
+workflows that still expect legacy subjects.
 
 ![GitHub OIDC subject format choice](./screenshots/github-oidc-identity.png)
 
