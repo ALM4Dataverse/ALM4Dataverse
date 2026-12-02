@@ -16,11 +16,11 @@
     or provisioning GitHub environments, secrets or other provider resources.
     Individual helpers support ShouldProcess, but the full wizard is not a dry run
     and changes across services are not rolled back together.
-    Interactive setup opens the guided wizard in a local browser window. Console
-    forces the console menu, and environments that cannot show the browser page fall
-    back to it automatically. Azure Cloud Shell keeps the wizard and prints the port
-    to expose with the Cloud Shell Web preview menu; development containers forward the
-    setup port and print the address to open.
+    Interactive setup opens the guided wizard in a local browser window unless
+    NoBrowser is specified. Console forces the console menu, and environments that
+    cannot show the browser page fall back to it automatically. Azure Cloud Shell
+    keeps the wizard and prints the port to expose with the Cloud Shell Web preview
+    menu; development containers forward the setup port and print the address to open.
 .PARAMETER TenantId
     Azure tenant identifier for provider setup. Ignored when ApplyConfig is specified.
 .PARAMETER UseDeviceAuthentication
@@ -33,6 +33,9 @@
 .PARAMETER Console
     Forces the console menu instead of the browser setup, for example when the browser
     page cannot be reached or the terminal is preferred.
+.PARAMETER NoBrowser
+    Starts browser setup without launching a browser, for example when controlling the
+    local setup page through automation.
 .PARAMETER Web
     Deprecated. Setup opens the browser setup by default, so this switch changes
     nothing; use Console to force the console menu.
@@ -73,6 +76,9 @@ param(
 
     [Parameter()]
     [switch]$Console,
+
+    [Parameter()]
+    [switch]$NoBrowser,
 
     [Parameter()]
     [switch]$Web,
@@ -168,6 +174,7 @@ if ($webMode) {
             -Title 'GitHub Actions setup' `
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
+            -NoBrowser:$NoBrowser `
             -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {

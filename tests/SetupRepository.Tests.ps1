@@ -1748,6 +1748,7 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
         Set-Content (Join-Path $script:discoveryRoot 'pipelines/BUILD.yml') "buildEnvironmentName: PipelineValue"
         Set-Content (Join-Path $script:discoveryRoot 'pipelines/DEPLOY-release.yml') "environmentName: PipelineValue"
         $script:discoveryEmpty = $false
+        $script:discoveryNoCommit = $false
         $script:syncFastForward = $false
         $script:syncAhead = $false
         $script:syncFailure = ''
@@ -1766,7 +1767,12 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
                 else { "environmentName: 'TEST'`nenvironmentName: 'Missing'`nbuildEnvironmentName: 'Build'" }
             }
             elseif ($args -contains 'ls-remote') { 'bbbb refs/heads/stable' }
-            elseif ($args -contains 'rev-parse') { if ($args[-1] -eq 'HEAD') { 'aaaa' } else { 'bbbb' } }
+            elseif ($args -contains 'rev-parse') {
+                if ($args -contains '--is-inside-work-tree') { 'true' }
+                elseif ($args[-1] -eq 'HEAD' -and $script:discoveryNoCommit) { $global:LASTEXITCODE = 128 }
+                elseif ($args[-1] -eq 'HEAD') { 'aaaa' }
+                else { 'bbbb' }
+            }
             elseif ($args -contains 'merge-base') {
                 $ancestor = if ($args[-2] -eq 'HEAD') { $script:syncFastForward } else { $script:syncAhead }
                 if (-not $ancestor) { $global:LASTEXITCODE = 1 }
@@ -1951,6 +1957,18 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
             $result.BranchStates.Count | Should -Be 0
         }
         $result.LegacyConfigurationConversion.Status | Should -Be 'NotRequired'
+    }
+
+    It 'skips legacy pipeline discovery for an Azure repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:discoveryNoCommit = $true
+
+        $result = Get-AzDoRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -ProjectName project -DefaultBranch main
+
+        $result.BranchStates.Count | Should -Be 0
+        $result.LegacyConfigurationConversion.Status | Should -Be 'NotRequired'
+        $result.RepositoryHasCommittedHead | Should -BeFalse
+        (Get-AzDoInitialBranchMapping -ExistingSetupState $result -DefaultBranch main)[0].BranchName | Should -Be 'main'
+        Should -Invoke Get-VSTeamBuildDefinition -Times 0 -Exactly
     }
 
     It 'reports a failed legacy conversion and continues with empty branch state' {

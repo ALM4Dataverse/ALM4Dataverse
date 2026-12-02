@@ -85,7 +85,8 @@ function Invoke-AzDoBranchAwareSetup {
 
     $initialBranchMappings = @(Get-AzDoInitialBranchMapping -ExistingSetupState $existingSetupState -DefaultBranch $DefaultBranch -NewRepository:$IsNewRepository)
     # Offline apply-config runs skip provider reads, so the requirement stays unknown there.
-    $pullRequestsRequired = if ($ApplyConfig) { $null } else {
+    $repositoryHasCommittedHead = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'RepositoryHasCommittedHead'
+    $pullRequestsRequired = if ($ApplyConfig -or ($null -ne $repositoryHasCommittedHead -and -not [bool]$repositoryHasCommittedHead)) { $null } else {
         Test-AzDoBranchRequiresPullRequest `
             -OrganizationName $OrganizationName `
             -ProjectName ([string]$SelectedProject.Name) `
@@ -1034,23 +1035,27 @@ function Invoke-AzDoBranchAwareSetup {
 
                     Show-BranchEnvironmentMappingTable -BranchMappings @($wizardState.BranchStates | ForEach-Object {
                         [pscustomobject]@{
-                            BranchName   = $_.BranchName
-                            Environments = @($_.DeploymentEnvironments)
+                            BranchName                     = $_.BranchName
+                            DevEnvironmentConfiguration    = $_.DevEnvironmentConfiguration
+                            Environments                   = @($_.DeploymentEnvironments)
+                            BuildValidationEnabled         = $_.BuildValidationEnabled
+                            BuildValidationEnvironmentName = $_.BuildValidationEnvironmentName
+                            BuildValidationBaselineRelease = $_.BuildValidationBaselineRelease
                         }
                     })
                     foreach ($branchState in @($wizardState.BranchStates)) {
-                        $publishPlan = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PublishPlan'
-                        $publishSummary = if ($publishPlan -and $publishPlan.Mode -eq 'PullRequest') {
-                            "Pull request into $($publishPlan.TargetBranch) from $($publishPlan.BranchName)"
+                        $publishPlan = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'PublishPlan'
+                        if ($null -eq $publishPlan) {
+                            $publishPlan = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PublishPlan'
                         }
-                        elseif ($publishPlan) {
-                            "Direct commit to $($publishPlan.BranchName)"
+                        $publishSummary = if ($publishPlan) {
+                            Get-SetupSinglePublishPlanSummary -PublishPlan $publishPlan
                         }
                         elseif ($PreviewOnly) {
                             '<not selected in preview-only mode>'
                         }
                         else {
-                            '<not configured>'
+                            'Not configured'
                         }
                         Show-KeyValueSummaryTable -Heading "Branch '$($branchState.BranchName)'" -Values ([ordered]@{
                             'Publish mode'             = $publishSummary

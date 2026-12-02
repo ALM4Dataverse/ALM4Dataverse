@@ -59,6 +59,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             BuildValidationEnabled = $false
             BuildValidationEnvironmentName = ''
             ExistingBuildValidationEnvironment = $null
+            RepositoryHasCommittedHead = $true
         }
         $script:validationEnabled = $false
         Mock Write-Section {}
@@ -66,9 +67,18 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         if (Get-Command -Name Test-GitHubBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-GitHubBranchRequiresPullRequest { $null } }
         if (Get-Command -Name Test-AzDoBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-AzDoBranchRequiresPullRequest { $null } }
         Mock Write-SetupGuidance {}
-        Mock Show-KeyValueSummaryTable {}
-        Mock Show-BranchEnvironmentMappingTable {}
+        Mock Show-KeyValueSummaryTable {
+            if ($Heading -eq "Branch 'main'") {
+                $script:previewBranchSummary = $Values
+            }
+        }
+        Mock Show-BranchEnvironmentMappingTable {
+            $script:previewBranchMappings = @($BranchMappings)
+        }
         Mock Show-EnvironmentConfigurationTable {}
+        Mock Show-SetupSolutionCheckerSettings {}
+        Mock Show-SetupRuntimeDependencyTable {}
+        Mock Show-SetupBuildExportTuningTable {}
         Mock Confirm-SetupReviewAction {}
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.
@@ -76,6 +86,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
+            if ($SummaryAction) {
+                & $SummaryAction
+            }
         }
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
@@ -410,6 +423,21 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         Should -Invoke Get-DataverseSolutionsSelection -Times 1 -Exactly -ParameterFilter { $ExistingEnvironmentUrl -eq 'https://dev.example.com' }
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
+    }
+
+    It 'includes DEV environment and publication details in the Azure preview' -Skip:($Provider -ne 'Azure DevOps') {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewBranchMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-main'
+        $script:previewBranchSummary['Publish mode'] | Should -Be 'main: direct commit for all branches'
+    }
+
+    It 'skips Azure branch-policy lookup for a repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:existingState.RepositoryHasCommittedHead = $false
+
+        $null = & $Wizard @script:wizardParameters
+
+        Should -Invoke Test-AzDoBranchRequiresPullRequest -Times 0 -Exactly
     }
 
     It 'starts the branch and environment step complete for a complete saved configuration' {
