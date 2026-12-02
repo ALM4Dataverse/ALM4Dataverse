@@ -173,10 +173,10 @@ emit static verbose diagnostics without replacing the original operation failure
 or discarding an otherwise successful result.
 
 > [!WARNING]
-> The legacy `-UseDeviceAuthentication` installer switch remains accepted for
-> compatibility but does not select the sign-in flow. Setup signs in with a browser
-> when the host can open one and shows a device code when it cannot, such as in a
-> Dev Container, SSH session or CI.
+> `-UseDeviceAuthentication` selects device-code sign-in instead of opening a separate
+> sign-in browser when setup needs interactive sign-in. Otherwise setup uses browser
+> sign-in when available and falls back to device code on hosts without a usable
+> browser, such as a Dev Container, SSH session or CI.
 
 ## Coverage Gate
 

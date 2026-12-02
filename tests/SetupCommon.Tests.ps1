@@ -631,11 +631,25 @@ Describe 'Setup sign-in mode selection' {
     BeforeEach {
         $env:DISPLAY = $null
         $env:WAYLAND_DISPLAY = $null
+        $script:SetupUseDeviceAuthentication = $false
     }
 
     It 'uses browser sign-in on Windows' {
         Mock Get-SetupHostPlatform { 'Windows' }
         Get-SetupAuthenticationMode | Should -Be 'Interactive'
+    }
+
+    It 'uses browser sign-in in web setup on Windows by default' {
+        Mock Get-SetupHostPlatform { 'Windows' }
+        Mock Get-SetupWebHost { [pscustomobject]@{} }
+        Get-SetupAuthenticationMode | Should -Be 'Interactive'
+    }
+
+    It 'uses device code when explicitly requested in web setup' {
+        Mock Get-SetupHostPlatform { 'Windows' }
+        Mock Get-SetupWebHost { [pscustomobject]@{} }
+        $script:SetupUseDeviceAuthentication = $true
+        Get-SetupAuthenticationMode | Should -Be 'DeviceCode'
     }
 
     It 'uses browser sign-in on macOS' {
@@ -2924,6 +2938,15 @@ Describe 'Shared setup prompt and rendering contracts' {
         $script:setupDashboardMessages | Should -Be @("BUILD validation for branch 'main'")
     }
 
+    It 'starts a setup section when the console is redirected' {
+        Mock Initialize-SpectreConsole {}
+        Mock Write-SetupDashboard {}
+
+        { Write-Section -Message 'Headless setup' } | Should -Not -Throw
+
+        Should -Invoke Write-SetupDashboard -Times 1 -Exactly
+    }
+
     It 'keeps one existing guidance panel when a nested menu preserves content' {
         $script:guidancePanelCalls = @()
         Mock Write-SetupGuidance {
@@ -3595,6 +3618,59 @@ Describe 'Side-by-side diff blank lines' {
 
         $addedRows | Where-Object { $_.Type -eq 'Added' } | ForEach-Object RightText | Should -Contain ''
         $deletedRows | Where-Object { $_.Type -eq 'Deleted' } | ForEach-Object LeftText | Should -Contain ''
+    }
+}
+
+Describe 'Azure DevOps branch-aware apply' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'setup/azdo/branch-setup-preview-and-apply.ps1')
+    }
+
+    It 'reads existing config from the main repository working root before applying' {
+        $script:branchApplyConfigPath = $null
+        Mock Get-OptionalAlmConfigForSetup {
+            $script:branchApplyConfigPath = $ConfigPath
+            return [ordered]@{}
+        }
+        Mock Get-AlmSetupConfiguration { return [ordered]@{} }
+        $wizardState = [pscustomobject]@{
+            BranchStates = @(
+                [pscustomobject]@{
+                    BranchName = 'main'
+                    BuildValidationEnabled = $false
+                    BuildValidationEnvironmentConfiguration = $null
+                    DevEnvironmentConfiguration = $null
+                    DeploymentEnvironments = @()
+                }
+            )
+            SolutionData = $null
+            DataEntriesChanged = $false
+            DataEntries = @()
+            DataJobSettingsChanged = $false
+            SolutionCheckerSettingsConfigured = $false
+            AssetsAndHooksChanged = $false
+            RuntimeDependenciesChanged = $false
+            RuntimeDependencyDefaults = $null
+            RuntimeDependencies = $null
+            BuildExportTuningChanged = $false
+            BuildExportTuning = $null
+            PublishPlan = $null
+        }
+
+        {
+            Invoke-AzDoBranchAwareSetupApply `
+                -MainRepoWorkingRoot $TestDrive `
+                -MainRepo ([pscustomobject]@{ Name = 'main' }) `
+                -DefaultBranch 'main' `
+                -AccessToken 'unused' `
+                -CopyRoot $TestDrive `
+                -SharedRepositoryName 'shared' `
+                -SharedRepositoryRef 'main' `
+                -UseAlm4DataverseExtension $false `
+                -WizardState $wizardState
+        } | Should -Throw '*No repository publication plan was recorded*'
+
+        $script:branchApplyConfigPath | Should -Be (Join-Path $TestDrive 'alm-config.psd1')
     }
 }
 

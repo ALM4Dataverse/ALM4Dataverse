@@ -100,6 +100,15 @@ Describe 'Workflow and pipeline YAML validation' {
         $fallbackGroup | Should -BeLessThan $branchGroup
         ([regex]::Matches($buildTemplate, 'group: ''Environment-\$\{\{ parameters\.buildEnvironmentName \}\}''')).Count |
             Should -Be 1
+        $buildTemplate | Should -Not -Match 'PowerPlatformSPN:\s*\$\(BuildValidationEnvironmentName\)'
+        ([regex]::Matches($buildTemplate, 'PowerPlatformSPN:\s*\$\{\{ parameters\.buildEnvironmentName \}\}')).Count |
+            Should -Be 2
+        ([regex]::Matches($buildTemplate, 'PowerPlatformSPN:\s*\$\{\{ branch\.value \}\}')).Count |
+            Should -Be 2
+        [regex]::IsMatch(
+            $buildTemplate,
+            "(?ms)^        - pwsh: \|(?:(?!^        - ).)*?^          displayName: 'Install Dependencies, Connect and Build artifacts'"
+        ) | Should -BeTrue
     }
 
     It 'signs in to Az PowerShell from the selected Azure DevOps service connection before DEPLOY' {

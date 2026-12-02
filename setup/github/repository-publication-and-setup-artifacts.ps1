@@ -760,7 +760,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -ProviderOptions $ProviderOptions `
         -ConfigurationSettings $ConfigurationSettings `
-        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
     $deployDefinitions = Get-GitHubSetupDeployWorkflowDefinition `
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames

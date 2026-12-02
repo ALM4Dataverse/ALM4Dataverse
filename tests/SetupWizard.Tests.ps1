@@ -423,6 +423,29 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:branchStepIsComplete | Should -BeTrue
     }
 
+    It 'keeps branch environment peers available from the warning callback' {
+        $script:peerIdentityConfirmation = $null
+        Mock Get-EnvironmentIdentityReuseWarning {
+            if (@($EnvironmentConfigurations).Count -gt 1) {
+                @('The service principal is shared by environments Dev-main and TEST.')
+            }
+        }
+        Mock Invoke-SetupWizard {
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $null = & $branchStep.Warning
+            $script:peerIdentityConfirmation = Confirm-EnvironmentIdentityReuse -EnvironmentState $script:dev
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        try {
+            $null = & $Wizard @script:wizardParameters
+            $script:peerIdentityConfirmation | Should -BeFalse
+        }
+        finally {
+            Set-SetupEnvironmentPeerProvider -Provider $null
+        }
+    }
+
     It 'starts the branch and environment step incomplete for <Scenario>' -ForEach @(
         @{ Scenario = 'a saved environment without credentials'; Prepare = { $script:target.Credentials = $null } }
         @{ Scenario = 'a new repository'; Prepare = { $script:wizardParameters.IsNewRepository = $true } }
@@ -1410,6 +1433,71 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Publish-GitHubBranchSetupChange -Times 1 -Exactly -ParameterFilter {
             $ConfiguredBranch -eq 'main' -and @($DeployWorkflowBranchDefinitions).Count -eq 2
         }
+    }
+}
+
+Describe 'GitHub branch-aware setup apply' {
+    BeforeAll {
+        $repositoryRoot = Split-Path $PSScriptRoot -Parent
+        $ast = Get-SetupProviderAst -RepositoryRoot $repositoryRoot -EntryPoint 'setup-github.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    It 'loads existing configuration from the selected repository clone' {
+        $cloneRoot = Join-Path $TestDrive 'github-apply'
+        $script:existingConfigurationPath = $null
+        Mock Assert-SetupGitHubDeploymentStrategy {}
+        Mock Get-GitHubSetupRemovedBranchName { @() }
+        Mock Get-AlmSetupBuildValidationEnvironmentMap { [ordered]@{} }
+        Mock Get-OptionalAlmConfigForSetup {
+            param($ConfigPath)
+            $script:existingConfigurationPath = $ConfigPath
+            [ordered]@{}
+        }
+        Mock Get-AlmSetupConfiguration { [ordered]@{} }
+        Mock Get-GitHubSetupDeployWorkflowDefinition { @() }
+        Mock Invoke-WithErrorHandling {
+            [pscustomobject]@{
+                BranchName = 'main'
+                TargetBranch = 'main'
+                PullRequestUrl = $null
+                Mode = 'Direct'
+                HasChanges = $true
+            }
+        }
+
+        $wizardState = [pscustomobject]@{
+            BranchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                BuildValidationEnabled = $false
+                BuildValidationEnvironmentConfiguration = $null
+                BuildValidationBaselineRelease = ''
+            })
+            UseImmutableWifSubject = $true
+            SolutionResult = $null
+            SolutionSourceBranch = $null
+            DataEntriesChanged = $false
+            SolutionCheckerSettingsConfigured = $false
+            AssetsAndHooksChanged = $false
+            BuildExportTuningChanged = $false
+            BuildExportTuning = $null
+            PublishPlan = [pscustomobject]@{ TargetBranch = 'main' }
+        }
+
+        Invoke-GitHubBranchAwareSetupApply `
+            -CloneRoot $cloneRoot `
+            -CopyRoot (Join-Path $repositoryRoot 'copy-to-your-repo') `
+            -DefaultBranch 'main' `
+            -ExistingSetupState ([pscustomobject]@{}) `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowReference 'stable' `
+            -PromotionMode 'manual-gate-tag' `
+            -WizardState $wizardState `
+            -ProviderOptions ([ordered]@{}) | Out-Null
+
+        $script:existingConfigurationPath | Should -Be (Join-Path $cloneRoot 'alm-config.psd1')
     }
 }
 

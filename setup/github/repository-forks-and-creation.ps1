@@ -183,11 +183,12 @@ function Get-GitHubForkSyncState {
     .SYNOPSIS
         Clones a GitHub shared workflow repository into a temporary working tree and computes its sync state against upstream.
     .DESCRIPTION
-        Deletes any existing WorkRoot, clones and checks out DefaultBranch, then
-        fetches the configured upstream. Returns hashes, UpstreamRef, ancestry flags
-        and an optional canonical-upstream-default match used for initial alignment.
-        Canonical comparison is best-effort; required clone/fetch failures throw.
-        Leaves WorkRoot for the caller to update and remove.
+        Deletes any existing WorkRoot, clones the repository, and checks out its
+        default branch when it has commits. Empty repositories are identified before
+        checkout so they can be seeded from upstream. Returns hashes, UpstreamRef,
+        ancestry flags and an optional canonical-upstream-default match used for
+        initial alignment. Canonical comparison is best-effort; required clone/fetch
+        failures throw. Leaves WorkRoot for the caller to update and remove.
     #>
     [CmdletBinding()]
     param(
@@ -226,21 +227,37 @@ function Get-GitHubForkSyncState {
 
     Set-GitHubCloneCredentialHelper -RepoRoot $WorkRoot
 
+    $isEmpty = $false
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $checkoutOutput = @(& git -C $WorkRoot checkout $DefaultBranch 2>&1)
-        $checkoutExitCode = $LASTEXITCODE
+        [void](& git -C $WorkRoot rev-parse --verify HEAD 2>&1)
+        $headExitCode = $LASTEXITCODE
+        if ($headExitCode -ne 0) {
+            $remoteRefOutput = @(& git -C $WorkRoot ls-remote origin 2>&1)
+            $remoteRefExitCode = $LASTEXITCODE
+        }
     }
     finally {
         $ErrorActionPreference = $previousErrorActionPreference
     }
 
-    if ($checkoutExitCode -ne 0) {
+    if ($headExitCode -ne 0) {
+        if ($remoteRefExitCode -ne 0) {
+            $remoteRefErrorDetails = @($remoteRefOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            $remoteRefErrorMessage = if ($remoteRefErrorDetails.Count -gt 0) { $remoteRefErrorDetails[-1] } else { "Exit code: $remoteRefExitCode" }
+            throw "Failed to inspect repository refs for '$ForkFullName'. $remoteRefErrorMessage"
+        }
+
+        $remoteRefs = @($remoteRefOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $isEmpty = $remoteRefs.Count -eq 0
+    }
+
+    if (-not $isEmpty) {
         $previousErrorActionPreference = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            $checkoutOutput = @(& git -C $WorkRoot checkout -b $DefaultBranch "origin/$DefaultBranch" 2>&1)
+            $checkoutOutput = @(& git -C $WorkRoot checkout $DefaultBranch 2>&1)
             $checkoutExitCode = $LASTEXITCODE
         }
         finally {
@@ -250,7 +267,21 @@ function Get-GitHubForkSyncState {
         if ($checkoutExitCode -ne 0) {
             $checkoutErrorDetails = @($checkoutOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
             $checkoutErrorMessage = if ($checkoutErrorDetails.Count -gt 0) { $checkoutErrorDetails[-1] } else { "Exit code: $checkoutExitCode" }
-            throw "Failed to check out repository default branch '$DefaultBranch'. $checkoutErrorMessage"
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $checkoutOutput = @(& git -C $WorkRoot checkout -b $DefaultBranch "origin/$DefaultBranch" 2>&1)
+                $checkoutExitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
+
+            if ($checkoutExitCode -ne 0) {
+                $checkoutErrorDetails = @($checkoutOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                $checkoutErrorMessage = if ($checkoutErrorDetails.Count -gt 0) { $checkoutErrorDetails[-1] } else { "Exit code: $checkoutExitCode" }
+                throw "Failed to check out repository default branch '$DefaultBranch'. $checkoutErrorMessage"
+            }
         }
     }
 
@@ -289,8 +320,20 @@ function Get-GitHubForkSyncState {
 
     $upstreamRef = Resolve-GitTargetRefFromRemote -RemoteName 'upstream' -Ref $Reference -RepositoryPath $WorkRoot
 
-    $localHash = (& git -C $WorkRoot rev-parse HEAD).Trim()
     $upstreamHash = (& git -C $WorkRoot rev-parse $upstreamRef).Trim()
+    if ($isEmpty) {
+        return [pscustomobject]@{
+            IsEmpty                         = $true
+            UpstreamRef                     = $upstreamRef
+            LocalHash                       = ''
+            UpstreamHash                    = $upstreamHash
+            MatchesCanonicalUpstreamDefault = $false
+            CanFastForward                  = $false
+            IsAhead                         = $false
+        }
+    }
+
+    $localHash = (& git -C $WorkRoot rev-parse HEAD).Trim()
     $matchesCanonicalUpstreamDefault = $false
 
     $canonicalUpstreamSource = Resolve-UpstreamGitRemoteSource -ConfiguredSource $UpstreamFullName -GitHubFullName $UpstreamFullName
@@ -349,6 +392,7 @@ function Get-GitHubForkSyncState {
     }
 
     return [pscustomobject]@{
+        IsEmpty                         = $false
         UpstreamRef                     = $upstreamRef
         LocalHash                       = $localHash
         UpstreamHash                    = $upstreamHash
@@ -386,7 +430,8 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     .PARAMETER CheckOnly
         Returns the comparison status without changing repository history.
     .PARAMETER UpdateStrategy
-        Update to perform without prompting. Use None or LeaveUnchanged to leave history alone.
+        Update to perform without prompting. Use Seed only for an empty repository,
+        or None/LeaveUnchanged to leave history alone.
     .PARAMETER PromptForStrategy
         Uses the interactive confirmation and divergence menus instead of UpdateStrategy.
     .PARAMETER AlignNewRepository
@@ -423,9 +468,14 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             -DefaultBranch $DefaultBranch
     }
 
+    $isEmpty = [bool](Get-OptionalObjectPropertyValue -InputObject $forkSyncState -PropertyName 'IsEmpty')
     $updateKind = 'UpToDate'
     $updateStatus = "Already up to date with '$Reference'."
-    if ($forkSyncState.LocalHash -ne $forkSyncState.UpstreamHash) {
+    if ($isEmpty) {
+        $updateKind = 'Seed'
+        $updateStatus = "The repository is empty and must be seeded from '$Reference'."
+    }
+    elseif ($forkSyncState.LocalHash -ne $forkSyncState.UpstreamHash) {
         if ($AlignNewRepository -or $forkSyncState.MatchesCanonicalUpstreamDefault) {
             $updateKind = 'Align'
             $updateStatus = "Align to '$Reference' is required."
@@ -447,7 +497,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     $result = [pscustomobject]@{
         UpdateKind                      = $updateKind
         UpdateStatus                    = $updateStatus
-        PendingUpdate                   = $updateKind -in @('Align', 'FastForward', 'Diverged')
+        PendingUpdate                   = $updateKind -in @('Seed', 'Align', 'FastForward', 'Diverged')
         CanFastForward                  = [bool]$forkSyncState.CanFastForward
         IsAhead                         = [bool]$forkSyncState.IsAhead
         MatchesCanonicalUpstreamDefault = [bool]$forkSyncState.MatchesCanonicalUpstreamDefault
@@ -499,6 +549,9 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
                     default { 'LeaveUnchanged' }
                 }
             }
+            'Seed' {
+                $effectiveStrategy = 'Seed'
+            }
         }
     }
 
@@ -517,7 +570,38 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     }
 
     if ($effectiveStrategy -eq 'Seed') {
-        throw "Shared workflow repository '$RepositoryFullName' already has history and cannot be seeded."
+        if (-not $isEmpty) {
+            throw "Shared workflow repository '$RepositoryFullName' already has history and cannot be seeded."
+        }
+
+        Invoke-WithErrorHandling -OperationName "Seeding shared workflow repository '$RepositoryFullName'" -StatusMessage "Seeding shared workflow repository '$RepositoryFullName' from '$Reference'..." -CaptureOutputInPanel -ScriptBlock {
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+
+                $seedCheckoutOutput = @(& git -C $WorkRoot checkout -b $DefaultBranch $forkSyncState.UpstreamRef 2>&1)
+                if ($LASTEXITCODE -ne 0) {
+                    $seedCheckoutErrorDetails = @($seedCheckoutOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                    $seedCheckoutErrorMessage = if ($seedCheckoutErrorDetails.Count -gt 0) { $seedCheckoutErrorDetails[-1] } else { "Exit code: $LASTEXITCODE" }
+                    throw "Failed to seed default branch '$DefaultBranch'. $seedCheckoutErrorMessage"
+                }
+
+                $seedPushOutput = @(& git -C $WorkRoot push origin $DefaultBranch 2>&1)
+                if ($LASTEXITCODE -ne 0) {
+                    Assert-GitHubPushSucceeded -Output $seedPushOutput -Target $DefaultBranch
+                }
+                $seedPushOutput | Out-Host
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
+        } | Out-Null
+
+        Write-Host 'Shared workflow repository seeded successfully.'
+        $result.UpdateStatus = "Seeded from '$Reference'."
+        $result.PendingUpdate = $false
+        $result.Changed = $true
+        return $result
     }
 
     switch ($effectiveStrategy) {

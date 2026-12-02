@@ -101,7 +101,9 @@ and revisit them later. The terminal and browser show the activity log.
    use Microsoft tooling only; WIF requires it.
 3. Select or create the shared repository containing the ALM4Dataverse automation.
    If setup asks for an update strategy, choose the offered fast-forward when appropriate
-   or review the [strategy details](advanced-setup.md#shared-repository-updates).
+   or review the [strategy details](advanced-setup.md#shared-repository-updates). An
+   existing empty shared repository is seeded from the selected ref when you apply;
+   preview shows this update before it runs.
 4. Choose the publication branch and whether to commit directly or open a pull request.
    Use a pull request when review is required or the branch is protected.
 

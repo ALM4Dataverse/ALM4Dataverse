@@ -23,7 +23,9 @@ does not provide a dry run.
 .PARAMETER TenantId
 Optional tenant hint for the initial Azure DevOps token acquisition.
 .PARAMETER UseDeviceAuthentication
-Retained for invocation compatibility; the current authentication flow does not use it.
+Selects device-code sign-in instead of opening a separate sign-in browser when setup
+needs an interactive sign-in. By default, setup uses browser sign-in when available
+and device code on hosts without a usable browser.
 .PARAMETER ALM4DataverseRef
 Upstream template ref. Releases supply a default; development resolves a local branch or
 commit after Git is available, falling back to stable.
@@ -48,7 +50,6 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .EXAMPLE
 .\setup-azdo.ps1 -ApplyConfig -PreviewOnly
 #>
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseDeviceAuthentication', Justification = 'Legacy installer switch retained for invocation compatibility; current authentication does not consume it.')]
 [CmdletBinding()]
 param(
     [Parameter()]
@@ -87,6 +88,8 @@ param(
     [Parameter()]
     [string]$RepositoryName
 )
+
+$script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 
 $resolveDevRefAfterGitIsAvailable = $false
 
