@@ -1,0 +1,275 @@
+function Get-SetupDashboardSnapshotModel {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Branches,
+        [Parameter()][AllowEmptyCollection()][object[]]$PendingApprovals = @(),
+        [Parameter()][datetime]$RetrievedAt = (Get-Date)
+    )
+
+    [pscustomobject]@{
+        Provider        = $Provider
+        Repository      = $Repository
+        RetrievedAt     = $RetrievedAt
+        Branches        = @($Branches)
+        PendingApprovals = @($PendingApprovals)
+    }
+}
+
+function Get-SetupDashboardDemoSnapshot {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    $now = Get-Date
+    $commit = {
+        param($id, $message, $age, $build)
+        [pscustomobject]@{
+            Id = $id
+            Message = $message
+            CreatedAt = $now.AddHours(-$age).ToString('o')
+            Url = "https://github.com/demo/Contoso-ALM/commit/$id"
+            Build = $build
+        }
+    }
+
+    Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'demo/Contoso-ALM' -RetrievedAt $now -Branches @(
+        [pscustomobject]@{
+            Name = 'main'
+            Url = 'https://github.com/demo/Contoso-ALM/tree/main'
+            CompareUrl = $null
+            AheadBy = 0
+            BehindBy = 0
+            Commits = @(
+                (& $commit 'a81f2c9e' 'Release 2.8.0' 2 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.184-main'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit '1c6a9f42' 'Update account form labels' 26 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.183-main'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit '6d3e1b8a' 'Merge pull request #184' 49 ([pscustomobject]@{ Status = 'failed'; Name = 'BUILD'; Tag = ''; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+            )
+            RunningJobs = @()
+            Environments = @(
+                [pscustomobject]@{
+                    Name = 'Dev-main'
+                    IsDevelopment = $true
+                    LatestDeployment = $null
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'TEST'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = 'a81f2c9e'; Tag = '1.0.184-main'; Branch = 'main'; CreatedAt = $now.AddHours(-3).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'PROD'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = 'a81f2c9e'; Tag = '1.0.184-main'; Branch = 'main'; CreatedAt = $now.AddHours(-2).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+            )
+        }
+        [pscustomobject]@{
+            Name = 'develop'
+            Url = 'https://github.com/demo/Contoso-ALM/tree/develop'
+            CompareUrl = 'https://github.com/demo/Contoso-ALM/compare/main...develop?expand=1'
+            AheadBy = 7
+            BehindBy = 0
+            PullRequest = [pscustomobject]@{ Number = 186; Title = 'Add customer preferences'; Url = 'https://github.com/demo/Contoso-ALM/pull/186'; Draft = $false; CheckStatus = 'pending' }
+            Commits = @(
+                (& $commit 'f42d8c11' 'Add customer preferences table' 1 ([pscustomobject]@{ Status = 'running'; Name = 'BUILD'; Tag = ''; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'ce74aa03' 'Add export validation for contacts' 5 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.1.92-develop'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit '91c1db7e' 'Refine solution checker exclusions' 17 $null)
+            )
+            RunningJobs = @(
+                [pscustomobject]@{ Name = 'EXPORT'; Status = 'in_progress'; Environment = 'Dev-develop'; Url = 'https://github.com/demo/Contoso-ALM/actions' }
+            )
+            Environments = @(
+                [pscustomobject]@{
+                    Name = 'Dev-develop'
+                    IsDevelopment = $true
+                    LatestDeployment = $null
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'TEST'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = 'ce74aa03'; Tag = '1.1.92-develop'; Branch = 'develop'; CreatedAt = $now.AddHours(-5).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @([pscustomobject]@{ Status = 'failure'; DisplayName = 'f42d8c11'; Branch = 'develop'; CreatedAt = $now.AddHours(-1).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' })
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'PROD'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = 'ce74aa03'; Tag = '1.1.92-develop'; Branch = 'develop'; CreatedAt = $now.AddHours(-4).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+            )
+        }
+        [pscustomobject]@{
+            Name = 'hotfix'
+            Url = 'https://github.com/demo/Contoso-ALM/tree/hotfix'
+            CompareUrl = 'https://github.com/demo/Contoso-ALM/compare/main...hotfix?expand=1'
+            AheadBy = 2
+            BehindBy = 14
+            CreatePullRequestUrl = 'https://github.com/demo/Contoso-ALM/compare/main...hotfix?expand=1'
+            Commits = @(
+                (& $commit 'b17e4d60' 'Fix contact synchronisation retry' 3 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.185-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'd03f9a12' 'Add regression coverage for retries' 8 ([pscustomobject]@{ Status = 'failed'; Name = 'BUILD'; Tag = ''; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+            )
+            RunningJobs = @(
+                [pscustomobject]@{ Name = 'DEPLOY'; Status = 'waiting'; Environment = 'PROD'; Url = 'https://github.com/demo/Contoso-ALM/actions' }
+            )
+            Environments = @(
+                [pscustomobject]@{
+                    Name = 'Dev-hotfix'
+                    IsDevelopment = $true
+                    LatestDeployment = $null
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'TEST'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = 'b17e4d60'; Tag = '1.0.185-hotfix'; Branch = 'hotfix'; CreatedAt = $now.AddHours(-16).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @()
+                    PendingApproval = $false
+                    ApprovalId = $null
+                }
+                [pscustomobject]@{
+                    Name = 'PROD'
+                    IsDevelopment = $false
+                    LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = '9c77be10'; Tag = '1.0.184-main'; Branch = 'main'; CreatedAt = $now.AddHours(-18).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    SubsequentFailures = @()
+                    PendingApproval = $true
+                    ApprovalId = 'demo-approval'
+                    PendingDeployments = @(
+                        [pscustomobject]@{ Tag = '1.0.186-hotfix'; DisplayName = 'b17e4d60'; CreatedAt = $now.AddMinutes(-20).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                        [pscustomobject]@{ Tag = '1.0.187-hotfix'; DisplayName = 'c28f5a71'; CreatedAt = $now.AddMinutes(-10).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                    )
+                }
+            )
+        }
+    )
+}
+
+function Format-SetupDashboardCommitGraph {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][object[]]$Branches)
+
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($branch in $Branches) {
+        $name = [string]$branch.Name
+        $ahead = [int](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'AheadBy')
+        $behind = [int](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'BehindBy')
+        $suffix = if ($ahead -or $behind) { " (+$ahead/-$behind)" } else { '' }
+        [void]$lines.Add("* $name$suffix")
+        foreach ($commit in @($branch.Commits | Select-Object -First 8)) {
+            [void]$lines.Add(("  |-- {0} {1}" -f [string]$commit.Id, [string]$commit.Message))
+        }
+    }
+    return @($lines)
+}
+
+function Show-SetupDashboardConsole {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][pscustomobject]$Snapshot)
+
+    Clear-Host
+    Write-Host "ALM4Dataverse dashboard - $($Snapshot.Repository)" -ForegroundColor Cyan
+    Write-Host "Provider: $($Snapshot.Provider)  Retrieved: $($Snapshot.RetrievedAt.ToString('u'))" -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host 'Branches and commits' -ForegroundColor Yellow
+    Format-SetupDashboardCommitGraph -Branches $Snapshot.Branches | Write-Host
+    Write-Host ''
+
+    foreach ($branch in $Snapshot.Branches) {
+        Write-Host "[$($branch.Name)]" -ForegroundColor Green
+        foreach ($job in @($branch.RunningJobs)) {
+            Write-Host ("  RUNNING: {0} ({1})" -f [string]$job.Name, [string]$job.Status) -ForegroundColor Magenta
+        }
+        foreach ($environment in @($branch.Environments)) {
+            $latest = $environment.LatestDeployment
+            $status = if ($null -eq $latest) { 'no deployment found' } else { "$($latest.Status) - $($latest.DisplayName)" }
+            if ($environment.SubsequentFailures.Count -gt 0) {
+                $status += "; subsequent failures: $($environment.SubsequentFailures.Count)"
+            }
+            if ($environment.PendingApproval) {
+                $status += '; PENDING APPROVAL'
+            }
+            Write-Host ("  {0}: {1}" -f [string]$environment.Name, $status)
+        }
+    }
+
+    if ($Snapshot.PendingApprovals.Count -gt 0) {
+        Write-Host ''
+        Write-Host 'Pending deployment approvals (read-only)' -ForegroundColor Yellow
+        foreach ($approval in $Snapshot.PendingApprovals) {
+            Write-Host ("  {0} - {1}" -f [string]$approval.Environment, [string]$approval.Status)
+        }
+    }
+}
+
+function Invoke-SetupDashboardConsole {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][scriptblock]$Refresh,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][scriptblock]$ActionHandler
+    )
+
+    while ($true) {
+        $snapshot = & $Refresh
+        if ($null -eq $snapshot) {
+            throw "Could not load the $Title dashboard."
+        }
+        Show-SetupDashboardConsole -Snapshot $snapshot
+        $items = [System.Collections.Generic.List[string]]::new()
+        foreach ($branch in $snapshot.Branches) {
+            foreach ($environment in $branch.Environments) {
+                if ($environment.IsDevelopment) {
+                    [void]$items.Add("EXPORT $($branch.Name)")
+                    [void]$items.Add("IMPORT $($branch.Name)")
+                }
+                if ($environment.PendingApproval) {
+                    [void]$items.Add("APPROVE $($branch.Name)/$($environment.Name)")
+                }
+            }
+        }
+        [void]$items.Add('Refresh dashboard')
+        [void]$items.Add('Return to setup')
+        $choice = Select-FromMenu `
+            -Title "$Title dashboard" `
+            -Items @($items) `
+            -PromptGuidanceLines @('Actions require confirmation and use the configured provider pipeline.')
+        if ($null -eq $choice -or $choice -eq ($items.Count - 1)) {
+            return
+        }
+        if ($choice -eq ($items.Count - 2)) { continue }
+        if ($null -ne $ActionHandler) {
+            $selected = [string]$items[$choice]
+            $parts = $selected -split ' ', 2
+            $operation = $parts[0].ToLowerInvariant()
+            $branch = $parts[1]
+            $environment = $null
+            if ($operation -eq 'approve' -and $branch -match '^(.+)/(.+)$') {
+                $branch = $Matches[1]
+                $environment = $Matches[2]
+            }
+            & $ActionHandler ([pscustomobject]@{ operation = $operation; branch = $branch; environment = $environment })
+        }
+    }
+}

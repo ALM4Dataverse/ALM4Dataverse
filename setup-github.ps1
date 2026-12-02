@@ -42,6 +42,17 @@
     diffs to view without publishing. Selected diffs are written without paging.
     Supplying RepositoryFullName makes the run unattended (used by the APPLY-CONFIG
     caller's preview option).
+.PARAMETER Dashboard
+    Authenticate, select an existing repository, and show its read-only project dashboard
+    in the console. The dashboard can also be opened from the setup menu.
+.PARAMETER DashboardDemo
+    Show a disconnected dashboard example with realistic main, develop and hotfix
+    branch state. No provider authentication or repository access is used.
+.PARAMETER AllowRemoteConnections
+    Allow browsers on other machines to connect to the setup web host. The tokenized URL
+    must be kept private. Has no effect when Console is specified.
+.PARAMETER RemoteAddress
+    IPv4 address to advertise when AllowRemoteConnections is enabled.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -78,6 +89,18 @@ param(
 
     [Parameter()]
     [switch]$PreviewOnly,
+
+    [Parameter()]
+    [switch]$Dashboard,
+
+    [Parameter()]
+    [switch]$DashboardDemo,
+
+    [Parameter()]
+    [switch]$AllowRemoteConnections,
+
+    [Parameter()]
+    [string]$RemoteAddress,
 
     [Parameter()]
     [switch]$Commit,
@@ -165,7 +188,9 @@ if ($webMode) {
             -Title 'GitHub Actions setup' `
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
-            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
+            -BrowserAccess $interfaceSelection.BrowserAccess `
+            -AllowRemoteConnections:$AllowRemoteConnections `
+            -RemoteAddress $RemoteAddress | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the
@@ -174,6 +199,17 @@ if ($webMode) {
         Write-Warning "The browser setup could not start: $($_.Exception.Message) Continuing in the console; use -Console to choose it deliberately."
         Close-SetupWebHost
     }
+}
+
+if ($DashboardDemo) {
+    $demoRefresh = { Get-SetupDashboardDemoSnapshot }
+    if ($webMode) {
+        Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'Demo Contoso-ALM dashboard'
+    }
+    else {
+        Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'Demo Contoso-ALM dashboard'
+    }
+    return
 }
 
 #region Initialization
@@ -458,7 +494,7 @@ else {
 
 
 
-if ($ApplyConfig) {
+if ($ApplyConfig -or $Dashboard) {
     $script:existingSetupMode = $true
 }
 else {
@@ -495,7 +531,8 @@ $startupSteps = @(
                 -TenantId $script:TenantId `
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$script:existingSetupMode `
-                -NewSetupMode:(-not $script:existingSetupMode)
+                -NewSetupMode:(-not $script:existingSetupMode) `
+                -Dashboard:$Dashboard
         }
     }
 )
@@ -548,6 +585,48 @@ $defaultBranch = $script:githubRepositoryContext.DefaultBranch
 $cloneRoot = $script:githubRepositoryContext.CloneRoot
 $existingSetupState = $script:githubRepositoryContext.ExistingSetupState
 $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
+
+$dashboardRefresh = {
+    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
+    Get-GitHubDashboardSnapshot -Repository $repoFullName -DefaultBranch $defaultBranch -Configuration $dashboardConfig
+}
+$dashboardAction = {
+    param($action)
+    if ([string]$action.operation -in @('export', 'import')) {
+        $actionParameter = [string]$action.parameter
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch ([string]$action.branch) `
+            -Operation ([string]$action.operation) `
+            -ExportCommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
+            -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null })
+    }
+    else {
+        throw "GitHub dashboard operation '$($action.operation)' is not supported."
+    }
+}
+if ($Dashboard) {
+    if ($webMode) {
+        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+    }
+    else {
+        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+    }
+    return
+}
+$initialSetupSteps += [pscustomobject]@{
+    Name = 'Show project dashboard'
+    IsOptional = $true
+    Summary = { 'Read-only branch, environment and deployment status' }
+    Action = {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+    }
+}
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
 if ($ApplyConfig) {
