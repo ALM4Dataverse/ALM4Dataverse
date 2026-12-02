@@ -172,7 +172,13 @@ Preview does not change the repository or target environments. It is optional;
 ![GitHub setup change summary and review menu](./screenshots/github-setup-change-review.png)
 
 Choose **Apply changes** to publish the files and perform the remaining operations. If
-Apply fails, correct the problem and retry; successful operations are not rolled back.
+any step still shows a warning, such as a deployment app or service account shared by
+several environments, setup lists the warnings first. Choose **Go back and review** to
+return to the steps, or continue to apply anyway.
+
+![Warnings listed before applying changes](./screenshots/github-apply-warnings.png)
+
+If Apply fails, correct the problem and retry; successful operations are not rolled back.
 Review and merge any pull request before continuing.
 
 ## After Setup

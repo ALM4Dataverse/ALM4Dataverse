@@ -885,6 +885,11 @@ function Invoke-SetupWizard {
                         continue
                     }
 
+                    $confirmApplyWarningCommand = Get-SetupCommandBinding -Name Confirm-SetupWizardApplyWarning
+                    if (-not (& $confirmApplyWarningCommand -Warning $warningNotices -ApplyActionName $ApplyActionName)) {
+                        continue
+                    }
+
                     try {
                         $currentStepIndex = $applyActionIndex
                         Set-SetupWizardContext `
@@ -1083,6 +1088,24 @@ function Invoke-SetupWizard {
     finally {
         Clear-SetupWizardContext
     }
+}
+
+function Confirm-SetupWizardApplyWarning {
+    # Shows outstanding step warnings before apply; returns $true to continue, $false to go back.
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowEmptyCollection()][string[]]$Warning = @(),
+        [Parameter(Mandatory)][string]$ApplyActionName
+    )
+
+    if (@($Warning).Count -eq 0) { return $true }
+
+    $choice = Select-FromMenu `
+        -Title 'Warnings to review before applying' `
+        -Items @('Go back and review', "Continue with $ApplyActionName anyway") `
+        -PromptGuidanceLines (@($Warning | ForEach-Object { "Warning: $_" }))
+    return ($choice -eq 1)
 }
 
 function Write-SetupWizardApplyFailure {

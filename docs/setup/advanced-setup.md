@@ -66,7 +66,10 @@ each Dataverse environment, so a compromise or licence change in one cannot affe
 another. Setup does not block reuse, but it warns as soon as you choose an application
 or service account that another environment already uses, offering to choose again or
 keep it. The same warning stays on the branch and environment step of the setup menu
-and under the environment plan table until each environment has its own identities.
+and under the environment plan table until each environment has its own identities. It
+also warns about any application that authenticates with a client secret, because
+workload identity federation (WIF) is strongly recommended. When you choose **Apply
+changes** and any warning remains, setup lists them and lets you go back or continue.
 
 Setup can create an application, reuse one, or show instructions to create one manually.
 Azure DevOps can also create or reuse a service connection. WIF and client secrets are

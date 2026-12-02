@@ -803,6 +803,15 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
             @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envA)).Count | Should -Be 0
         }
 
+        It 'strongly recommends WIF for service principals that use a client secret' {
+            $script:envA.Credentials | Add-Member -NotePropertyName AuthType -NotePropertyValue 'Secret'
+            $script:envC.Credentials | Add-Member -NotePropertyName AuthType -NotePropertyValue 'WIF'
+            $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envC))
+            $warnings.Count | Should -Be 1
+            $warnings[0] | Should -Match 'app1 authenticates with a client secret for environments TEST'
+            $warnings[0] | Should -Match 'WIF'
+        }
+
         It 'flattens every role of each branch state' {
             $branch = [pscustomobject]@{
                 BranchName = 'main'

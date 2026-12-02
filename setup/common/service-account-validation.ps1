@@ -212,14 +212,16 @@ function Confirm-ServiceAccountUPN {
 function Get-EnvironmentIdentityReuseWarning {
     <#
     .SYNOPSIS
-        Finds deployment identities shared by more than one Dataverse environment.
+        Finds deployment identity practices that go against best practice.
     .DESCRIPTION
         Best practice is a separate deployment service principal and a separate service
         account for every environment, so a compromise or licence change in one cannot
-        affect another. Environments are distinct by normalised URL (short name when no
+        affect another, and workload identity federation (WIF) rather than a client secret.
+        Environments are distinct by normalised URL (short name when no
         URL is set yet). Service principals match on application ID plus tenant ID and
         service accounts match on UPN, case-insensitively. Returns one advisory string
-        per shared identity; setup never blocks on these.
+        per shared identity and per client-secret service principal; setup never blocks
+        on these.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -228,6 +230,7 @@ function Get-EnvironmentIdentityReuseWarning {
     )
 
     $identities = @{}
+    $secretPrincipals = @{}
     foreach ($environment in @($EnvironmentConfigurations)) {
         if ($null -eq $environment) { continue }
         $url = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
@@ -244,6 +247,13 @@ function Get-EnvironmentIdentityReuseWarning {
         $candidates = @()
         if (-not [string]::IsNullOrWhiteSpace($applicationId)) {
             $candidates += [pscustomobject]@{ Id = "sp|$($applicationId.ToLowerInvariant())|$($tenantId.ToLowerInvariant())"; Text = "deployment service principal $applicationId" }
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'AuthType') -eq 'Secret') {
+                $secretKey = "$($applicationId.ToLowerInvariant())|$($tenantId.ToLowerInvariant())"
+                if (-not $secretPrincipals.ContainsKey($secretKey)) {
+                    $secretPrincipals[$secretKey] = [pscustomobject]@{ ApplicationId = $applicationId; Environments = [ordered]@{} }
+                }
+                $secretPrincipals[$secretKey].Environments[$key] = $label
+            }
         }
         if (-not [string]::IsNullOrWhiteSpace($upn)) {
             $candidates += [pscustomobject]@{ Id = "sa|$($upn.ToLowerInvariant())"; Text = "service account $upn" }
@@ -256,10 +266,13 @@ function Get-EnvironmentIdentityReuseWarning {
         }
     }
 
-    $warnings = foreach ($identity in ($identities.Values | Sort-Object Text)) {
-        if ($identity.Environments.Count -gt 1) {
-            "The $($identity.Text) is shared by environments $(@($identity.Environments.Values) -join ', '). Best practice is a different deployment service principal and a different service account for each environment."
-        }
+    $warnings = @(foreach ($identity in ($identities.Values | Sort-Object Text)) {
+            if ($identity.Environments.Count -gt 1) {
+                "The $($identity.Text) is shared by environments $(@($identity.Environments.Values) -join ', '). Best practice is a different deployment service principal and a different service account for each environment."
+            }
+        })
+    $warnings += foreach ($principal in ($secretPrincipals.Values | Sort-Object ApplicationId)) {
+        "The deployment service principal $($principal.ApplicationId) authenticates with a client secret for environments $(@($principal.Environments.Values) -join ', '). Workload identity federation (WIF) is strongly recommended because it avoids storing a secret that can leak or expire."
     }
     return @($warnings)
 }
@@ -331,8 +344,8 @@ function Confirm-EnvironmentIdentityReuse {
 
     foreach ($warning in $warnings) { Write-Warning $warning }
     $choice = Select-FromMenu `
-        -Title 'Identity shared with another environment' `
+        -Title 'Identity does not follow best practice' `
         -Items @('Choose a different one', 'Keep it anyway') `
-        -PromptGuidanceLines @('Sharing an identity across environments widens the impact of a compromise or change.')
+        -PromptGuidanceLines @('Sharing an identity across environments widens the impact of a compromise or change. Workload identity federation (WIF) is strongly recommended over a client secret.')
     return ($choice -eq 1)
 }

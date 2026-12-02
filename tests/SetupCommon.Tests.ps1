@@ -1896,6 +1896,25 @@ Describe 'Setup wizard navigation menu' {
         }
     }
 
+    It 'asks before applying when steps have warnings and returns to the menu when the user goes back' {
+        $script:applied = 0
+        $steps = @([pscustomobject]@{ Name = 'Configure'; Action = {}; Warning = { 'Something is not ideal.' } })
+        # Step, then Apply twice (the apply entry is first once every step is complete).
+        foreach ($selection in @(0, 0, 0)) { $script:wizardSelections.Enqueue($selection) }
+        Mock Select-FromMenu -ParameterFilter { $Title -eq 'Warnings to review before applying' } {
+            $script:applyWarningGuidance = $PromptGuidanceLines
+            if ($script:applyWarningCalls++ -eq 0) { 0 } else { 1 }
+        }
+        $script:applyWarningCalls = 0
+
+        $result = Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction { $script:applied++; 'done' }
+
+        $result | Should -Be 'done'
+        $script:applied | Should -Be 1
+        $script:applyWarningCalls | Should -Be 2
+        $script:applyWarningGuidance | Should -Contain 'Warning: Something is not ideal.'
+    }
+
     It 'keeps optional environment steps unavailable until the enable step is completed' {
         foreach ($selection in @(0, 0, 1, 2, 3, 4, 0)) {
             $script:wizardSelections.Enqueue($selection)

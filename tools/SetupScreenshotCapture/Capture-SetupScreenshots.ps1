@@ -271,6 +271,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'github-apply-warnings'
+            Provider = 'github'
+            ExpectedText = 'Warnings to review before applying'
+            Rows = 22
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'publication-method-branch'
             Provider = 'common'
             ExpectedText = 'Which branch should receive'
@@ -2540,6 +2547,14 @@ switch ($scene) {
             -Steps $completedSteps `
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
+    }
+    'github-apply-warnings' {
+        Confirm-SetupWizardApplyWarning `
+            -Warning @(
+                "Deployment app 'Example deployment app' is used by environments TEST and PROD. Best practice is a different deployment app for each environment.",
+                "Service account 'service@example.com' is used by environments TEST and PROD. Best practice is a different service account for each environment."
+            ) `
+            -ApplyActionName 'Apply changes' | Out-Null
     }
     'github-apply-changes' {
         $completedSteps = @(
