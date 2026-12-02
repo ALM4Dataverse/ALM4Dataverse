@@ -81,12 +81,17 @@ namespace ALM4Dataverse
 
         public void Start(int preferredPort)
         {
+            Start(preferredPort, false);
+        }
+
+        public void Start(int preferredPort, bool allowRemoteConnections)
+        {
             if (running)
             {
                 return;
             }
 
-            listener = new TcpListener(IPAddress.Loopback, preferredPort < 0 ? 0 : preferredPort);
+            listener = new TcpListener(allowRemoteConnections ? IPAddress.Any : IPAddress.Loopback, preferredPort < 0 ? 0 : preferredPort);
             listener.Start();
             port = ((IPEndPoint)listener.LocalEndpoint).Port;
             running = true;
@@ -1281,12 +1286,43 @@ function Write-SetupLauncherHandshake {
     }
 }
 
+function Get-SetupRemoteBrowserHostName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $addresses = @(
+        Get-NetIPAddress -AddressFamily IPv4 -Type Unicast -ErrorAction SilentlyContinue |
+            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+            Sort-Object InterfaceIndex |
+            Select-Object -ExpandProperty IPAddress
+    )
+    if ($addresses.Count -gt 0) {
+        return [string]$addresses[0]
+    }
+
+    try {
+        $hostEntry = [System.Net.Dns]::GetHostEntry([System.Net.Dns]::GetHostName())
+        $address = $hostEntry.AddressList |
+            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and -not $_.ToString().StartsWith('127.') } |
+            Select-Object -First 1
+        if ($address) {
+            return [string]$address
+        }
+    }
+    catch {
+        Write-Verbose "Could not determine a non-loopback browser address: $($_.Exception.Message)"
+    }
+
+    return '127.0.0.1'
+}
+
 function Initialize-SetupWebHost {
     <#
     .SYNOPSIS
         Starts the local browser setup host and installs web UI overrides.
     .DESCRIPTION
-        The listener binds to loopback only and uses a random action token. Assets come
+        The listener binds to loopback only by default and uses a random action token. Assets come
         from the embedded copy so released single-file installers work without adjacent
         files. The browser is opened unless NoBrowser is set; failure to launch a browser
         leaves the printed URL available for manual entry. A second call returns the
@@ -1313,6 +1349,12 @@ function Initialize-SetupWebHost {
         reject.
     .PARAMETER NoBrowser
         Starts the host without launching a browser, for tests and remote sessions.
+    .PARAMETER AllowRemoteConnections
+        Binds the listener to all local interfaces so a browser on another machine can
+        connect. The random action token remains required for every request.
+    .PARAMETER RemoteAddress
+        IPv4 address to advertise in the browser URL when remote connections are enabled.
+        When omitted, setup selects the first non-loopback local IPv4 address.
     .PARAMETER BrowserAccess
         How the operator reaches the page. Local launches or prints a local URL,
         CloudShell publishes Web preview instructions, and DevContainer publishes VS
@@ -1339,7 +1381,9 @@ function Initialize-SetupWebHost {
         [Parameter()][switch]$NoBrowser,
         [Parameter()][ValidateSet('Local', 'CloudShell', 'DevContainer')][string]$BrowserAccess = 'Local',
         [Parameter()][string]$LauncherWorkingDirectory,
-        [Parameter()][switch]$NoLauncherHandshake
+        [Parameter()][switch]$NoLauncherHandshake,
+        [Parameter()][switch]$AllowRemoteConnections,
+        [Parameter()][string]$RemoteAddress
     )
 
     $existingWebHost = Get-SetupWebHost
@@ -1361,7 +1405,7 @@ function Initialize-SetupWebHost {
     $serverType = Get-SetupWebServerType
     $server = [System.Activator]::CreateInstance($serverType)
     try {
-        $server.Start($Port)
+        $server.Start($Port, [bool]$AllowRemoteConnections)
     }
     catch {
         throw "Could not start the local setup web server on port $Port. $($_.Exception.Message)"
@@ -1377,7 +1421,17 @@ function Initialize-SetupWebHost {
     $server.SetAsset('/app.js', 'application/javascript; charset=utf-8', (Get-SetupWebUiAsset -Name 'app.js'))
     $server.SetBinaryAsset('/logo.png', 'image/png', (Get-SetupWebLogo))
 
-    $url = "http://127.0.0.1:$($server.Port)/?token=$token"
+    $hostName = if ($AllowRemoteConnections) {
+        if ([string]::IsNullOrWhiteSpace($RemoteAddress)) { Get-SetupRemoteBrowserHostName } else { $RemoteAddress.Trim() }
+    }
+    else { '127.0.0.1' }
+    if ($AllowRemoteConnections) {
+        $parsedAddress = $null
+        if (-not [System.Net.IPAddress]::TryParse($hostName, [ref]$parsedAddress) -or $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+            throw "RemoteAddress '$hostName' must be a valid IPv4 address."
+        }
+    }
+    $url = "http://$hostName`:$($server.Port)/?token=$token"
     $launcherDirectory = if (-not [string]::IsNullOrWhiteSpace($LauncherWorkingDirectory)) {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LauncherWorkingDirectory)
     }
@@ -1400,7 +1454,6 @@ function Initialize-SetupWebHost {
             Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
         }
     }
-
     $webHost = [pscustomobject]@{
         Server               = $server
         Port                 = [int]$server.Port
@@ -1439,6 +1492,9 @@ function Initialize-SetupWebHost {
     }
 
     Enable-SetupWebOverride
+    if ($AllowRemoteConnections) {
+        Microsoft.PowerShell.Utility\Write-Warning 'Remote browser access is enabled. Keep the tokenized URL private; anyone who has the URL can operate this setup session.'
+    }
     Add-SetupWebActivity -Text "Started $Provider setup in the browser." -Tone 'success'
     Publish-SetupWebState -Force
     Write-SetupLauncherHandshake -Force
@@ -1451,6 +1507,7 @@ function Initialize-SetupWebHost {
         Microsoft.PowerShell.Utility\Write-Host 'Stop setup and run it with -Console to use the console menu instead.' -ForegroundColor DarkGray
         Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
     }
+
     elseif ($BrowserAccess -eq 'DevContainer') {
         Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is ready in the development container on port $($webHost.Port)." -ForegroundColor Green
         Microsoft.PowerShell.Utility\Write-Host "  1. In the VS Code Ports panel, check that port $($webHost.Port) is forwarded." -ForegroundColor Yellow
@@ -1946,6 +2003,37 @@ function Publish-SetupWebPrompt {
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
     Publish-SetupWebState -Force
     return [string]$Prompt['id']
+}
+
+function Invoke-SetupDashboardWeb {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][scriptblock]$Refresh,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][scriptblock]$ActionHandler
+    )
+
+    while ($true) {
+        $snapshot = & $Refresh
+        if ($null -eq $snapshot) {
+            throw "Could not load the $Title dashboard."
+        }
+
+        $prompt = Get-SetupWebPromptBase -Kind 'dashboard' -Title $Title -Eyebrow 'Project dashboard' -Blocks @()
+        $prompt['snapshot'] = $snapshot
+        $prompt['actions'] = @(
+            [ordered]@{ id = 'refresh'; label = 'Refresh dashboard'; kind = 'secondary'; enabled = $true }
+            [ordered]@{ id = 'return'; label = 'Return to setup'; kind = 'ghost'; enabled = $true }
+        )
+        $promptId = Publish-SetupWebPrompt -Prompt $prompt
+        $action = Read-SetupWebPromptAction -PromptId $promptId
+        if ($null -eq $action -or [string]$action.operation -eq 'return') {
+            return
+        }
+        if ($null -ne $ActionHandler -and [string]$action.operation -ne 'refresh') {
+            & $ActionHandler $action
+        }
+    }
 }
 
 function Get-SetupWebPendingGuidance {

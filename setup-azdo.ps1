@@ -77,6 +77,14 @@ prerequisite.
 .PARAMETER LauncherResultPath
 Required with LauncherMode SignIn or ListRepositories. Receives the operation result
 JSON; the file is separate from the browser setup handshake.
+.PARAMETER Dashboard
+PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
+The dashboard can also be opened from the setup menu.
+.PARAMETER AllowRemoteConnections
+Allow browsers on other machines to connect to the setup web host. The tokenized URL
+must be kept private. Has no effect when Console is specified.
+.PARAMETER RemoteAddress
+IPv4 address to advertise when AllowRemoteConnections is enabled.
 .EXAMPLE
 .\setup-azdo.ps1 -TenantId contoso.onmicrosoft.com -ALM4DataverseRef stable
 .EXAMPLE
@@ -113,6 +121,15 @@ param(
 
     [Parameter()]
     [switch]$PreviewOnly,
+
+    [Parameter()]
+    [switch]$Dashboard,
+
+    [Parameter()]
+    [switch]$AllowRemoteConnections,
+
+    [Parameter()]
+    [string]$RemoteAddress,
 
     [Parameter()]
     [switch]$Commit,
@@ -312,7 +329,11 @@ if ($webMode) {
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
             -Port $Port `
-            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
+            -LauncherWorkingDirectory $LauncherWorkingDirectory `
+            -NoLauncherHandshake:$NoLauncherHandshake `
+            -BrowserAccess $interfaceSelection.BrowserAccess `
+            -AllowRemoteConnections:$AllowRemoteConnections `
+            -RemoteAddress $RemoteAddress | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the
@@ -504,7 +525,7 @@ if ($LauncherMode -eq 'SignIn') {
 if ($guidedExistingRepository) {
     $script:existingSetupMode = $true
 }
-elseif ($ApplyConfig -or $useConfiguredSource) {
+elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
     $script:existingSetupMode = $true
 }
 else {
@@ -742,6 +763,56 @@ if ($useConfiguredSource) {
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
+}
+
+$dashboardRefresh = {
+    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+    $dashboardDefaultBranch = [string]$mainRepo.defaultBranch -replace '^refs/heads/', ''
+    if ([string]::IsNullOrWhiteSpace($dashboardDefaultBranch)) { $dashboardDefaultBranch = 'main' }
+    Get-AzDoDashboardSnapshot `
+        -Organization $orgName `
+        -Project ([string]$selectedProject.Name) `
+        -Repository $mainRepo `
+        -AccessToken $azDevOpsAccessToken `
+        -Configuration $dashboardConfig `
+        -DefaultBranch $dashboardDefaultBranch
+}
+$dashboardAction = {
+    param($action)
+    $snapshot = & $dashboardRefresh
+    $branchName = [string]$action.branch
+    $environmentName = [string]$action.environment
+    $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
+    Invoke-AzDoDashboardAction `
+        -Organization $orgName `
+        -Project ([string]$selectedProject.Name) `
+        -RepositoryName ([string]$mainRepo.Name) `
+        -Branch $branchName `
+        -AccessToken $azDevOpsAccessToken `
+        -Operation ([string]$action.operation) `
+        -ApprovalId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ApprovalId'))
+}
+if ($Dashboard) {
+    if ($webMode) {
+        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+    }
+    else {
+        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+    }
+    return
+}
+$initialSetupSteps += [pscustomobject]@{
+    Name = 'Show project dashboard'
+    IsOptional = $true
+    Summary = { 'Read-only branch, environment and deployment status' }
+    Action = {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+    }
 }
 
 if ($webMode) {
