@@ -59,6 +59,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             BuildValidationEnabled = $false
             BuildValidationEnvironmentName = ''
             ExistingBuildValidationEnvironment = $null
+            RepositoryHasCommittedHead = $true
         }
         $script:validationEnabled = $false
         Mock Write-Section {}
@@ -66,9 +67,18 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         if (Get-Command -Name Test-GitHubBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-GitHubBranchRequiresPullRequest { $null } }
         if (Get-Command -Name Test-AzDoBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-AzDoBranchRequiresPullRequest { $null } }
         Mock Write-SetupGuidance {}
-        Mock Show-KeyValueSummaryTable {}
-        Mock Show-BranchEnvironmentMappingTable {}
+        Mock Show-KeyValueSummaryTable {
+            if ($Heading -eq "Branch 'main'") {
+                $script:previewBranchSummary = $Values
+            }
+        }
+        Mock Show-BranchEnvironmentMappingTable {
+            $script:previewBranchMappings = @($BranchMappings)
+        }
         Mock Show-EnvironmentConfigurationTable {}
+        Mock Show-SetupSolutionCheckerSettings {}
+        Mock Show-SetupRuntimeDependencyTable {}
+        Mock Show-SetupBuildExportTuningTable {}
         Mock Confirm-SetupReviewAction {}
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.
@@ -76,6 +86,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
+            if ($SummaryAction) {
+                & $SummaryAction
+            }
         }
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
@@ -412,6 +425,21 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
     }
 
+    It 'includes DEV environment and publication details in the Azure preview' -Skip:($Provider -ne 'Azure DevOps') {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewBranchMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-main'
+        $script:previewBranchSummary['Publish mode'] | Should -Be 'main: direct commit for all branches'
+    }
+
+    It 'skips Azure branch-policy lookup for a repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:existingState.RepositoryHasCommittedHead = $false
+
+        $null = & $Wizard @script:wizardParameters
+
+        Should -Invoke Test-AzDoBranchRequiresPullRequest -Times 0 -Exactly
+    }
+
     It 'starts the branch and environment step complete for a complete saved configuration' {
         Mock Invoke-SetupWizard {
             $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
@@ -421,6 +449,29 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $null = & $Wizard @script:wizardParameters
 
         $script:branchStepIsComplete | Should -BeTrue
+    }
+
+    It 'keeps branch environment peers available from the warning callback' {
+        $script:peerIdentityConfirmation = $null
+        Mock Get-EnvironmentIdentityReuseWarning {
+            if (@($EnvironmentConfigurations).Count -gt 1) {
+                @('The service principal is shared by environments Dev-main and TEST.')
+            }
+        }
+        Mock Invoke-SetupWizard {
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $null = & $branchStep.Warning
+            $script:peerIdentityConfirmation = Confirm-EnvironmentIdentityReuse -EnvironmentState $script:dev
+            [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
+        }
+
+        try {
+            $null = & $Wizard @script:wizardParameters
+            $script:peerIdentityConfirmation | Should -BeFalse
+        }
+        finally {
+            Set-SetupEnvironmentPeerProvider -Provider $null
+        }
     }
 
     It 'starts the branch and environment step incomplete for <Scenario>' -ForEach @(
@@ -1410,6 +1461,71 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Publish-GitHubBranchSetupChange -Times 1 -Exactly -ParameterFilter {
             $ConfiguredBranch -eq 'main' -and @($DeployWorkflowBranchDefinitions).Count -eq 2
         }
+    }
+}
+
+Describe 'GitHub branch-aware setup apply' {
+    BeforeAll {
+        $repositoryRoot = Split-Path $PSScriptRoot -Parent
+        $ast = Get-SetupProviderAst -RepositoryRoot $repositoryRoot -EntryPoint 'setup-github.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    It 'loads existing configuration from the selected repository clone' {
+        $cloneRoot = Join-Path $TestDrive 'github-apply'
+        $script:existingConfigurationPath = $null
+        Mock Assert-SetupGitHubDeploymentStrategy {}
+        Mock Get-GitHubSetupRemovedBranchName { @() }
+        Mock Get-AlmSetupBuildValidationEnvironmentMap { [ordered]@{} }
+        Mock Get-OptionalAlmConfigForSetup {
+            param($ConfigPath)
+            $script:existingConfigurationPath = $ConfigPath
+            [ordered]@{}
+        }
+        Mock Get-AlmSetupConfiguration { [ordered]@{} }
+        Mock Get-GitHubSetupDeployWorkflowDefinition { @() }
+        Mock Invoke-WithErrorHandling {
+            [pscustomobject]@{
+                BranchName = 'main'
+                TargetBranch = 'main'
+                PullRequestUrl = $null
+                Mode = 'Direct'
+                HasChanges = $true
+            }
+        }
+
+        $wizardState = [pscustomobject]@{
+            BranchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                BuildValidationEnabled = $false
+                BuildValidationEnvironmentConfiguration = $null
+                BuildValidationBaselineRelease = ''
+            })
+            UseImmutableWifSubject = $true
+            SolutionResult = $null
+            SolutionSourceBranch = $null
+            DataEntriesChanged = $false
+            SolutionCheckerSettingsConfigured = $false
+            AssetsAndHooksChanged = $false
+            BuildExportTuningChanged = $false
+            BuildExportTuning = $null
+            PublishPlan = [pscustomobject]@{ TargetBranch = 'main' }
+        }
+
+        Invoke-GitHubBranchAwareSetupApply `
+            -CloneRoot $cloneRoot `
+            -CopyRoot (Join-Path $repositoryRoot 'copy-to-your-repo') `
+            -DefaultBranch 'main' `
+            -ExistingSetupState ([pscustomobject]@{}) `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowReference 'stable' `
+            -PromotionMode 'manual-gate-tag' `
+            -WizardState $wizardState `
+            -ProviderOptions ([ordered]@{}) | Out-Null
+
+        $script:existingConfigurationPath | Should -Be (Join-Path $cloneRoot 'alm-config.psd1')
     }
 }
 

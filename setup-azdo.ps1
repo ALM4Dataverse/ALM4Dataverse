@@ -12,24 +12,29 @@ are published; cancelling publication does not roll back those resources.
 ApplyConfig reads the selected existing repository's committed alm-config.psd1,
 reviews generated changes and publishes them without editing settings or provisioning
 Azure DevOps pipelines, permissions or environment resources.
-Interactive setup opens the guided wizard in a local browser window. Console forces
-the console menu, and environments that cannot show the browser page fall back to it
-automatically. Azure Cloud Shell keeps the wizard and prints the port to expose with
-the Cloud Shell Web preview menu; development containers forward the setup port and
-print the address to open.
+Interactive setup opens the guided wizard in a local browser window unless NoBrowser
+is specified. Console forces the console menu, and environments that cannot show the
+browser page fall back to it automatically. Azure Cloud Shell keeps the wizard and
+prints the port to expose with the Cloud Shell Web preview menu; development containers
+forward the setup port and print the address to open.
 .NOTES
 Selected mutation helpers support ShouldProcess; the interactive installer as a whole
 does not provide a dry run.
 .PARAMETER TenantId
 Optional tenant hint for the initial Azure DevOps token acquisition.
 .PARAMETER UseDeviceAuthentication
-Retained for invocation compatibility; the current authentication flow does not use it.
+Selects device-code sign-in instead of opening a separate sign-in browser when setup
+needs an interactive sign-in. By default, setup uses browser sign-in when available
+and device code on hosts without a usable browser.
 .PARAMETER ALM4DataverseRef
 Upstream template ref. Releases supply a default; development resolves a local branch or
 commit after Git is available, falling back to stable.
 .PARAMETER Console
 Forces the console menu instead of the browser setup, for example when the browser
 page cannot be reached or the terminal is preferred.
+.PARAMETER NoBrowser
+Starts browser setup without launching a browser, for example when controlling the
+local setup page through automation.
 .PARAMETER Web
 Deprecated. Setup opens the browser setup by default, so this switch changes
 nothing; use Console to force the console menu.
@@ -48,7 +53,6 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .EXAMPLE
 .\setup-azdo.ps1 -ApplyConfig -PreviewOnly
 #>
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseDeviceAuthentication', Justification = 'Legacy installer switch retained for invocation compatibility; current authentication does not consume it.')]
 [CmdletBinding()]
 param(
     [Parameter()]
@@ -65,6 +69,9 @@ param(
 
     [Parameter()]
     [switch]$Console,
+
+    [Parameter()]
+    [switch]$NoBrowser,
 
     [Parameter()]
     [switch]$Web,
@@ -87,6 +94,8 @@ param(
     [Parameter()]
     [string]$RepositoryName
 )
+
+$script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 
 $resolveDevRefAfterGitIsAvailable = $false
 
@@ -180,6 +189,7 @@ if ($webMode) {
             -Title 'Azure DevOps setup' `
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
+            -NoBrowser:$NoBrowser `
             -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {

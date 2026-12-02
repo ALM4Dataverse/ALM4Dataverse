@@ -278,7 +278,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         -BranchStates $branchStates `
         -ProviderOptions $ProviderOptions `
         -ConfigurationSettings $ConfigurationSettings `
-        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
+        -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
     $solutions = if ($WizardState.SolutionData) { @($WizardState.SolutionData.Solutions) } else { $null }
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {

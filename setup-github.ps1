@@ -16,21 +16,26 @@
     or provisioning GitHub environments, secrets or other provider resources.
     Individual helpers support ShouldProcess, but the full wizard is not a dry run
     and changes across services are not rolled back together.
-    Interactive setup opens the guided wizard in a local browser window. Console
-    forces the console menu, and environments that cannot show the browser page fall
-    back to it automatically. Azure Cloud Shell keeps the wizard and prints the port
-    to expose with the Cloud Shell Web preview menu; development containers forward the
-    setup port and print the address to open.
+    Interactive setup opens the guided wizard in a local browser window unless
+    NoBrowser is specified. Console forces the console menu, and environments that
+    cannot show the browser page fall back to it automatically. Azure Cloud Shell
+    keeps the wizard and prints the port to expose with the Cloud Shell Web preview
+    menu; development containers forward the setup port and print the address to open.
 .PARAMETER TenantId
     Azure tenant identifier for provider setup. Ignored when ApplyConfig is specified.
 .PARAMETER UseDeviceAuthentication
-    Legacy invocation-compatible switch; current authentication does not consume it.
+    Selects device-code sign-in instead of opening a separate sign-in browser when
+    setup needs an interactive sign-in. By default, setup uses browser sign-in when
+    available and device code on hosts without a usable browser.
 .PARAMETER ALM4DataverseRef
     Upstream template ref. Releases inject a default; repository development resolves
     the current branch/commit after Git is available, with stable as a fallback.
 .PARAMETER Console
     Forces the console menu instead of the browser setup, for example when the browser
     page cannot be reached or the terminal is preferred.
+.PARAMETER NoBrowser
+    Starts browser setup without launching a browser, for example when controlling the
+    local setup page through automation.
 .PARAMETER Web
     Deprecated. Setup opens the browser setup by default, so this switch changes
     nothing; use Console to force the console menu.
@@ -55,7 +60,6 @@
     Development loads helper fragments from setup/. Release preparation embeds those
     fragments so the downloaded installer can run without a repository checkout.
 #>
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UseDeviceAuthentication', Justification = 'Legacy installer switch retained for invocation compatibility; current authentication does not consume it.')]
 [CmdletBinding()]
 param(
     [Parameter()]
@@ -74,6 +78,9 @@ param(
     [switch]$Console,
 
     [Parameter()]
+    [switch]$NoBrowser,
+
+    [Parameter()]
     [switch]$Web,
 
     [Parameter()]
@@ -85,6 +92,8 @@ param(
     [Parameter()]
     [string]$RepositoryFullName
 )
+
+$script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 
 $resolveDevRefAfterGitIsAvailable = $false
 
@@ -165,6 +174,7 @@ if ($webMode) {
             -Title 'GitHub Actions setup' `
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
+            -NoBrowser:$NoBrowser `
             -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {
@@ -785,6 +795,12 @@ $initialSetupSteps += [pscustomobject]@{
             Request-SetupWizardBack
         }
 
+        if ($updateKind -eq 'Seed') {
+            $script:sharedWorkflowRepositoryState.UpdateStrategy = 'Seed'
+            Write-Host "The empty shared workflow repository will be seeded from '$ALM4DataverseRef' when you apply changes." -ForegroundColor Yellow
+            return
+        }
+
         if (-not [bool]$script:sharedWorkflowRepositoryState.PendingUpdate) {
             $script:sharedWorkflowRepositoryState.UpdateStrategy = 'None'
             Write-Host "Shared workflow repository: $($script:sharedWorkflowRepositoryState.UpdateStatus)" -ForegroundColor Green
@@ -997,7 +1013,8 @@ $providerOptions = [ordered]@{
 $approvalsAvailable = [bool](Get-OptionalObjectPropertyValue -InputObject $environmentCapabilities -PropertyName 'ApprovalsAvailable')
 $branchCredentialsConfigured = @(
     $existingSetupState.BranchStates | Where-Object {
-        $_.DevEnvironmentConfiguration -or @($_.DeploymentEnvironments).Count -gt 0
+        (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'DevEnvironmentConfiguration') -or
+        @($_.DeploymentEnvironments).Count -gt 0
     }
 ).Count -gt 0
 $initialSetupSteps += [pscustomobject]@{

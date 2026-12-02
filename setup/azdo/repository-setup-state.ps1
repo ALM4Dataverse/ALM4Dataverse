@@ -1019,7 +1019,21 @@ function Get-AzDoRepositoryExistingSetupState {
     }
 
     $legacyConfigurationConversion = [pscustomobject]@{ Status = 'NotRequired'; BranchNames = @(); ErrorMessage = '' }
+    $repositoryHasCommittedHead = $true
     $needsLegacyConversion = -not $SkipProviderState -and (-not $existingConfiguration.Contains('branches') -or ($existingConfiguration.branches -is [System.Collections.IDictionary] -and $existingConfiguration.branches.Count -eq 0))
+    if ($needsLegacyConversion) {
+        $isGitWorkingTree = @(& git -C $RepoRoot rev-parse --is-inside-work-tree 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $isGitWorkingTree -notcontains 'true') {
+            throw 'Could not verify the Git working tree before reading legacy Azure DevOps setup state.'
+        }
+
+        # An empty repository has no legacy pipelines to convert; avoid a project-wide
+        # pipeline scan until the application repository has its first commit.
+        $null = & git -C $RepoRoot rev-parse --verify HEAD 2>$null
+        $repositoryHasCommittedHead = $LASTEXITCODE -eq 0
+        $needsLegacyConversion = $repositoryHasCommittedHead
+    }
+
     if ($needsLegacyConversion) {
         $legacyBaselineRelease = [string](Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $existingConfiguration -PropertyName 'buildValidation') -PropertyName 'baselineRelease')
         $legacyConfigurationConversion = Get-AzDoLegacyConfigurationConversion -RepoRoot $RepoRoot -ProjectName $ProjectName -DefaultBranch $DefaultBranch -TenantId $TenantId -RepositoryId $RepositoryId -LegacyBaselineRelease $legacyBaselineRelease
@@ -1148,6 +1162,7 @@ function Get-AzDoRepositoryExistingSetupState {
             ExistingBuildValidationEnvironment = $(if ($defaultBranchState) { $defaultBranchState.ExistingBuildValidationEnvironment } else { $null })
             ExistingConfiguration = $existingConfiguration
             LegacyConfigurationConversion = $legacyConfigurationConversion
+            RepositoryHasCommittedHead = [bool]$repositoryHasCommittedHead
         }
     }
 
@@ -1158,5 +1173,6 @@ function Get-AzDoRepositoryExistingSetupState {
         ExistingBuildValidationEnvironment = $null
         ExistingConfiguration = $existingConfiguration
         LegacyConfigurationConversion = $legacyConfigurationConversion
+        RepositoryHasCommittedHead = [bool]$repositoryHasCommittedHead
     }
 }

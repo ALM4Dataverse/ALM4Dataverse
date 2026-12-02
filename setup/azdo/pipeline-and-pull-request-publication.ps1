@@ -294,11 +294,12 @@ function Publish-AzDoRepoChange {
                 throw "Pull request creation failed: $pullRequestError The changes were pushed to '$($PublishPlan.BranchName)'. Open a pull request from that branch into '$($PublishPlan.TargetBranch)', or apply the changed files from the 'apply-config-files' artifact ($artifactDirectory) and commit them."
             }
 
-            if ($pullRequest -and $pullRequest._links -and $pullRequest._links.web -and $pullRequest._links.web.href) {
-                $pullRequestUrl = $pullRequest._links.web.href
-            }
-            elseif ($pullRequest -and $pullRequest.url) {
-                $pullRequestUrl = $pullRequest.url
+            if ($pullRequest) {
+                $webLinks = Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName '_links') -PropertyName 'web'
+                $pullRequestUrl = [string](Get-OptionalObjectPropertyValue -InputObject $webLinks -PropertyName 'href')
+                if ([string]::IsNullOrWhiteSpace($pullRequestUrl)) {
+                    $pullRequestUrl = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'url')
+                }
             }
         }
 
@@ -478,6 +479,12 @@ function Publish-AzDoBranchSetupChange {
         & git -c "http.extraheader=AUTHORIZATION: bearer $AccessToken" -c credential.interactive=never ls-remote --exit-code --heads origin $DefaultBranch 2>&1 | Out-Null
         $defaultBranchExistsOnOrigin = ($LASTEXITCODE -eq 0)
 
+        $publishBranchExistsOnOrigin = $false
+        if ($PublishPlan.Mode -eq 'PullRequest') {
+            & git show-ref --verify --quiet "refs/remotes/origin/$($PublishPlan.BranchName)" 2>$null
+            $publishBranchExistsOnOrigin = ($LASTEXITCODE -eq 0)
+        }
+
         $seedRef = if ($targetBranchExistsOnOrigin) {
             "origin/$ConfiguredBranch"
         }
@@ -528,7 +535,19 @@ function Publish-AzDoBranchSetupChange {
         $hasLocalHeadCommit = ($LASTEXITCODE -eq 0)
 
         if ($PublishPlan.Mode -eq 'PullRequest') {
-            $workingBaseRef = if ($targetBranchExistsOnOrigin) { "origin/$ConfiguredBranch" } elseif ($seedRef) { $seedRef } else { 'HEAD' }
+            # A prior Apply can push this branch before a later step fails; continue it rather than resetting its history.
+            $workingBaseRef = if ($publishBranchExistsOnOrigin) {
+                "origin/$($PublishPlan.BranchName)"
+            }
+            elseif ($targetBranchExistsOnOrigin) {
+                "origin/$ConfiguredBranch"
+            }
+            elseif ($seedRef) {
+                $seedRef
+            }
+            else {
+                'HEAD'
+            }
             & git checkout -B $PublishPlan.BranchName $workingBaseRef 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) {
                 throw "Failed to create or switch to working branch '$($PublishPlan.BranchName)'."

@@ -167,8 +167,9 @@ function Update-GitHubSharedWorkflowRepositoryState {
     PendingUpdate and UpdateStatus on RepositoryState so the menu and preview can disclose
     the update that Apply will perform.
     .PARAMETER UpdateStrategy
-    Update to perform when not using CheckOnly. FastForward, Rebase, Reset and LeaveUnchanged
-    are supported; an update is required by the current comparison when this is empty.
+    Update to perform when not using CheckOnly. Seed initializes an empty repository;
+    FastForward, Rebase, Reset and LeaveUnchanged apply to repositories with history.
+    An update is required by the current comparison when this is empty.
     .PARAMETER ContinueOnCheckError
     With CheckOnly, records a failed comparison as UpdateKind Error and returns the state.
     #>
@@ -322,6 +323,7 @@ function Get-GitHubSharedWorkflowRepositoryUpdateSummary {
     }
 
     switch ($updateStrategy) {
+        'Seed' { return "Seed from '$Reference' on apply" }
         'FastForward' { return "Fast-forward to '$Reference' on apply" }
         'Rebase' { return "Rebase onto '$Reference' on apply" }
         'Reset' { return "Reset to '$Reference' on apply" }

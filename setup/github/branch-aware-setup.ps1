@@ -215,7 +215,9 @@ function Invoke-GitHubBranchAwareSetup {
                 }
                 Warning = {
                     # Also registers the environment list the per-environment wizard compares against.
-                    Set-SetupEnvironmentPeerProvider -Provider { Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) }.GetNewClosure()
+                    $branchWizardState = $wizardState
+                    $getBranchStateEnvironmentConfigurationCommand = Get-SetupCommandBinding -Name Get-SetupBranchStateEnvironmentConfiguration
+                    Set-SetupEnvironmentPeerProvider -Provider { & $getBranchStateEnvironmentConfigurationCommand -BranchStates @($branchWizardState.BranchStates) }.GetNewClosure()
                     @(
                         @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)))
                         @(Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired)
@@ -1334,8 +1336,9 @@ function Invoke-GitHubBranchAwareSetup {
 
                         $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
                             [pscustomobject]@{
-                                BranchName   = [string]$_.BranchName
-                                Environments = @($_.DeploymentEnvironments)
+                                BranchName                  = [string]$_.BranchName
+                                DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
+                                Environments                 = @($_.DeploymentEnvironments)
                             }
                         })
                         $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {

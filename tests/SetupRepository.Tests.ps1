@@ -1254,6 +1254,57 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Should -Match 'No action needed'
     }
 
+    It 'seeds an existing empty GitHub shared repository from the selected upstream ref' -Skip:($Provider -ne 'GitHub') {
+        $script:sync = [pscustomobject]@{
+            IsEmpty = $true
+            UpstreamRef = 'upstream/stable'
+            UpstreamHash = 'seed-hash'
+            LocalHash = ''
+            MatchesCanonicalUpstreamDefault = $false
+            CanFastForward = $false
+            IsAhead = $false
+        }
+
+        $check = Invoke-GitHubSharedWorkflowRepositorySync `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -WorkRoot $TestDrive `
+            -UpstreamFullName owner/upstream `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -CheckOnly
+
+        $check.UpdateKind | Should -Be Seed
+        $check.PendingUpdate | Should -BeTrue
+        $check.Changed | Should -BeFalse
+        Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState @{
+            UpdateKind = 'Seed'
+            UpdateStatus = $check.UpdateStatus
+            PendingUpdate = $true
+            UpdateStrategy = 'Seed'
+        } -Reference stable | Should -Be "Seed from 'stable' on apply"
+
+        $result = Invoke-GitHubSharedWorkflowRepositorySync `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -WorkRoot $TestDrive `
+            -UpstreamFullName owner/upstream `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -UpdateStrategy Seed
+
+        $result.UpdateKind | Should -Be Seed
+        $result.PendingUpdate | Should -BeFalse
+        $result.Changed | Should -BeTrue
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+            $args -contains 'checkout' -and
+            $args -contains '-b' -and
+            $args -contains 'main' -and
+            $args -contains 'upstream/stable'
+        }
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' -and $args -contains 'main' }
+    }
+
     It 'applies a selected GitHub fast-forward strategy without prompting' -Skip:($Provider -ne 'GitHub') {
         $script:selectedSharedWorkflowRepo = [pscustomobject]@{
             nameWithOwner = 'owner/current'
@@ -1449,6 +1500,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $script:publishTargetExists = $true
             $script:publishDefaultExists = $true
             $script:publishHeadExists = $true
+            $script:publishPullRequestBranchExists = $false
             $script:publishFailureCommand = ''
             $script:publishExistingPr = $false
             $script:publishPlan = [pscustomobject]@{ Mode = 'Direct'; BranchName = 'release'; TargetBranch = 'release'; CommitMessage = 'Setup'; PullRequestTitle = 'Setup'; PullRequestDescription = 'Configure automation' }
@@ -1459,6 +1511,9 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
                 if ($args -contains 'ls-remote') {
                     $exists = if ($args[-1] -eq 'release') { $script:publishTargetExists } else { $script:publishDefaultExists }
                     if (-not $exists) { $global:LASTEXITCODE = 2 }
+                }
+                if ($args -contains 'show-ref') {
+                    if (-not $script:publishPullRequestBranchExists) { $global:LASTEXITCODE = 1 }
                 }
                 if ($args -contains 'rev-parse' -and -not $script:publishHeadExists) { $global:LASTEXITCODE = 1 }
                 if ($script:publishFailureCommand -and $args -contains $script:publishFailureCommand) { $global:LASTEXITCODE = 1 }
@@ -1578,6 +1633,96 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Should -Invoke gh -Times 1 -Exactly -ParameterFilter { $args -contains 'edit' }
             Should -Invoke gh -Times 0 -Exactly -ParameterFilter { $args -contains 'create' }
         }
+
+        It 'continues a previously pushed Azure DevOps pull-request branch without resetting its history' -Skip:($Provider -ne 'Azure DevOps') {
+            $script:publishPlan.Mode = 'PullRequest'
+            $script:publishPlan.BranchName = 'setup/release'
+            $script:publishPullRequestBranchExists = $true
+            $script:publishHasChanges = $false
+
+            $result = & $script:publicationHelper @script:publicationParameters
+
+            $result.HasChanges | Should -BeFalse
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '-B' -and
+                $args -contains 'setup/release' -and
+                $args -contains 'origin/setup/release'
+            }
+            Should -Invoke New-AzDoPullRequest -Times 0 -Exactly
+        }
+
+        It 'uses the Azure DevOps API URL when a pull-request response has no web link' -Skip:($Provider -ne 'Azure DevOps') {
+            $script:publishPlan.Mode = 'PullRequest'
+            $script:publishPlan.BranchName = 'setup/release'
+            Mock New-AzDoPullRequest { [pscustomobject]@{ url = 'https://example.invalid/_apis/pullRequests/7' } }
+
+            $result = & $script:publicationHelper @script:publicationParameters
+
+            $result.PullRequestUrl | Should -Be 'https://example.invalid/_apis/pullRequests/7'
+        }
+    }
+}
+
+Describe 'GitHub empty shared repository detection' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    BeforeEach {
+        $script:savedEmptyRepoExitCode = Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
+        $global:LASTEXITCODE = 0
+        $script:emptyRepoNativeGitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+        Mock git {
+            $gitOutput = & $script:emptyRepoNativeGitPath @args 2>&1
+            $gitExitCode = $LASTEXITCODE
+            $global:LASTEXITCODE = $gitExitCode
+            $gitOutput
+        }
+        Mock gh {
+            $cloneOutput = & $script:emptyRepoNativeGitPath clone $script:emptyRepoRemote ([string]$args[-1]) 2>&1
+            $cloneExitCode = $LASTEXITCODE
+            $global:LASTEXITCODE = $cloneExitCode
+            if ($cloneExitCode -ne 0) {
+                throw "Failed to clone the local empty repository: $cloneOutput"
+            }
+            $cloneOutput
+        }
+        Mock Resolve-UpstreamGitRemoteSource { '' }
+    }
+
+    AfterEach {
+        if ($script:savedEmptyRepoExitCode) { $global:LASTEXITCODE = $script:savedEmptyRepoExitCode.Value }
+        else { Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'detects an empty GitHub shared repository before selecting a default branch' {
+        $script:emptyRepoRemote = Join-Path $TestDrive 'empty-shared.git'
+        $script:emptyRepoUpstream = Join-Path $TestDrive 'upstream'
+        $workRoot = Join-Path $TestDrive 'shared-work'
+        & $script:emptyRepoNativeGitPath init --bare --initial-branch=main $script:emptyRepoRemote | Out-Null
+        & $script:emptyRepoNativeGitPath init --initial-branch=stable $script:emptyRepoUpstream | Out-Null
+        & $script:emptyRepoNativeGitPath -C $script:emptyRepoUpstream config user.name 'ALM4Dataverse E2E'
+        & $script:emptyRepoNativeGitPath -C $script:emptyRepoUpstream config user.email 'e2e@example.invalid'
+        Set-Content -LiteralPath (Join-Path $script:emptyRepoUpstream 'template.txt') -Value 'shared workflow template' -NoNewline
+        & $script:emptyRepoNativeGitPath -C $script:emptyRepoUpstream add template.txt
+        & $script:emptyRepoNativeGitPath -C $script:emptyRepoUpstream commit -m 'Add shared workflow template' | Out-Null
+
+        $result = Get-GitHubForkSyncState `
+            -ForkFullName owner/shared `
+            -WorkRoot $workRoot `
+            -UpstreamGitSource $script:emptyRepoUpstream `
+            -UpstreamFullName owner/upstream `
+            -Reference stable `
+            -DefaultBranch main
+
+        $result.IsEmpty | Should -BeTrue
+        $result.UpstreamRef | Should -Be 'upstream/stable'
+        $result.LocalHash | Should -Be ''
+        Should -Invoke gh -Times 1 -Exactly
     }
 }
 
@@ -1603,6 +1748,7 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
         Set-Content (Join-Path $script:discoveryRoot 'pipelines/BUILD.yml') "buildEnvironmentName: PipelineValue"
         Set-Content (Join-Path $script:discoveryRoot 'pipelines/DEPLOY-release.yml') "environmentName: PipelineValue"
         $script:discoveryEmpty = $false
+        $script:discoveryNoCommit = $false
         $script:syncFastForward = $false
         $script:syncAhead = $false
         $script:syncFailure = ''
@@ -1621,7 +1767,12 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
                 else { "environmentName: 'TEST'`nenvironmentName: 'Missing'`nbuildEnvironmentName: 'Build'" }
             }
             elseif ($args -contains 'ls-remote') { 'bbbb refs/heads/stable' }
-            elseif ($args -contains 'rev-parse') { if ($args[-1] -eq 'HEAD') { 'aaaa' } else { 'bbbb' } }
+            elseif ($args -contains 'rev-parse') {
+                if ($args -contains '--is-inside-work-tree') { 'true' }
+                elseif ($args[-1] -eq 'HEAD' -and $script:discoveryNoCommit) { $global:LASTEXITCODE = 128 }
+                elseif ($args[-1] -eq 'HEAD') { 'aaaa' }
+                else { 'bbbb' }
+            }
             elseif ($args -contains 'merge-base') {
                 $ancestor = if ($args[-2] -eq 'HEAD') { $script:syncFastForward } else { $script:syncAhead }
                 if (-not $ancestor) { $global:LASTEXITCODE = 1 }
@@ -1806,6 +1957,18 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
             $result.BranchStates.Count | Should -Be 0
         }
         $result.LegacyConfigurationConversion.Status | Should -Be 'NotRequired'
+    }
+
+    It 'skips legacy pipeline discovery for an Azure repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:discoveryNoCommit = $true
+
+        $result = Get-AzDoRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -ProjectName project -DefaultBranch main
+
+        $result.BranchStates.Count | Should -Be 0
+        $result.LegacyConfigurationConversion.Status | Should -Be 'NotRequired'
+        $result.RepositoryHasCommittedHead | Should -BeFalse
+        (Get-AzDoInitialBranchMapping -ExistingSetupState $result -DefaultBranch main)[0].BranchName | Should -Be 'main'
+        Should -Invoke Get-VSTeamBuildDefinition -Times 0 -Exactly
     }
 
     It 'reports a failed legacy conversion and continues with empty branch state' {

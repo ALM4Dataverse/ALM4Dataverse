@@ -1024,6 +1024,7 @@ Describe 'Browser change review and display helpers' {
         )
         $blocks = @(Get-SetupWebContentQueue)
         $blocks.Count | Should -Be 4
+        $blocks[1].rows[0][1] | Should -Be 'DEV'
         $blocks[1].rows[0][2] | Should -Be 'TEST, Production'
         $blocks[1].rows[0][3] | Should -Match 'v1.0.0'
         $blocks[3].rows[0][0] | Should -Be 'DEV'

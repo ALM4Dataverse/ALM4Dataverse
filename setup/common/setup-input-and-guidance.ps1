@@ -77,7 +77,16 @@ function Write-Section {
     $script:SetupCurrentSectionMessage = $Message
     Clear-SetupPromptDocContext
     $script:SetupGuidancePanelVisible = $false
-    [Spectre.Console.AnsiConsole]::Clear()
+    $interactive = $false
+    try {
+        $interactive = -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected
+    }
+    catch {
+        $interactive = $false
+    }
+    if ($interactive) {
+        [Spectre.Console.AnsiConsole]::Clear()
+    }
     Write-SetupDashboard -Message $Message
 
     if (
