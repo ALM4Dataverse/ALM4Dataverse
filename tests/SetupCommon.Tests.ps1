@@ -1865,6 +1865,37 @@ Describe 'Setup wizard navigation menu' {
         $script:wizardSelections.Count | Should -Be 0
     }
 
+    It 'warns when a selected identity is shared with another environment and lets the user keep or replace it' {
+        $peer = [pscustomobject]@{ ShortName = 'PROD'; Url = 'https://prod.example.com'; Credentials = [pscustomobject]@{ ApplicationId = 'shared-app'; TenantId = 't' }; ServiceAccountUPN = 'shared@example.com' }
+        Set-SetupEnvironmentPeerProvider -Provider { @($peer) }.GetNewClosure()
+        $script:identityAttempts = @(
+            [pscustomobject]@{ ApplicationId = 'shared-app'; TenantId = 't'; AuthType = 'WIF' },
+            [pscustomobject]@{ ApplicationId = 'own-app'; TenantId = 't'; AuthType = 'WIF' }
+        )
+        $script:identityAttemptIndex = 0
+        try {
+            # Steps 0-2, "Choose a different one" at the credential warning, step 3, "Keep it anyway" at the account warning, then Done.
+            foreach ($selection in @(0, 1, 2, 0, 3, 1, 0)) {
+                $script:wizardSelections.Enqueue($selection)
+            }
+
+            $result = Invoke-SetupEnvironmentConfigurationWizard `
+                -Title 'Configure deployment environment' `
+                -SelectDataverseEnvironmentAction { [pscustomobject]@{ FriendlyName = 'Test'; Url = 'https://test.example.com/' } } `
+                -SelectTargetNameAction { 'TEST' } `
+                -SelectCredentialsAction { $script:identityAttempts[$script:identityAttemptIndex++] } `
+                -SelectServiceAccountAction { 'Shared@example.com' }
+
+            $result.Credentials.ApplicationId | Should -Be 'own-app'
+            $result.ServiceAccountUPN | Should -Be 'Shared@example.com'
+            $script:identityAttemptIndex | Should -Be 2
+            $script:wizardSelections.Count | Should -Be 0
+        }
+        finally {
+            Set-SetupEnvironmentPeerProvider -Provider $null
+        }
+    }
+
     It 'keeps optional environment steps unavailable until the enable step is completed' {
         foreach ($selection in @(0, 0, 1, 2, 3, 4, 0)) {
             $script:wizardSelections.Enqueue($selection)

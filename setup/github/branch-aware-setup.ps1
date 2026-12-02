@@ -212,6 +212,11 @@ function Invoke-GitHubBranchAwareSetup {
                 SubItems = {
                     Get-SetupBranchMenuItem -BranchStates @($wizardState.BranchStates)
                 }
+                Warning = {
+                    # Also registers the environment list the per-environment wizard compares against.
+                    Set-SetupEnvironmentPeerProvider -Provider { Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) }.GetNewClosure()
+                    @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) -join ' '
+                }
                 Action = {
                     param($menuTarget)
                     $initialEditTarget = $menuTarget

@@ -571,6 +571,43 @@ function Assert-ValidTenantIdentifier {
     }
 }
 
+function Test-IsValidUserPrincipalName {
+    <#
+    .SYNOPSIS
+        Checks that a value has the syntax of a UPN (user@domain.tld).
+    .DESCRIPTION
+        Local syntax check only: it does not query Entra ID or Dataverse, so it cannot
+        confirm that the account exists or is licensed.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][string]$UserPrincipalName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($UserPrincipalName)) {
+        return $false
+    }
+
+    return ($UserPrincipalName.Trim() -match '^[^@\s]+@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$')
+}
+
+function Read-ServiceAccountUPN {
+    # Prompts until a non-empty value is entered and returns it trimmed. Validity is
+    # checked separately by Confirm-ServiceAccountUPN so the user can still continue.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    while ($true) {
+        $upn = [string](Read-TextWithDefault -Prompt 'Service Account UPN (for example: serviceaccount@contoso.com)')
+        if (-not [string]::IsNullOrWhiteSpace($upn)) {
+            return $upn.Trim()
+        }
+        Write-Warning 'Service Account UPN cannot be empty.'
+    }
+}
+
 function Get-Alm4DataverseDocumentationRef {
     # Explicit Ref wins over script ALM4DataverseRef; blank/missing state uses stable.
     # Refs are returned as supplied, without trimming, validation or URL encoding.

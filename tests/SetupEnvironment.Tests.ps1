@@ -698,17 +698,136 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         { Select-DataverseEnvironment -Prompt Select -ExcludeUrl https://dev.example.com } | Should -Throw
     }
 
-    It 'reuses existing or cached service-account ownership and validates manual input' {
+    It 'reuses existing or cached service-account ownership and re-asks after the user chooses to edit' {
+        Mock Confirm-ServiceAccountUPN { $UserPrincipalName -ne 'invalid' }
         Get-DataverseServiceAccountUPN -EnvironmentName TEST -ExistingValue existing@example.com | Should -Be existing@example.com
+        Should -Invoke Confirm-ServiceAccountUPN -Times 0 -Exactly
         Mock Select-FromMenu { 1 }
         Get-DataverseServiceAccountUPN -EnvironmentName TEST -ExistingServiceAccounts @('cached@example.com') | Should -Be cached@example.com
         Mock Select-FromMenu { 0 }
         $script:serviceInputs = [System.Collections.Generic.Queue[string]]::new()
         @('', 'invalid', 'manual@example.com') | ForEach-Object { $script:serviceInputs.Enqueue($_) }
         Mock Read-TextWithDefault { $script:serviceInputs.Dequeue() }
-        Get-DataverseServiceAccountUPN -EnvironmentName TEST | Should -Be manual@example.com
+        Get-DataverseServiceAccountUPN -EnvironmentName TEST -EnvironmentUrl https://test.example.com | Should -Be manual@example.com
+        Should -Invoke Confirm-ServiceAccountUPN -Times 1 -Exactly -ParameterFilter { $UserPrincipalName -eq 'invalid' -and $EnvironmentUrl -eq 'https://test.example.com' }
         Mock Select-FromMenu { $null }
         { Get-DataverseServiceAccountUPN -EnvironmentName TEST } | Should -Throw '*No service account selected*'
+    }
+
+    Context 'service-account validation' {
+        BeforeEach {
+            $script:sgId = '11111111-1111-1111-1111-111111111111'
+            $script:graphUser = [pscustomobject]@{ id = 'user-id'; accountEnabled = $true }
+            $script:graphRoles = @()
+            $script:graphPlans = @('DYN365_ENTERPRISE_PLAN1')
+            $script:graphGroups = @($script:sgId)
+            $script:bapGroup = $script:sgId
+            Mock Get-ServiceAccountAccessToken { 'token' }
+            Mock Invoke-ServiceAccountGraphGet {
+                switch -Wildcard ($Uri) {
+                    '*/users?*' { [pscustomobject]@{ value = @($script:graphUser | Where-Object { $_ }) } }
+                    '*directoryRole*' { [pscustomobject]@{ value = @($script:graphRoles) } }
+                    '*licenseDetails*' { [pscustomobject]@{ value = @([pscustomobject]@{ servicePlans = @($script:graphPlans | ForEach-Object { [pscustomobject]@{ servicePlanName = $_; provisioningStatus = 'Success' } }) }) } }
+                    '*api.bap.microsoft.com*' { [pscustomobject]@{ value = @([pscustomobject]@{ properties = [pscustomobject]@{ linkedEnvironmentMetadata = [pscustomobject]@{ instanceUrl = 'https://test.crm.dynamics.com/'; securityGroupId = $script:bapGroup } } }) } }
+                    '*memberOf*' { [pscustomobject]@{ value = @($script:graphGroups | ForEach-Object { [pscustomobject]@{ id = $_ } }) } }
+                }
+            }
+        }
+
+        It 'accepts a UPN syntax check and rejects malformed values' {
+            Test-IsValidUserPrincipalName -UserPrincipalName 'svc@contoso.com' | Should -BeTrue
+            Test-IsValidUserPrincipalName -UserPrincipalName 'svc@contoso' | Should -BeFalse
+            Test-IsValidUserPrincipalName -UserPrincipalName 'a b@contoso.com' | Should -BeFalse
+            Get-ServiceAccountValidationIssue -UserPrincipalName 'bad' | Should -Match 'valid UPN'
+            Should -Invoke Get-ServiceAccountAccessToken -Times 0 -Exactly
+        }
+
+        It 'reports nothing for an enabled, licensed user in the environment security group' {
+            @(Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' -EnvironmentUrl 'https://test.crm.dynamics.com').Count | Should -Be 0
+        }
+
+        It 'reports a missing or disabled user' {
+            $script:graphUser = $null
+            Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' | Should -Match 'No user with UPN'
+            $script:graphUser = [pscustomobject]@{ id = 'user-id'; accountEnabled = $false }
+            (Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com') -join "`n" | Should -Match 'disabled'
+        }
+
+        It 'reports missing or seeded-only licences but exempts Power Platform administrators' {
+            $script:graphPlans = @('POWERAPPS_O365_P2', 'DYN365_CDS_O365_P1')
+            (Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com') -join "`n" | Should -Match 'eligible Dynamics 365 or Power Platform licence'
+            $script:graphRoles = @([pscustomobject]@{ roleTemplateId = '11648597-926c-4cf3-9c36-bcebb0ba8dcc' })
+            @(Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' -EnvironmentUrl 'https://test.crm.dynamics.com').Count | Should -Be 0
+        }
+
+        It 'reports a user outside the environment security group and skips it when none is set' {
+            $script:graphGroups = @('22222222-2222-2222-2222-222222222222')
+            (Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' -EnvironmentUrl 'https://test.crm.dynamics.com') -join "`n" | Should -Match 'not a direct member'
+            $script:bapGroup = ''
+            @(Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' -EnvironmentUrl 'https://test.crm.dynamics.com').Count | Should -Be 0
+        }
+
+        It 'reports unverifiable checks instead of failing' {
+            Mock Get-ServiceAccountAccessToken { throw 'no token' }
+            Get-ServiceAccountValidationIssue -UserPrincipalName 'svc@contoso.com' | Should -Match 'Could not verify'
+        }
+
+        It 'lets the user edit or continue when there are findings' {
+            Mock Get-ServiceAccountValidationIssue { @('A problem') }
+            Mock Select-FromMenu { 0 }
+            Confirm-ServiceAccountUPN -UserPrincipalName 'svc@contoso.com' | Should -BeFalse
+            Mock Select-FromMenu { 1 }
+            Confirm-ServiceAccountUPN -UserPrincipalName 'svc@contoso.com' | Should -BeTrue
+            Mock Get-ServiceAccountValidationIssue { @() }
+            Confirm-ServiceAccountUPN -UserPrincipalName 'svc@contoso.com' | Should -BeTrue
+        }
+    }
+
+    Context 'identity reuse warning' {
+        BeforeEach {
+            $mk = { param($n, $url, $app, $upn) [pscustomobject]@{ ShortName = $n; Url = $url; Credentials = [pscustomobject]@{ ApplicationId = $app; TenantId = 't' }; ServiceAccountUPN = $upn } }
+            $script:envA = & $mk 'TEST' 'https://a.crm.dynamics.com' 'app1' 'a@contoso.com'
+            $script:envB = & $mk 'PROD' 'https://b.crm.dynamics.com/' 'app1' 'A@contoso.com'
+            $script:envC = & $mk 'UAT' 'https://c.crm.dynamics.com' 'app2' 'c@contoso.com'
+        }
+
+        It 'warns about a shared service principal and a shared service account' {
+            $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envB, $script:envC))
+            $warnings.Count | Should -Be 2
+            ($warnings -join "`n") | Should -Match 'service principal app1 is shared by environments (TEST, PROD|PROD, TEST)'
+            ($warnings -join "`n") | Should -Match 'service account'
+        }
+
+        It 'does not warn for distinct identities or the same environment listed twice' {
+            @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envC)).Count | Should -Be 0
+            @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations @($script:envA, $script:envA)).Count | Should -Be 0
+        }
+
+        It 'flattens every role of each branch state' {
+            $branch = [pscustomobject]@{
+                BranchName = 'main'
+                DevEnvironmentConfiguration = $script:envA
+                BuildValidationEnabled = $true
+                BuildValidationEnvironmentConfiguration = $script:envB
+                DeploymentEnvironments = @($script:envC)
+            }
+            @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($branch)).Count | Should -Be 3
+        }
+
+        It 'lets the user choose again or keep a shared identity during entry' {
+            Set-SetupEnvironmentPeerProvider -Provider { @($script:envA) }
+            try {
+                $state = $script:envB
+                Mock Select-FromMenu { 0 }
+                Confirm-EnvironmentIdentityReuse -EnvironmentState $state | Should -BeFalse
+                Mock Select-FromMenu { 1 }
+                Confirm-EnvironmentIdentityReuse -EnvironmentState $state | Should -BeTrue
+                Confirm-EnvironmentIdentityReuse -EnvironmentState $script:envC | Should -BeTrue
+            }
+            finally {
+                Set-SetupEnvironmentPeerProvider -Provider $null
+            }
+        }
     }
 
     It 'recognizes unprefixed repository variables and prefers active-environment values' -Skip:($Provider -ne 'GitHub') {

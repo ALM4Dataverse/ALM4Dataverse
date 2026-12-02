@@ -575,6 +575,7 @@ function Invoke-SetupWizard {
                 $stepMenuItems = @()
                 $stepMenuIndexes = @()
                 $stepMenuTargets = @()
+                $warningNotices = @()
                 $dimMenuItems = @()
                 $subItemStyles = @{}
                 $hasSubItems = $false
@@ -622,6 +623,9 @@ function Invoke-SetupWizard {
                             $warningValue = & $warningValue
                         }
                         $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+                        $warningNotices += $warningText
                     }
                     $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
                     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($completedSteps[$stepIndex]) { '✓' } elseif ($isOptionalStep) { '' } else { '•' }
@@ -814,6 +818,7 @@ function Invoke-SetupWizard {
                 if (-not $ReturnToCaller) {
                     $promptGuidanceLines += "$exitActionName asks for confirmation before ending setup without applying the pending changes."
                 }
+                $promptGuidanceLines = @($warningNotices | ForEach-Object { "Warning: $_" }) + $promptGuidanceLines
                 if (-not [string]::IsNullOrWhiteSpace($promptNotice)) {
                     $promptGuidanceLines = @($promptNotice) + $promptGuidanceLines
                 }
