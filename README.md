@@ -74,6 +74,13 @@ Not sure which platform? Read
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
 
+## How It Compares
+
+![Comparison of ALM4Dataverse, Power Platform Pipelines and hand-crafted Azure DevOps or GitHub pipelines across common Dataverse ALM capabilities, each marked as standard, by extension, or not present](docs/alm4dataverse-vs-power-platform-pipelines.drawio.png)
+
+For when each approach fits, see
+[Why should I use this instead of Power Platform Pipelines?](docs/faqs.md#why-should-i-use-this-instead-of-power-platform-pipelines).
+
 ## Documentation
 
 ### Set Up

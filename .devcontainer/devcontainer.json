@@ -28,7 +28,7 @@
   "mounts": [
     "source=${localWorkspaceFolder}/.devcontainer/git-common,target=${containerWorkspaceFolder}/.devcontainer/git-common,type=bind"
   ],
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg fonts-noto-mono",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install --no-install-recommends -y fonts-noto-mono",
   "customizations": {
     "vscode": {
       "extensions": [
