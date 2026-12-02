@@ -21,8 +21,15 @@ flowchart LR
     Source -->|IMPORT unmanaged| Dev
 ```
 
+ALM4Dataverse uses one `alm-config.psd1` file to describe how your application should
+be built and deployed. Guided setup provides visual editors for this file, or you can
+edit it manually. Setup generates your pipelines or workflows from the config. For
+later config edits, run the repository's `APPLY-CONFIG` pipeline or workflow to
+regenerate them.
+
 | Operation | Purpose | Result |
 | --- | --- | --- |
+| [APPLY-CONFIG](docs/config/pipelines.md#apply-config) | Apply committed `alm-config.psd1` changes | Regenerate the application's pipeline or workflow files from its configuration. |
 | [EXPORT](docs/usage/exporting-changes.md) | Capture development changes | Unpacked solution source, version updates, optional data, and a pushed commit. |
 | [BUILD](docs/usage/building-releases.md) | Package a selected source commit | Managed/unmanaged packages, configured assets, deployment scripts, and a dependency lock; optional checker and deployment validation. |
 | [DEPLOY](docs/usage/deploying.md) | Promote an existing successful build | Target settings applied during import, process ownership/activation, hooks, and deployment history. No rebuild. |
@@ -42,7 +49,13 @@ only for the choices it needs; pass `-Console` when you prefer the console menu.
 - [Quickstart: GitHub Actions](docs/getting-started/quickstart-github.md)
 - [Quickstart: Azure DevOps](docs/getting-started/quickstart-azdo.md)
 
-![Interactive walkthrough of the ALM4Dataverse browser setup: sign-in, project and repository selection, shared repository update strategy, branch environments, authentication, manual app-creation instructions, existing-app validation, preview, apply, and GitHub support](docs/setup/screenshots/setup-walkthrough.gif)
+Preview setup's proposed file changes before applying them. The menu shows where to
+configure the application, and the review screen lets you inspect the generated changes.
+
+<p align="center">
+  <img src="docs/setup/screenshots/github-menu-existing-repository.png" alt="GitHub Actions setup menu with configuration sections and Preview changes and Apply changes buttons" width="49%">
+  <img src="docs/setup/screenshots/github-setup-change-review.png" alt="Setup change review listing modified, deleted, and added workflow files before applying" width="49%">
+</p>
 
 Not sure which platform? Read
 [Should I use Azure DevOps or GitHub?](docs/faqs.md#should-i-use-azure-devops-or-github)
