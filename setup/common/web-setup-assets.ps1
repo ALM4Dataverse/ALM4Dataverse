@@ -1,4 +1,4 @@
-# Shared library: dot-sourced by setup-common.ps1 and embedded into release installers.
+﻿# Shared library: dot-sourced by setup-common.ps1 and embedded into release installers.
 # The browser assets are embedded so released setup installers remain a single file.
 function Get-SetupWebUiAsset {
     <#
