@@ -1336,8 +1336,9 @@ function Invoke-GitHubBranchAwareSetup {
 
                         $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
                             [pscustomobject]@{
-                                BranchName   = [string]$_.BranchName
-                                Environments = @($_.DeploymentEnvironments)
+                                BranchName                  = [string]$_.BranchName
+                                DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
+                                Environments                 = @($_.DeploymentEnvironments)
                             }
                         })
                         $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {
