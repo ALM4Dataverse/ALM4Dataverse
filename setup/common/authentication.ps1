@@ -1745,8 +1745,8 @@ function Read-SetupEntraIdApplicationCredential {
         $authTypePromptNotice = $null
         while ($null -eq $authTypeSelection) {
             $authTypeGuidance = @(
-                'Choose the authentication mode for the validated App Registration.',
-                'Methods that are not configured on the application are not offered.'
+                'Choose how pipelines sign in to Dataverse as this app registration (the deployment app).',
+                'Workload identity federation (WIF) is strongly recommended. Methods not set up on the application are not offered.'
             )
             if ($dimAuthTypeItems.Count -gt 0) {
                 $authTypeGuidance += 'Workload identity federation needs permission to manage credentials on this App Registration. Ask an Entra administrator or choose client-secret authentication.'
@@ -1754,10 +1754,20 @@ function Read-SetupEntraIdApplicationCredential {
             if ($authTypePromptNotice) {
                 $authTypeGuidance = @($authTypePromptNotice) + $authTypeGuidance
             }
+            $authTypeItemHelp = @{}
+            foreach ($authTypeItem in $authTypeItems) {
+                if ($authTypeItem.StartsWith($wifLabel)) {
+                    $authTypeItemHelp[$authTypeItem] = 'Recommended. No password to store, rotate or leak.'
+                }
+                elseif ($authTypeItem -eq $secretLabel) {
+                    $authTypeItemHelp[$authTypeItem] = 'Uses a password (client secret) that expires and must be stored safely. Choose this only if WIF is not possible.'
+                }
+            }
             $authTypeSelection = Select-FromMenu `
                 -Title 'Select authentication type' `
                 -Items $authTypeItems `
                 -DimItems $dimAuthTypeItems `
+                -ItemHelp $authTypeItemHelp `
                 -PromptGuidanceLines $authTypeGuidance `
                 -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
                 -PromptGuidanceRef $PromptGuidanceRef

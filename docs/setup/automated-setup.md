@@ -118,10 +118,17 @@ For GitHub, review **Configure GitHub deployment strategy** first. Its choices c
 credential storage and promotion; available approvals depend on your GitHub plan. See
 the [credential and promotion reference](../config/github-secrets.md#approach-comparison).
 
-Open **Configure branches, dev and deployment envs**:
+Open **Choose branches and environments**:
 
 1. For a new repository, choose a branch strategy. For a simple start, choose `main only`.
    Existing repositories use their saved mappings. Setup does not create branch policies.
+   Setup checks whether the default branch requires pull requests. If it does, `main only`
+   is marked as not recommended, and the step shows a warning while the repository has only
+   `main` or `main` has a DEV environment, because exports and deployments commit
+   directly to a branch. Choose `main + develop` and put DEV on `develop`. If setup cannot
+   read the branch rules, it shows no warning.
+
+   ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes.

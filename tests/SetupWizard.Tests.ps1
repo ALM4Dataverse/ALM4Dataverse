@@ -62,6 +62,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         $script:validationEnabled = $false
         Mock Write-Section {}
+        # Branch protection lookups would call the provider; the orchestration tests do not need them.
+        if (Get-Command -Name Test-GitHubBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-GitHubBranchRequiresPullRequest { $null } }
+        if (Get-Command -Name Test-AzDoBranchRequiresPullRequest -ErrorAction SilentlyContinue) { Mock Test-AzDoBranchRequiresPullRequest { $null } }
         Mock Write-SetupGuidance {}
         Mock Show-KeyValueSummaryTable {}
         Mock Show-BranchEnvironmentMappingTable {}
@@ -411,7 +414,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
     It 'starts the branch and environment step complete for a complete saved configuration' {
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0].IsComplete)
+            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 
@@ -426,7 +429,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     ) {
         & $Prepare
         Mock Invoke-SetupWizard {
-            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0].IsComplete)
+            $script:branchStepIsComplete = [bool](@($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0].IsComplete)
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
 
@@ -442,7 +445,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             [pscustomobject]@{ BranchName = 'release'; Environments = @($script:target); ExistingDevEnvironment = $null }
         )
         Mock Invoke-SetupWizard {
-            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
             $script:branchMenuItems = @(& $branchStep.SubItems)
             [pscustomobject]@{ BranchStates = @(); PublishResults = @() }
         }
@@ -762,9 +765,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         $script:setupWizardSteps | Should -Contain 'Advanced'
         $script:setupWizardStepSummary['Advanced'] | Should -Match 'PAC CLI'
-        if ($Provider -eq 'Azure DevOps') {
-            $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
-        }
+        $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
     }
 
     It 'preserves committed runtime dependencies when the editor is unchanged' {
@@ -910,7 +911,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
             Should -BeGreaterThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Define shared repository update strategy'))
         [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
-            Should -BeLessThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Configure branches, dev and deployment envs'))
+            Should -BeLessThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Choose branches and environments'))
     }
 
     It 'requires mutable state when GitHub shared workflow configuration is empty' -Skip:($Provider -ne 'GitHub') {
@@ -1301,7 +1302,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:incompleteWarning = @()
         Mock Write-Host { $script:incompleteWarning += [string]$Object }
         Mock Invoke-SetupWizard {
-            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
+            $branchStep = @($Steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
             $script:branchMenuItems = @(& $branchStep.SubItems)
             try {
                 & $branchStep.Action | Out-Null
@@ -1348,8 +1349,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupWizard {
             $steps = @($Steps)
             $script:optionalStepNames = @($steps.Name)
-            $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Configure branches, dev and deployment envs' })[0]
-            $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure organization and Power Platform settings' })[0]
+            $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
+            $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure environment settings' })[0]
             $script:optionalSolutionsStep = @($steps | Where-Object { $_.Name -eq 'Configure solutions' })[0]
             $script:optionalCheckerStep = @($steps | Where-Object { $_.Name -eq 'Configure Solution Checker' })[0]
             $script:optionalComponentStep = @($steps | Where-Object { $_.Name -eq 'Configure plug-ins, Code Apps and web resources' })[0]
@@ -1383,13 +1384,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker') |
-            Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure organization and Power Platform settings'))
+            Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure environment settings'))
     }
 
     It 'keeps per-branch environment settings inside the branch and environment step' {
         $null = & $Wizard @script:wizardParameters
 
-        $script:setupWizardSteps | Should -Contain 'Configure branches, dev and deployment envs'
+        $script:setupWizardSteps | Should -Contain 'Choose branches and environments'
         $script:setupWizardSteps | Should -Not -Contain 'Continue DEV access'
         $script:setupWizardSteps | Should -Not -Contain 'Configure DEV environments'
         $script:setupWizardSteps | Should -Not -Contain 'Configure deployment environments'

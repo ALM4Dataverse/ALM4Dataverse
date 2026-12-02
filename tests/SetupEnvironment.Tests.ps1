@@ -783,6 +783,91 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         }
     }
 
+    Context 'pull request required warnings' {
+        BeforeEach {
+            $dev = [pscustomobject]@{ ShortName = 'Dev-main'; Url = 'https://dev.crm.dynamics.com' }
+            $script:mainOnlyWithDev = [pscustomobject]@{ BranchName = 'main'; DevEnvironmentConfiguration = $dev; ExistingDevEnvironment = $null; DeploymentEnvironments = @() }
+            $script:mainNoDev = [pscustomobject]@{ BranchName = 'main'; DevEnvironmentConfiguration = $null; ExistingDevEnvironment = $null; DeploymentEnvironments = @() }
+            $script:developState = [pscustomobject]@{ BranchName = 'develop'; DevEnvironmentConfiguration = $dev; ExistingDevEnvironment = $null; DeploymentEnvironments = @() }
+        }
+
+        It 'warns about a main only layout and a DEV environment on main when PRs are required' {
+            $warnings = @(Get-BranchStrategyWarning -BranchStates @($script:mainOnlyWithDev) -DefaultBranch 'main' -PullRequestsRequired $true)
+            $warnings.Count | Should -Be 2
+            ($warnings -join ' ') | Should -Match 'only manages that branch'
+            ($warnings -join ' ') | Should -Match 'DEV environment'
+        }
+
+        It 'does not warn for a develop and main layout or when PRs are not required or unknown' {
+            @(Get-BranchStrategyWarning -BranchStates @($script:mainNoDev, $script:developState) -DefaultBranch 'main' -PullRequestsRequired $true).Count | Should -Be 0
+            @(Get-BranchStrategyWarning -BranchStates @($script:mainOnlyWithDev) -DefaultBranch 'main' -PullRequestsRequired $false).Count | Should -Be 0
+            @(Get-BranchStrategyWarning -BranchStates @($script:mainOnlyWithDev) -DefaultBranch 'main' -PullRequestsRequired $null).Count | Should -Be 0
+        }
+
+        It 'warns in the branch strategy prompt when main requires pull requests' {
+            $script:strategyGuidance = $null
+            Mock Write-Section {}
+            Mock Show-BranchEnvironmentMappingTable {}
+            Mock Write-Warning {}
+            Mock Select-FromMenu {
+                if ($Items -contains 'Done') { return [array]::IndexOf($Items, 'Done') }
+                $script:strategyGuidance = $PromptGuidanceLines
+                $script:strategyItems = $Items
+                return 1
+            }
+            $null = Select-BranchEnvironmentMapping -IsNewRepository -PullRequestsRequired $true -DefaultBranch 'main'
+            $script:strategyGuidance[0] | Should -Match '^Warning: pull requests are required'
+            $script:strategyItems[0] | Should -Match 'not recommended'
+        }
+
+        It 'detects required pull requests from rulesets and classic protection' -Skip:($Provider -ne 'GitHub') {
+            $script:ghRules = @([pscustomobject]@{ type = 'pull_request' })
+            $script:ghProtection = $null
+            $script:ghFail = $false
+            Mock Invoke-GhApi {
+                if ($script:ghFail) { throw 'boom' }
+                if ($Endpoint -like '*rules/branches*') { return $script:ghRules }
+                return $script:ghProtection
+            }
+            Test-GitHubBranchRequiresPullRequest -Owner 'o' -Repo 'r' -Branch 'main' | Should -BeTrue
+            $script:ghRules = @()
+            $script:ghProtection = [pscustomobject]@{ required_approving_review_count = 1 }
+            Test-GitHubBranchRequiresPullRequest -Owner 'o' -Repo 'r' -Branch 'main' | Should -BeTrue
+            $script:ghProtection = $null
+            Test-GitHubBranchRequiresPullRequest -Owner 'o' -Repo 'r' -Branch 'main' | Should -BeFalse
+            $script:ghFail = $true
+            Test-GitHubBranchRequiresPullRequest -Owner 'o' -Repo 'r' -Branch 'main' | Should -BeNullOrEmpty
+        }
+
+        It 'detects a blocking minimum reviewers policy in Azure DevOps' -Skip:($Provider -ne 'Azure DevOps') {
+            $script:policyEnabled = $true
+            $script:policyBlocking = $true
+            $script:policyFail = $false
+            Mock Invoke-RestMethod {
+                if ($script:policyFail) { throw 'denied' }
+                [pscustomobject]@{ value = @([pscustomobject]@{ type = [pscustomobject]@{ id = 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd' }; isEnabled = $script:policyEnabled; isBlocking = $script:policyBlocking }) }
+            }
+            $policyArgs = @{ OrganizationName = 'org'; ProjectName = 'p'; RepositoryId = 'id'; Branch = 'main'; AccessToken = 'token' }
+            Test-AzDoBranchRequiresPullRequest @policyArgs | Should -BeTrue
+            $script:policyBlocking = $false
+            Test-AzDoBranchRequiresPullRequest @policyArgs | Should -BeFalse
+            $script:policyFail = $true
+            Test-AzDoBranchRequiresPullRequest @policyArgs | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'menu item help' {
+        It 'returns help for known setup steps and nothing for unknown ones' {
+            Get-SetupStepHelpText -Name 'Configure data' | Should -Match 'lookup values'
+            Get-SetupStepHelpText -Name 'Unknown step' | Should -Be ''
+        }
+        It 'adds one guidance line for each item that has help' {
+            $lines = @(Add-SetupItemHelpGuidance -PromptGuidanceLines @('Intro.') -Items @('A', 'B') -ItemHelp @{ A = 'Does A.' })
+            $lines | Should -Be @('Intro.', 'A: Does A.')
+            @(Add-SetupItemHelpGuidance -PromptGuidanceLines @('Intro.') -Items @('A')).Count | Should -Be 1
+        }
+    }
+
     Context 'identity reuse warning' {
         BeforeEach {
             $mk = { param($n, $url, $app, $upn) [pscustomobject]@{ ShortName = $n; Url = $url; Credentials = [pscustomobject]@{ ApplicationId = $app; TenantId = 't' }; ServiceAccountUPN = $upn } }

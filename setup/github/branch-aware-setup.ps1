@@ -32,8 +32,6 @@ function Invoke-GitHubBranchAwareSetup {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested template-fetch callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoFullName', Justification = 'Captured by the nested branch publication and Apply actions.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoOwner', Justification = 'Captured by the nested branch editor and environment callbacks.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepoName', Justification = 'Captured by the nested branch editor and environment callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RequiredReviewerIds', Justification = 'Captured by the nested review action.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SkipChangeReview', Justification = 'Captured by the nested change-review action.')]
     [CmdletBinding()]
@@ -96,6 +94,8 @@ function Invoke-GitHubBranchAwareSetup {
     }
 
     $initialBranchMappings = @(Get-GitHubInitialBranchMapping -ExistingSetupState $ExistingSetupState -DefaultBranch $DefaultBranch -NewRepository:$IsNewRepository)
+    # Offline apply-config runs skip provider reads, so the requirement stays unknown there.
+    $pullRequestsRequired = if ($ApplyConfig) { $null } else { Test-GitHubBranchRequiresPullRequest -Owner $RepoOwner -Repo $RepoName -Branch $DefaultBranch }
     $branchStates = @()
     foreach ($mapping in $initialBranchMappings) {
         $branchName = [string]$mapping.BranchName
@@ -206,7 +206,8 @@ function Invoke-GitHubBranchAwareSetup {
 
         $branchSetupSteps = @(
             [pscustomobject]@{
-                Name = 'Configure branches, dev and deployment envs'
+                Name = 'Choose branches and environments'
+                Help = Get-SetupStepHelpText -Name 'Choose branches and environments'
                 HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 IsComplete = $branchStepIsComplete
                 SubItems = {
@@ -215,7 +216,10 @@ function Invoke-GitHubBranchAwareSetup {
                 Warning = {
                     # Also registers the environment list the per-environment wizard compares against.
                     Set-SetupEnvironmentPeerProvider -Provider { Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) }.GetNewClosure()
-                    @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) -join ' '
+                    @(
+                        @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)))
+                        @(Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired)
+                    ) -join ' '
                 }
                 Action = {
                     param($menuTarget)
@@ -245,6 +249,8 @@ function Invoke-GitHubBranchAwareSetup {
                             -Ref $ALM4DataverseRef `
                             -InitialEditTarget $initialEditTarget `
                             -IsNewRepository:$IsNewRepository `
+                            -PullRequestsRequired $pullRequestsRequired `
+                            -DefaultBranch $DefaultBranch `
                             -EditDevEnvironmentScriptBlock {
                                 param($allMappings, $mappingToEdit, $environmentNameToEdit)
 
@@ -769,7 +775,7 @@ function Invoke-GitHubBranchAwareSetup {
                         $incompleteEnvironmentSummary = @($incompleteDeploymentEnvironments | ForEach-Object {
                             "$($_.BranchName)/$($_.EnvironmentName): $($_.MissingParts -join ', ')"
                         }) -join '; '
-                        Write-Host "Complete these GitHub deployment environment settings before applying changes: $incompleteEnvironmentSummary. Select each listed environment under 'Configure branches, dev and deployment envs'." -ForegroundColor Yellow
+                        Write-Host "Complete these GitHub deployment environment settings before applying changes: $incompleteEnvironmentSummary. Select each listed environment under 'Choose branches and environments'." -ForegroundColor Yellow
                         # Return to the navigation menu without completing this step; each environment remains directly selectable.
                         & $requestSetupWizardBackCommand
                     }
@@ -777,6 +783,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure solutions'
+                Help = Get-SetupStepHelpText -Name 'Configure solutions'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
                 InputSignature = {
@@ -877,6 +884,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure Solution Checker'
+                Help = Get-SetupStepHelpText -Name 'Configure Solution Checker'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
                 InputSignature = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
@@ -891,7 +899,8 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
-                Name = 'Configure organization and Power Platform settings'
+                Name = 'Configure environment settings'
+                Help = Get-SetupStepHelpText -Name 'Configure environment settings'
                 HelpDocRelativePath = 'docs/setup/configuration-settings.md'
                 IsOptional = $true
                 InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
@@ -913,6 +922,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
+                Help = Get-SetupStepHelpText -Name 'Configure plug-ins, Code Apps and web resources'
                 HelpDocRelativePath = 'docs/config/alm-config.md'
                 IsOptional = $true
                 InputSignature = {
@@ -988,6 +998,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure data'
+                Help = Get-SetupStepHelpText -Name 'Configure data'
                 HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
                 IsOptional = $true
                 InputSignature = {
@@ -1059,6 +1070,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Configure assets and hooks'
+                Help = Get-SetupStepHelpText -Name 'Configure assets and hooks'
                 HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
                 IsOptional = $true
                 InputSignature = {
@@ -1107,7 +1119,9 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Advanced'
+                Help = Get-SetupStepHelpText -Name 'Advanced'
                 HelpDocRelativePath = 'docs/config/github-secrets.md'
+                IsOptional = $true
                 InputSignature = {
                     $credentialParts = @(
                         foreach ($branchState in @($wizardState.BranchStates)) {
@@ -1182,6 +1196,7 @@ function Invoke-GitHubBranchAwareSetup {
                         [pscustomobject]@{
                             Name = 'GitHub OIDC subject format'
                             IsComplete = $true
+                            IsOptional = $true
                             Summary = {
                                 if ($wizardState.UseImmutableWifSubject) { 'Immutable subjects' } else { 'Legacy subjects' }
                             }.GetNewClosure()
@@ -1212,6 +1227,7 @@ function Invoke-GitHubBranchAwareSetup {
                         [pscustomobject]@{
                             Name = 'Configuration ownership'
                             IsComplete = $true
+                            IsOptional = $true
                             Summary = {
                                 Get-SetupConfigurationOwnershipSummary -Ownership @(
                                     Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
@@ -1236,6 +1252,7 @@ function Invoke-GitHubBranchAwareSetup {
             },
             [pscustomobject]@{
                 Name = 'Preview changes'
+                Help = Get-SetupStepHelpText -Name 'Preview changes'
                 HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 Action = {
                     # Preview cannot report a thrown validation error the way Apply does,

@@ -1896,6 +1896,30 @@ Describe 'Setup wizard navigation menu' {
         }
     }
 
+    It 'shows the help of the next incomplete step in the console guidance' {
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(0)
+        $steps = @([pscustomobject]@{ Name = 'Configure'; Help = 'Explains the step.'; Action = {} })
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:wizardPromptGuidanceLines[0] | Should -Contain 'Next - Configure: Explains the step.'
+    }
+
+    It 'never marks an optional step as complete in the console menu' {
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(0)
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; Action = {}; IsComplete = $true }
+            [pscustomobject]@{ Name = 'Extras'; Action = {}; IsComplete = $true; IsOptional = $true }
+        )
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:wizardMenuItems[0] | Should -Contain 'Extras - Configured'
+        $script:wizardMenuItems[0] | Should -Not -Contain '✓ Extras - Configured'
+    }
+
     It 'asks before applying when steps have warnings and returns to the menu when the user goes back' {
         $script:applied = 0
         $steps = @([pscustomobject]@{ Name = 'Configure'; Action = {}; Warning = { 'Something is not ideal.' } })

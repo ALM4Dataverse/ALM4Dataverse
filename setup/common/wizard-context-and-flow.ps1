@@ -609,7 +609,7 @@ function Invoke-SetupWizard {
                         }
                     }
                     elseif ($completedSteps[$stepIndex] -and $subItems.Count -eq 0) {
-                        $summaryText = 'Complete'
+                        $summaryText = if ($stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional) { 'Configured' } else { 'Complete' }
                     }
                     $summaryText = ($summaryText -replace '\s+', ' ').Trim()
                     if ([string]::IsNullOrWhiteSpace($summaryText)) {
@@ -628,7 +628,7 @@ function Invoke-SetupWizard {
                         $warningNotices += $warningText
                     }
                     $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
-                    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($completedSteps[$stepIndex]) { '✓' } elseif ($isOptionalStep) { '' } else { '•' }
+                    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($isOptionalStep) { '' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }
                     $statusPrefix = if ([string]::IsNullOrWhiteSpace($statusLabel)) { '' } else { "$statusLabel " }
 
                     $lockedAfterCompletion = (
@@ -819,6 +819,14 @@ function Invoke-SetupWizard {
                     $promptGuidanceLines += "$exitActionName asks for confirmation before ending setup without applying the pending changes."
                 }
                 $promptGuidanceLines = @($warningNotices | ForEach-Object { "Warning: $_" }) + $promptGuidanceLines
+                if ($nextStepIndex -ge 0) {
+                    $nextProperties = @($Steps[$nextStepIndex].PSObject.Properties.Name)
+                    if ($nextProperties -contains 'Help' -and $Steps[$nextStepIndex].Help) {
+                        $nextHelp = $Steps[$nextStepIndex].Help
+                        if ($nextHelp -is [scriptblock]) { $nextHelp = & $nextHelp }
+                        $promptGuidanceLines = @("Next - $($stepNames[$nextStepIndex]): $(([string]$nextHelp -replace '\s+', ' ').Trim())") + $promptGuidanceLines
+                    }
+                }
                 if (-not [string]::IsNullOrWhiteSpace($promptNotice)) {
                     $promptGuidanceLines = @($promptNotice) + $promptGuidanceLines
                 }
@@ -1106,6 +1114,36 @@ function Confirm-SetupWizardApplyWarning {
         -Items @('Go back and review', "Continue with $ApplyActionName anyway") `
         -PromptGuidanceLines (@($Warning | ForEach-Object { "Warning: $_" }))
     return ($choice -eq 1)
+}
+
+function Get-SetupStepHelpText {
+    <#
+    .SYNOPSIS
+        Returns the short plain-language help shown for a setup step.
+    .DESCRIPTION
+        One place for the wording so the GitHub flow, the Azure DevOps flow and the
+        screenshot capture tool never drift apart. Returns an empty string for a step
+        that has no help.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    $help = @{
+        'Choose branches and environments'                 = 'Choose which branches hold your solutions, the development environment each one works in, and the environments it deploys to.'
+        'Configure solutions'                              = 'Optional. Choose the Dataverse solutions to keep in source control and the order they are deployed in.'
+        'Configure Solution Checker'                       = 'Optional. Set up the solution checker, an automated Power Platform quality scan that runs on your solutions during builds.'
+        'Configure environment settings'                   = 'Optional. Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.'
+        'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App and web resource source code lives so it is built and added to your solution.'
+        'Configure data'                                   = 'Optional. Choose Dataverse table rows, such as lookup values, to keep in the repository and load into each environment.'
+        'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'
+        'Advanced'                                         = 'Tool versions, speed and timeouts. The defaults suit most teams, so change these only if you need to.'
+        'Preview changes'                                  = 'See the files and changes setup would make before anything is applied. This is optional and changes nothing.'
+    }
+    if ($help.ContainsKey($Name)) { return [string]$help[$Name] }
+    return ''
 }
 
 function Write-SetupWizardApplyFailure {

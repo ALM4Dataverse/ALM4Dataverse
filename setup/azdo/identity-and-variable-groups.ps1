@@ -527,9 +527,12 @@ function Get-PowerPlatformSCCredential {
                     "Service Principal with Secret (traditional)"
                 )
                 $authTypeSelection = Select-FromMenu -Title "Select authentication type for the new service connection" -Items $authTypeItems -PromptGuidanceLines @(
-                    'Choose between workload identity federation and client-secret authentication.',
-                    'Workload identity federation is recommended when supported.'
-                ) -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' -PromptGuidanceRef $ALM4DataverseRef
+                    'A service connection is the identity that pipelines use to sign in to your Dataverse environments.',
+                    'Workload identity federation (WIF) is strongly recommended. Pipelines prove who they are without a password, so there is no secret to leak or expire.'
+                ) -ItemHelp @{
+                    $authTypeItems[0] = 'Recommended. No password to store, rotate or leak.'
+                    $authTypeItems[1] = 'Uses a password (client secret) that expires and must be stored safely. Choose this only if WIF is not possible.'
+                } -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' -PromptGuidanceRef $ALM4DataverseRef
                 if ($null -eq $authTypeSelection) { throw "No authentication type selected." }
 
                 $authType = if ($authTypeSelection -eq 1) { 'Secret' } else { 'WIF' }

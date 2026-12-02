@@ -29,8 +29,6 @@ function Invoke-AzDoBranchAwareSetup {
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'allMappings', Justification = 'Required first positional argument in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SelectedProject', Justification = 'Captured by the nested wizard actions.')]
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'OrganizationName', Justification = 'Captured by the nested wizard actions.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TenantId', Justification = 'Captured by the nested wizard actions.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'SkipChangeReview', Justification = 'Captured by the nested change-review action.')]
     [CmdletBinding()]
@@ -86,6 +84,15 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     $initialBranchMappings = @(Get-AzDoInitialBranchMapping -ExistingSetupState $existingSetupState -DefaultBranch $DefaultBranch -NewRepository:$IsNewRepository)
+    # Offline apply-config runs skip provider reads, so the requirement stays unknown there.
+    $pullRequestsRequired = if ($ApplyConfig) { $null } else {
+        Test-AzDoBranchRequiresPullRequest `
+            -OrganizationName $OrganizationName `
+            -ProjectName ([string]$SelectedProject.Name) `
+            -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Id')) `
+            -Branch $DefaultBranch `
+            -AccessToken $AccessToken
+    }
     $branchStates = @()
     foreach ($selectedBranchMapping in $initialBranchMappings) {
         $branchName = [string]$selectedBranchMapping.BranchName
@@ -179,7 +186,8 @@ function Invoke-AzDoBranchAwareSetup {
 
     $branchSetupSteps = @(
         [pscustomobject]@{
-            Name = 'Configure branches, dev and deployment envs'
+            Name = 'Choose branches and environments'
+            Help = Get-SetupStepHelpText -Name 'Choose branches and environments'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsComplete = $branchStepIsComplete
             SubItems = {
@@ -188,7 +196,10 @@ function Invoke-AzDoBranchAwareSetup {
             Warning = {
                 # Also registers the environment list the per-environment wizard compares against.
                 Set-SetupEnvironmentPeerProvider -Provider { Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) }.GetNewClosure()
-                @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) -join ' '
+                @(
+                    @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)))
+                    @(Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired)
+                ) -join ' '
             }
             Action = {
                 param($menuTarget)
@@ -219,6 +230,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -Ref $ALM4DataverseRef `
                     -InitialEditTarget $initialEditTarget `
                     -IsNewRepository:$IsNewRepository `
+                    -PullRequestsRequired $pullRequestsRequired `
+                    -DefaultBranch $DefaultBranch `
                     -EditDevEnvironmentScriptBlock {
                         param($allMappings, $mappingToEdit, $environmentNameToEdit)
 
@@ -528,6 +541,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure solutions'
+            Help = Get-SetupStepHelpText -Name 'Configure solutions'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
             InputSignature = {
@@ -631,6 +645,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure Solution Checker'
+            Help = Get-SetupStepHelpText -Name 'Configure Solution Checker'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
             InputSignature = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
@@ -645,7 +660,8 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
-            Name = 'Configure organization and Power Platform settings'
+            Name = 'Configure environment settings'
+            Help = Get-SetupStepHelpText -Name 'Configure environment settings'
             HelpDocRelativePath = 'docs/setup/configuration-settings.md'
             IsOptional = $true
             InputSignature = { Get-SetupConfigurationSettingsSummary -Settings $wizardState.ConfigurationSettings }
@@ -667,6 +683,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure plug-ins, Code Apps and web resources'
+            Help = Get-SetupStepHelpText -Name 'Configure plug-ins, Code Apps and web resources'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
             InputSignature = {
@@ -741,6 +758,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure data'
+            Help = Get-SetupStepHelpText -Name 'Configure data'
             HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
             IsOptional = $true
             InputSignature = {
@@ -812,6 +830,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Configure assets and hooks'
+            Help = Get-SetupStepHelpText -Name 'Configure assets and hooks'
             HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
             IsOptional = $true
             InputSignature = {
@@ -859,6 +878,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Advanced'
+            Help = Get-SetupStepHelpText -Name 'Advanced'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
@@ -883,6 +903,7 @@ function Invoke-AzDoBranchAwareSetup {
                 $ownershipStep = [pscustomobject]@{
                     Name = 'Configuration ownership'
                     IsComplete = $true
+                    IsOptional = $true
                     Summary = {
                         Get-SetupConfigurationOwnershipSummary -Ownership @(
                             Get-SetupConfigurationOwnership -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
@@ -904,6 +925,7 @@ function Invoke-AzDoBranchAwareSetup {
         },
         [pscustomobject]@{
             Name = 'Preview changes'
+            Help = Get-SetupStepHelpText -Name 'Preview changes'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             Action = {
                 # Preview cannot report a thrown validation error the way Apply does,

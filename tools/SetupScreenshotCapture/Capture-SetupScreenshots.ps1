@@ -383,6 +383,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'branch-strategy-pull-requests-required'
+            Provider = 'common'
+            ExpectedText = 'not recommended: pull requests are required for main'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'branch-name'
             Provider = 'common'
             ExpectedText = 'Branch name'
@@ -961,7 +968,7 @@ function Get-CaptureScene {
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
                 [ordered]@{ waitText = 'Add a data entry'; timeoutMs = 15000 }
-                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Advanced settings - max parallel data jobs: 4' }
             )
             WebWaitText = 'Data scheduling settings'
         },
@@ -977,7 +984,7 @@ function Get-CaptureScene {
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
                 [ordered]@{ waitText = 'Add a data entry'; timeoutMs = 15000 }
-                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Advanced settings - max parallel data jobs: 4' }
                 [ordered]@{ waitText = 'Data scheduling settings'; timeoutMs = 15000 }
                 [ordered]@{ clickText = 'Max parallel data jobs' }
             )
@@ -2536,7 +2543,7 @@ switch ($scene) {
     'azdo-apply-changes' {
         $completedSteps = @(
             [pscustomobject]@{
-                Name = 'Configure branches, dev and deployment envs'
+                Name = 'Choose branches and environments'
                 SubItems = @(Get-SetupBranchMenuItem -BranchStates @($script:existingRepositoryBranchMenuStates))
                 IsComplete = $true
                 Action = {}
@@ -2559,7 +2566,7 @@ switch ($scene) {
     'github-apply-changes' {
         $completedSteps = @(
             [pscustomobject]@{
-                Name = 'Configure branches, dev and deployment envs'
+                Name = 'Choose branches and environments'
                 SubItems = @(Get-SetupBranchMenuItem -BranchStates @($script:existingRepositoryBranchMenuStates))
                 IsComplete = $true
                 Action = {}
@@ -2580,6 +2587,7 @@ switch ($scene) {
                 Name = 'Advanced'
                 Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
         )
@@ -2672,7 +2680,7 @@ switch ($scene) {
             )
         }
         $solutionSteps = @(
-            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
             [pscustomobject]@{
                 Name = 'Configure solutions'
                 IsOptional = $true
@@ -2710,7 +2718,7 @@ switch ($scene) {
     }
     'component-mapping-main-menu' {
         $steps = @(
-            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
             [pscustomobject]@{
                 Name = 'Configure plug-ins, Code Apps and web resources'
@@ -2786,7 +2794,7 @@ switch ($scene) {
     }
     'solution-checker-configuration' {
         $steps = @(
-            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = 'main: contoso_core, contoso_sales'; IsComplete = $true; Action = {} }
             [pscustomobject]@{
                 Name = 'Configure Solution Checker'
@@ -2794,7 +2802,7 @@ switch ($scene) {
                 IsOptional = $true
                 Action = {}
             }
-            [pscustomobject]@{ Name = 'Configure organization and Power Platform settings'; Summary = 'No organization or Power Platform settings configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure environment settings'; Summary = 'No organization or Power Platform settings configured'; IsOptional = $true; Action = {} }
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
@@ -2854,7 +2862,7 @@ switch ($scene) {
     }
     'assets-and-hooks-menu' {
         $steps = @(
-            [pscustomobject]@{ Name = 'Configure branches, dev and deployment envs'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure data'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
             [pscustomobject]@{
@@ -3036,30 +3044,35 @@ switch ($scene) {
                 Name = 'GitHub OIDC subject format'
                 Summary = 'Legacy subjects'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'PAC CLI version'
                 Summary = 'Shared default (2.16.1)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'Node.js version'
                 Summary = 'Shared default (26)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'PowerShell module dependencies'
                 Summary = '2 shared module(s)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'NuGet dependencies'
                 Summary = '1 shared package(s)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
@@ -3077,6 +3090,7 @@ switch ($scene) {
                         data = @()
                     }))
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -3106,24 +3120,28 @@ switch ($scene) {
                 Name = 'PAC CLI version'
                 Summary = 'Shared default (2.16.1)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'Node.js version'
                 Summary = 'Shared default (26)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'PowerShell module dependencies'
                 Summary = '2 shared module(s)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
                 Name = 'NuGet dependencies'
                 Summary = '1 shared package(s)'
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
@@ -3139,6 +3157,7 @@ switch ($scene) {
                         data = @()
                     }))
                 IsComplete = $true
+IsOptional = $true
                 Action = {}
             }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -3242,6 +3261,7 @@ switch ($scene) {
                     Name = 'GitHub OIDC subject format'
                     Summary = 'Legacy subjects'
                     IsComplete = $true
+IsOptional = $true
                     Action = $oidcPrompt
                 }
             )
@@ -3277,7 +3297,7 @@ switch ($scene) {
         $isGitHubSetup = $scene.StartsWith('github-', [StringComparison]::Ordinal)
         $isSharedRepositoryUnavailable = $scene -like '*unavailable-shared-repository'
         $isExistingRepository = $scene -like '*existing-repository' -or $isSharedRepositoryUnavailable
-        $branchStepName = 'Configure branches, dev and deployment envs'
+        $branchStepName = 'Choose branches and environments'
         $branchStates = if ($isExistingRepository) {
             $script:existingRepositoryBranchMenuStates
         }
@@ -3294,7 +3314,7 @@ switch ($scene) {
             @(
                 $branchStepName,
                 'Configure solutions',
-                'Configure organization and Power Platform settings',
+                'Configure environment settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
@@ -3305,7 +3325,7 @@ switch ($scene) {
             @(
                 $branchStepName,
                 'Configure solutions',
-                'Configure organization and Power Platform settings',
+                'Configure environment settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
@@ -3433,6 +3453,7 @@ switch ($scene) {
                 }
                 $step = [pscustomobject]@{
                     Name = $stepName
+                    Help = Get-SetupStepHelpText -Name $stepName
                     Summary = $stepSummary
                     Action = {}
                 }
@@ -3446,7 +3467,7 @@ switch ($scene) {
                         -NotePropertyName 'IsComplete' `
                         -NotePropertyValue (Test-BranchEnvironmentConfigurationComplete -BranchStates @($branchStates))
                 }
-                elseif ($stepName -eq 'Configure organization and Power Platform settings') {
+                elseif ($stepName -eq 'Configure environment settings') {
                     Add-Member `
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
@@ -3482,6 +3503,9 @@ switch ($scene) {
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupDataMenuItems -Entries $sampleDataEntries)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Advanced') {
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 $step
@@ -3555,6 +3579,9 @@ switch ($scene) {
     }
     'branch-strategy' {
         Select-BranchEnvironmentMapping -InitialBranchMappings @() -IsNewRepository -Ref $script:ALM4DataverseRef
+    }
+    'branch-strategy-pull-requests-required' {
+        Select-BranchEnvironmentMapping -InitialBranchMappings @() -IsNewRepository -PullRequestsRequired $true -DefaultBranch 'main' -Ref $script:ALM4DataverseRef
     }
     'branch-name' {
         $mainBranch = [pscustomobject]@{
