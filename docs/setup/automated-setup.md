@@ -118,10 +118,17 @@ For GitHub, review **Configure GitHub deployment strategy** first. Its choices c
 credential storage and promotion; available approvals depend on your GitHub plan. See
 the [credential and promotion reference](../config/github-secrets.md#approach-comparison).
 
-Open **Configure branches, dev and deployment envs**:
+Open **Choose branches and environments**:
 
 1. For a new repository, choose a branch strategy. For a simple start, choose `main only`.
    Existing repositories use their saved mappings. Setup does not create branch policies.
+   Setup checks whether the default branch requires pull requests. If it does, `main only`
+   is marked as not recommended, and the step shows a warning while the repository has only
+   `main` or `main` has a DEV environment, because exports and deployments commit
+   directly to a branch. Choose `main + develop` and put DEV on `develop`. If setup cannot
+   read the branch rules, it shows no warning.
+
+   ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes.
@@ -172,7 +179,13 @@ Preview does not change the repository or target environments. It is optional;
 ![GitHub setup change summary and review menu](./screenshots/github-setup-change-review.png)
 
 Choose **Apply changes** to publish the files and perform the remaining operations. If
-Apply fails, correct the problem and retry; successful operations are not rolled back.
+any step still shows a warning, such as a deployment app or service account shared by
+several environments, setup lists the warnings first. Choose **Go back and review** to
+return to the steps, or continue to apply anyway.
+
+![Warnings listed before applying changes](./screenshots/github-apply-warnings.png)
+
+If Apply fails, correct the problem and retry; successful operations are not rolled back.
 Review and merge any pull request before continuing.
 
 ## After Setup

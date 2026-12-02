@@ -293,6 +293,19 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts.Count | Should -Be 0
     }
 
+    It 'shows per-item help under the browser menu choices' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 0 })
+        Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two') -ItemHelp @{ One = 'First option.' } | Should -Be 0
+        $script:publishedPrompts[0].items[0].hint | Should -Be 'First option.'
+        $script:publishedPrompts[0].items[1].hint | Should -Be ''
+    }
+
+    It 'projects step help into the browser step view' {
+        $step = [pscustomobject]@{ Name = 'Configure'; Help = 'Does a thing.'; Action = {} }
+        $view = Get-SetupWebWizardStepView -Step $step -Index 0 -Complete $false -Locked $false -FurthestStepIndex 0 -RequireSequentialSteps $false -CurrentStepIndex 0
+        $view.help | Should -Be 'Does a thing.'
+    }
+
     It 'returns the selected menu index and records the choice' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
         Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two', 'Three') -PromptGuidanceLines @('Pick one.') | Should -Be 1
@@ -829,6 +842,26 @@ Describe 'Browser setup wizard' {
         $view.steps[2].statusLabel | Should -Be 'Not started'
     }
 
+    It 'never shows an optional step as next or complete' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Optional done'; IsOptional = $true; Summary = 'Set'; Action = {} }
+            [pscustomobject]@{ Name = 'Optional current'; IsOptional = $true; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Optional' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($true, $false)) `
+            -LockedSteps ([bool[]]@($false, $false)) `
+            -FurthestStepIndex 1 `
+            -CurrentStepIndex 1 `
+            -RequireSequentialSteps $false `
+            -Actions @()
+        $view.steps[0].statusLabel | Should -Be ''
+        $view.steps[0].complete | Should -BeFalse
+        $view.steps[1].statusLabel | Should -Be ''
+        $view.steps[1].active | Should -BeFalse
+    }
+
     It 'keeps sub-item depth for grouped browser rendering' {
         $steps = @(
             [pscustomobject]@{
@@ -994,6 +1027,17 @@ Describe 'Browser change review and display helpers' {
         $blocks[1].rows[0][2] | Should -Be 'TEST, Production'
         $blocks[1].rows[0][3] | Should -Match 'v1.0.0'
         $blocks[3].rows[0][0] | Should -Be 'DEV'
+        $blocks[3].Contains('note') | Should -BeFalse
+    }
+
+    It 'adds a note to the browser environment plan when identities are shared' {
+        $shared = [pscustomobject]@{ ApplicationId = 'app'; TenantId = 't'; AuthType = 'WIF'; Name = 'app' }
+        Show-SetupWebEnvironmentConfigurationTable -EnvironmentConfigurations @(
+            [pscustomobject]@{ ShortName = 'TEST'; FriendlyName = 'Test'; Url = 'https://test.example.com'; Credentials = $shared; ServiceAccountUPN = 'a@example.com' },
+            [pscustomobject]@{ ShortName = 'PROD'; FriendlyName = 'Prod'; Url = 'https://prod.example.com'; Credentials = $shared; ServiceAccountUPN = 'a@example.com' }
+        )
+        $block = @(Get-SetupWebContentQueue)[-1]
+        $block.note | Should -Match 'Warning:'
     }
 
     It 'renders a changed and an unchanged file diff' {

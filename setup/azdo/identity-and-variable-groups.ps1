@@ -527,9 +527,12 @@ function Get-PowerPlatformSCCredential {
                     "Service Principal with Secret (traditional)"
                 )
                 $authTypeSelection = Select-FromMenu -Title "Select authentication type for the new service connection" -Items $authTypeItems -PromptGuidanceLines @(
-                    'Choose between workload identity federation and client-secret authentication.',
-                    'Workload identity federation is recommended when supported.'
-                ) -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' -PromptGuidanceRef $ALM4DataverseRef
+                    'A service connection is the identity that pipelines use to sign in to your Dataverse environments.',
+                    'Workload identity federation (WIF) is strongly recommended. Pipelines prove who they are without a password, so there is no secret to leak or expire.'
+                ) -ItemHelp @{
+                    $authTypeItems[0] = 'Recommended. No password to store, rotate or leak.'
+                    $authTypeItems[1] = 'Uses a password (client secret) that expires and must be stored safely. Choose this only if WIF is not possible.'
+                } -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' -PromptGuidanceRef $ALM4DataverseRef
                 if ($null -eq $authTypeSelection) { throw "No authentication type selected." }
 
                 $authType = if ($authTypeSelection -eq 1) { 'Secret' } else { 'WIF' }
@@ -654,12 +657,16 @@ function Get-PowerPlatformSCCredential {
 
 function Get-DataverseServiceAccountUPN {
     # Returns an existing/cached or manually entered ownership UPN; cancellation throws.
-    # The manual check is format-only, not a directory, role or licensing verification.
+    # An existing value is returned as is. Cached and new values are checked by
+    # Confirm-ServiceAccountUPN (Entra user, licence, environment security group for
+    # EnvironmentUrl); on findings the user can edit, returning to the menu, or continue.
     [CmdletBinding()]
     param(
         [Parameter()][array]$ExistingServiceAccounts,
         [Parameter()][string]$EnvironmentName,
-        [Parameter()][string]$ExistingValue
+        [Parameter()][string]$ExistingValue,
+        [Parameter()][string]$EnvironmentUrl,
+        [Parameter()][string]$TenantId
     )
 
     $menuItems = @()
@@ -683,42 +690,39 @@ function Get-DataverseServiceAccountUPN {
         }
     }
 
-    $selection = Select-FromMenu `
-        -Title "Select Dataverse Service Account for '$EnvironmentName'" `
-        -Items $menuItems `
-        -PromptGuidanceLines @(
-            'The service account owns flow activation and needs a license plus the System Administrator role.',
-            'Keep it separate from a personal admin account so automation ownership stays stable.',
-            "Choose the service account UPN that will own flow activation and runtime ownership for '$EnvironmentName'.",
-            'Reusing an existing service account keeps ownership consistent across runs; entering a new one changes who owns activated processes.'
-        ) `
-        -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
-        -PromptGuidanceRef $ALM4DataverseRef
-    if ($null -eq $selection) { throw "No service account selected." }
+    while ($true) {
+        $selection = Select-FromMenu `
+            -Title "Select Dataverse Service Account for '$EnvironmentName'" `
+            -Items $menuItems `
+            -PromptGuidanceLines @(
+                'The service account owns flow activation and needs a license plus the System Administrator role.',
+                'Keep it separate from a personal admin account so automation ownership stays stable.',
+                "Choose the service account UPN that will own flow activation and runtime ownership for '$EnvironmentName'.",
+                'Reusing an existing service account keeps ownership consistent across runs; entering a new one changes who owns activated processes. Best practice is a different service account for each environment.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
+            -PromptGuidanceRef $ALM4DataverseRef
+        if ($null -eq $selection) { throw "No service account selected." }
 
-    $action = $menuActions[$selection]
+        $action = $menuActions[$selection]
 
-    if ($action.Type -eq 'Cached' -or $action.Type -eq 'Existing') {
-        return $action.UPN
-    }
-    else { # Manual
-        Write-Host ""
-        Write-Host "IMPORTANT: The service account must be licenced with an appropriate D365/PowerApps/etc licence for your use-case." -ForegroundColor Yellow
-        Write-Host ""
+        if ($action.Type -eq 'Existing') {
+            return $action.UPN
+        }
 
-        while ($true) {
-            $upn = Read-TextWithDefault -Prompt 'Service Account UPN (for example: serviceaccount@contoso.com)'
-            if ([string]::IsNullOrWhiteSpace($upn)) {
-                Write-Warning "Service Account UPN cannot be empty. Please try again."
-                continue
-            }
-            # Basic UPN format validation
-            if ($upn -match '^[^@]+@[^@]+\.[^@]+$') {
-                return $upn
-            }
-            else {
-                Write-Warning "The UPN does not appear to be in a valid UPN format. Please try again."
-            }
+        if ($action.Type -eq 'Cached') {
+            $upn = $action.UPN
+        }
+        else { # Manual
+            Write-Host ""
+            Write-Host "IMPORTANT: The service account must be licenced with an appropriate D365/PowerApps/etc licence for your use-case." -ForegroundColor Yellow
+            Write-Host ""
+
+            $upn = Read-ServiceAccountUPN
+        }
+
+        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId) {
+            return $upn
         }
     }
 }

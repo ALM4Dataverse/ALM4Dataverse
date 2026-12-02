@@ -922,6 +922,14 @@ h3 {
   line-height: 1.35;
 }
 
+.step-help {
+  display: block;
+  margin: 4px 0 0;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .step-summary {
   display: -webkit-box;
   margin: 4px 0 0;
@@ -3417,6 +3425,7 @@ $script:SetupWebUiJavaScript = @'
         '<span class="step-index">' + (step.status === 'warning' ? icon('warning') : step.complete ? icon('check') : escapeHtml(String(step.index + 1).padStart(2, '0'))) + '</span>' +
         '<span class="step-main"><span class="step-title-row"><span class="step-title" id="step-title-' + step.index + '">' + escapeHtml(step.name) + '</span>' +
         (step.statusLabel ? '<span class="step-badge">' + escapeHtml(step.statusLabel) + '</span>' : '') + '</span>' +
+        (step.help ? '<span class="step-help">' + escapeHtml(step.help) + '</span>' : '') +
         (step.summary ? '<span class="step-summary">' + escapeHtml(step.summary) + '</span>' : '') +
         '</span></button>' + subitemTree + '</article>';
     }).join('');

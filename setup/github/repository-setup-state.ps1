@@ -277,6 +277,43 @@ function Test-GitHubEnvironmentConfigurationUsesWif {
     return ($credentialPropertyNames -contains 'AuthType' -and [string]$EnvironmentConfiguration.Credentials.AuthType -eq 'WIF')
 }
 
+function Test-GitHubBranchRequiresPullRequest {
+    <#
+    .SYNOPSIS
+        Detects whether a GitHub branch requires pull requests.
+    .DESCRIPTION
+        Checks rulesets that apply to the branch (a pull_request rule) and classic branch
+        protection (required pull request reviews). Returns $true when either requires
+        pull requests, $false when neither does, and $null when it cannot tell, for
+        example when the signed-in account may not read protection settings.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool], [object])]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$Branch
+    )
+
+    $branchSegment = [Uri]::EscapeDataString($Branch)
+    try {
+        $rules = @(Invoke-GhApi -Endpoint "repos/$Owner/$Repo/rules/branches/$branchSegment" -AllowNotFound -AllowForbidden)
+        if (@($rules | Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'type') -eq 'pull_request' }).Count -gt 0) {
+            return $true
+        }
+
+        $protection = Invoke-GhApi -Endpoint "repos/$Owner/$Repo/branches/$branchSegment/protection/required_pull_request_reviews" -AllowNotFound -AllowForbidden
+        if ($null -ne $protection) {
+            return $true
+        }
+        return $false
+    }
+    catch {
+        Write-SetupDebug -Message "Could not read pull request requirements for '$Owner/$Repo' branch '$Branch': $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Initialize-GitHubSharedWorkflowAccessPolicy {
     <#
     .SYNOPSIS

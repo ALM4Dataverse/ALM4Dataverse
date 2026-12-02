@@ -92,6 +92,27 @@ function Write-Section {
     }
 }
 
+function Add-SetupItemHelpGuidance {
+    # Appends "Label: help" lines for items that have help, so the console can show what
+    # each choice means. Returns the guidance unchanged when no help is supplied.
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][string[]]$PromptGuidanceLines,
+        [Parameter(Mandatory)][string[]]$Items,
+        [Parameter()][System.Collections.IDictionary]$ItemHelp
+    )
+
+    $lines = @($PromptGuidanceLines)
+    if ($null -eq $ItemHelp -or $ItemHelp.Count -eq 0) { return $lines }
+    foreach ($item in $Items) {
+        if ($ItemHelp.Contains($item) -and -not [string]::IsNullOrWhiteSpace([string]$ItemHelp[$item])) {
+            $lines += "$($item.Trim()): $($ItemHelp[$item])"
+        }
+    }
+    return $lines
+}
+
 function Select-FromMenu {
     <#
     .SYNOPSIS
@@ -135,6 +156,10 @@ function Select-FromMenu {
         Separator text preceding the optional action group.
     .PARAMETER ActionSectionFirst
         Renders the action group before the normal choices.
+    .PARAMETER ItemHelp
+        Optional map from item text to one short sentence explaining the choice. The
+        browser shows it under the item. Spectre's selection prompt cannot react to the
+        highlighted row, so the console lists the sentences in the guidance panel.
     #>
 
     [CmdletBinding()]
@@ -152,12 +177,15 @@ function Select-FromMenu {
         [Parameter()][string]$ActionSectionTitle = '---',
         [Parameter()][switch]$ActionSectionFirst,
         [Parameter()][string[]]$DimItems = @(),
-        [Parameter()][System.Collections.IDictionary]$ItemStyles
+        [Parameter()][System.Collections.IDictionary]$ItemStyles,
+        [Parameter()][System.Collections.IDictionary]$ItemHelp
     )
 
     if ($Items.Count -eq 0) { return $null }
 
     Initialize-SpectreConsole
+
+    $PromptGuidanceLines = Add-SetupItemHelpGuidance -PromptGuidanceLines $PromptGuidanceLines -Items $Items -ItemHelp $ItemHelp
 
     $originalTreatControlCAsInput = $null
     $canRestoreTreatControlCAsInput = $false
@@ -568,6 +596,43 @@ function Assert-ValidTenantIdentifier {
 
     if (-not (Test-IsValidTenantIdentifier -TenantIdentifier $TenantIdentifier)) {
         throw "$Source value '$TenantIdentifier' is invalid. Use a tenant GUID or tenant domain (for example, contoso.onmicrosoft.com)."
+    }
+}
+
+function Test-IsValidUserPrincipalName {
+    <#
+    .SYNOPSIS
+        Checks that a value has the syntax of a UPN (user@domain.tld).
+    .DESCRIPTION
+        Local syntax check only: it does not query Entra ID or Dataverse, so it cannot
+        confirm that the account exists or is licensed.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][string]$UserPrincipalName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($UserPrincipalName)) {
+        return $false
+    }
+
+    return ($UserPrincipalName.Trim() -match '^[^@\s]+@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$')
+}
+
+function Read-ServiceAccountUPN {
+    # Prompts until a non-empty value is entered and returns it trimmed. Validity is
+    # checked separately by Confirm-ServiceAccountUPN so the user can still continue.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    while ($true) {
+        $upn = [string](Read-TextWithDefault -Prompt 'Service Account UPN (for example: serviceaccount@contoso.com)')
+        if (-not [string]::IsNullOrWhiteSpace($upn)) {
+            return $upn.Trim()
+        }
+        Write-Warning 'Service Account UPN cannot be empty.'
     }
 }
 

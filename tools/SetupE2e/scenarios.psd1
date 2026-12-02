@@ -39,7 +39,7 @@
             @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
             @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Choose a branching strategy' }
             @{ Action = 'Select'; Text = 'main + develop' }
             @{ Action = 'Wait'; Text = "Configure DEV environment for branch 'main' menu" }
@@ -180,7 +180,7 @@
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 60 }
             @{ Action = 'Select'; Text = 'Add a branch mapping' }
             @{ Action = 'Wait'; Text = 'Branch name' }
@@ -363,11 +363,11 @@
 
             # Complete the earlier steps first: revisiting a step can change the
             # inputs a later completed step depends on and invalidate it.
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-            @{ Action = 'Select'; Text = 'Configure organization and Power Platform settings' }
+            @{ Action = 'Select'; Text = 'Configure environment settings' }
             @{ Action = 'Wait'; Text = 'Manage organization and Power Platform settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
@@ -544,12 +544,12 @@
             @{ Action = 'Select'; Text = "Commit directly to 'main'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Configure organization and Power Platform settings' }
+            @{ Action = 'Select'; Text = 'Configure environment settings' }
             @{ Action = 'Wait'; Text = 'Manage organization and Power Platform settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
@@ -697,12 +697,12 @@
             @{ Action = 'Select'; Text = "Commit directly to 'main'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Configure organization and Power Platform settings' }
+            @{ Action = 'Select'; Text = 'Configure environment settings' }
             @{ Action = 'Wait'; Text = 'Manage organization and Power Platform settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
@@ -828,7 +828,7 @@
             @{ Action = 'Select'; Text = "Commit directly to 'main'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
@@ -937,7 +937,7 @@
             @{ Action = 'Select'; Text = "Commit directly to 'main'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Configure branches, dev and deployment envs' }
+            @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }

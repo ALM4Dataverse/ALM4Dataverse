@@ -22,6 +22,7 @@
         'common/module-management.ps1'
         'common/setup-progress.ps1'
         'common/authentication.ps1'
+        'common/service-account-validation.ps1'
         'common/web-setup-assets.ps1'
         'common/web-setup-host.ps1'
     )

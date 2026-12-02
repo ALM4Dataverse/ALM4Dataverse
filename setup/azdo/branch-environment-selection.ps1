@@ -127,7 +127,9 @@ function Get-AzDoEnvironmentConfiguration {
     $serviceAccountUPN = Get-DataverseServiceAccountUPN `
         -ExistingServiceAccounts $ExistingServiceAccounts `
         -EnvironmentName $EnvironmentName `
-        -ExistingValue $ExistingServiceAccountUPN
+        -ExistingValue $ExistingServiceAccountUPN `
+        -EnvironmentUrl $EnvironmentUrl `
+        -TenantId $TenantId
 
     return [pscustomobject]@{
         ShortName            = $EnvironmentName
@@ -231,7 +233,9 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         & $selectServiceAccountCommand `
             -ExistingServiceAccounts $ExistingServiceAccounts `
             -EnvironmentName $environmentState.ShortName `
-            -ExistingValue $environmentState.ServiceAccountUPN
+            -ExistingValue $environmentState.ServiceAccountUPN `
+            -EnvironmentUrl $environmentState.Url `
+            -TenantId $TenantId
     }.GetNewClosure()
 
     $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `

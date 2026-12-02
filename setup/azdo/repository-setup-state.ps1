@@ -948,6 +948,47 @@ function Get-AzDoLegacyConfigurationConversion {
     }
 }
 
+function Test-AzDoBranchRequiresPullRequest {
+    <#
+    .SYNOPSIS
+        Detects whether an Azure DevOps branch requires pull requests.
+    .DESCRIPTION
+        Looks for an enabled, blocking "Minimum number of reviewers" branch policy whose
+        scope covers the repository and branch. Returns $true when one exists, $false
+        when none does, and $null when the policies cannot be read.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool], [object])]
+    param(
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$RepositoryId,
+        [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$AccessToken
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RepositoryId)) { return $null }
+
+    $refName = "refs/heads/$(ConvertTo-NormalizedGitBranchName -Branch $Branch)"
+    $minimumReviewersPolicyType = 'fa4e907d-c16b-4a4c-9dfa-4906e5d171dd'
+    $uri = "https://dev.azure.com/$([Uri]::EscapeDataString($OrganizationName))/$([Uri]::EscapeDataString($ProjectName))/_apis/policy/configurations?repositoryId=$([Uri]::EscapeDataString($RepositoryId))&refName=$([Uri]::EscapeDataString($refName))&api-version=7.1"
+    try {
+        $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{ Authorization = "Bearer $AccessToken" }
+        foreach ($policy in @(Get-OptionalObjectPropertyValue -InputObject $response -PropertyName 'value')) {
+            $policyType = Get-OptionalObjectPropertyValue -InputObject $policy -PropertyName 'type'
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $policyType -PropertyName 'id') -ne $minimumReviewersPolicyType) { continue }
+            if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $policy -PropertyName 'isEnabled')) { continue }
+            if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $policy -PropertyName 'isBlocking')) { continue }
+            return $true
+        }
+        return $false
+    }
+    catch {
+        Write-SetupDebug -Message "Could not read branch policies for '$ProjectName' branch '$Branch': $($_.Exception.Message)"
+        return $null
+    }
+}
+
 function Get-AzDoRepositoryExistingSetupState {
     <#
     .SYNOPSIS

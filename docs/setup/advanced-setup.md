@@ -50,8 +50,26 @@ To receive a pull request for each new upstream release, enable
 
 For each DEV or deployment environment, setup selects an application identity and a
 licensed service account. These are different identities: the application authenticates
-automation, while the service account owns processes. A manually entered service-account
-UPN is checked for format, not for licensing or roles.
+automation, while the service account owns processes. A newly entered or reused
+service-account UPN is checked against the
+[Microsoft criteria for enabling a user in a Dataverse environment](https://learn.microsoft.com/power-platform/admin/create-users#enable-or-disable-user-accounts):
+it must be an enabled Entra ID user with an eligible Dynamics 365 or Power Platform
+licence and, if the environment has a security group, a direct member of it. Global and
+Power Platform administrators are exempt from the licence and group checks. Setup reads
+this from Microsoft Graph and the Power Platform API using your signed-in account. If a
+check fails or cannot be made, setup shows the findings and lets you edit the account or
+continue with it as entered. The licence check matches service plan names and cannot see
+a per-app plan allocated to the environment, so treat it as a warning.
+
+Best practice is a different application identity and a different service account for
+each Dataverse environment, so a compromise or licence change in one cannot affect
+another. Setup does not block reuse, but it warns as soon as you choose an application
+or service account that another environment already uses, offering to choose again or
+keep it. The same warning stays on the branch and environment step of the setup menu
+and under the environment plan table until each environment has its own identities. It
+also warns about any application that authenticates with a client secret, because
+workload identity federation (WIF) is strongly recommended. When you choose **Apply
+changes** and any warning remains, setup lists them and lets you go back or continue.
 
 Setup can create an application, reuse one, or show instructions to create one manually.
 Azure DevOps can also create or reuse a service connection. WIF and client secrets are

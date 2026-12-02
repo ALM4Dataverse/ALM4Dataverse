@@ -1865,6 +1865,80 @@ Describe 'Setup wizard navigation menu' {
         $script:wizardSelections.Count | Should -Be 0
     }
 
+    It 'warns when a selected identity is shared with another environment and lets the user keep or replace it' {
+        $peer = [pscustomobject]@{ ShortName = 'PROD'; Url = 'https://prod.example.com'; Credentials = [pscustomobject]@{ ApplicationId = 'shared-app'; TenantId = 't' }; ServiceAccountUPN = 'shared@example.com' }
+        Set-SetupEnvironmentPeerProvider -Provider { @($peer) }.GetNewClosure()
+        $script:identityAttempts = @(
+            [pscustomobject]@{ ApplicationId = 'shared-app'; TenantId = 't'; AuthType = 'WIF' },
+            [pscustomobject]@{ ApplicationId = 'own-app'; TenantId = 't'; AuthType = 'WIF' }
+        )
+        $script:identityAttemptIndex = 0
+        try {
+            # Steps 0-2, "Choose a different one" at the credential warning, step 3, "Keep it anyway" at the account warning, then Done.
+            foreach ($selection in @(0, 1, 2, 0, 3, 1, 0)) {
+                $script:wizardSelections.Enqueue($selection)
+            }
+
+            $result = Invoke-SetupEnvironmentConfigurationWizard `
+                -Title 'Configure deployment environment' `
+                -SelectDataverseEnvironmentAction { [pscustomobject]@{ FriendlyName = 'Test'; Url = 'https://test.example.com/' } } `
+                -SelectTargetNameAction { 'TEST' } `
+                -SelectCredentialsAction { $script:identityAttempts[$script:identityAttemptIndex++] } `
+                -SelectServiceAccountAction { 'Shared@example.com' }
+
+            $result.Credentials.ApplicationId | Should -Be 'own-app'
+            $result.ServiceAccountUPN | Should -Be 'Shared@example.com'
+            $script:identityAttemptIndex | Should -Be 2
+            $script:wizardSelections.Count | Should -Be 0
+        }
+        finally {
+            Set-SetupEnvironmentPeerProvider -Provider $null
+        }
+    }
+
+    It 'shows the help of the next incomplete step in the console guidance' {
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(0)
+        $steps = @([pscustomobject]@{ Name = 'Configure'; Help = 'Explains the step.'; Action = {} })
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:wizardPromptGuidanceLines[0] | Should -Contain 'Next - Configure: Explains the step.'
+    }
+
+    It 'never marks an optional step as complete in the console menu' {
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(0)
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; Action = {}; IsComplete = $true }
+            [pscustomobject]@{ Name = 'Extras'; Action = {}; IsComplete = $true; IsOptional = $true }
+        )
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:wizardMenuItems[0] | Should -Contain 'Extras - Configured'
+        $script:wizardMenuItems[0] | Should -Not -Contain '✓ Extras - Configured'
+    }
+
+    It 'asks before applying when steps have warnings and returns to the menu when the user goes back' {
+        $script:applied = 0
+        $steps = @([pscustomobject]@{ Name = 'Configure'; Action = {}; Warning = { 'Something is not ideal.' } })
+        # Step, then Apply twice (the apply entry is first once every step is complete).
+        foreach ($selection in @(0, 0, 0)) { $script:wizardSelections.Enqueue($selection) }
+        Mock Select-FromMenu -ParameterFilter { $Title -eq 'Warnings to review before applying' } {
+            $script:applyWarningGuidance = $PromptGuidanceLines
+            if ($script:applyWarningCalls++ -eq 0) { 0 } else { 1 }
+        }
+        $script:applyWarningCalls = 0
+
+        $result = Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction { $script:applied++; 'done' }
+
+        $result | Should -Be 'done'
+        $script:applied | Should -Be 1
+        $script:applyWarningCalls | Should -Be 2
+        $script:applyWarningGuidance | Should -Contain 'Warning: Something is not ideal.'
+    }
+
     It 'keeps optional environment steps unavailable until the enable step is completed' {
         foreach ($selection in @(0, 0, 1, 2, 3, 4, 0)) {
             $script:wizardSelections.Enqueue($selection)

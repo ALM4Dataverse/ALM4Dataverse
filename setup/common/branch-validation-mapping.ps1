@@ -57,6 +57,37 @@ function Write-AlmLegacyConfigurationConversionNotice {
     }
 }
 
+function Get-BranchStrategyWarning {
+    <#
+    .SYNOPSIS
+        Warns when the branch layout cannot work with a default branch that requires pull requests.
+    .DESCRIPTION
+        Exports and releases commit to the branch they run on, so pull-request-only
+        branches block them. Returns one advisory string per problem, and nothing when
+        pull requests are not required (or are unknown). Setup never blocks on these.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object[]]$BranchStates,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter()][AllowNull()][object]$PullRequestsRequired
+    )
+
+    if ($PullRequestsRequired -ne $true) { return @() }
+
+    $states = @($BranchStates | Where-Object { $null -ne $_ })
+    $warnings = @()
+    if ($states.Count -le 1) {
+        $warnings += "Pull requests are required for '$DefaultBranch', but setup only manages that branch. Exports and deployments commit directly to it, so they will be blocked. Add a second branch such as develop and keep '$DefaultBranch' for releases."
+    }
+    $defaultState = $states | Where-Object { [string]$_.BranchName -ieq $DefaultBranch } | Select-Object -First 1
+    if ($null -ne $defaultState -and $null -ne (Get-BranchSetupDevEnvironment -BranchState $defaultState)) {
+        $warnings += "Pull requests are required for '$DefaultBranch', but it has a DEV environment. Exports from DEV commit directly to the branch, so they will be blocked. Use a different branch for DEV, such as develop."
+    }
+    return @($warnings)
+}
+
 function Select-BranchEnvironmentMapping {
     <#
     .SYNOPSIS
@@ -82,6 +113,11 @@ function Select-BranchEnvironmentMapping {
         the updated mappings.
     .PARAMETER IsNewRepository
         Shows the branch-strategy prompt for a new repository only.
+    .PARAMETER PullRequestsRequired
+        True when the default branch requires pull requests. The branch-strategy prompt
+        then warns that main only will not work and recommends main + develop.
+    .PARAMETER DefaultBranch
+        Name of the repository default branch, used in pull-request warnings.
     .DESCRIPTION
         Copies mapping records but shares nested environment objects and retains any
         existing PublishPlan so publication choices survive branch edits. A sole empty
@@ -105,6 +141,8 @@ function Select-BranchEnvironmentMapping {
         [Parameter()][string]$Ref,
         [Parameter()][switch]$BranchOnly,
         [Parameter()][switch]$IsNewRepository,
+        [Parameter()][AllowNull()][object]$PullRequestsRequired,
+        [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][scriptblock]$EditDevEnvironmentScriptBlock,
         [Parameter()][scriptblock]$EditDeploymentEnvironmentsScriptBlock,
         [Parameter()][scriptblock]$EditBuildValidationScriptBlock,
@@ -133,23 +171,39 @@ function Select-BranchEnvironmentMapping {
     }
 
     if ($IsNewRepository -and $branchMappings.Count -eq 0) {
-        $strategyItems = @(
-            'main only (recommended simple option)',
-            'main + develop (required for environments that enforce PRs)'
+        $prsRequired = ($PullRequestsRequired -eq $true)
+        $strategyItems = if ($prsRequired) {
+            @(
+                'main only (not recommended: pull requests are required for main)',
+                'main + develop (recommended: pull requests are required for main)'
+            )
+        }
+        else {
+            @(
+                'main only (recommended simple option)',
+                'main + develop (required for environments that enforce PRs)'
+            )
+        }
+        $strategyGuidance = @(
+            'main only is the simplest setup and works well when deployments can be committed directly to main.',
+            'main + develop is better when environments or branch policies enforce pull requests before updates reach main.'
         )
+        if ($prsRequired) {
+            $strategyGuidance = @("Warning: pull requests are required for '$DefaultBranch'. Exports and deployments commit directly to a branch, so main only would be blocked. Choose main + develop.") + $strategyGuidance
+        }
 
         $strategySelection = Select-FromMenu `
             -Title 'Choose a branching strategy for this repository' `
             -Items $strategyItems `
-            -PromptGuidanceLines @(
-                'main only is the simplest setup and works well when deployments can be committed directly to main.',
-                'main + develop is better when environments or branch policies enforce pull requests before updates reach main.'
-            ) `
+            -PromptGuidanceLines $strategyGuidance `
             -PromptGuidanceDocRelativePath $DocRelativePath `
             -PromptGuidanceRef $Ref
 
         if ($null -eq $strategySelection) {
             return @($branchMappings)
+        }
+        if ($prsRequired -and $strategySelection -eq 0) {
+            Write-Warning "Pull requests are required for '$DefaultBranch', so exports and deployments to it will be blocked. You can add a develop branch later from the branch step."
         }
 
         $strategyBranchNames = if ($strategySelection -eq 1) { @('main', 'develop') } else { @('main') }

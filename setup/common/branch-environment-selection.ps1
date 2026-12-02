@@ -786,6 +786,7 @@ function Invoke-SetupEnvironmentConfigurationWizard {
     $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
     $requestSetupWizardCancelCommand = Get-SetupCommandBinding -Name Request-SetupWizardCancel
     $selectFromMenuCommand = Get-SetupCommandBinding -Name Select-FromMenu
+    $confirmIdentityReuseCommand = Get-SetupCommandBinding -Name Confirm-EnvironmentIdentityReuse
 
     $normalizeEnvironmentUrlScriptBlock = (Get-Command ConvertTo-NormalizedEnvironmentUrl -CommandType Function -ErrorAction Stop).ScriptBlock
     $credentialSummaryScriptBlock = (Get-Command Get-CredentialSummaryText -CommandType Function -ErrorAction Stop).ScriptBlock
@@ -919,11 +920,15 @@ function Invoke-SetupEnvironmentConfigurationWizard {
             return $summary
         }.GetNewClosure()
         Action = {
-            $selectedCredentials = & $SelectCredentialsAction $environmentState
-            if ($null -eq $selectedCredentials) {
-                & $requestSetupWizardBackCommand
+            while ($true) {
+                $selectedCredentials = & $SelectCredentialsAction $environmentState
+                if ($null -eq $selectedCredentials) {
+                    & $requestSetupWizardBackCommand
+                }
+                $environmentState.Credentials = $selectedCredentials
+                # Warn at once when another environment already uses this service principal.
+                if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
             }
-            $environmentState.Credentials = $selectedCredentials
         }.GetNewClosure()
     })
     $steps.Add([pscustomobject]@{
@@ -936,11 +941,15 @@ function Invoke-SetupEnvironmentConfigurationWizard {
             return $environmentState.ServiceAccountUPN
         }.GetNewClosure()
         Action = {
-            $selectedServiceAccount = [string](& $SelectServiceAccountAction $environmentState)
-            if ([string]::IsNullOrWhiteSpace($selectedServiceAccount)) {
-                & $requestSetupWizardBackCommand
+            while ($true) {
+                $selectedServiceAccount = [string](& $SelectServiceAccountAction $environmentState)
+                if ([string]::IsNullOrWhiteSpace($selectedServiceAccount)) {
+                    & $requestSetupWizardBackCommand
+                }
+                $environmentState.ServiceAccountUPN = $selectedServiceAccount.Trim()
+                # Warn at once when another environment already uses this service account.
+                if (& $confirmIdentityReuseCommand -EnvironmentState $environmentState) { break }
             }
-            $environmentState.ServiceAccountUPN = $selectedServiceAccount.Trim()
         }.GetNewClosure()
     })
 

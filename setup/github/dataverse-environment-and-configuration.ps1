@@ -317,16 +317,20 @@ function Initialize-DataverseServiceAccountUser {
 function Get-DataverseServiceAccountUPN {
     <#
     .SYNOPSIS
-        Selects an existing/cached service account or prompts for a UPN-shaped string.
+        Selects an existing/cached service account or prompts for a UPN.
     .DESCRIPTION
-        Returns the selected UPN without resolving the user or checking licensing.
-        Only manual input receives format validation. Cancelling the menu throws.
+        An existing value is returned as is. A cached or newly entered UPN is checked
+        by Confirm-ServiceAccountUPN (Entra user, licence, environment security group
+        for EnvironmentUrl); on findings the user can edit, which returns to the menu,
+        or continue. Cancelling the menu throws.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][array]$ExistingServiceAccounts,
         [Parameter()][string]$EnvironmentName,
-        [Parameter()][string]$ExistingValue
+        [Parameter()][string]$ExistingValue,
+        [Parameter()][string]$EnvironmentUrl,
+        [Parameter()][string]$TenantId
     )
 
     $menuItems  = @()
@@ -347,41 +351,39 @@ function Get-DataverseServiceAccountUPN {
         }
     }
 
-    $selection = Select-FromMenu `
-        -Title "Select Dataverse Service Account for '$EnvironmentName'" `
-        -Items $menuItems `
-        -PromptGuidanceLines @(
-            'The service account owns flow activation and needs a license plus the System Administrator role.',
-            'Keep it separate from a personal admin account so automation ownership stays stable.',
-            "Choose the service account UPN that should own flow activation and runtime ownership in '$EnvironmentName'.",
-            'Reusing an existing service account keeps ownership consistent; entering a new one changes who owns activated processes.'
-        ) `
-        -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
-        -PromptGuidanceRef $ALM4DataverseRef
-    if ($null -eq $selection) { throw "No service account selected." }
+    while ($true) {
+        $selection = Select-FromMenu `
+            -Title "Select Dataverse Service Account for '$EnvironmentName'" `
+            -Items $menuItems `
+            -PromptGuidanceLines @(
+                'The service account owns flow activation and needs a license plus the System Administrator role.',
+                'Keep it separate from a personal admin account so automation ownership stays stable.',
+                "Choose the service account UPN that should own flow activation and runtime ownership in '$EnvironmentName'.",
+                'Reusing an existing service account keeps ownership consistent; entering a new one changes who owns activated processes. Best practice is a different service account for each environment.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
+            -PromptGuidanceRef $ALM4DataverseRef
+        if ($null -eq $selection) { throw "No service account selected." }
 
-    $action = $menuActions[$selection]
+        $action = $menuActions[$selection]
 
-    if ($action.Type -in @('Cached', 'Existing')) {
-        return $action.UPN
-    }
-    else { # Manual
-        Write-Host ""
-        Write-Host "IMPORTANT: The service account must be licensed with an appropriate D365/PowerApps/etc licence." -ForegroundColor Yellow
-        Write-Host ""
+        if ($action.Type -eq 'Existing') {
+            return $action.UPN
+        }
 
-        while ($true) {
-            $upn = Read-TextWithDefault -Prompt 'Service Account UPN (for example: serviceaccount@contoso.com)'
-            if ([string]::IsNullOrWhiteSpace($upn)) {
-                Write-Warning "Service Account UPN cannot be empty."
-                continue
-            }
-            if ($upn -match '^[^@]+@[^@]+\.[^@]+$') {
-                return $upn
-            }
-            else {
-                Write-Warning "The UPN does not appear to be in a valid format."
-            }
+        if ($action.Type -eq 'Cached') {
+            $upn = $action.UPN
+        }
+        else { # Manual
+            Write-Host ""
+            Write-Host "IMPORTANT: The service account must be licensed with an appropriate D365/PowerApps/etc licence." -ForegroundColor Yellow
+            Write-Host ""
+
+            $upn = Read-ServiceAccountUPN
+        }
+
+        if (Confirm-ServiceAccountUPN -UserPrincipalName $upn -EnvironmentUrl $EnvironmentUrl -TenantId $TenantId) {
+            return $upn
         }
     }
 }
@@ -556,7 +558,9 @@ function Get-GitHubEnvironmentConfiguration {
     $serviceAccountUPN = Get-DataverseServiceAccountUPN `
         -ExistingServiceAccounts $ExistingServiceAccounts `
         -EnvironmentName $EnvironmentName `
-        -ExistingValue $ExistingServiceAccountUPN
+        -ExistingValue $ExistingServiceAccountUPN `
+        -EnvironmentUrl $EnvironmentUrl `
+        -TenantId $TenantId
 
     return [pscustomobject]@{
         ShortName        = $EnvironmentName
@@ -671,7 +675,9 @@ function Invoke-GitHubEnvironmentConfigurationWizard {
         & $selectServiceAccountCommand `
             -ExistingServiceAccounts $ExistingServiceAccounts `
             -EnvironmentName $environmentState.ShortName `
-            -ExistingValue $environmentState.ServiceAccountUPN
+            -ExistingValue $environmentState.ServiceAccountUPN `
+            -EnvironmentUrl $environmentState.Url `
+            -TenantId $TenantId
     }.GetNewClosure()
 
     $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `

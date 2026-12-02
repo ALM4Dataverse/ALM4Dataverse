@@ -1179,6 +1179,7 @@ function New-SetupBuildExportTuningWizardStep {
     return [pscustomobject]@{
         Name       = $Name
         IsComplete = $true
+        IsOptional = $true
         Summary    = {
             & $summaryCommand -Settings $WizardState.BuildExportTuning -Scope $Scope
         }.GetNewClosure()

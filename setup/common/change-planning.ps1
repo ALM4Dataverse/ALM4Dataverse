@@ -335,6 +335,11 @@ function Show-EnvironmentConfigurationTable {
     }
 
     [Spectre.Console.AnsiConsole]::Write($table)
+
+    # Keep the best-practice warning visible in the final plan, not only while editing.
+    foreach ($warning in @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)) {
+        [Spectre.Console.AnsiConsole]::MarkupLine("[yellow]Warning: $([Spectre.Console.Markup]::Escape($warning))[/]")
+    }
 }
 
 function Get-SetupSingleBranchPublishPlan {

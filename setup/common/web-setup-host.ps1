@@ -1859,7 +1859,8 @@ function Read-SetupWebMenu {
         [Parameter()][string]$ActionSectionTitle = '---',
         [Parameter()][switch]$ActionSectionFirst,
         [Parameter()][string[]]$DimItems = @(),
-        [Parameter()][System.Collections.IDictionary]$ItemStyles
+        [Parameter()][System.Collections.IDictionary]$ItemStyles,
+        [Parameter()][System.Collections.IDictionary]$ItemHelp
     )
 
     if ($Items.Count -eq 0) {
@@ -1885,6 +1886,7 @@ function Read-SetupWebMenu {
                 label   = [string]$item
                 action  = $isActionItem
                 dimmed  = ($DimItems -contains $item)
+                hint    = if ($null -ne $ItemHelp -and $ItemHelp.Contains($item)) { [string]$ItemHelp[$item] } else { '' }
             }
         }
     )
@@ -2668,12 +2670,17 @@ function Show-SetupWebEnvironmentConfigurationTable {
         }
     )
 
-    Add-SetupWebContentBlock -Block ([ordered]@{
-            type    = 'table'
-            heading = 'Environment plan'
-            columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
-            rows    = $rows
-        })
+    $block = [ordered]@{
+        type    = 'table'
+        heading = 'Environment plan'
+        columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+        rows    = $rows
+    }
+    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)
+    if ($warnings.Count -gt 0) {
+        $block['note'] = (($warnings | ForEach-Object { "Warning: $_" }) -join ' ')
+    }
+    Add-SetupWebContentBlock -Block $block
 }
 
 function Show-SetupWebFilePreview {
@@ -2785,8 +2792,12 @@ function Get-SetupWebWizardStepView {
             $summaryText = [string]$summaryValue
         }
     }
+    # Optional steps are never presented as the next step or as complete, so they cannot
+    # look like required work.
+    $showComplete = $Complete -and -not $isOptional
+    $isCurrent = ($Index -eq $CurrentStepIndex) -and -not $isOptional
     $summaryText = if ([string]::IsNullOrWhiteSpace($summaryText)) {
-        if ($subItemViews.Count -gt 0) { '' } elseif ($Complete) { 'Complete' } else { 'Not configured' }
+        if ($subItemViews.Count -gt 0) { '' } elseif ($Complete) { if ($isOptional) { 'Configured' } else { 'Complete' } } else { 'Not configured' }
     }
     else {
         ([string]$summaryText -replace '\s+', ' ').Trim()
@@ -2807,10 +2818,10 @@ function Get-SetupWebWizardStepView {
     elseif ($isLocked -or $isBlocked) {
         'blocked'
     }
-    elseif ($Complete) {
+    elseif ($showComplete) {
         'complete'
     }
-    elseif ($Index -eq $CurrentStepIndex) {
+    elseif ($isCurrent) {
         'active'
     }
     else {
@@ -2825,10 +2836,10 @@ function Get-SetupWebWizardStepView {
     elseif ($isBlocked) {
         'Earlier steps first'
     }
-    elseif ($Complete) {
+    elseif ($showComplete) {
         'Complete'
     }
-    elseif ($Index -eq $CurrentStepIndex) {
+    elseif ($isCurrent) {
         'Next'
     }
     elseif ($isOptional) {
@@ -2838,12 +2849,20 @@ function Get-SetupWebWizardStepView {
         'Not started'
     }
 
+    $helpText = ''
+    if ($properties -contains 'Help' -and $Step.Help) {
+        $helpValue = $Step.Help
+        if ($helpValue -is [scriptblock]) { $helpValue = & $helpValue }
+        $helpText = ([string]$helpValue -replace '\s+', ' ').Trim()
+    }
+
     return [ordered]@{
         index       = $Index
         name        = [string]$Step.Name
+        help        = $helpText
         summary     = $summaryText
-        complete    = $Complete
-        active      = ($Index -eq $CurrentStepIndex)
+        complete    = $showComplete
+        active      = $isCurrent
         locked      = $isLocked
         blocked     = $isBlocked
         available   = $isAvailable

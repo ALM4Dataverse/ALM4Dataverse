@@ -1090,6 +1090,7 @@ function New-SetupRuntimeDependencyWizardStep {
     return [pscustomobject]@{
         Name       = $Name
         IsComplete = $true
+        IsOptional = $true
         Summary    = {
             & $summaryCommand `
                 -Item $Item `
