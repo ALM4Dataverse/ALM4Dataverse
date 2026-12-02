@@ -2668,12 +2668,17 @@ function Show-SetupWebEnvironmentConfigurationTable {
         }
     )
 
-    Add-SetupWebContentBlock -Block ([ordered]@{
-            type    = 'table'
-            heading = 'Environment plan'
-            columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
-            rows    = $rows
-        })
+    $block = [ordered]@{
+        type    = 'table'
+        heading = 'Environment plan'
+        columns = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+        rows    = $rows
+    }
+    $warnings = @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations $items)
+    if ($warnings.Count -gt 0) {
+        $block['note'] = (($warnings | ForEach-Object { "Warning: $_" }) -join ' ')
+    }
+    Add-SetupWebContentBlock -Block $block
 }
 
 function Show-SetupWebFilePreview {

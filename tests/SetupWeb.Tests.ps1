@@ -994,6 +994,17 @@ Describe 'Browser change review and display helpers' {
         $blocks[1].rows[0][2] | Should -Be 'TEST, Production'
         $blocks[1].rows[0][3] | Should -Match 'v1.0.0'
         $blocks[3].rows[0][0] | Should -Be 'DEV'
+        $blocks[3].Contains('note') | Should -BeFalse
+    }
+
+    It 'adds a note to the browser environment plan when identities are shared' {
+        $shared = [pscustomobject]@{ ApplicationId = 'app'; TenantId = 't'; AuthType = 'WIF'; Name = 'app' }
+        Show-SetupWebEnvironmentConfigurationTable -EnvironmentConfigurations @(
+            [pscustomobject]@{ ShortName = 'TEST'; FriendlyName = 'Test'; Url = 'https://test.example.com'; Credentials = $shared; ServiceAccountUPN = 'a@example.com' },
+            [pscustomobject]@{ ShortName = 'PROD'; FriendlyName = 'Prod'; Url = 'https://prod.example.com'; Credentials = $shared; ServiceAccountUPN = 'a@example.com' }
+        )
+        $block = @(Get-SetupWebContentQueue)[-1]
+        $block.note | Should -Match 'Warning:'
     }
 
     It 'renders a changed and an unchanged file diff' {
