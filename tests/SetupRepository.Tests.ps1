@@ -1675,7 +1675,7 @@ Describe 'GitHub empty shared repository detection' {
     BeforeEach {
         $script:savedEmptyRepoExitCode = Get-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue
         $global:LASTEXITCODE = 0
-        $script:emptyRepoNativeGitPath = (Get-Command git.exe -CommandType Application).Source
+        $script:emptyRepoNativeGitPath = (Get-Command git -CommandType Application | Select-Object -First 1).Source
         Mock git {
             $gitOutput = & $script:emptyRepoNativeGitPath @args 2>&1
             $gitExitCode = $LASTEXITCODE
