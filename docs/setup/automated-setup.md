@@ -63,6 +63,33 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 Use the released script: it embeds its helpers, unlike a raw source-repository download.
 For tenant and shared-ref options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
 
+### Open the project dashboard
+
+After signing in and selecting an application repository, choose **Show project
+dashboard** from the setup menu. To open it directly, run the provider script with
+`-Dashboard`, for example `.\setup-github.ps1 -Dashboard` or
+`.\setup-azdo.ps1 -Dashboard`. The dashboard uses the configured branches in the
+repository's `alm-config.psd1` and shows their commit summaries, configured
+environments, running jobs, recent successful deployments, subsequent failures and
+pending deployment approvals. Each branch is shown as an operations lane: commits
+lead into environments in deployment order, with active jobs displayed beside the
+environment they affect. Development environments provide confirmed EXPORT and
+IMPORT actions that dispatch the configured provider pipeline. Azure DevOps pending
+approvals can also be approved after confirmation. EXPORT opens a browser dialog
+for its commit message, while IMPORT opens a dialog with the branch commits and
+defaults to the most recent commit. Dashboard refreshes and actions keep the
+current board visible and show progress inline rather than covering the whole
+browser page. Choose **Refresh dashboard** to reload provider state or
+**Return to setup** to continue. The dashboard
+uses the browser setup by default; add `-Console` to use the terminal view.
+For a disconnected example, run `.\setup-github.ps1 -DashboardDemo`; it shows a
+realistic `main`, `develop` and `hotfix` board without signing in or contacting a
+repository.
+To open the browser from another machine on the same network, add
+`-AllowRemoteConnections`; setup prints a tokenized network URL. Keep that URL private
+because it can operate the active setup session.
+Use `-RemoteAddress 192.168.1.188` when the address must be explicit.
+
 ### Run in Azure Cloud Shell
 
 <details>

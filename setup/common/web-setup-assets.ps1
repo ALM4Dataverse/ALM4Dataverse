@@ -1,4 +1,4 @@
-# Shared library: dot-sourced by setup-common.ps1 and embedded into release installers.
+﻿# Shared library: dot-sourced by setup-common.ps1 and embedded into release installers.
 # The browser assets are embedded so released setup installers remain a single file.
 function Get-SetupWebUiAsset {
     <#
@@ -80,9 +80,29 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-warning" viewBox="0 0 20 20">
       <path d="M10 2.5a1.5 1.5 0 0 1 1.3.75l7 12.25A1.5 1.5 0 0 1 17 17.75H3a1.5 1.5 0 0 1-1.3-2.25l7-12.25A1.5 1.5 0 0 1 10 2.5zm0 3L4.1 15.75h11.8zM10 8a.75.75 0 0 1 .75.75v3.5a.75.75 0 0 1-1.5 0v-3.5A.75.75 0 0 1 10 8zm0 6a1 1 0 1 1 0 2 1 1 0 0 1 0-2z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-clock" viewBox="0 0 20 20">
+      <circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M10 5.5v4.8l3.2 1.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
     <symbol id="icon-branch" viewBox="0 0 20 20">
       <path d="M6.5 3a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zm7 0a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5zM6.5 13.5a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5z" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <path d="M6.5 6.5v7M13.5 6.5v1A3.5 3.5 0 0 1 10 11H6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-pull-request" viewBox="0 0 20 20">
+      <path d="M6 4.5a2 2 0 1 0-1.5 1.94V13A3.5 3.5 0 0 0 8 16.5h2v-1.5H8A2 2 0 0 1 6.5 13V6.44A2 2 0 0 0 6 4.5zm8 0a2 2 0 1 0-1.5 1.94V13a2 2 0 0 1-2 2h-.5v1.5h.5a3.5 3.5 0 0 0 3.5-3.5V6.44A2 2 0 0 0 14 4.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M10 8.5 7.5 6 8.56 4.94 10 6.38l1.44-1.44L12.5 6z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-commit" viewBox="0 0 20 20">
+      <path d="M2.5 9.25h4v1.5h-4zm11 0h4v1.5h-4z" fill="currentColor"/>
+      <circle cx="10" cy="10" r="3.25" fill="none" stroke="currentColor" stroke-width="1.5"/>
+    </symbol>
+    <symbol id="icon-tag" viewBox="0 0 20 20">
+      <path d="M3 3h6.2l7.8 7.8-6.2 6.2L3 9.2zm2 1.5v4.08l5.8 5.8 4.08-4.08-5.8-5.8z" fill="currentColor"/>
+      <circle cx="6.25" cy="6.25" r="1" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-environment" viewBox="0 0 20 20">
+      <path d="m10 2.5 6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5zm0 1.73L5 7.12v5.76l5 2.89 5-2.89V7.12z" fill="currentColor"/>
+      <path d="M10 8.25 14.8 5.5v1.73L10 10l-4.8-2.77V5.5z" fill="currentColor"/>
     </symbol>
     <symbol id="icon-settings" viewBox="0 0 20 20">
       <path d="M10 7.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2zm0 1.5a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2z" fill="currentColor"/>
@@ -114,11 +134,25 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-mapping" viewBox="0 0 20 20">
       <path d="M7.2 4.1 5.8 5.5l3.2 3.2H3.5v2h5.5l-3.2 3.2 1.4 1.4 5.6-5.6zm5.6 1.4-1.4 1.4 1.4 1.4H15v4H7.5v2H17v-8h-.3z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-export" viewBox="0 0 20 20">
+      <path d="M4 11.5v3A1.5 1.5 0 0 0 5.5 16h9a1.5 1.5 0 0 0 1.5-1.5v-3h-1.5v3h-9v-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M9.25 12.5h1.5V6.56l2.47 2.47 1.06-1.06L10 3.69 5.72 7.97l1.06 1.06 2.47-2.47z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-import" viewBox="0 0 20 20">
+      <path d="M4 8.5v-3A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v3h-1.5v-3h-9v3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M9.25 7.5h1.5v5.94l2.47-2.47 1.06 1.06L10 16.31l-4.28-4.28 1.06-1.06 2.47 2.47z" fill="currentColor"/>
+    </symbol>
     <symbol id="icon-codeapp" viewBox="0 0 20 20">
       <path d="M7.4 5.2 2.6 10l4.8 4.8 1.4-1.4L5.4 10l3.4-3.4zm5.2 0-1.4 1.4 3.4 3.4-3.4 3.4 1.4 1.4 4.8-4.8zM11.2 3.4 8.8 16.6l-1.9-.4 2.4-13.2z" fill="currentColor"/>
     </symbol>
     <symbol id="icon-chevron" viewBox="0 0 20 20">
       <path d="M7.5 4.5 13 10l-5.5 5.5-1.06-1.06L10.88 10 6.44 5.56z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-refresh" viewBox="0 0 20 20">
+      <path d="M15.5 5.5V2.8L18 5.3l-2.5 2.5V6.9A5.75 5.75 0 1 0 15.1 13h1.58A7.25 7.25 0 1 1 15.5 5.5z" fill="currentColor"/>
+    </symbol>
+    <symbol id="icon-arrow-left" viewBox="0 0 20 20">
+      <path d="m8.1 3.9-6.1 6.1 6.1 6.1 1.06-1.06L4.87 11.5H18v-1.5H4.87l4.29-4.54z" fill="currentColor"/>
     </symbol>
   </svg>
 
@@ -253,6 +287,8 @@ $script:SetupWebUiCss = @'
   --info-background: #f5fafd;
   --info-border: #b4d6fa;
   --info-foreground: #0f6cbd;
+  --running-background: #f5f0ff;
+  --running-foreground: #6b35a8;
 
   --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
   --shadow-4: 0 2px 4px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.12);
@@ -312,6 +348,8 @@ $script:SetupWebUiCss = @'
     --danger-border: #8a2b33;
     --info-background: #082338;
     --info-border: #0c3b5e;
+    --running-background: #2a1740;
+    --running-foreground: #d0adff;
     --info-foreground: #62abf5;
 
     --shadow-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 2px rgba(0, 0, 0, 0.3);
@@ -1268,6 +1306,740 @@ h3 {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--neutral-stroke-2);
+}
+
+.dashboard-toolbar {
+  justify-content: flex-end;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dashboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.dashboard-header h1 {
+  margin: 0;
+}
+
+.dashboard-toolbar .btn-icon-only {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+}
+
+.dashboard-toolbar .btn-icon-only .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.dashboard-action-dialog {
+  width: min(440px, calc(100vw - 32px));
+  padding: 0;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: 10px;
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-1);
+  box-shadow: var(--shadow-16);
+}
+
+.dashboard-action-dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+
+.dashboard-action-dialog form {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+
+.dashboard-action-dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.dashboard-action-dialog p {
+  margin: -8px 0 0;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+}
+
+.dashboard-action-dialog label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dashboard-action-dialog input,
+.dashboard-action-dialog select {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--neutral-stroke-1);
+  border-radius: 4px;
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-1);
+  font: inherit;
+}
+
+.dashboard-action-dialog menu {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.btn-small {
+  min-height: 28px;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.dashboard-shell {
+  max-width: 1280px;
+}
+
+.dashboard-inline-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 7px 11px;
+  border: 1px solid var(--brand-stroke-1);
+  border-radius: 999px;
+  color: var(--brand-foreground-1);
+  font-size: 12px;
+}
+
+.dashboard-inline-status::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--brand-background);
+  content: '';
+  animation: dashboard-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes dashboard-pulse {
+  0%, 100% { opacity: .35; transform: scale(.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+.dashboard-board {
+  display: grid;
+  gap: 14px;
+}
+
+.dashboard-branch-lane {
+  overflow: hidden;
+  border: 1px solid var(--neutral-stroke-1);
+  border-radius: 12px;
+  background: var(--neutral-background-1);
+}
+
+.dashboard-branch-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--neutral-stroke-1);
+  background: var(--neutral-background-1);
+}
+
+.dashboard-branch-header > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dashboard-branch-header h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.dashboard-branch-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-divergence {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--neutral-background-3);
+  color: var(--neutral-foreground-2);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.dashboard-branch-pr {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dashboard-pr-badge,
+.dashboard-create-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dashboard-pr-badge {
+  border: 1px solid var(--brand-stroke-1);
+}
+
+.dashboard-pr-badge a,
+.dashboard-create-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-pr-success {
+  border-color: var(--success-background);
+  background: var(--success-background);
+  color: var(--success-foreground);
+}
+
+.dashboard-pr-pending {
+  border-color: var(--warning-background);
+  background: var(--warning-background);
+  color: var(--warning-foreground);
+}
+
+.dashboard-pr-failed {
+  border-color: var(--danger-background);
+  background: var(--danger-background);
+  color: var(--danger-foreground);
+}
+
+.dashboard-create-pr {
+  border: 1px solid var(--brand-stroke-1);
+  background: var(--brand-background-2);
+  color: var(--brand-foreground-1);
+}
+
+.dashboard-job {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border: 1px solid var(--brand-stroke-1);
+  border-radius: 999px;
+  background: var(--brand-background-2);
+  color: var(--brand-foreground-1);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.dashboard-job a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-commit-date {
+  color: var(--neutral-foreground-3);
+  font-size: 10px;
+}
+
+.dashboard-commit-track {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--neutral-stroke-2);
+}
+
+.dashboard-commit {
+  position: relative;
+  display: flex;
+  flex: 0 0 220px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 220px;
+  padding: 18px 12px 0;
+  color: var(--neutral-foreground-2);
+  font-size: 11px;
+  text-align: center;
+}
+
+.dashboard-commit-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-commit-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-commit-identity {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.dashboard-commit::after {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 100%;
+  border-top: 2px solid var(--neutral-stroke-2);
+  content: '';
+}
+
+.dashboard-commit:first-child::after {
+  left: 50%;
+  width: 50%;
+}
+
+.dashboard-commit:last-child::after {
+  width: 50%;
+}
+
+.dashboard-commit-dot {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 1;
+  display: grid;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  transform: translateX(-50%);
+  border: 3px solid var(--brand-background);
+  border-radius: 50%;
+  background: var(--neutral-background-1);
+  color: var(--brand-foreground-1);
+  line-height: 1;
+}
+
+.dashboard-commit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  line-height: 0;
+  color: var(--brand-foreground-1);
+}
+
+.dashboard-commit-icon .icon {
+  width: 10px;
+  height: 10px;
+}
+
+.dashboard-pr-badge .icon,
+.dashboard-create-pr .icon,
+.dashboard-job .icon,
+.dashboard-approve-button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dashboard-commit code {
+  color: var(--brand-foreground-1);
+  font-size: 10px;
+}
+
+.dashboard-commit > span:last-child {
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-commit-date {
+  display: block;
+}
+
+.dashboard-build {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 150px;
+  overflow: hidden;
+  padding: 3px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-build .icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.dashboard-environment-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.dashboard-branch-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+}
+
+.dashboard-board .icon {
+  display: block;
+  vertical-align: unset;
+}
+
+.dashboard-branch-icon,
+.dashboard-environment-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+
+.dashboard-environment-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.dashboard-branch-icon .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.dashboard-status-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.dashboard-status-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: dashboard-spin .8s linear infinite;
+}
+
+@keyframes dashboard-spin {
+  to { transform: rotate(360deg); }
+}
+
+.dashboard-branch-icon {
+  color: var(--brand-foreground-1);
+}
+
+.dashboard-environment-icon {
+  color: var(--brand-foreground-1);
+}
+
+.dashboard-build a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-build-success {
+  background: var(--success-background);
+  color: var(--success-foreground);
+}
+
+.dashboard-build-running {
+  background: var(--running-background);
+  color: var(--running-foreground);
+}
+
+.dashboard-build-pending {
+  background: var(--warning-background);
+  color: var(--warning-foreground);
+}
+
+.dashboard-build-idle {
+  background: var(--neutral-background-3);
+  color: var(--neutral-foreground-2);
+}
+
+.dashboard-pending-deployments {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+
+.dashboard-pending-deployment {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.dashboard-deployment-record {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dashboard-pending-deployment .dashboard-deployment-record {
+  flex: 1 1 auto;
+}
+
+.dashboard-pending-deployment .dashboard-build {
+  flex: 1 1 auto;
+  width: auto;
+  max-width: 100%;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.dashboard-pending-deployment .dashboard-build a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-deployment-date {
+  color: var(--neutral-foreground-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dashboard-approve-button {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--brand-stroke-1);
+  border-radius: 999px;
+  background: var(--brand-background-2);
+  color: var(--brand-foreground-1);
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dashboard-approve-button .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dashboard-build-failed {
+  background: var(--danger-background);
+  color: var(--danger-foreground);
+}
+
+.dashboard-build-action {
+  border: 1px solid var(--brand-stroke-1);
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  min-height: 0;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dashboard-build-action.dashboard-build-idle {
+  background: var(--brand-background-2);
+  color: var(--brand-foreground-1);
+}
+
+.dashboard-build-action:hover {
+  filter: brightness(0.95);
+}
+
+.dashboard-environment-flow {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  padding: 16px;
+}
+
+.dashboard-development-environment {
+  padding: 12px 16px 4px;
+}
+
+.dashboard-environment {
+  display: flex;
+  flex-direction: column;
+  min-width: 190px;
+  flex: 1 1 0;
+  overflow: hidden;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: 9px;
+  background: var(--neutral-background-2);
+}
+
+.dashboard-development-environment .dashboard-environment {
+  min-width: 0;
+  border: 1px solid var(--brand-stroke-1);
+  border-radius: 8px;
+  background: var(--neutral-background-1);
+}
+
+.dashboard-environment-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--neutral-stroke-1);
+  background: var(--neutral-background-2);
+}
+
+.dashboard-development-environment .dashboard-environment-header {
+  border-bottom-color: var(--brand-stroke-1);
+  background: var(--brand-background-2);
+}
+
+.dashboard-environment-main {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding: 11px 12px;
+}
+
+.dashboard-development-environment .dashboard-environment-main {
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.dashboard-environment-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dashboard-environment-title strong {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  color: var(--neutral-foreground-2);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dashboard-state.is-healthy {
+  color: var(--success-foreground);
+}
+
+.dashboard-state.is-failed {
+  color: var(--danger-foreground);
+}
+
+.dashboard-state.is-pending {
+  color: var(--warning-foreground);
+}
+
+.dashboard-deployment {
+  overflow: visible;
+  color: var(--neutral-foreground-2);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-deployment .dashboard-build {
+  max-width: none;
+}
+
+.dashboard-deployment-items {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+}
+
+.dashboard-deployment a {
+  color: inherit;
+}
+
+.dashboard-job-inline {
+  width: max-content;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dashboard-environment-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 3px;
+}
+
+.dashboard-environment-connector {
+  position: relative;
+  align-self: center;
+  min-width: 22px;
+  border-top: 2px solid var(--neutral-stroke-2);
+}
+
+.dashboard-environment-connector::after {
+  position: absolute;
+  top: -5px;
+  right: -1px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid var(--neutral-stroke-2);
+  content: '';
+}
+
+@media (max-width: 760px) {
+  .dashboard-branch-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 
 /* Fluent TextField and segmented control */
@@ -2527,6 +3299,8 @@ $script:SetupWebUiJavaScript = @'
   var finished = false;
   var polling = false;
   var pollingTimer = null;
+  var dashboardRefreshTimer = null;
+  var dashboardActionPending = false;
   var toastTimer = null;
   var completionAcknowledged = false;
 
@@ -2584,6 +3358,13 @@ $script:SetupWebUiJavaScript = @'
     return /^https?:\/\//i.test(text) ? text : '#';
   }
 
+  function shortDate(value) {
+    if (!value) { return ''; }
+    var date = new Date(value);
+    if (isNaN(date.getTime())) { return ''; }
+    return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
   function stopPolling() {
     finished = true;
     if (pollingTimer) {
@@ -2624,12 +3405,27 @@ $script:SetupWebUiJavaScript = @'
     }
   }
 
+  function setDashboardInlineLoading(isLoading, message) {
+    var status = stage.querySelector('.dashboard-inline-status');
+    if (!status) {
+      return;
+    }
+    status.hidden = !isLoading;
+    if (isLoading && message) {
+      status.textContent = message;
+    }
+  }
+
   async function postAction(payload, quiet) {
-    if (promptBusy) {
+    var isDashboardAction = payload && payload.action === 'dashboard';
+    if (promptBusy || (isDashboardAction && dashboardActionPending)) {
       return;
     }
     var body = Object.assign({ id: currentPromptId }, payload);
-    if (!quiet) {
+    if (isDashboardAction) {
+      dashboardActionPending = true;
+      setDashboardInlineLoading(true, payload.operation === 'refresh' ? 'Refreshing branch and environment state...' : 'Starting job and refreshing state...');
+    } else if (!quiet) {
       promptBusy = true;
       actionInteractiveVersion = lastInteractiveVersion;
       showBusy('Working on the next step...');
@@ -2647,11 +3443,15 @@ $script:SetupWebUiJavaScript = @'
       if (!response.ok) {
         throw new Error('Setup did not accept this action (HTTP ' + response.status + ').');
       }
-      if (!quiet) {
+      if (isDashboardAction || !quiet) {
         scheduleTick(90);
       }
     } catch (error) {
-      if (!quiet) {
+      if (isDashboardAction) {
+        dashboardActionPending = false;
+        setDashboardInlineLoading(false);
+        showToast(error && error.message ? error.message : 'Could not reach setup.');
+      } else if (!quiet) {
         promptBusy = false;
         hideBusy();
         showToast(error && error.message ? error.message : 'Could not reach setup.');
@@ -2769,6 +3569,9 @@ $script:SetupWebUiJavaScript = @'
     if (signature !== currentRenderSignature) {
       currentRenderSignature = signature;
       if (prompt) {
+        if (prompt.kind === 'dashboard') {
+          dashboardActionPending = false;
+        }
         currentPromptId = prompt.id;
         renderPrompt(prompt, state, wizard);
       } else if (wizard) {
@@ -2970,6 +3773,10 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function renderPrompt(prompt, state, wizard) {
+    if (dashboardRefreshTimer) {
+      window.clearTimeout(dashboardRefreshTimer);
+      dashboardRefreshTimer = null;
+    }
     var html = '';
     if (wizard && prompt.kind !== 'complete') {
       html += renderWizardTrail(wizard);
@@ -2978,6 +3785,9 @@ $script:SetupWebUiJavaScript = @'
     switch (prompt.kind) {
       case 'menu':
         html += renderMenu(prompt);
+        break;
+      case 'dashboard':
+        html += renderDashboard(prompt);
         break;
       case 'browse':
         html += renderBrowse(prompt);
@@ -3405,6 +4215,173 @@ $script:SetupWebUiJavaScript = @'
     }).join('') + '</ul>';
   }
 
+  var dashboardBranches = [];
+
+  function renderDashboard(prompt) {
+    var snapshot = prompt.snapshot || {};
+    var branches = asArray(snapshot.Branches || snapshot.branches);
+    dashboardBranches = branches;
+    var approvals = asArray(snapshot.PendingApprovals || snapshot.pendingApprovals);
+    var branchHtml = branches.map(function (branch) {
+      var branchName = branch.Name || branch.name || '';
+      var commits = asArray(branch.Commits || branch.commits);
+      var environments = asArray(branch.Environments || branch.environments);
+      var jobs = asArray(branch.RunningJobs || branch.runningJobs);
+      var ahead = Number(branch.AheadBy || branch.aheadBy || 0);
+      var behind = Number(branch.BehindBy || branch.behindBy || 0);
+      var compareUrl = branch.CompareUrl || branch.compareUrl;
+      var divergenceHtml = compareUrl
+        ? '<a class="dashboard-divergence" href="' + escapeAttribute(safeUrl(compareUrl)) + '" target="_blank" rel="noreferrer noopener">+' + ahead + ' / -' + behind + '</a>'
+        : '';
+      var pullRequest = branch.PullRequest || branch.pullRequest;
+      var checkStatus = pullRequest ? (pullRequest.CheckStatus || pullRequest.checkStatus || 'pending') : '';
+      var prHtml = pullRequest
+        ? '<span class="dashboard-pr-badge dashboard-pr-' + escapeAttribute(checkStatus) + '">' +
+          '<a href="' + escapeAttribute(safeUrl(pullRequest.Url || pullRequest.url)) + '" target="_blank" rel="noreferrer noopener">' + icon('pull-request') + 'PR #' + escapeHtml(pullRequest.Number || pullRequest.number || '') + (pullRequest.Draft || pullRequest.draft ? ' · draft' : '') + '</a></span>'
+        : branch.CreatePullRequestUrl || branch.createPullRequestUrl
+          ? '<a class="dashboard-create-pr" href="' + escapeAttribute(safeUrl(branch.CreatePullRequestUrl || branch.createPullRequestUrl)) + '" target="_blank" rel="noreferrer noopener">' + icon('pull-request') + 'Create PR</a>'
+          : '';
+      var commitHtml = commits.slice(0, 8).map(function (commit, commitIndex) {
+        var build = commit.Build || commit.build;
+        var buildStatus = build ? (build.Status || build.status || '') : '';
+        var buildLabel = buildStatus === 'success' ? (build.Tag || build.tag || 'passed') : buildStatus === 'running' ? 'BUILD running' : buildStatus === 'failed' ? 'BUILD failed' : '';
+        var buildIcon = buildStatus === 'success' && (build.Tag || build.tag) ? icon('tag') : buildStatus === 'failed' ? icon('dismiss', 'dashboard-status-icon') : buildStatus === 'running' ? '<span class="dashboard-status-spinner" aria-hidden="true"></span>' : '';
+        var buildHtml = buildLabel ? '<span class="dashboard-build dashboard-build-' + escapeAttribute(buildStatus) + '">' + buildIcon +
+          (build.Url || build.url ? '<a href="' + escapeAttribute(safeUrl(build.Url || build.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(buildLabel) + '</a>' : escapeHtml(buildLabel)) + '</span>' : '';
+        var commitUrl = commit.Url || commit.url;
+        var commitDate = shortDate(commit.CreatedAt || commit.createdAt);
+        var commitIdentity = '<span class="dashboard-commit-identity">' +
+          (commitUrl ? '<a class="dashboard-commit-link" href="' + escapeAttribute(safeUrl(commitUrl)) + '" target="_blank" rel="noreferrer noopener"><span class="dashboard-commit-dot"></span><span class="dashboard-commit-icon">' + icon('commit') + '</span><code>' + escapeHtml(commit.Id || commit.id || '') + '</code></a>' : '<span class="dashboard-commit-dot"></span><span class="dashboard-commit-icon">' + icon('commit') + '</span><code>' + escapeHtml(commit.Id || commit.id || '') + '</code>') +
+          buildHtml + '</span>';
+        var commitDateHtml = commitDate ? '<span class="dashboard-commit-date">' + escapeHtml(commitDate) + '</span>' : '';
+        var commitMessage = '<span>' + escapeHtml(commit.Message || commit.message || '') + '</span>';
+        var commitDetails = commitUrl
+          ? commitDateHtml + commitIdentity + '<a class="dashboard-commit-message" href="' + escapeAttribute(safeUrl(commitUrl)) + '" target="_blank" rel="noreferrer noopener">' + commitMessage + '</a>'
+          : commitDateHtml + commitIdentity + commitMessage;
+        return '<div class="dashboard-commit" title="' + escapeAttribute(commit.Message || commit.message || '') + '">' +
+          commitDetails + '</div>';
+      }).join('');
+      var renderEnvironment = function (environment, environmentIndex) {
+        var latest = environment.LatestDeployment || environment.latestDeployment;
+        var failures = asArray(environment.SubsequentFailures || environment.subsequentFailures);
+        var pending = environment.PendingApproval || environment.pendingApproval;
+        var pendingDeployments = asArray(environment.PendingDeployments || environment.pendingDeployments);
+        if (!pendingDeployments.length && (environment.PendingDeployment || environment.pendingDeployment)) {
+          pendingDeployments = [environment.PendingDeployment || environment.pendingDeployment];
+        }
+        var environmentName = environment.Name || environment.name || '';
+        var isDevelopment = environment.IsDevelopment || environment.isDevelopment;
+        var environmentJobs = jobs.filter(function (job) { return (job.Environment || job.environment) === environmentName; });
+        if (!environmentJobs.length && environmentIndex === 0) {
+          environmentJobs = jobs.filter(function (job) { return !(job.Environment || job.environment); });
+        }
+        var stateClass = failures.length ? 'is-failed' : latest ? 'is-healthy' : 'is-empty';
+        var stateLabel = failures.length ? 'Last DEPLOY failed' : latest ? 'Last DEPLOY ok' : 'No deployment yet';
+        var stateIcon = failures.length ? icon('dismiss', 'dashboard-status-icon') : latest ? icon('check', 'dashboard-status-icon') : icon('info', 'dashboard-status-icon');
+        var deploymentTag = latest && (latest.Tag || latest.tag);
+        var deploymentText = latest ? ((latest.DisplayName || latest.displayName || '').slice(0, 8) + ' · ' + (latest.Status || latest.status || '')) : 'No successful deployment';
+        var approveButton = pending && (environment.ApprovalId || environment.approvalId)
+          ? '<button class="btn btn-secondary dashboard-approve-button" type="button" title="Approve deployment" aria-label="Approve deployment" data-dashboard-action="approve" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '">' + icon('check') + 'Approve</button>'
+          : '';
+        var pendingDeploymentHtml = pendingDeployments.map(function (pendingDeployment) {
+          var pendingTag = pendingDeployment.Tag || pendingDeployment.tag || (pendingDeployment.DisplayName || pendingDeployment.displayName || '').slice(0, 8);
+          var pendingDate = shortDate(pendingDeployment.CreatedAt || pendingDeployment.createdAt);
+          var pendingLabel = 'DEPLOY ' + pendingTag + ' · pending approval';
+          return '<div class="dashboard-pending-deployment"><span class="dashboard-deployment-record">' + (pendingDate ? '<span class="dashboard-deployment-date">' + escapeHtml(pendingDate) + '</span>' : '') + '<span class="dashboard-build dashboard-build-pending">' + icon('clock', 'dashboard-status-icon') + ((pendingDeployment.Url || pendingDeployment.url) ? '<a href="' + escapeAttribute(safeUrl(pendingDeployment.Url || pendingDeployment.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(pendingLabel) + '</a>' : escapeHtml(pendingLabel)) + '</span></span>' + approveButton + '</div>';
+        }).join('');
+        var deploymentItems = [];
+        if (latest) {
+          var latestDate = shortDate(latest.CreatedAt || latest.createdAt);
+          var latestLabel = 'DEPLOY ' + (deploymentTag || deploymentText) + ' · success';
+          deploymentItems.push('<span class="dashboard-deployment-record">' + (latestDate ? '<span class="dashboard-deployment-date">' + escapeHtml(latestDate) + '</span>' : '') + '<span class="dashboard-build dashboard-build-success">' + icon('tag') + ((latest.Url || latest.url) ? '<a href="' + escapeAttribute(safeUrl(latest.Url || latest.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(latestLabel) + '</a>' : escapeHtml(latestLabel)) + '</span></span>');
+        }
+        if (failures.length) {
+          var recentFailure = failures[0];
+          var failureTag = recentFailure.Tag || recentFailure.tag || recentFailure.DisplayName || recentFailure.displayName || 'failed deployment';
+          var failureDate = shortDate(recentFailure.CreatedAt || recentFailure.createdAt);
+          var failureLabel = 'DEPLOY ' + failureTag + ' · failure';
+          deploymentItems.push('<span class="dashboard-deployment-record">' + (failureDate ? '<span class="dashboard-deployment-date">' + escapeHtml(failureDate) + '</span>' : '') + '<span class="dashboard-build dashboard-build-failed">' + icon('dismiss', 'dashboard-status-icon') + ((recentFailure.Url || recentFailure.url) ? '<a href="' + escapeAttribute(safeUrl(recentFailure.Url || recentFailure.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(failureLabel) + '</a>' : escapeHtml(failureLabel)) + '</span></span>');
+        }
+        if (pendingDeploymentHtml) {
+          deploymentItems.push(pendingDeploymentHtml);
+        }
+        if (!deploymentItems.length) {
+          deploymentItems.push(latest && (latest.Url || latest.url) ? '<a href="' + escapeAttribute(safeUrl(latest.Url || latest.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(deploymentText) + '</a>' : escapeHtml(deploymentText));
+        }
+        var deploymentLink = '<div class="dashboard-deployment-items">' + deploymentItems.join('') + '</div>';
+        var actions = '';
+        if (isDevelopment) {
+          var actionButton = function (operation) {
+            var actionJob = environmentJobs.filter(function (job) { return String(job.Name || job.name || '').toUpperCase() === operation; })[0];
+            var actionStatus = actionJob ? String(actionJob.Status || actionJob.status || '').toLowerCase() : '';
+            var actionClass = actionStatus === 'failed' || actionStatus === 'failure' || actionStatus === 'canceled' ? 'failed' : actionStatus === 'success' || actionStatus === 'completed' ? 'success' : actionStatus ? 'running' : 'idle';
+            var actionIcon = actionClass === 'failed' ? icon('dismiss', 'dashboard-status-icon') : actionClass === 'success' ? icon('check', 'dashboard-status-icon') : actionStatus ? '<span class="dashboard-status-spinner" aria-hidden="true"></span>' : icon(operation === 'EXPORT' ? 'export' : 'import', 'dashboard-status-icon');
+            var actionLabel = operation + (actionStatus ? ' · ' + actionStatus : '');
+            return '<button class="dashboard-build dashboard-build-action dashboard-build-' + actionClass + '" type="button" data-dashboard-action="' + operation.toLowerCase() + '" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '">' + actionIcon + escapeHtml(actionLabel) + '</button>';
+          };
+          actions += actionButton('EXPORT');
+          actions += actionButton('IMPORT');
+        }
+        var inlineJobs = environmentJobs.filter(function (job) {
+          var jobName = String(job.Name || job.name || '').toUpperCase();
+          var jobStatus = String(job.Status || job.status || '').toLowerCase();
+          return jobName !== 'EXPORT' && jobName !== 'IMPORT' && !(jobName === 'DEPLOY' && jobStatus === 'waiting');
+        }).map(function (job) {
+          var jobStatus = String(job.Status || job.status || 'running');
+          var jobIcon = jobStatus.toLowerCase() === 'waiting'
+            ? icon('clock', 'dashboard-status-icon')
+            : ['queued', 'in_progress', 'notStarted', 'inProgress'].indexOf(jobStatus) >= 0
+            ? '<span class="dashboard-status-spinner" aria-hidden="true"></span>'
+            : ['failed', 'failure', 'canceled'].indexOf(jobStatus.toLowerCase()) >= 0
+              ? icon('dismiss', 'dashboard-status-icon')
+              : icon('check', 'dashboard-status-icon');
+          var jobLabel = jobStatus.toLowerCase() === 'waiting' ? 'pending approval' : jobStatus;
+          return '<span class="dashboard-job dashboard-job-inline">' + jobIcon + escapeHtml(job.Name || job.name || 'Job') + ' · ' + escapeHtml(jobLabel) + '</span>';
+        }).join('');
+        return '<div class="dashboard-environment ' + stateClass + '">' +
+          '<div class="dashboard-environment-header"><div class="dashboard-environment-title"><strong><span class="dashboard-environment-icon">' + icon('environment') + '</span>' + escapeHtml(environmentName) + '</strong>' + (isDevelopment ? '' : '<span class="dashboard-state ' + stateClass + '">' + stateIcon + escapeHtml(stateLabel) + '</span>') + '</div></div>' +
+          '<div class="dashboard-environment-main">' +
+          (isDevelopment ? '' : '<div class="dashboard-deployment">' + deploymentLink + '</div>') + inlineJobs +
+          '<div class="dashboard-environment-actions">' + actions + '</div></div></div>';
+      };
+      var developmentEnvironmentHtml = environments.filter(function (environment) {
+        return environment.IsDevelopment || environment.isDevelopment;
+      }).map(renderEnvironment).join('');
+      var environmentHtml = environments.filter(function (environment) {
+        return !(environment.IsDevelopment || environment.isDevelopment);
+      }).map(renderEnvironment).join('<div class="dashboard-environment-connector"></div>');
+      return '<article class="dashboard-branch-lane">' +
+        '<header class="dashboard-branch-header"><div><span class="dashboard-branch-icon">' + icon('branch') + '</span>' +
+        (branch.Url || branch.url ? '<a class="dashboard-branch-link" href="' + escapeAttribute(safeUrl(branch.Url || branch.url)) + '" target="_blank" rel="noreferrer noopener"><h2>' + escapeHtml(branchName) + '</h2></a>' : '<h2>' + escapeHtml(branchName) + '</h2>') +
+        divergenceHtml + '</div>' +
+        '<div class="dashboard-branch-pr">' + prHtml + '</div></header>' +
+        (developmentEnvironmentHtml ? '<div class="dashboard-environment-flow dashboard-development-environment">' + developmentEnvironmentHtml + '</div>' : '') +
+        '<div class="dashboard-commit-track">' + (commitHtml || '<span class="field-hint">No commits returned</span>') + '</div>' +
+        '<div class="dashboard-environment-flow">' + (environmentHtml || '<span class="field-hint">No configured environments</span>') + '</div></article>';
+    }).join('');
+    var approvalHtml = approvals.length
+      ? '<section class="notice is-warning" style="margin-top:16px"><strong>Pending deployment approvals</strong>' +
+        approvals.map(function (approval) {
+          return '<div>' + escapeHtml(approval.Environment || approval.environment || '') + ' &middot; ' + escapeHtml(approval.Status || approval.status || '') + '</div>';
+        }).join('') + '</section>'
+      : '';
+    var actions = asArray(prompt.actions).map(function (action) {
+      var classes = 'btn ' + (action.kind === 'secondary' ? 'btn-secondary' : 'btn-ghost');
+      var isRefresh = action.id === 'refresh';
+      var label = action.label || (isRefresh ? 'Refresh dashboard' : 'Return to setup');
+      var actionIcon = isRefresh ? 'refresh' : 'arrow-left';
+      return '<button class="' + classes + ' btn-icon-only" type="button" title="' + escapeAttribute(label) + '" aria-label="' + escapeAttribute(label) + '" data-dashboard-action="' + escapeAttribute(action.id) + '">' + icon(actionIcon) + '</button>';
+    }).join('');
+    dashboardRefreshTimer = window.setTimeout(function () {
+      postAction({ action: 'dashboard', operation: 'refresh' });
+    }, 30000);
+    return '<section class="card dashboard-shell">' +
+      '<div class="dashboard-header"><h1>' + escapeHtml(prompt.title || 'Dashboard') + '</h1><div class="prompt-actions dashboard-toolbar">' + actions + '</div></div>' +
+      '<div class="dashboard-inline-status" hidden>Refreshing branch and environment state...</div>' +
+      '<div class="dashboard-board">' + (branchHtml || '<p class="field-hint">No configured branches were found.</p>') + '</div>' +
+      '</section>';
+  }
+
   function renderWizard(wizard, state) {
     var steps = asArray(wizard.steps);
     var actions = asArray(wizard.actions);
@@ -3538,8 +4515,67 @@ $script:SetupWebUiJavaScript = @'
     postAction({ action: 'choose', value: index });
   }
 
+  function openDashboardActionDialog(operation, branchName, branchCommits) {
+    return new Promise(function (resolve) {
+      var dialog = document.createElement('dialog');
+      var isImport = operation === 'import';
+      var commits = Array.isArray(branchCommits) ? branchCommits : [];
+      var defaultValue = isImport
+        ? (commits[0] && (commits[0].Id || commits[0].id) || '')
+        : 'Dashboard export for ' + (branchName || 'this branch');
+      var commitOptions = commits.map(function (commit) {
+        var commitId = commit.Id || commit.id || '';
+        var commitMessage = commit.Message || commit.message || 'Commit ' + commitId;
+        return '<option value="' + escapeAttribute(commitId) + '">' + escapeHtml(commitId + ' · ' + commitMessage) + '</option>';
+      }).join('');
+      dialog.className = 'dashboard-action-dialog';
+      dialog.innerHTML = '<form method="dialog">' +
+        '<h2>' + (isImport ? 'IMPORT from ' : 'EXPORT from ') + escapeHtml(branchName || 'branch') + '</h2>' +
+        '<p>' + (isImport ? 'Choose the commit to import.' : 'Enter the commit message for the export.') + '</p>' +
+        '<label>' + (isImport ? 'Commit' : 'Commit message') +
+        (isImport
+          ? '<select name="parameter" required>' + commitOptions + '</select>'
+          : '<input name="parameter" type="text" required value="' + escapeAttribute(defaultValue) + '">') +
+        '</label><menu><button type="button" class="btn btn-secondary" data-dashboard-dialog-cancel>Cancel</button>' +
+        '<button type="submit" class="btn btn-primary">Run ' + operation.toUpperCase() + '</button></menu></form>';
+      document.body.appendChild(dialog);
+      var settled = false;
+      var finish = function (value) {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        dialog.close();
+        dialog.remove();
+        resolve(value);
+      };
+      dialog.querySelector('[data-dashboard-dialog-cancel]').addEventListener('click', function () {
+        finish(null);
+      });
+      dialog.querySelector('form').addEventListener('submit', function (event) {
+        event.preventDefault();
+        var value = dialog.querySelector('[name="parameter"]').value.trim();
+        if (value) {
+          finish(value);
+        }
+      });
+      dialog.addEventListener('cancel', function (event) {
+        event.preventDefault();
+        finish(null);
+      });
+      dialog.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          finish(null);
+        }
+      });
+      dialog.showModal();
+      dialog.querySelector('[name="parameter"]').focus();
+    });
+  }
+
   function wireEvents() {
-    stage.addEventListener('click', function (event) {
+    stage.addEventListener('click', async function (event) {
       var target = event.target.closest('button, a');
       if (!target) {
         return;
@@ -3555,6 +4591,29 @@ $script:SetupWebUiJavaScript = @'
       }
       if (target.hasAttribute('data-choice')) {
         submitChoice(Number(target.getAttribute('data-choice')));
+        return;
+      }
+      if (target.hasAttribute('data-dashboard-action')) {
+      var dashboardOperation = target.getAttribute('data-dashboard-action');
+      var dashboardEnvironment = target.getAttribute('data-dashboard-environment');
+      var dashboardBranch = target.getAttribute('data-dashboard-branch');
+      var dashboardParameter = '';
+      if (dashboardOperation === 'export' || dashboardOperation === 'import') {
+        var dashboardBranchData = dashboardBranches.filter(function (branch) {
+          return (branch.Name || branch.name || '') === dashboardBranch;
+        })[0] || {};
+        var dashboardCommits = asArray(dashboardBranchData.Commits || dashboardBranchData.commits);
+        dashboardParameter = await openDashboardActionDialog(dashboardOperation, dashboardBranch, dashboardCommits);
+        if (dashboardParameter === null) {
+          return;
+        }
+      }
+      if (dashboardOperation === 'approve') {
+        if (!window.confirm('Run ' + dashboardOperation.toUpperCase() + (dashboardEnvironment ? ' for ' + dashboardEnvironment : '') + '?')) {
+          return;
+        }
+      }
+      postAction({ action: 'dashboard', operation: dashboardOperation, environment: dashboardEnvironment, branch: dashboardBranch, parameter: dashboardParameter }, true);
         return;
       }
       if (target.hasAttribute('data-browse-enter')) {

@@ -25,6 +25,7 @@
         'common/service-account-validation.ps1'
         'common/web-setup-assets.ps1'
         'common/web-setup-host.ps1'
+        'common/dashboard.ps1'
     )
     AzDoBootstrap = @(
         'azdo/bootstrap.ps1'
@@ -40,6 +41,7 @@
         'azdo/pipeline-and-pull-request-publication.ps1'
         'azdo/branch-setup-preview-and-apply.ps1'
         'azdo/branch-aware-setup.ps1'
+        'azdo/dashboard.ps1'
     )
     GitHubBootstrap = @(
         'github/bootstrap.ps1'
@@ -55,5 +57,6 @@
         'github/repository-publication-and-setup-artifacts.ps1'
         'github/shared-workflow-repository.ps1'
         'github/branch-aware-setup.ps1'
+        'github/dashboard.ps1'
     )
 }
