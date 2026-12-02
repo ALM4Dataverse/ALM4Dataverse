@@ -1010,7 +1010,12 @@ $providerOptions = [ordered]@{
     GitHubUseImmutableWifSubject        = [bool]$useImmutableWifSubject
 }
 
-$approvalsAvailable = [bool](Get-OptionalObjectPropertyValue -InputObject $environmentCapabilities -PropertyName 'ApprovalsAvailable')
+$approvalsAvailable = if ($ApplyConfig) {
+    $false
+}
+else {
+    [bool](Get-OptionalObjectPropertyValue -InputObject $environmentCapabilities -PropertyName 'ApprovalsAvailable')
+}
 $branchCredentialsConfigured = @(
     $existingSetupState.BranchStates | Where-Object {
         (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'DevEnvironmentConfiguration') -or
