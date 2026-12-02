@@ -102,13 +102,8 @@ use `-Scene <name>` for one image and `-ListScenes` to list scene names. This
 tool runs the real setup helpers, starts the real loopback browser setup, and
 captures the page with a pinned Playwright Chromium build. It requires PowerShell
 7.6/.NET 10 or newer, Node.js with npm, and NuGet access on first use; the first
-browser capture downloads the pinned Playwright browser. A full run also requires
-ffmpeg with drawtext and fontconfig support and generates an interactive
-`setup-walkthrough.gif` from the same browser screens. The
-GIF holds setup checkpoints for six seconds and uses a semi-transparent caption
-footer below a raised green divider.
-Use `-SkipAnimation` for a full PNG-only capture, a `-Scene` run for one PNG, and
-`-Console` to capture the console setup instead. Do not add `.cs` or `.csproj`
+browser capture downloads the pinned Playwright browser.
+Pass `-Console` to capture the console setup instead. Do not add `.cs` or `.csproj`
 files to the screenshot workflow.
 
 ## Comments and Help
