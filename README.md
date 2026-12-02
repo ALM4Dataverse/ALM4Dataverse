@@ -21,12 +21,15 @@ flowchart LR
     Source -->|IMPORT unmanaged| Dev
 ```
 
-Setup edits the application's `alm-config.psd1` for you, or you can edit it manually.
-Then use setup or the repository's APPLY-CONFIG pipeline to apply those settings to
-the generated pipeline or workflow files.
+ALM4Dataverse uses one `alm-config.psd1` file to describe how your application should
+be built and deployed. Guided setup provides visual editors for this file, or you can
+edit it manually. Setup generates your pipelines or workflows from the config. For
+later config edits, run the repository's `APPLY-CONFIG` pipeline or workflow to
+regenerate them.
 
 | Operation | Purpose | Result |
 | --- | --- | --- |
+| [APPLY-CONFIG](docs/config/pipelines.md#apply-config) | Apply committed `alm-config.psd1` changes | Regenerate the application's pipeline or workflow files from its configuration. |
 | [EXPORT](docs/usage/exporting-changes.md) | Capture development changes | Unpacked solution source, version updates, optional data, and a pushed commit. |
 | [BUILD](docs/usage/building-releases.md) | Package a selected source commit | Managed/unmanaged packages, configured assets, deployment scripts, and a dependency lock; optional checker and deployment validation. |
 | [DEPLOY](docs/usage/deploying.md) | Promote an existing successful build | Target settings applied during import, process ownership/activation, hooks, and deployment history. No rebuild. |
