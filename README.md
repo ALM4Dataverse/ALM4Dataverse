@@ -21,6 +21,10 @@ flowchart LR
     Source -->|IMPORT unmanaged| Dev
 ```
 
+Setup edits the application's `alm-config.psd1` for you, or you can edit it manually.
+Then use setup or the repository's APPLY-CONFIG pipeline to apply those settings to
+the generated pipeline or workflow files.
+
 | Operation | Purpose | Result |
 | --- | --- | --- |
 | [EXPORT](docs/usage/exporting-changes.md) | Capture development changes | Unpacked solution source, version updates, optional data, and a pushed commit. |
@@ -42,7 +46,13 @@ only for the choices it needs; pass `-Console` when you prefer the console menu.
 - [Quickstart: GitHub Actions](docs/getting-started/quickstart-github.md)
 - [Quickstart: Azure DevOps](docs/getting-started/quickstart-azdo.md)
 
-![Interactive walkthrough of the ALM4Dataverse browser setup: sign-in, project and repository selection, shared repository update strategy, branch environments, authentication, manual app-creation instructions, existing-app validation, preview, apply, and GitHub support](docs/setup/screenshots/setup-walkthrough.gif)
+Preview setup's proposed file changes before applying them. The menu shows where to
+configure the application, and the review screen lets you inspect the generated changes.
+
+<p align="center">
+  <img src="docs/setup/screenshots/github-menu-existing-repository.png" alt="GitHub Actions setup menu with configuration sections and Preview changes and Apply changes buttons" width="49%">
+  <img src="docs/setup/screenshots/github-setup-change-review.png" alt="Setup change review listing modified, deleted, and added workflow files before applying" width="49%">
+</p>
 
 Not sure which platform? Read
 [Should I use Azure DevOps or GitHub?](docs/faqs.md#should-i-use-azure-devops-or-github)
