@@ -531,9 +531,17 @@ function Invoke-AlmInfrastructureModule {
             $savedTerraformVariables = @{}
             try {
                 $env:ARM_SUBSCRIPTION_ID = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { $null }
-                $env:ARM_RESOURCE_GROUP = if ($module.Scope.Contains('resourceGroup')) { [string]$module.Scope.resourceGroup } else { $null }
-                $env:ARM_LOCATION = if ($module.Scope.Contains('location')) { [string]$module.Scope.location } else { $null }
-                $env:ARM_MANAGEMENT_GROUP_ID = if ($module.Scope.Contains('managementGroupId')) { [string]$module.Scope.managementGroupId } else { $null }
+                $terraformScopeValues = @{
+                    TF_VAR_alm_scope_type = [string]$module.Scope.type
+                    TF_VAR_alm_subscription_id = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { '' }
+                    TF_VAR_alm_resource_group = if ($module.Scope.Contains('resourceGroup')) { [string]$module.Scope.resourceGroup } else { '' }
+                    TF_VAR_alm_location = if ($module.Scope.Contains('location')) { [string]$module.Scope.location } else { '' }
+                    TF_VAR_alm_management_group_id = if ($module.Scope.Contains('managementGroupId')) { [string]$module.Scope.managementGroupId } else { '' }
+                }
+                foreach ($scopeVariable in $terraformScopeValues.GetEnumerator()) {
+                    $savedTerraformVariables[$scopeVariable.Key] = [Environment]::GetEnvironmentVariable($scopeVariable.Key, 'Process')
+                    [Environment]::SetEnvironmentVariable($scopeVariable.Key, $scopeVariable.Value, 'Process')
+                }
                 foreach ($parameter in $module.Parameters.GetEnumerator()) {
                     $variableName = "TF_VAR_$($parameter.Key)"
                     $savedTerraformVariables[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')

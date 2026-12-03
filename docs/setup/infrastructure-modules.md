@@ -19,7 +19,8 @@ remain configuration values. Setup validates the declaration but never reads
 environment-variable values. BUILD validates local modules and DEPLOY runs them
 before solution imports. Required variables fail when absent; present-but-empty
 module parameter values are passed through. Keep secrets and target identifiers
-out of `alm-config.psd1`.
+out of `alm-config.psd1`. Terraform modules receive the resolved scope through
+reserved `TF_VAR_alm_*` inputs documented in the configuration reference.
 
 The shared dependency installer manages Azure CLI, Bicep CLI, and Terraform when
 modules are configured. For the development workflow and state requirements, see

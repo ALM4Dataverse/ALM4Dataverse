@@ -67,6 +67,13 @@ For `resourceGroup` and `subscription` scopes, `subscriptionId` and
 DEPLOY resolve them for the target environment at runtime. The variables must be
 present and non-empty because they identify the deployment target.
 
+Terraform modules receive the resolved scope through the reserved
+`TF_VAR_alm_scope_type`, `TF_VAR_alm_subscription_id`,
+`TF_VAR_alm_resource_group`, `TF_VAR_alm_location`, and
+`TF_VAR_alm_management_group_id` inputs. Use the corresponding Terraform
+variables when the module needs the declared target; `ARM_SUBSCRIPTION_ID` and
+the authenticated `ARM_TENANT_ID` are also set for the Azure provider.
+
 ```powershell
 modules = @(
     @{
