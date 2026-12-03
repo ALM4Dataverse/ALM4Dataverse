@@ -90,6 +90,8 @@ To open the browser from another machine on the same network, add
 because it can operate the active setup session.
 Use `-RemoteAddress 192.168.1.188` when the address must be explicit.
 
+![Project dashboard showing branch, commit and environment status](./screenshots/github-dashboard.png)
+
 ### Run in Azure Cloud Shell
 
 <details>
