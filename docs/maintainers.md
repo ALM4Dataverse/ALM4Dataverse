@@ -11,7 +11,7 @@ Application teams should start with [updating and customizing](usage/updating.md
 
 | Location | Responsibility |
 | --- | --- |
-| [Shared defaults](../alm-config-defaults.psd1) | Default module/PAC versions, import timeout, and checker settings. |
+| [Shared defaults](../alm-config-defaults.psd1) | Default dependency/PAC versions, module declarations, import timeout, and checker settings. |
 | [PowerShell runtime](../pipelines/scripts) | Configuration/hook handling, dependencies, authentication, export, build, import, and deployment. |
 | [Azure DevOps templates](../pipelines/templates) | Platform authentication, jobs, artifacts, validation, and deployment pointers. |
 | [GitHub actions](../.github/actions) | Composite action wrappers and their shared credential/build/promotion helpers. |

@@ -35,6 +35,58 @@ public static class AlmBuildMappingTestCapture
     }
 }
 
+Describe 'Module configuration validation' {
+    BeforeEach {
+        $script:savedModuleEnvironment = $env:ALM_TEST_MODULE_PARAMETER
+        $env:ALM_TEST_MODULE_PARAMETER = $null
+    }
+
+    AfterEach {
+        $env:ALM_TEST_MODULE_PARAMETER = $script:savedModuleEnvironment
+    }
+
+    It 'resolves module parameters from present environment variables including empty values' {
+        $env:ALM_TEST_MODULE_PARAMETER = ''
+
+        $modules = @(Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'bicep'
+                        path = 'infrastructure/main.bicep'
+                        parameters = @{ location = 'ALM_TEST_MODULE_PARAMETER' }
+                    }
+                )
+            })
+
+        $modules.Count | Should -Be 1
+        $modules[0].Type | Should -Be 'bicep'
+        $modules[0].Source | Should -Be 'infrastructure/main.bicep'
+        $modules[0].Parameters.location | Should -Be ''
+    }
+
+    It 'fails when a declared parameter environment variable is absent' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'terraform'
+                        source = 'contoso/network'
+                        parameters = @{ subscription_id = 'ALM_TEST_MODULE_PARAMETER' }
+                    }
+                )
+            }
+        } | Should -Throw "*missing environment variable 'ALM_TEST_MODULE_PARAMETER'*"
+    }
+
+    It 'fails invalid module declarations before build work starts' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(@{ type = 'bicep'; source = 'one'; path = 'two' })
+            }
+        } | Should -Throw '*only one of source or path*'
+    }
+}
+
 Describe 'Build artifacts and solution-check helpers' {
     BeforeEach {
         $script:savedEnvironment = @{

@@ -442,6 +442,22 @@
         # @{ tableName = 'contoso_category' }
     )
 
+    # Optional Bicep/Terraform modules to deploy from hooks. Guided setup can edit
+    # this list without reading environment-variable values. Each item must set
+    # type to 'bicep' or 'terraform', set exactly one source/path, and map each
+    # module parameter name to an environment-variable name. The environment
+    # variable must exist at BUILD/deployment time; an empty value is allowed.
+    # modules = @(
+    #     @{
+    #         type = 'bicep'
+    #         path = 'infrastructure/main.bicep'
+    #         parameters = @{
+    #             location = 'AZURE_LOCATION'
+    #         }
+    #     }
+    # )
+    modules = @()
+
     # Configuration data job scheduling. Defaults are defined in
     # alm-config-defaults.psd1.
     dataJobs = @{

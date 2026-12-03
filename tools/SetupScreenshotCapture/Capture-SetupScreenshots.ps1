@@ -1187,6 +1187,41 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'module-configuration-editor'
+            Provider = 'common'
+            ExpectedText = 'Bicep/Terraform modules'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-location-editor'
+            Provider = 'common'
+            ExpectedText = 'Module location'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-source-editor'
+            Provider = 'common'
+            ExpectedText = 'Module source'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-path-browser'
+            Provider = 'common'
+            ExpectedText = 'Choose the module file or folder'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'module-parameter-editor'
+            Provider = 'common'
+            ExpectedText = 'Module parameters'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'runtime-dependency-nuget'
             Provider = 'common'
             ExpectedText = 'NuGet dependencies'
@@ -2678,6 +2713,13 @@ IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
+                Name = 'Bicep and Terraform modules'
+                Summary = '1 module(s) configured'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
                 Name = 'Configuration ownership'
                 Summary = (Get-SetupConfigurationOwnershipSummary -Ownership @(
                     Get-SetupConfigurationOwnership -Configuration @{
@@ -2747,6 +2789,13 @@ IsOptional = $true
                 Action = {}
             }
             [pscustomobject]@{
+                Name = 'Bicep and Terraform modules'
+                Summary = '1 module(s) configured'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
                 Name = 'Configuration ownership'
                 Summary = (Get-SetupConfigurationOwnershipSummary -Ownership @(
                     Get-SetupConfigurationOwnership -Configuration @{
@@ -2806,6 +2855,64 @@ IsOptional = $true
             -Configuration $captureDependencies `
             -Defaults $captureDependencyDefaults `
             -HelpDocRelativePath 'docs/setup/runtime-dependencies.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-configuration-editor' {
+        $captureModules = [pscustomobject]@{
+            Modules = @(
+                [ordered]@{
+                    type = 'bicep'
+                    path = 'infrastructure/main.bicep'
+                    parameters = [ordered]@{ location = 'AZURE_LOCATION' }
+                }
+            )
+            ShapeError = ''
+        }
+        Invoke-SetupModuleEditor `
+            -Configuration $captureModules `
+            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-location-editor' {
+        Select-FromMenu `
+            -Title 'Module location' `
+            -Items @('Use a repository path', 'Use a module source') `
+            -PromptGuidanceLines @(
+                'Use a repository path for a module checked into this application repository.'
+                'Use a source for a Bicep registry reference, Terraform registry address, or other supported module source.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/advanced-setup.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-source-editor' {
+        Read-TextWithDefault `
+            -Prompt 'Module source' `
+            -DefaultValue 'br/public:storage' `
+            -PromptGuidanceLines @('Enter the source address supported by the selected module type, such as a Bicep registry module or Terraform registry source.') `
+            -PromptGuidanceDocRelativePath 'docs/setup/advanced-setup.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-path-browser' {
+        $captureModuleRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-module-capture-repository'
+        New-Item -ItemType Directory -Path (Join-Path $captureModuleRoot 'infrastructure') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureModuleRoot 'infrastructure/main.bicep') -Value 'param location string'
+        Select-SetupRepositoryPath `
+            -RepositoryRoot $captureModuleRoot `
+            -InitialRelativePath 'infrastructure' `
+            -Title 'Choose the module file or folder' `
+            -AllowFiles `
+            -RepositoryBranch '' `
+            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-parameter-editor' {
+        $captureParameters = [ordered]@{
+            location = 'AZURE_LOCATION'
+            environmentName = 'TARGET_ENVIRONMENT'
+        }
+        Invoke-SetupModuleParameterEditor `
+            -Parameters $captureParameters `
+            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'build-export-tuning-editor' {

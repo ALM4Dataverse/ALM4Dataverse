@@ -45,6 +45,11 @@
         maxParallel = 2
     }
 
+    # Infrastructure modules are declared by application repositories. Their
+    # parameters are resolved from process environment variables during BUILD
+    # and deployment; an existing empty environment value is valid.
+    modules = @()
+
     # Branch release base used by BUILD SemVer and solution versions.
     # The MAJOR.MINOR pair is mapped to Dataverse solution Major.Build.
     buildVersion = @{

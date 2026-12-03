@@ -79,6 +79,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-SetupSolutionCheckerSettings {}
         Mock Show-SetupRuntimeDependencyTable {}
         Mock Show-SetupBuildExportTuningTable {}
+        # The orchestration tests execute every step action; the module editor has
+        # its own focused coverage and should not open an interactive prompt here.
+        Mock Invoke-SetupModuleEditor { $false }
         Mock Confirm-SetupReviewAction {}
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.

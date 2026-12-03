@@ -313,6 +313,83 @@ function Get-AlmConfig {
     return $config
 }
 
+function Get-AlmModuleConfiguration {
+    <#
+    .SYNOPSIS
+        Validates module declarations and resolves their parameters from environment variables.
+    .DESCRIPTION
+        Each module declares a Bicep or Terraform type, a source or path, and an optional
+        parameters hashtable. Parameter values are process environment-variable names.
+        An environment variable must exist; an existing empty value is valid.
+    .PARAMETER Config
+        Merged alm-config.psd1 configuration.
+    .OUTPUTS
+        Array of module objects with resolved parameter values.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config
+    )
+
+    if (-not $Config.Contains('modules') -or $null -eq $Config.modules) {
+        return @()
+    }
+    if ($Config.modules -is [System.Collections.IDictionary] -or
+        $Config.modules -isnot [System.Collections.IEnumerable] -or
+        $Config.modules -is [string]) {
+        throw 'The modules setting must be an array of hashtables.'
+    }
+
+    $resolvedModules = [System.Collections.Generic.List[object]]::new()
+    $moduleIndex = 0
+    foreach ($module in @($Config.modules)) {
+        $moduleIndex++
+        if ($module -isnot [System.Collections.IDictionary]) {
+            throw "Module $moduleIndex must be a hashtable."
+        }
+
+        $type = [string]$module['type']
+        if ($type -notin @('bicep', 'terraform')) {
+            throw "Module $moduleIndex type must be 'bicep' or 'terraform'."
+        }
+
+        $sourceKey = if ($module.Contains('source')) { 'source' } elseif ($module.Contains('path')) { 'path' } else { $null }
+        if ($null -eq $sourceKey -or [string]::IsNullOrWhiteSpace([string]$module[$sourceKey])) {
+            throw "Module $moduleIndex must define a non-empty source or path."
+        }
+        if ($module.Contains('source') -and $module.Contains('path')) {
+            throw "Module $moduleIndex must define only one of source or path."
+        }
+
+        $parameters = [ordered]@{}
+        if ($module.Contains('parameters') -and $null -ne $module.parameters) {
+            if ($module.parameters -isnot [System.Collections.IDictionary]) {
+                throw "Module $moduleIndex parameters must be a hashtable."
+            }
+            foreach ($parameterName in $module.parameters.Keys) {
+                $environmentVariableName = [string]$module.parameters[$parameterName]
+                if ([string]::IsNullOrWhiteSpace($environmentVariableName)) {
+                    throw "Module $moduleIndex parameter '$parameterName' must name an environment variable."
+                }
+                $processEnvironment = [Environment]::GetEnvironmentVariables('Process')
+                if (-not $processEnvironment.Contains($environmentVariableName)) {
+                    throw "Module $moduleIndex parameter '$parameterName' requires missing environment variable '$environmentVariableName'."
+                }
+                $parameters[[string]$parameterName] = [string]$processEnvironment[$environmentVariableName]
+            }
+        }
+
+        $resolvedModules.Add([pscustomobject]@{
+                Type       = $type
+                Source     = [string]$module[$sourceKey]
+                Parameters = $parameters
+            })
+    }
+
+    return @($resolvedModules.ToArray())
+}
+
 function Get-AlmBuildValidationConfiguration {
     <#
     .SYNOPSIS

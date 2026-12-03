@@ -779,6 +779,7 @@ $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $buildSettings = Get-AlmBuildSetting -Config $config
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
+$config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($solution in $config.solutions) {
     if (-not $solutionNames.Add([string]$solution.name)) {

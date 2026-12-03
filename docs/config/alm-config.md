@@ -39,11 +39,50 @@ An empty `solutions = @()` is supported for data-only or hook-only projects. The
 template's `data` entries are commented examples; uncomment and edit them for the tables
 you want to version.
 
+### Bicep and Terraform modules
+
+Declare infrastructure modules in the top-level `modules` array when a build or
+deployment hook needs a provider-neutral list of modules. Each entry must contain:
+
+- `type`: `bicep` or `terraform`.
+- Exactly one of `source` or `path`, identifying the module.
+- Optional `parameters`: a map whose keys are the parameter names exposed by the
+  module and whose values are process environment-variable names.
+
+BUILD and deployment resolve every parameter from the process environment. The
+environment variable must be present; an explicitly present empty value is valid.
+This keeps secrets and target-specific values out of `alm-config.psd1`. BUILD
+validates the module declarations before packing and fails early when a type,
+source/path, parameter map, or environment variable is invalid. Guided setup edits
+the declaration and validates its shape, but does not read environment-variable
+values.
+
+```powershell
+modules = @(
+    @{
+        type = 'bicep'
+        path = 'infrastructure/main.bicep'
+        parameters = @{
+            location = 'AZURE_LOCATION'
+            environmentName = 'TARGET_ENVIRONMENT'
+        }
+    }
+    @{
+        type = 'terraform'
+        source = 'contoso/network'
+        parameters = @{
+            subscription_id = 'AZURE_SUBSCRIPTION_ID'
+        }
+    }
+)
+```
+
 ## Settings At A Glance
 
 | Setting | Type | Default or template value |
 | --- | --- | --- |
 | `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `deployUnmanaged` and other per-solution options. |
+| `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
