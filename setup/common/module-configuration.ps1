@@ -67,10 +67,17 @@ function Get-SetupModuleConfigurationIssue {
         }
         elseif ($module.Contains('parameters')) {
             foreach ($parameterName in $module.parameters.Keys) {
-                if ([string]::IsNullOrWhiteSpace([string]$module.parameters[$parameterName])) {
+                $parameter = $module.parameters[$parameterName]
+                $environmentVariable = if ($parameter -is [System.Collections.IDictionary]) { [string]$parameter['env'] } else { [string]$parameter }
+                if ([string]::IsNullOrWhiteSpace($environmentVariable)) {
                     $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index parameter '$parameterName' must name an environment variable." })
                 }
             }
+        }
+        if ($module.Contains('scope') -and
+            ($module['scope'] -isnot [System.Collections.IDictionary] -or
+            [string]$module.scope.type -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant'))) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define a valid deployment scope." })
         }
     }
     return @($issues.ToArray())
@@ -278,7 +285,7 @@ function Invoke-SetupModuleItemEditor {
                 $parameters = [ordered]@{}
                 $existingParameters = Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'parameters'
                 if ($existingParameters -is [System.Collections.IDictionary]) {
-                    foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = [string]$existingParameters[$key] }
+                    foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = Copy-SetupDataValue -Value $existingParameters[$key] }
                 }
                 Invoke-SetupModuleParameterEditor -Parameters $parameters -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
@@ -428,10 +435,36 @@ function Read-SetupModuleEntry {
         $module['source'] = $source.Trim()
     }
 
+    $existingScope = if ($ExistingModule -is [System.Collections.IDictionary] -and $ExistingModule['scope'] -is [System.Collections.IDictionary]) {
+        $ExistingModule['scope']
+    } else { @{} }
+    $scopeTypes = @('resourceGroup', 'subscription', 'managementGroup', 'tenant')
+    $scopeType = [string]$existingScope['type']
+    if ($scopeType -notin $scopeTypes) { $scopeType = 'resourceGroup' }
+    $scopeChoice = Select-FromMenu -Title 'Deployment scope' -Items $scopeTypes `
+        -PromptGuidanceLines @('Choose the Azure deployment scope for this module.') `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    if ($null -eq $scopeChoice) { return $null }
+    $scopeType = $scopeTypes[$scopeChoice]
+    $scope = [ordered]@{ type = $scopeType }
+    if ($scopeType -eq 'resourceGroup' -or $scopeType -eq 'subscription') {
+        $scope['subscriptionId'] = Read-TextWithDefault -Prompt 'Azure subscription ID' -DefaultValue ([string]$existingScope['subscriptionId']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    }
+    if ($scopeType -eq 'resourceGroup') {
+        $scope['resourceGroup'] = Read-TextWithDefault -Prompt 'Azure resource group' -DefaultValue ([string]$existingScope['resourceGroup']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    }
+    if ($scopeType -eq 'managementGroup') {
+        $scope['managementGroupId'] = Read-TextWithDefault -Prompt 'Management group ID' -DefaultValue ([string]$existingScope['managementGroupId']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    }
+    if ($scopeType -ne 'resourceGroup') {
+        $scope['location'] = Read-TextWithDefault -Prompt 'Deployment location' -DefaultValue ([string]$existingScope['location']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+    }
+    $module['scope'] = $scope
+
     $existingParameters = Get-OptionalObjectPropertyValue -InputObject $ExistingModule -PropertyName 'parameters'
     $parameters = [ordered]@{}
     if ($existingParameters -is [System.Collections.IDictionary]) {
-        foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = [string]$existingParameters[$key] }
+        foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = Copy-SetupDataValue -Value $existingParameters[$key] }
     }
     if (-not $SkipParameters) {
         Invoke-SetupModuleParameterEditor `
@@ -458,7 +491,9 @@ function Invoke-SetupModuleParameterEditor {
         $items.Add('Add or update a parameter')
         $actions.Add([pscustomobject]@{ Kind = 'Add' })
         foreach ($name in $Parameters.Keys) {
-            $items.Add("Edit parameter '$name' (environment variable: $($Parameters[$name]))")
+            $parameter = $Parameters[$name]
+            $environmentVariable = if ($parameter -is [System.Collections.IDictionary]) { $parameter['env'] } else { $parameter }
+            $items.Add("Edit parameter '$name' (environment variable: $environmentVariable)")
             $actions.Add([pscustomobject]@{ Kind = 'Edit'; Name = [string]$name })
         }
         $items.Add('Done')
@@ -484,14 +519,18 @@ function Invoke-SetupModuleParameterEditor {
                 $name = Read-TextWithDefault -Prompt 'Module parameter name' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                 if ([string]::IsNullOrWhiteSpace($name)) { continue }
                 $name = $name.Trim()
-                $defaultValue = if ($Parameters.Contains($name)) { [string]$Parameters[$name] } else { '' }
+                $current = if ($Parameters.Contains($name)) { $Parameters[$name] } else { '' }
+                $defaultValue = if ($current -is [System.Collections.IDictionary]) { [string]$current['env'] } else { [string]$current }
                 $environmentVariable = Read-TextWithDefault `
                     -Prompt "Environment variable for '$name'" `
                     -DefaultValue $defaultValue `
                     -PromptGuidanceLines @('Enter the variable name only. Setup does not read its value.') `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef
-                if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) { $Parameters[$name] = $environmentVariable.Trim() }
+                if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) {
+                    $optional = Read-YesNo -Prompt 'May this variable be omitted to use the module default?' -DefaultNo
+                    $Parameters[$name] = [ordered]@{ env = $environmentVariable.Trim(); optional = $optional }
+                }
             }
             'Edit' {
                 $parameterAction = Select-FromMenu `
@@ -504,10 +543,13 @@ function Invoke-SetupModuleParameterEditor {
                 if ($parameterAction -eq 0) {
                     $environmentVariable = Read-TextWithDefault `
                         -Prompt "Environment variable for '$($action.Name)'" `
-                        -DefaultValue ([string]$Parameters[$action.Name]) `
+                        -DefaultValue ([string]$(if ($Parameters[$action.Name] -is [System.Collections.IDictionary]) { $Parameters[$action.Name]['env'] } else { $Parameters[$action.Name] })) `
                         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                         -PromptGuidanceRef $HelpRef
-                    if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) { $Parameters[$action.Name] = $environmentVariable.Trim() }
+                    if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) {
+                        $optional = $Parameters[$action.Name] -is [System.Collections.IDictionary] -and [bool]$Parameters[$action.Name]['optional']
+                        $Parameters[$action.Name] = [ordered]@{ env = $environmentVariable.Trim(); optional = $optional }
+                    }
                 }
                 elseif ($parameterAction -eq 1) {
                     $Parameters.Remove($action.Name)

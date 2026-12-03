@@ -53,6 +53,7 @@ Describe 'Module configuration validation' {
                     @{
                         type = 'bicep'
                         path = 'infrastructure/main.bicep'
+                        scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }
                         parameters = @{ location = 'ALM_TEST_MODULE_PARAMETER' }
                     }
                 )
@@ -71,6 +72,7 @@ Describe 'Module configuration validation' {
                     @{
                         type = 'terraform'
                         source = 'contoso/network'
+                        scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
                         parameters = @{ subscription_id = 'ALM_TEST_MODULE_PARAMETER' }
                     }
                 )

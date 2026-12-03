@@ -162,6 +162,9 @@ function Invoke-AzDoBranchAwareSetup {
         foreach ($dependencyItem in @(
                 [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
                 [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
+                [pscustomobject]@{ Name = 'Azure CLI version'; Item = 'AzureCliVersion' }
+                [pscustomobject]@{ Name = 'Bicep CLI version'; Item = 'BicepCliVersion' }
+                [pscustomobject]@{ Name = 'Terraform CLI version'; Item = 'TerraformCliVersion' }
                 [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
                 [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
             )) {

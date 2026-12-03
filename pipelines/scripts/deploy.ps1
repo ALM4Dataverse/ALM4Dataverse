@@ -81,6 +81,11 @@ Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutio
     UseUnmanagedSolutions = $UseUnmanagedSolutions
 }
 
+if (@($solutionsConfig.modules).Count -gt 0) {
+    Write-Host "##[section]Deploying infrastructure modules"
+    Invoke-AlmInfrastructureModules -Modules @($solutionsConfig.modules) -BaseDirectory $ArtifactsPath
+}
+
 # Define solutions to deploy
 $solutions = @()
 foreach ($solutionConfig in $solutionsConfig.solutions) {

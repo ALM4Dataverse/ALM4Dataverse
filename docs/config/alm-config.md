@@ -41,16 +41,22 @@ you want to version.
 
 ### Bicep and Terraform modules
 
-Declare infrastructure modules in the top-level `modules` array when a build or
-deployment hook needs a provider-neutral list of modules. Each entry must contain:
+Declare infrastructure modules in the top-level `modules` array. BUILD validates
+them and DEPLOY deploys them automatically. Each entry must contain:
 
 - `type`: `bicep` or `terraform`.
 - Exactly one of `source` or `path`, identifying the module.
+- `scope`, describing the Azure deployment scope.
+- Built-in deployment requires `path` to a repository-local Bicep template or
+  Terraform root configuration; `source` is retained for declaration metadata
+  and is rejected when DEPLOY attempts to execute it.
 - Optional `parameters`: a map whose keys are the parameter names exposed by the
-  module and whose values are process environment-variable names.
+  module. Values may be environment-variable names or descriptors with `env` and
+  `optional = $true`.
 
-BUILD and deployment resolve every parameter from the process environment. The
-environment variable must be present; an explicitly present empty value is valid.
+BUILD and deployment resolve parameters from the process environment. Required
+variables must be present; optional variables may be absent and are omitted so
+the module default applies. An explicitly present empty value is valid.
 This keeps secrets and target-specific values out of `alm-config.psd1`. BUILD
 validates the module declarations before packing and fails early when a type,
 source/path, parameter map, or environment variable is invalid. Guided setup edits
@@ -62,8 +68,13 @@ modules = @(
     @{
         type = 'bicep'
         path = 'infrastructure/main.bicep'
+        scope = @{
+            type = 'resourceGroup'
+            subscriptionId = '00000000-0000-0000-0000-000000000000'
+            resourceGroup = 'contoso-rg'
+        }
         parameters = @{
-            location = 'AZURE_LOCATION'
+            location = @{ env = 'AZURE_LOCATION'; optional = $true }
             environmentName = 'TARGET_ENVIRONMENT'
         }
     }
@@ -98,6 +109,9 @@ modules = @(
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps`. |
+| `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
+| `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
+| `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `importTimeoutSeconds` | Number of seconds | `10800` per import. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated callers. |

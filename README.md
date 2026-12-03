@@ -110,6 +110,7 @@ see [console setup](docs/setup/console-setup.md).
 - [Writing hooks](docs/usage/writing-hooks.md): run your own PowerShell during export, build and deployment.
 - [Advanced data import and export with hooks](docs/config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative setting is not enough.
 - [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
+- [Adding Azure resources](docs/usage/adding-azure-resources.md): develop and deploy Bicep or Terraform alongside your application.
 - [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
 - [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared ref.
 

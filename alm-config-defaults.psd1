@@ -12,6 +12,12 @@
     # Supports: '' (latest stable), 'prerelease', or an exact version.
     pacCliVersion = '2.16.1'
 
+    # Infrastructure command-line tools used by hooks and module deployments.
+    # Values are exact versions; BUILD records the installed versions in the lock file.
+    azureCliVersion = '2.77.0'
+    bicepCliVersion = '0.37.4'
+    terraformCliVersion = '1.13.3'
+
     # NuGet libraries downloaded from nuget.org and cached under
     # HOME/.alm4dataverse/tools/nuget. Values must be exact versions; BUILD records
     # them in scriptDependencies.lock.json. DotLiquid renders $(NAME | filter)

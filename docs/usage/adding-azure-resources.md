@@ -1,0 +1,74 @@
+# Adding Azure Resources
+
+Use Bicep or Terraform to version Azure resources alongside the Dataverse
+components that depend on them. ALM4Dataverse validates local modules during
+BUILD and deploys configured modules automatically during DEPLOY, before
+solution imports. For Dataverse components, see [Adding Dataverse components](adding-dataverse-components.md).
+
+## Plan and develop
+
+Choose the Azure subscription, deployment scope, resource group and permissions
+for each target. Develop against a disposable subscription and review changes
+through branches and pull requests. See Microsoft's
+[Bicep documentation](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/)
+and [CLI deployment guide](https://learn.microsoft.com/en-us/azure/azure-resource-manager/bicep/deploy-cli),
+or HashiCorp's [Terraform Azure tutorials](https://developer.hashicorp.com/terraform/tutorials/azure-get-started).
+
+Keep local infrastructure files under a repository path such as
+`infrastructure/`. Terraform entries must be root configurations, not only
+registry module addresses, and must define a protected remote
+[backend](https://developer.hashicorp.com/terraform/language/backend) with
+locking and separate state for each target. State can contain secrets; never
+commit it or package it as an asset.
+
+## Configure a module
+
+Add a module through **Advanced > Bicep and Terraform modules** or edit
+`alm-config.psd1`. A scope is explicit for every module. Parameter values name
+environment variables, not their values. Mark a parameter optional only when
+the module declares a default:
+
+```powershell
+modules = @(
+    @{
+        type = 'bicep'
+        path = 'infrastructure/main.bicep'
+        scope = @{
+            type = 'resourceGroup'
+            subscriptionId = '00000000-0000-0000-0000-000000000000'
+            resourceGroup = 'contoso-rg'
+        }
+        parameters = @{
+            location = @{ env = 'AZURE_LOCATION'; optional = $true }
+            environmentName = 'TARGET_ENVIRONMENT'
+        }
+    }
+)
+```
+
+Required variables fail when absent. An absent optional variable is omitted so
+the module default applies; a present empty value is passed through. Configure
+target-specific values as CI variables or secrets. See [GitHub secrets](../config/github-secrets.md)
+and [Azure DevOps variable groups](../config/azdo-environment-variable-group.md#secret-values).
+
+The shared dependency installer manages Azure CLI, Bicep CLI and Terraform for
+configured modules, and BUILD records the resolved versions in the artifact lock
+file. Local module paths are copied into the artifact automatically.
+
+## Build and deploy
+
+BUILD runs Bicep validation and `terraform init -backend=false` plus
+`terraform validate`. DEPLOY runs Bicep through Azure CLI and runs Terraform
+`init` followed by `apply -auto-approve`. Deployment is not transactional:
+resources changed before a later failure remain changed. Review access, state,
+locking and approval policy before enabling production deployments.
+
+The same artifact is promoted through environments. The deployment identity
+needs the Azure permissions required by the configured scope in addition to its
+Dataverse permissions. Environment variables must be available to BUILD and
+each deployment target; hooks cannot provide missing values after validation.
+
+Custom hooks remain available for other application-specific work, but a hook is
+not required to deploy configured infrastructure modules. See the [module setup
+guide](../setup/infrastructure-modules.md), [configuration reference](../config/alm-config.md#bicep-and-terraform-modules),
+[Building releases](building-releases.md), and [Deploying](deploying.md).

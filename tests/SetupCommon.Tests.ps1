@@ -6764,7 +6764,7 @@ namespace Spectre.Console {
         $scriptSummary | Should -Match 'A\.Module = 1\.0\.0'
         $scriptSummary | Should -Match 'B\.Module = 2\.0\.0'
         Get-SetupRuntimeDependencySummary -Configuration $explicit -Defaults $script:runtimeDefaults |
-            Should -Match 'PAC CLI: latest stable; Node.js: 22; Modules: 2 overrides; NuGet: 1 override'
+            Should -Match 'PAC CLI: latest stable; Node.js: 22; Azure CLI: shared default; Bicep CLI: shared default; Terraform CLI: shared default; Modules: 2 overrides; NuGet: 1 override'
     }
 
     It 'copies a dependency configuration and detects every change' {

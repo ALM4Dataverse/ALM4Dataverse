@@ -7,7 +7,8 @@
     specifiers.
 
     Caching is based on the requested specifiers (including floating values like
-    '' / latest and 'prerelease') and configured NuGet library versions. The PAC
+    '' / latest and 'prerelease'), infrastructure CLI versions, and configured
+    NuGet library versions. The PAC
     cache path holds PAC and downloaded NuGet libraries.
 
     Output variables are written to GITHUB_OUTPUT:
@@ -108,6 +109,9 @@ if (Test-Path $lockPath) {
     if ($lockData.ContainsKey('nugetDependencies')) {
         $config.nugetDependencies = $lockData.nugetDependencies
     }
+    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
+    }
 
     Write-Host "Resolved cache versions from lock file '$lockPath'."
 }
@@ -155,6 +159,11 @@ if ($pacCacheEnabled) {
     if ($config.ContainsKey('nugetDependencies') -and $null -ne $config.nugetDependencies) {
         if ($config.nugetDependencies -isnot [hashtable]) {
             throw "nugetDependencies must be a hashtable of package identifiers and exact versions."
+        }
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+            if ($config.ContainsKey($toolKey)) {
+                $toolStampParts.Add("$toolKey=$(ConvertTo-VersionSpecifier -Value ([string]$config[$toolKey]))")
+            }
         }
         foreach ($packageId in ($config.nugetDependencies.Keys | Sort-Object)) {
             $packageVersion = ConvertTo-VersionSpecifier -Value ([string]$config.nugetDependencies[$packageId])

@@ -318,9 +318,10 @@ function Get-AlmModuleConfiguration {
     .SYNOPSIS
         Validates module declarations and resolves their parameters from environment variables.
     .DESCRIPTION
-        Each module declares a Bicep or Terraform type, a source or path, and an optional
-        parameters hashtable. Parameter values are process environment-variable names.
-        An environment variable must exist; an existing empty value is valid.
+        Each module declares a Bicep or Terraform type, a source or path, a deployment
+        scope, and an optional parameters hashtable. Parameter values are process
+        environment-variable names. Optional parameter descriptors may set optional = $true;
+        a missing optional variable is omitted so the module default applies.
     .PARAMETER Config
         Merged alm-config.psd1 configuration.
     .OUTPUTS
@@ -362,18 +363,53 @@ function Get-AlmModuleConfiguration {
             throw "Module $moduleIndex must define only one of source or path."
         }
 
+        $scope = if ($module.Contains('scope')) { $module['scope'] } else { $null }
+        if ($scope -isnot [System.Collections.IDictionary]) {
+            throw "Module $moduleIndex must define a scope hashtable."
+        }
+        $scopeType = [string]$scope['type']
+        if ($scopeType -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant')) {
+            throw "Module $moduleIndex scope type must be resourceGroup, subscription, managementGroup, or tenant."
+        }
+        foreach ($scopeKey in @('subscriptionId', 'resourceGroup', 'managementGroupId', 'location')) {
+            if ($scope.Contains($scopeKey) -and [string]::IsNullOrWhiteSpace([string]$scope[$scopeKey])) {
+                throw "Module $moduleIndex scope '$scopeKey' must not be empty."
+            }
+        }
+        if ($scopeType -eq 'resourceGroup' -and (-not $scope.Contains('resourceGroup') -or -not $scope.Contains('subscriptionId'))) {
+            throw "Module $moduleIndex resourceGroup scope requires subscriptionId and resourceGroup."
+        }
+        if ($scopeType -in @('subscription', 'managementGroup', 'tenant') -and -not $scope.Contains('location')) {
+            throw "Module $moduleIndex $scopeType scope requires location."
+        }
+        if ($scopeType -eq 'subscription' -and -not $scope.Contains('subscriptionId')) {
+            throw "Module $moduleIndex subscription scope requires subscriptionId."
+        }
+        if ($scopeType -eq 'managementGroup' -and -not $scope.Contains('managementGroupId')) {
+            throw "Module $moduleIndex managementGroup scope requires managementGroupId."
+        }
+
         $parameters = [ordered]@{}
         if ($module.Contains('parameters') -and $null -ne $module.parameters) {
             if ($module.parameters -isnot [System.Collections.IDictionary]) {
                 throw "Module $moduleIndex parameters must be a hashtable."
             }
             foreach ($parameterName in $module.parameters.Keys) {
-                $environmentVariableName = [string]$module.parameters[$parameterName]
+                $parameterDefinition = $module.parameters[$parameterName]
+                $optional = $false
+                if ($parameterDefinition -is [System.Collections.IDictionary]) {
+                    $environmentVariableName = [string]$parameterDefinition['env']
+                    $optional = $parameterDefinition.Contains('optional') -and [bool]$parameterDefinition['optional']
+                }
+                else {
+                    $environmentVariableName = [string]$parameterDefinition
+                }
                 if ([string]::IsNullOrWhiteSpace($environmentVariableName)) {
                     throw "Module $moduleIndex parameter '$parameterName' must name an environment variable."
                 }
                 $processEnvironment = [Environment]::GetEnvironmentVariables('Process')
                 if (-not $processEnvironment.Contains($environmentVariableName)) {
+                    if ($optional) { continue }
                     throw "Module $moduleIndex parameter '$parameterName' requires missing environment variable '$environmentVariableName'."
                 }
                 $parameters[[string]$parameterName] = [string]$processEnvironment[$environmentVariableName]
@@ -383,11 +419,75 @@ function Get-AlmModuleConfiguration {
         $resolvedModules.Add([pscustomobject]@{
                 Type       = $type
                 Source     = [string]$module[$sourceKey]
+                IsPath     = ($sourceKey -eq 'path')
+                Scope      = $scope
                 Parameters = $parameters
             })
     }
 
     return @($resolvedModules.ToArray())
+}
+
+function Invoke-AlmInfrastructureModules {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Modules,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    $moduleIndex = 0
+    foreach ($module in @($Modules)) {
+        $moduleIndex++
+        if (-not $module.IsPath) {
+            throw "Module $moduleIndex uses source '$($module.Source)'. Built-in deployment requires a repository path to a deployable Bicep template or Terraform root module."
+        }
+        $source = [string]$module.Source
+        if ($module.Type -eq 'bicep') {
+            $template = if (Test-Path -LiteralPath (Join-Path $BaseDirectory $source) -PathType Leaf) {
+                Join-Path $BaseDirectory $source
+            } else { $source }
+            if (-not (Test-Path -LiteralPath $template -PathType Leaf)) {
+                throw "Bicep module $moduleIndex template '$source' was not found in '$BaseDirectory'."
+            }
+            $scope = $module.Scope
+            $deploymentCommand = switch ($scope.type) {
+                'resourceGroup' { 'group' }
+                'subscription' { 'sub' }
+                'managementGroup' { 'mg' }
+                'tenant' { 'tenant' }
+            }
+            $arguments = @('deployment', $deploymentCommand, 'create', '--name', "alm4dataverse-$moduleIndex", '--template-file', $template)
+            switch ($scope.type) {
+                'resourceGroup' { $arguments += @('--subscription', $scope.subscriptionId, '--resource-group', $scope.resourceGroup) }
+                'subscription' { $arguments += @('--subscription', $scope.subscriptionId, '--location', $scope.location) }
+                'managementGroup' { $arguments += @('--management-group-id', $scope.managementGroupId, '--location', $scope.location) }
+                'tenant' { $arguments += @('--location', $scope.location) }
+            }
+            foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                $arguments += @('--parameters', "$($parameter.Key)=$($parameter.Value)")
+            }
+            & az @arguments
+            if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
+        }
+        else {
+            $workingDirectory = Join-Path $BaseDirectory $source
+            if (-not (Test-Path -LiteralPath $workingDirectory -PathType Container)) {
+                throw "Terraform module $moduleIndex root directory '$source' was not found in '$BaseDirectory'."
+            }
+            Push-Location $workingDirectory
+            try {
+                & terraform init -input=false -upgrade=false
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
+                $terraformArguments = @('apply', '-input=false', '-auto-approve')
+                foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                    $terraformArguments += @('-var', "$($parameter.Key)=$($parameter.Value)")
+                }
+                & terraform @terraformArguments
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex apply failed with exit code $LASTEXITCODE." }
+            }
+            finally { Pop-Location }
+        }
+    }
 }
 
 function Get-AlmBuildValidationConfiguration {

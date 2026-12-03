@@ -169,6 +169,7 @@ the relevant guide:
 | Plug-ins, Code Apps or web resources | [Component mappings](component-mappings.md) |
 | Configuration data | [Data](data-configuration.md) |
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
+| Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
 | Runtime versions, dependencies and tuning | [Advanced settings](advanced-settings.md) |
 
 ### 5. Preview and apply

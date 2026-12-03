@@ -18,7 +18,8 @@
     NuGet libraries in nugetDependencies must use exact versions. They are downloaded
     from nuget.org and cached under HOME/.alm4dataverse/tools/nuget.
 
-    The PAC CLI selector is read from the merged alm-config.psd1 configuration.
+    The PAC CLI and infrastructure CLI selectors are read from the merged
+    alm-config.psd1 configuration.
     When scriptDependencies.lock.json is present, its pacCliVersion value takes
     precedence and pins the exact version recorded by BUILD.
 .NOTES
@@ -26,7 +27,7 @@
     modules for CurrentUser, imports their exact installed manifests in this process,
     downloads configured NuGet libraries and installs/updates PAC under
     HOME/.alm4dataverse/tools using dotnet.
-    A lock replaces module selectors and, when present, the PAC and NuGet selectors.
+    A lock replaces module selectors and, when present, the CLI and NuGet selectors.
     Resolved module versions must meet the bundled numeric minimums.
     PATH is updated for this process and exported through available CI path channels.
 .EXAMPLE
@@ -112,8 +113,83 @@ function Add-ToolDirectoryToPath {
     if ($env:GITHUB_PATH) {
         $Directory | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
     }
+
     if ($env:TF_BUILD -eq 'True') {
         Write-Host "##vso[task.prependpath]$Directory"
+    }
+}
+
+function Get-ExternalToolVersion {
+    param([Parameter(Mandatory)][string]$CommandPath, [Parameter(Mandatory)][string[]]$Arguments, [Parameter(Mandatory)][string]$Pattern)
+    $output = @(& $CommandPath @Arguments 2>&1)
+    if ($LASTEXITCODE -ne 0) { return '' }
+    foreach ($line in $output) { if ($line -match $Pattern) { return $Matches[1] } }
+    return ''
+}
+
+function Get-ToolPlatform {
+    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    $arch = @{ x64 = 'amd64'; arm64 = 'arm64' }[$arch]
+    if (-not $arch) { throw 'Infrastructure CLI installation supports only x64 and arm64 runners.' }
+    if ($IsWindows) { return @{ OS = 'windows'; Arch = $arch; Extension = 'zip' } }
+    if ($IsLinux) { return @{ OS = 'linux'; Arch = $arch; Extension = 'zip' } }
+    if ($IsMacOS) { return @{ OS = 'darwin'; Arch = $arch; Extension = 'zip' } }
+    throw 'Infrastructure CLI installation supports only Windows, Linux, and macOS.'
+}
+
+function Install-ConfiguredInfrastructureTools {
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $root = Join-Path $HOME '.alm4dataverse/tools'
+    $platform = Get-ToolPlatform
+    $downloadRoot = Join-Path $root 'downloads'
+    New-Item -ItemType Directory -Path $root, $downloadRoot -Force | Out-Null
+
+    $bicepVersion = ([string]$Config.bicepCliVersion).Trim() -replace '^v', ''
+    if ($bicepVersion) {
+        if ($bicepVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Bicep CLI version '$bicepVersion' is invalid." }
+        $dir = Join-Path $root "bicep/$bicepVersion"
+        $exe = Join-Path $dir $(if ($IsWindows) { 'bicep.exe' } else { 'bicep' })
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $asset = "bicep-$($platform.OS)-$($platform.Arch)"
+            $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
+            Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
+            if (-not $IsWindows) { & chmod +x $exe }
+        }
+        Add-ToolDirectoryToPath -Directory $dir
+        Write-Host "Using Bicep CLI $bicepVersion from cache"
+    }
+
+    $terraformVersion = ([string]$Config.terraformCliVersion).Trim() -replace '^v', ''
+    if ($terraformVersion) {
+        if ($terraformVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Terraform CLI version '$terraformVersion' is invalid." }
+        $dir = Join-Path $root "terraform/$terraformVersion"
+        $exe = Join-Path $dir $(if ($IsWindows) { 'terraform.exe' } else { 'terraform' })
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $archive = Join-Path $downloadRoot "terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip"
+            Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/$terraformVersion/terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip" -OutFile $archive -TimeoutSec 120
+            Expand-Archive -LiteralPath $archive -DestinationPath $dir -Force
+        }
+        Add-ToolDirectoryToPath -Directory $dir
+        Write-Host "Using Terraform CLI $terraformVersion from cache"
+    }
+
+    $azureVersion = ([string]$Config.azureCliVersion).Trim() -replace '^v', ''
+    if ($azureVersion) {
+        if ($azureVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Azure CLI version '$azureVersion' is invalid." }
+        $dir = Join-Path $root "azure-cli/$azureVersion"
+        $az = Join-Path $dir $(if ($IsWindows) { 'Scripts/az.cmd' } else { 'bin/az' })
+        if (-not (Test-Path -LiteralPath $az -PathType Leaf)) {
+            $python = Get-Command python -ErrorAction SilentlyContinue
+            if (-not $python) { throw "Python is required to install Azure CLI $azureVersion." }
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            & $python.Source -m pip install --disable-pip-version-check --no-warn-script-location --target $dir "azure-cli==$azureVersion"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Azure CLI $azureVersion." }
+        }
+        Add-ToolDirectoryToPath -Directory (Split-Path -Parent $az)
+        Write-Host "Using Azure CLI $azureVersion from cache"
     }
 }
 
@@ -272,6 +348,9 @@ if (Test-Path $lockFile) {
     if ($lockData.ContainsKey('nugetDependencies')) {
         $config.nugetDependencies = $lockData.nugetDependencies
     }
+    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
+    }
     Write-Host "Using pinned versions from lock file"
 }
 
@@ -334,6 +413,9 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
+if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+    Install-ConfiguredInfrastructureTools -Config $config
+}
 
 function Get-PacCliInstalledPackageVersion {
     # Use the NuGet tool-list version for locking; absence/unmatched output yields

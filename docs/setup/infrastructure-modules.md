@@ -10,12 +10,18 @@ selected module type.
 
 The module editor also provides a nested parameter editor. Add, update, or remove
 each exposed module parameter and enter the name of the environment variable that
-will provide its value.
+will provide its value. Mark a parameter optional when the module declares a
+default; an absent optional variable is then omitted from deployment.
 
-Setup validates the declaration but never reads those environment variables. BUILD
-and deployment resolve them later, fail when a declared variable is absent, and
-accept a variable that is present with an empty value. Keep secrets out of
-`alm-config.psd1`.
+Choose the deployment scope and its subscription, resource group, management
+group, or location values in the module editor. Setup validates the declaration
+but never reads environment-variable values. BUILD validates local modules and
+DEPLOY runs them before solution imports. Required variables fail when absent;
+present-but-empty values are passed through. Keep secrets out of `alm-config.psd1`.
+
+The shared dependency installer manages Azure CLI, Bicep CLI, and Terraform when
+modules are configured. For the development workflow and state requirements, see
+[Adding Azure resources](../usage/adding-azure-resources.md).
 
 See the [module configuration reference](../config/alm-config.md#bicep-and-terraform-modules) for the
 complete declaration format.

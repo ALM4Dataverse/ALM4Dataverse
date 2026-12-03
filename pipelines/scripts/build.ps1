@@ -780,6 +780,20 @@ $buildSettings = Get-AlmBuildSetting -Config $config
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 $config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
+$moduleIndex = 0
+foreach ($module in @($config.modules)) {
+    $moduleIndex++
+    if ($module.IsPath) {
+        $modulePath = Join-Path $SourceDirectory $module.Source
+        if (-not (Test-Path -LiteralPath $modulePath)) {
+            throw "Module $moduleIndex path '$($module.Source)' was not found."
+        }
+        $destination = Join-Path $ArtifactStagingDirectory $module.Source
+        $destinationParent = Split-Path -Parent $destination
+        New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
+        Copy-Item -LiteralPath $modulePath -Destination $destination -Recurse -Force
+    }
+}
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($solution in $config.solutions) {
     if (-not $solutionNames.Add([string]$solution.name)) {
@@ -865,6 +879,30 @@ foreach ($solution in $config.solutions) {
         finally {
             Pop-Location
             Write-Host "##[endgroup]"
+
+            if (@($config.modules).Count -gt 0) {
+                Write-Host "##[section]Validating infrastructure modules"
+                foreach ($module in @($config.modules)) {
+                    if ($module.Type -eq 'bicep' -and $module.Source -match '\.bicep$') {
+                        & bicep build (Join-Path $ArtifactStagingDirectory $module.Source) --stdout | Out-Null
+                        if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
+                    }
+                    elseif ($module.Type -eq 'terraform') {
+                        $terraformPath = Join-Path $ArtifactStagingDirectory $module.Source
+                        if (-not (Test-Path -LiteralPath $terraformPath -PathType Container)) {
+                            throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
+                        }
+                        Push-Location $terraformPath
+                        try {
+                            & terraform init -backend=false -input=false
+                            if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+                            & terraform validate
+                            if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+                        }
+                        finally { Pop-Location }
+                    }
+                }
+            }
         }
     }
 }
@@ -1222,6 +1260,9 @@ $lockConfig = @{
     scriptDependencies = $config.scriptDependencies.Clone()
     nugetDependencies = if ($config.ContainsKey('nugetDependencies') -and $config.nugetDependencies -is [hashtable]) { $config.nugetDependencies.Clone() } else { @{} }
     pacCliVersion = [string]$config.pacCliVersion
+    azureCliVersion = [string]$config.azureCliVersion
+    bicepCliVersion = [string]$config.bicepCliVersion
+    terraformCliVersion = [string]$config.terraformCliVersion
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName
@@ -1252,6 +1293,24 @@ if ([string]::IsNullOrWhiteSpace($resolvedPacVersion)) {
 }
 
 $lockConfig.pacCliVersion = $resolvedPacVersion
+
+if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+foreach ($tool in @(
+        @{ Key = 'azureCliVersion'; Command = 'az'; Arguments = @('version', '--output', 'json'); Pattern = '"azure-cli"\s*:\s*"([^"]+)"' }
+        @{ Key = 'bicepCliVersion'; Command = 'bicep'; Arguments = @('--version'); Pattern = '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$' }
+        @{ Key = 'terraformCliVersion'; Command = 'terraform'; Arguments = @('version'); Pattern = 'Terraform v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)' }
+    )) {
+    $command = Get-Command $tool.Command -ErrorAction SilentlyContinue
+    if (-not $command) { throw "Unable to resolve $($tool.Key): '$($tool.Command)' was not found in PATH." }
+    $output = @(& $command.Source @($tool.Arguments) 2>&1)
+    $resolved = ''
+    foreach ($line in $output) {
+        if ($line -match $tool.Pattern) { $resolved = $Matches[1]; break }
+    }
+    if ([string]::IsNullOrWhiteSpace($resolved)) { throw "Unable to resolve installed $($tool.Key) version." }
+    $lockConfig[$tool.Key] = $resolved -replace '^v', ''
+}
+}
 
 $lockPath = Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json'
 $lockConfig | ConvertTo-Json | Out-File $lockPath -Encoding UTF8

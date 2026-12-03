@@ -45,7 +45,7 @@ branches need distinct version lines. See
 
 ## Prerequisites And Outputs
 
-Run [EXPORT](exporting-changes.md) first if configured solution folders are not yet in source control. The `solutions` order must satisfy dependencies; configured asset paths must exist. Package-only BUILD does not require a Dataverse target, but Solution Checker and connected hooks need a suitable authenticated identity.
+Run [EXPORT](exporting-changes.md) first if configured solution folders are not yet in source control. The `solutions` order must satisfy dependencies; configured asset paths must exist. BUILD validates configured local Bicep and Terraform modules and resolves their required environment variables, so those variables must be available even when BUILD is package-only. Package-only BUILD does not require a Dataverse target, but Solution Checker and connected hooks need a suitable authenticated identity.
 
 | Platform | Build output | How DEPLOY selects it |
 | --- | --- | --- |
