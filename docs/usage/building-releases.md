@@ -118,6 +118,18 @@ solutions using the configured deployment and upgrade behavior and runs
 configured deployment hooks. A failure to import, upgrade, or complete a hook
 fails the BUILD run.
 
+Before deploying either the baseline or candidate, BUILD copies the candidate to a
+separate publish directory. Published artifacts and checker reports come from that
+copy, not the deployment working directory, so Terraform state created during
+validation is not included. Failed builds can still publish partial diagnostics if
+the copy completed; interrupted or failed copies are not published. BUILD refuses
+to publish a staging tree containing symbolic links, Terraform state files, or
+`.terraform` directories rather than following or silently removing them. Inspect
+the staging inputs and remove sensitive files before retrying. This check does not
+detect secrets in arbitrary files; curate all configured assets and hook outputs.
+On self-hosted runners, protect and clean the working and temporary directories
+according to your retention policy: validation can leave local Terraform state there.
+
 Setup can configure one shared validation environment for generated
 BUILD pipelines/workflows, so builds from different branches deploy to that
 same environment. It is separate from each branch's `Dev-<branchname>`
@@ -252,7 +264,7 @@ What to do next:
 
 - Check the run result, enabled validation results, and reports before promoting.
 - GitHub DEPLOY prefers Release assets with Actions-artifact fallback; Azure DevOps DEPLOY uses the selected pipeline artifact. See [Deploying](deploying.md).
-- Failed GitHub builds may upload partial artifacts for diagnosis. Do not use them as successful release packages.
+- Failed builds may publish partial artifacts for diagnosis. Do not use them as successful release packages.
 
 ### Solution version collision guard
 
