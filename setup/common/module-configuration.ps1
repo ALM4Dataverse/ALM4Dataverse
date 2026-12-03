@@ -289,6 +289,7 @@ function Get-SetupModuleMenuItem {
 function Invoke-SetupModuleItemEditor {
     # Changes are made to the caller's working copy; a cancelled item must not be committed.
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][System.Collections.Generic.List[object]]$Modules,
         [Parameter(Mandatory)][int]$Index,
@@ -503,6 +504,7 @@ function Read-SetupModuleEntry {
 function Invoke-SetupModuleParameterEditor {
     # The caller supplies a working copy and commits it only when this returns true.
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Parameters,
         [Parameter()][string]$HelpDocRelativePath,
