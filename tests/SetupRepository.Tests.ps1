@@ -2272,6 +2272,23 @@ Describe 'Azure DevOps deploy pipeline resource names' {
         $content | Should -Not -Match "source: 'BUILD'"
     }
 
+    It 'creates repository-qualified BUILD references for new ApplyConfig callers' {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'pipelines') -Force | Out-Null
+
+        $null = Update-DeployPipelineInWorkingTree `
+            -Environments @([pscustomobject]@{ ShortName = 'TEST' }) `
+            -RepoRoot $root `
+            -Branch develop `
+            -SharedRepositoryName shared `
+            -BuildPipelineName 'app-BUILD' `
+            -PreserveBuildPipelineSource
+
+        $content = Get-Content -LiteralPath (Join-Path $root 'pipelines/DEPLOY-develop.yml') -Raw
+        $content | Should -Match "(?m)^\s+source: 'app-BUILD'\r?$"
+        $content | Should -Not -Match "source: 'BUILD'"
+    }
+
     It 'preserves the existing BUILD resource reference when ApplyConfig regenerates callers' {
         $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $root 'pipelines') -Force | Out-Null

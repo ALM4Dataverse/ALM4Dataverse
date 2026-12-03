@@ -102,9 +102,9 @@ stages:
         $originalContent = $updatedContent
     }
 
-    # Pipeline resource triggers resolve BUILD by name. Rewrite the reference so a
-    # regenerated caller adopts the repository-qualified pipeline name. ApplyConfig
-    # preserves it because that mode never renames pipeline definitions.
+    # Pipeline resource triggers resolve BUILD by name. New callers use the
+    # repository-qualified pipeline name; ApplyConfig preserves an existing reference
+    # because it does not rename pipeline definitions.
     if (-not $PreserveBuildPipelineSource) {
         $sourcePattern = '(?m)^(\s*source:\s*)([''"]?)[^''"\r\n]+\2(\s*)$'
         $updatedContent = [regex]::Replace($originalContent, $sourcePattern, { param($match) $match.Groups[1].Value + "'" + $escapedBuildPipelineName + "'" + $match.Groups[3].Value })
@@ -407,7 +407,7 @@ function Invoke-AzDoSetupArtifactGeneration {
             -SharedRepositoryName $SharedRepositoryName `
             -SharedRepositoryRef $SharedRepositoryRef `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
-            -BuildPipelineName $(if ($PreserveDeployBuildPipelineSource) { 'BUILD' } else { Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD' }) `
+            -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
             -PreserveBuildPipelineSource:$PreserveDeployBuildPipelineSource | Out-Null
     }
 }
