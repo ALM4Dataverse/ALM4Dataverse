@@ -8,8 +8,6 @@
     only when that operation has at least one configured code app.
     Use -InfrastructureOnly to install only the configured infrastructure CLIs,
     including when no infrastructure modules are configured in the current directory.
-    -InfrastructureConfigPath selects another directory's configuration and lock
-    while retaining the current framework's defaults.
 
     It supports version pinning via a scriptDependencies.lock.json file which is used
     for consistent dependency versions in the version that goes into artifacts.
@@ -45,10 +43,7 @@ param(
     [switch]$ForBuild,
 
     [Parameter()]
-    [switch]$InfrastructureOnly,
-
-    [Parameter()]
-    [string]$InfrastructureConfigPath = ''
+    [switch]$InfrastructureOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -448,13 +443,6 @@ function Install-ConfiguredNodeVersion {
 Write-Host "##[group] Installing Dependencies"
 
 $configDirectory = (Get-Location).Path
-if (-not [string]::IsNullOrWhiteSpace($InfrastructureConfigPath)) {
-    if (-not $InfrastructureOnly) { throw 'InfrastructureConfigPath requires InfrastructureOnly.' }
-    $configDirectory = [System.IO.Path]::GetFullPath($InfrastructureConfigPath, $configDirectory)
-    if (-not (Test-Path -LiteralPath $configDirectory -PathType Container)) {
-        throw "Infrastructure configuration directory '$configDirectory' was not found."
-    }
-}
 $config = Get-AlmConfig -BaseDirectory $configDirectory
 
 if ($InfrastructureOnly) {

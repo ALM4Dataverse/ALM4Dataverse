@@ -188,17 +188,14 @@ Describe 'Azure CLI infrastructure dependency' {
                 @{ bicepCliVersion = $case.Version } | ConvertTo-Json |
                     Set-Content -LiteralPath (Join-Path $case.Directory 'scriptDependencies.lock.json')
             }
-            & $source -InfrastructureOnly -InfrastructureConfigPath $case.Directory
-            ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
-                Should -Be (Join-Path $script:homePath ".alm4dataverse/tools/bicep/$($case.Version)")
+            Push-Location $case.Directory
+            try {
+                & $source -InfrastructureOnly
+                ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
+                    Should -Be (Join-Path $script:homePath ".alm4dataverse/tools/bicep/$($case.Version)")
+            }
+            finally { Pop-Location }
         }
-        Push-Location $script:homePath
-        try {
-            & $source -InfrastructureOnly -InfrastructureConfigPath 'candidate'
-            ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
-                Should -Be (Join-Path $script:homePath '.alm4dataverse/tools/bicep/4.0.0')
-        }
-        finally { Pop-Location }
         $processDirectory = [Environment]::CurrentDirectory
         try {
             [Environment]::CurrentDirectory = $candidate
@@ -222,12 +219,6 @@ Describe 'Azure CLI infrastructure dependency' {
         }
         finally { [Environment]::CurrentDirectory = $processDirectory }
         Should -Invoke Invoke-WebRequest -Times 0 -Exactly
-    }
-
-    It 'rejects invalid infrastructure configuration paths before installing' {
-        { & $source -InfrastructureConfigPath $script:homePath } | Should -Throw '*requires InfrastructureOnly*'
-        { & $source -InfrastructureOnly -InfrastructureConfigPath (Join-Path $script:homePath 'missing') } |
-            Should -Throw '*was not found*'
     }
 
     It 'rejects invalid versions before invoking Python' {
