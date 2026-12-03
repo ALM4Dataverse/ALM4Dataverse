@@ -209,6 +209,9 @@ Describe 'Azure CLI infrastructure dependency' {
                 Push-Location $case.Directory
                 try {
                     [Environment]::CurrentDirectory | Should -Be $candidate
+                    if ($case.Directory -eq $baseline) {
+                        [Environment]::CurrentDirectory | Should -Not -Be (Get-Location).Path
+                    }
                     & $source -InfrastructureOnly
                     ($env:PATH -split [regex]::Escape([string][IO.Path]::PathSeparator))[0] |
                         Should -Be (Join-Path $script:homePath ".alm4dataverse/tools/bicep/$($case.Version)")
