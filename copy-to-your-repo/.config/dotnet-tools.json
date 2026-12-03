@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "isRoot": true,
+  "tools": {
+    "alm4dataverse": {
+      "version": "__ALM4DATAVERSE_TOOL_VERSION__",
+      "commands": [
+        "alm4dataverse"
+      ]
+    }
+  }
+}

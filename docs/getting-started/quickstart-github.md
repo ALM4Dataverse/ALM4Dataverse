@@ -30,12 +30,10 @@ below.
 
 ## 1. Run Setup
 
-Open PowerShell in an empty working folder, download the released setup script, and
-read it before running it:
+Install the release-matched global tool and run it from the application repository:
 
 ```powershell
-Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1' -OutFile './setup-github.ps1'
-.\setup-github.ps1
+dnx alm4dataverse github
 ```
 
 Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu
@@ -44,6 +42,10 @@ menu and the wizard opens in the new tab.
 
 You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
 choose PowerShell and download and run the script as described there.
+
+For environments that cannot install .NET, use the [script fallback](../setup/automated-setup.md#script-fallback).
+It remains available from the release assets, but does not check the repository tool
+manifest version.
 
 Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
 deployment, choose your solutions in dependency order, your test environment first, a

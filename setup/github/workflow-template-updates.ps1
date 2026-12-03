@@ -68,6 +68,24 @@ function Copy-WorkflowTemplatesToRepo {
         $sourceFileToUse = $file.FullName
         $isTempFile      = $false
 
+        if ($normalizedRelativePath -eq '.config/dotnet-tools.json') {
+            $content = Get-Content -LiteralPath $file.FullName -Raw
+            $releaseVersion = Get-Variable -Name ALM4DataverseVersion -ValueOnly -ErrorAction SilentlyContinue
+            $toolVersion = if ([string]$releaseVersion -match '^v(?<version>\d+\.\d+\.\d+(?:\.\d+)?)$') {
+                $Matches.version
+            }
+            else {
+                '0.0.0'
+            }
+            $updatedContent = $content.Replace('__ALM4DATAVERSE_TOOL_VERSION__', $toolVersion)
+            if ($updatedContent -ne $content) {
+                $tempFile = [System.IO.Path]::GetTempFileName()
+                Set-Content -LiteralPath $tempFile -Value $updatedContent -NoNewline
+                $sourceFileToUse = $tempFile
+                $isTempFile      = $true
+            }
+        }
+
         # Patch shared action references in copied workflows to the selected
         # repository/ref. Generated callers are excluded above and rebuilt by
         # their dedicated updaters.
