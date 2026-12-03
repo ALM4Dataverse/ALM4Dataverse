@@ -1,4 +1,4 @@
-BeforeAll {
+﻿BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
 }
@@ -64,6 +64,9 @@ Describe 'Release packaging' {
         $workflow.Contains("name: 'setup-github.ps1'") | Should -BeTrue
         $workflow.Contains("SETUP_AZDO_WSB_FILE=release/setup-azdo.wsb") | Should -BeTrue
         $workflow.Contains("SETUP_GITHUB_WSB_FILE=release/setup-github.wsb") | Should -BeTrue
+        $universalBomTrim = "TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray())"
+        $workflow.Contains($universalBomTrim) | Should -BeTrue
+        $workflow | Should -Not -Match 'TrimStart\(\[char\]0xFEFF\)'
 
         foreach ($sandboxFile in $sandboxFiles) {
             $workflow.Contains("prepare_setup.outputs.$($sandboxFile.WorkflowOutput) }}', name: '$($sandboxFile.Name)' }") | Should -BeTrue

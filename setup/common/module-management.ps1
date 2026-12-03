@@ -5,6 +5,13 @@ function Get-ModulePathDelimiter {
 function Install-NuGetProviderIfMissing {
     # Installs for the current user only when provider discovery returns nothing;
     # installation errors follow the caller's error preference.
+    if (-not (Get-Command Get-PackageProvider -ErrorAction SilentlyContinue)) {
+        Import-Module PackageManagement -ErrorAction Stop
+    }
+    if (-not (Get-Command Save-Module -ErrorAction SilentlyContinue)) {
+        Import-Module PowerShellGet -ErrorAction Stop
+    }
+
     $nuget = Get-PackageProvider -Name NuGet -ErrorAction SilentlyContinue
     if (-not $nuget) {
         Write-Host "Installing NuGet package provider (required for Save-Module)..." -ForegroundColor Yellow

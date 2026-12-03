@@ -12,7 +12,7 @@ downloading the script first:
 <summary>GitHub Actions</summary>
 
 ```powershell
-iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1).TrimStart([char]0xFEFF))
+iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
 ```
 
 </details>
@@ -21,7 +21,7 @@ iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/downloa
 <summary>Azure DevOps</summary>
 
 ```powershell
-iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1).TrimStart([char]0xFEFF))
+iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1).TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray()))
 ```
 
 </details>
