@@ -612,7 +612,8 @@ function Sync-CopyToYourRepoIntoGitRepo {
 
         if ($normalizedRelativePath -eq '.config/dotnet-tools.json') {
             $content = Get-Content -LiteralPath $file.FullName -Raw
-            $toolVersion = if ([string]$script:ALM4DataverseVersion -match '^v(?<version>\d+\.\d+\.\d+(?:\.\d+)?)$') {
+            $releaseVersion = Get-Variable -Name ALM4DataverseVersion -ValueOnly -ErrorAction SilentlyContinue
+            $toolVersion = if ([string]$releaseVersion -match '^v(?<version>\d+\.\d+\.\d+(?:\.\d+)?)$') {
                 $Matches.version
             }
             else {
