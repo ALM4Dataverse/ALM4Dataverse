@@ -107,7 +107,7 @@ Describe 'Infrastructure module setup configuration' {
     }
 
     It 'lists modules and the add action without exposing removal at the top level' {
-        $items = @(Get-SetupModuleMenuItems -Modules @(
+        $items = @(Get-SetupModuleMenuItem -Modules @(
                 @{ type = 'bicep'; path = 'infra/main.bicep' }
             ))
 

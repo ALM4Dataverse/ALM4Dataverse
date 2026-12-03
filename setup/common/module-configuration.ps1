@@ -220,7 +220,7 @@ function Invoke-SetupModuleEditor {
     }
 }
 
-function Get-SetupModuleMenuItems {
+function Get-SetupModuleMenuItem {
     [CmdletBinding()]
     [OutputType([object[]])]
     param([Parameter()][AllowEmptyCollection()][object[]]$Modules = @())
@@ -533,7 +533,7 @@ function New-SetupModuleWizardStep {
 
     $issueCommand = Get-SetupCommandBinding -Name Get-SetupModuleConfigurationIssue
     $editorCommand = Get-SetupCommandBinding -Name Invoke-SetupModuleEditor
-    $menuCommand = Get-SetupCommandBinding -Name Get-SetupModuleMenuItems
+    $menuCommand = Get-SetupCommandBinding -Name Get-SetupModuleMenuItem
     return [pscustomobject]@{
         Name = 'Bicep and Terraform modules'
         IsComplete = $true
