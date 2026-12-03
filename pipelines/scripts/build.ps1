@@ -857,7 +857,12 @@ function Copy-AlmBuildAsset {
     param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [switch]$AllowMissing)
     if ($Config.ContainsKey('assets') -and $Config.assets) {
         $hasModules = $Config.ContainsKey('modules') -and $null -ne $Config.modules -and @($Config.modules).Count -gt 0
-        $terraformPaths = @($Config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        $terraformPaths = if ($hasModules) {
+            @($Config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        }
+        else {
+            @()
+        }
         foreach ($asset in $Config.assets) {
             if ($AllowMissing -and -not (Test-Path -LiteralPath (Join-Path $SourceRoot $asset))) { continue }
             if ($hasModules) {
