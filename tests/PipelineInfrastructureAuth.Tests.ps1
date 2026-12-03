@@ -20,6 +20,7 @@ BeforeAll {
         $Script = $Script.Replace('$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)', 'https://example.crm.dynamics.com')
         $Script = $Script.Replace('$(Pipeline.Workspace)', '/workspace')
         $Script = $Script.Replace('$(Build.ArtifactStagingDirectory)', '/candidate')
+        $Script = $Script.Replace('$(snapshot.BaselinePath)', '/workspace/build-validation-baseline')
         $Script = $Script.Replace('$(BuildValidationBaselineBuildId)', $BaselineId)
         $Script = $Script.Replace('. "/workspace/alm/pipelines/scripts/common.ps1"', 'Initialize-TestCommon')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/installdependencies.ps1"', 'Invoke-TestInstall')
@@ -33,15 +34,30 @@ BeforeAll {
         return [scriptblock]::Create($Script)
     }
 
-    function Invoke-TestInstall { param([switch]$ForBuild, [switch]$InfrastructureOnly) }
+    function Invoke-TestInstall {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param([switch]$ForBuild, [switch]$InfrastructureOnly)
+    }
     function Initialize-TestCommon {}
     function Enter-TestBaseline {}
     function Exit-TestBaseline {}
-    function Get-AlmConfig { param($BaseDirectory, $LogConfig) }
+    function Get-AlmConfig {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param($BaseDirectory, $LogConfig)
+    }
     function Invoke-TestAzure {}
-    function Invoke-TestDataverse { param($Url) }
-    function Invoke-TestImport { param($SourceDirectory, $ArtifactStagingDirectory) }
-    function Invoke-TestDeploy { param($ArtifactsPath) }
+    function Invoke-TestDataverse {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param($Url)
+    }
+    function Invoke-TestImport {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param($SourceDirectory, $ArtifactStagingDirectory)
+    }
+    function Invoke-TestDeploy {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param($ArtifactsPath)
+    }
 }
 
 Describe 'Azure DevOps infrastructure authentication' {
@@ -69,10 +85,10 @@ Describe 'Azure DevOps infrastructure authentication' {
             return @{ modules = $script:baselineModules }
         }
         Mock Invoke-TestInstall {
-            $event = if (-not $InfrastructureOnly) { 'install' }
+            $installEvent = if (-not $InfrastructureOnly) { 'install' }
             elseif ($script:inBaseline) { 'install:infrastructure:baseline' }
             else { 'install:infrastructure:candidate' }
-            $script:events.Add($event)
+            $script:events.Add($installEvent)
         }
         Mock Invoke-TestAzure {
             $script:events.Add("azure:$env:AZURE_CLIENT_ID/$env:AZURE_TENANT_ID/$env:AZURE_CLIENT_SECRET")
@@ -95,7 +111,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         @{ Provider = 'standard'; UseExtension = $false }
     ) {
         $step = Get-PipelineScript $script:importTemplate 'Connect and Import Solutions'
-        & (ConvertTo-TestScript $step $UseExtension)
+        & (ConvertTo-TestScript -Script $step -UseExtension $UseExtension)
         $script:events | Should -Be @('install', 'azure:example-client/example-tenant/example-secret', 'dataverse', 'import')
     }
 
@@ -104,7 +120,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         @{ Provider = 'standard'; UseExtension = $false }
     ) {
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $UseExtension '123')
+        & (ConvertTo-TestScript -Script $step -UseExtension $UseExtension -BaselineId '123')
         $script:events | Should -Be @(
             'install', 'azure:example-client/example-tenant/example-secret', 'dataverse',
             'deploy:/workspace/build-validation-baseline', 'deploy:/candidate'
@@ -113,7 +129,7 @@ Describe 'Azure DevOps infrastructure authentication' {
 
     It 'deploys the candidate without a baseline after Azure sign-in' {
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $true)
+        & (ConvertTo-TestScript -Script $step -UseExtension $true)
         $script:events | Should -Be @('install', 'azure:example-client/example-tenant/example-secret', 'dataverse', 'deploy:/candidate')
     }
 
@@ -123,7 +139,7 @@ Describe 'Azure DevOps infrastructure authentication' {
     ) {
         $script:candidateModules = @()
         $text = if ($Template -eq 'import') { $script:importTemplate } else { $script:buildTemplate }
-        & (ConvertTo-TestScript (Get-PipelineScript $text $Step) $true '123')
+        & (ConvertTo-TestScript -Script (Get-PipelineScript $text $Step) -UseExtension $true -BaselineId '123')
         Should -Invoke Invoke-TestAzure -Times 0 -Exactly
         Should -Invoke Invoke-TestDataverse -Times 1 -Exactly
     }
@@ -136,7 +152,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         if ($Source -eq 'configuration') { $script:baselineModules = @(@{ type = 'bicep' }) }
         else { $script:baselineDefaultModules = @(@{ type = 'terraform' }) }
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $true '123')
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
         $script:events | Should -Be @(
             'install', 'install:infrastructure:baseline', 'azure:example-client/example-tenant/example-secret', 'dataverse',
             'deploy:/workspace/build-validation-baseline', 'deploy:/candidate'
@@ -150,7 +166,7 @@ Describe 'Azure DevOps infrastructure authentication' {
     It 'switches CLI locks without reinstalling PowerShell dependencies when both artifacts have modules' {
         $script:baselineModules = @(@{ type = 'terraform' })
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $true '123')
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
         $script:events | Should -Be @(
             'install', 'install:infrastructure:baseline',
             'azure:example-client/example-tenant/example-secret', 'dataverse',
@@ -163,7 +179,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         $script:candidateModules = @()
         $script:baselineDefaultsExist = $false
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $true '123')
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
         $script:events | Should -Be @('install', 'dataverse', 'deploy:/workspace/build-validation-baseline', 'deploy:/candidate')
         Should -Invoke Import-PowerShellDataFile -Times 0 -Exactly -ParameterFilter { $Path -like '*/alm/alm-config-defaults.psd1' }
     }
@@ -173,7 +189,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         $script:baselineDefaultsExist = $false
         $script:baselineModules = @(@{ type = 'bicep' })
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        & (ConvertTo-TestScript $step $true '123')
+        & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123')
         Should -Invoke Invoke-TestInstall -Times 1 -Exactly -ParameterFilter { $InfrastructureOnly }
         Should -Invoke Invoke-TestAzure -Times 1 -Exactly
     }
@@ -185,7 +201,7 @@ Describe 'Azure DevOps infrastructure authentication' {
             if ($InfrastructureOnly) { throw 'Infrastructure tool installation failed' }
         }
         $step = Get-PipelineScript $script:buildTemplate 'Deploy baseline and candidate to BUILD validation environment'
-        { & (ConvertTo-TestScript $step $true '123') } | Should -Throw '*Infrastructure tool installation failed*'
+        { & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123') } | Should -Throw '*Infrastructure tool installation failed*'
         Should -Invoke Exit-TestBaseline -Times 1 -Exactly
         Should -Invoke Invoke-TestAzure -Times 0 -Exactly
         Should -Invoke Invoke-TestDeploy -Times 0 -Exactly
@@ -199,7 +215,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         $env:AZURE_FEDERATED_TOKEN_FILE = '/credentials/token'
         Mock Invoke-TestAzure { $script:events.Add("federated:$env:AZURE_FEDERATED_TOKEN_FILE") }
         $text = if ($Template -eq 'import') { $script:importTemplate } else { $script:buildTemplate }
-        & (ConvertTo-TestScript (Get-PipelineScript $text $Step) $true)
+        & (ConvertTo-TestScript -Script (Get-PipelineScript $text $Step) -UseExtension $true)
         $script:events[1] | Should -Be 'federated:/credentials/token'
     }
 
@@ -210,7 +226,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         $env:AZURE_CLIENT_SECRET = $null
         $text = if ($Template -eq 'import') { $script:importTemplate } else { $script:buildTemplate }
         $step = Get-PipelineScript $text $Step
-        { & (ConvertTo-TestScript $step $false '123') } | Should -Throw '*credentials could not be resolved*'
+        { & (ConvertTo-TestScript -Script $step -UseExtension $false -BaselineId '123') } | Should -Throw '*credentials could not be resolved*'
         Should -Invoke Invoke-TestAzure -Times 0 -Exactly
         Should -Invoke Invoke-TestImport -Times 0 -Exactly
         Should -Invoke Invoke-TestDeploy -Times 0 -Exactly
@@ -223,7 +239,7 @@ Describe 'Azure DevOps infrastructure authentication' {
         Mock Invoke-TestAzure { throw 'Azure sign-in failed' }
         $text = if ($Template -eq 'import') { $script:importTemplate } else { $script:buildTemplate }
         $step = Get-PipelineScript $text $Step
-        { & (ConvertTo-TestScript $step $true '123') } | Should -Throw '*Azure sign-in failed*'
+        { & (ConvertTo-TestScript -Script $step -UseExtension $true -BaselineId '123') } | Should -Throw '*Azure sign-in failed*'
         Should -Invoke Invoke-TestDataverse -Times 0 -Exactly
         Should -Invoke Invoke-TestImport -Times 0 -Exactly
         Should -Invoke Invoke-TestDeploy -Times 0 -Exactly
@@ -254,7 +270,7 @@ Describe 'Azure DevOps infrastructure authentication' {
     }
 
     It 'keeps Azure sign-in in the conditional validation deployment, not pack-only BUILD' {
-        $script:buildTemplate | Should -Match "(?s)displayName: 'Deploy baseline and candidate to BUILD validation environment'\s+condition: and\(succeeded\(\), ne\(variables\['BuildValidationEnvironmentName'\], ''\)\)"
+        $script:buildTemplate | Should -Match "(?s)displayName: 'Deploy baseline and candidate to BUILD validation environment'\s+condition: and\(succeeded\(\), eq\(variables\['snapshot.Ready'\], 'true'\), ne\(variables\['BuildValidationEnvironmentName'\], ''\)\)"
         $packStep = Get-PipelineScript $script:buildTemplate 'Install Dependencies and Build artifacts'
         $packStep | Should -Not -Match 'connect-az\.ps1'
     }

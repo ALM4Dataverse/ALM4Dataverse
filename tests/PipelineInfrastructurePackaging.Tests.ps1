@@ -13,9 +13,19 @@ BeforeAll {
         }, $true)
         Set-Item -Path "function:$name" -Value $definition.Body.GetScriptBlock()
     }
-    function bicep { param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments) }
-    function terraform { param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments) }
-    function Compress-DataverseSolutionFile { [CmdletBinding()]param($Path, $OutputPath, $PackageType) }
+    function bicep {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
+    }
+    function terraform {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
+    }
+    function Compress-DataverseSolutionFile {
+        [CmdletBinding()]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester inspects this mock command signature.')]
+        param($Path, $OutputPath, $PackageType)
+    }
 }
 
 Describe 'Infrastructure packaging' {
@@ -90,7 +100,6 @@ Describe 'Infrastructure packaging' {
         Test-Path -LiteralPath (Join-Path $script:stage 'infra/shared/credentials.json') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:stage 'infra/shared/secrets.tfvars.json') | Should -BeTrue
         Mock terraform {
-            param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
             foreach ($path in @('../shared/.terraform', '../shared/credentials.json', '../shared/secrets.tfvars.json', '../shared/saved.tfplan', '../shared/custom.tfstate.backup', '../shared/.env.local', '../shared/private-key.pem')) {
                 Test-Path -LiteralPath $path | Should -BeFalse
             }
@@ -288,9 +297,12 @@ Describe 'Infrastructure packaging' {
         $previousRg = $env:ALM_PACKAGING_RG
         $env:ALM_PACKAGING_SUB = 'example'
         $env:ALM_PACKAGING_RG = 'example'
-        $global:ALM_PACKAGING_TEST_STAGE = $script:stage
-        $global:ALM_PACKAGING_TEST_SOURCE = $script:source
-        $global:ALM_PACKAGING_TEST_FAILURE = $FailurePoint
+        $previousStage = $env:ALM_PACKAGING_TEST_STAGE
+        $previousSource = $env:ALM_PACKAGING_TEST_SOURCE
+        $previousFailure = $env:ALM_PACKAGING_TEST_FAILURE
+        $env:ALM_PACKAGING_TEST_STAGE = $script:stage
+        $env:ALM_PACKAGING_TEST_SOURCE = $script:source
+        $env:ALM_PACKAGING_TEST_FAILURE = $FailurePoint
         Mock Get-Command {
             [pscustomobject]@{ Parameters = @{} }
         } -ParameterFilter { $Name -eq 'Compress-DataverseSolutionFile' }
@@ -298,16 +310,15 @@ Describe 'Infrastructure packaging' {
             [pscustomobject]@{ Path = ''; Version = [version]'1.0'; PrivateData = @{} }
         } -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
         Mock terraform {
-            param([Parameter(ValueFromRemainingArguments)][string[]]$Arguments)
             foreach ($path in @('infra/app/terraform.tfstate', 'infra/app/.terraform', 'infra/app/private.tfvars', 'infra/app/saved.tfplan', 'infra/app/credentials.json', 'infra/app/.env.local', 'infra/shared/terraform.tfstate.backup', 'infra/shared/.terraform', 'data/records/nested/terraform.tfstate', 'data/records/nested/.terraform')) {
-                Test-Path -LiteralPath (Join-Path $global:ALM_PACKAGING_TEST_STAGE $path) | Should -BeFalse
+                Test-Path -LiteralPath (Join-Path $env:ALM_PACKAGING_TEST_STAGE $path) | Should -BeFalse
             }
-            Test-Path -LiteralPath (Join-Path $global:ALM_PACKAGING_TEST_STAGE 'infra/shared/credentials.json') | Should -BeTrue
-            $global:LASTEXITCODE = if ($global:ALM_PACKAGING_TEST_FAILURE -eq 'validation') { 1 } else { 0 }
+            Test-Path -LiteralPath (Join-Path $env:ALM_PACKAGING_TEST_STAGE 'infra/shared/credentials.json') | Should -BeTrue
+            $global:LASTEXITCODE = if ($env:ALM_PACKAGING_TEST_FAILURE -eq 'validation') { 1 } else { 0 }
         }
         Mock Compress-DataverseSolutionFile {
-            Set-Content -LiteralPath (Join-Path $global:ALM_PACKAGING_TEST_SOURCE 'infra/app/late.tfstate.backup') -Value 'fixture'
-            Set-Content -LiteralPath (Join-Path $global:ALM_PACKAGING_TEST_SOURCE 'infra/app/late.tfvars') -Value 'fixture'
+            Set-Content -LiteralPath (Join-Path $env:ALM_PACKAGING_TEST_SOURCE 'infra/app/late.tfstate.backup') -Value 'fixture'
+            Set-Content -LiteralPath (Join-Path $env:ALM_PACKAGING_TEST_SOURCE 'infra/app/late.tfvars') -Value 'fixture'
         }
         Mock Copy-Item { throw 'stop after data copy' } -ParameterFilter { $Destination -match '[\\/]alm$' }
         try {
@@ -337,7 +348,9 @@ Describe 'Infrastructure packaging' {
         finally {
             $env:ALM_PACKAGING_SUB = $previousSub
             $env:ALM_PACKAGING_RG = $previousRg
-            Remove-Variable -Name ALM_PACKAGING_TEST_STAGE, ALM_PACKAGING_TEST_SOURCE, ALM_PACKAGING_TEST_FAILURE -Scope Global -ErrorAction SilentlyContinue
+            $env:ALM_PACKAGING_TEST_STAGE = $previousStage
+            $env:ALM_PACKAGING_TEST_SOURCE = $previousSource
+            $env:ALM_PACKAGING_TEST_FAILURE = $previousFailure
         }
     }
 }
