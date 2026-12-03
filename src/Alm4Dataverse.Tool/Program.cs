@@ -67,7 +67,7 @@ catch (Exception exception)
 
 static string GetToolVersion()
 {
-    var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3);
+    var version = Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
     return string.IsNullOrWhiteSpace(version) ? throw new InvalidOperationException("The tool version is unavailable.") : version;
 }
 
