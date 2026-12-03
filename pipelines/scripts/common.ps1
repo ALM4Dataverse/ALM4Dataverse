@@ -423,6 +423,15 @@ function Get-AlmModuleConfiguration {
                 throw "Module $moduleIndex parameters must be a hashtable."
             }
             foreach ($parameterName in $module.parameters.Keys) {
+                if ([string]$parameterName -in @(
+                    'alm_scope_type',
+                    'alm_subscription_id',
+                    'alm_resource_group',
+                    'alm_location',
+                    'alm_management_group_id'
+                )) {
+                    throw "Module $moduleIndex parameter '$parameterName' is reserved for the deployment scope."
+                }
                 $parameterDefinition = $module.parameters[$parameterName]
                 $optional = $false
                 if ($parameterDefinition -is [System.Collections.IDictionary]) {
@@ -530,6 +539,7 @@ function Invoke-AlmInfrastructureModule {
             }
             $savedTerraformVariables = @{}
             try {
+                $env:ARM_TENANT_ID = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID', 'Process')
                 $env:ARM_SUBSCRIPTION_ID = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { $null }
                 $terraformScopeValues = @{
                     TF_VAR_alm_scope_type = [string]$module.Scope.type

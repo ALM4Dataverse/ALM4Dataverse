@@ -56,6 +56,12 @@ function Get-SetupModuleConfigurationIssue {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index type must be 'bicep' or 'terraform'." })
         }
         $hasPath = $module.Contains('path')
+        if ($module.Contains('source')) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must use a repository path for built-in deployment; source modules are not supported." })
+        }
+        if ($module.Contains('source') -and $hasPath) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define only one of source or path." })
+        }
         if (-not $hasPath -or [string]::IsNullOrWhiteSpace([string]$module['path'])) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define a non-empty repository path for built-in deployment." })
         }
@@ -65,6 +71,15 @@ function Get-SetupModuleConfigurationIssue {
         }
         elseif ($module.Contains('parameters')) {
             foreach ($parameterName in $module.parameters.Keys) {
+                if ([string]$parameterName -in @(
+                    'alm_scope_type',
+                    'alm_subscription_id',
+                    'alm_resource_group',
+                    'alm_location',
+                    'alm_management_group_id'
+                )) {
+                    $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index parameter '$parameterName' is reserved for the deployment scope." })
+                }
                 $parameter = $module.parameters[$parameterName]
                 $environmentVariable = if ($parameter -is [System.Collections.IDictionary]) { [string]$parameter['env'] } else { [string]$parameter }
                 if ([string]::IsNullOrWhiteSpace($environmentVariable)) {
@@ -395,7 +410,6 @@ function Read-SetupModuleEntry {
         -Items $locationItems `
         -PromptGuidanceLines @(
             'Use a repository path for a module checked into this application repository.'
-            'Use a source for a Bicep registry reference, Terraform registry address, or other supported module source.'
         ) `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
         -PromptGuidanceRef $HelpRef

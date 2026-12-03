@@ -49,6 +49,8 @@ them and DEPLOY deploys them automatically. Each entry must contain:
 - `scope`, describing the Azure deployment scope.
 - Built-in deployment requires `path` to a repository-local Bicep template or
   Terraform root configuration.
+- Source or registry references are not supported because deployment uses the
+  module files packaged by BUILD.
 - Optional `parameters`: a map whose keys are the parameter names exposed by the
   module. Values may be environment-variable names or descriptors with `env` and
   `optional = $true`.
@@ -73,6 +75,9 @@ Terraform modules receive the resolved scope through the reserved
 `TF_VAR_alm_management_group_id` inputs. Use the corresponding Terraform
 variables when the module needs the declared target; `ARM_SUBSCRIPTION_ID` and
 the authenticated `ARM_TENANT_ID` are also set for the Azure provider.
+The names `alm_scope_type`, `alm_subscription_id`, `alm_resource_group`,
+`alm_location`, and `alm_management_group_id` are reserved and cannot be used
+as module parameter names.
 
 ```powershell
 modules = @(

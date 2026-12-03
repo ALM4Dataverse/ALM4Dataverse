@@ -26,6 +26,14 @@ public static class AlmBuildMappingTestCapture
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($Verb, $Operation, [Parameter(ValueFromRemainingArguments = $true)][string[]]$RemainingArguments)
     }
+    function az {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester supplies the arguments.')]
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    }
+    function terraform {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester supplies the arguments.')]
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    }
     function Invoke-CodeAppTestNpm {
         $global:LASTEXITCODE = 0
     }
@@ -113,6 +121,94 @@ Describe 'Module configuration validation' {
                 modules = @(@{ type = 'bicep'; source = 'one'; path = 'two' })
             }
         } | Should -Throw '*only one of source or path*'
+    }
+
+    It 'rejects Terraform parameters reserved for the declared deployment scope' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'terraform'
+                        path = 'infrastructure/terraform'
+                        scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                        parameters = @{ alm_scope_type = 'ALM_SCOPE_TYPE' }
+                    }
+                )
+            }
+        } | Should -Throw "*parameter 'alm_scope_type' is reserved*"
+    }
+}
+
+Describe 'Infrastructure module deployment' {
+    It 'passes Bicep scope and parameters through a temporary deployment file' {
+        $modulePath = Join-Path $TestDrive 'main.bicep'
+        Set-Content -LiteralPath $modulePath -Value 'targetScope = ''resourceGroup'''
+        $script:azArguments = @()
+        Mock az {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            $script:azArguments = @($Arguments)
+            $global:LASTEXITCODE = 0
+        }
+
+        Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @(
+            [pscustomobject]@{
+                Type = 'bicep'
+                IsPath = $true
+                Source = 'main.bicep'
+                Scope = @{ type = 'resourceGroup'; subscriptionId = 'subscription'; resourceGroup = 'resource-group' }
+                Parameters = @{ location = 'westeurope' }
+            }
+        )
+
+        $script:azArguments | Should -Contain '--subscription'
+        $script:azArguments | Should -Contain 'subscription'
+        $script:azArguments | Should -Contain '--resource-group'
+        $script:azArguments | Should -Contain 'resource-group'
+        $parameterArgument = @($script:azArguments | Where-Object { $_ -like '@*.json' })
+        $parameterArgument.Count | Should -Be 1
+        Test-Path -LiteralPath $parameterArgument[0].Substring(1) | Should -BeFalse
+    }
+
+    It 'passes Terraform scope through reserved variables and restores the process environment' {
+        $modulePath = Join-Path $TestDrive 'terraform'
+        New-Item -ItemType Directory -Path $modulePath | Out-Null
+        $savedTenant = $env:AZURE_TENANT_ID
+        $savedScope = $env:TF_VAR_alm_scope_type
+        $script:terraformEnvironment = @()
+        Mock terraform {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            $script:terraformEnvironment += [pscustomobject]@{
+                Command = [string]$Arguments[0]
+                Tenant = $env:ARM_TENANT_ID
+                Scope = $env:TF_VAR_alm_scope_type
+                Subscription = $env:TF_VAR_alm_subscription_id
+            }
+            $global:LASTEXITCODE = 0
+        }
+
+        try {
+            $env:AZURE_TENANT_ID = 'tenant-id'
+            $env:TF_VAR_alm_scope_type = 'original'
+            Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @(
+                [pscustomobject]@{
+                    Type = 'terraform'
+                    IsPath = $true
+                    Source = 'terraform'
+                    Scope = @{ type = 'subscription'; subscriptionId = 'subscription'; location = 'westeurope' }
+                    Parameters = @{}
+                }
+            )
+
+            $script:terraformEnvironment | Should -HaveCount 2
+            @($script:terraformEnvironment | ForEach-Object Tenant) | Should -Be @('tenant-id', 'tenant-id')
+            @($script:terraformEnvironment | ForEach-Object Scope) | Should -Be @('subscription', 'subscription')
+            @($script:terraformEnvironment | ForEach-Object Subscription) | Should -Be @('subscription', 'subscription')
+            $env:TF_VAR_alm_scope_type | Should -Be 'original'
+        }
+        finally {
+            $env:AZURE_TENANT_ID = $savedTenant
+            $env:TF_VAR_alm_scope_type = $savedScope
+        }
     }
 }
 

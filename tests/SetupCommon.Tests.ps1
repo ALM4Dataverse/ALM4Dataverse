@@ -100,6 +100,25 @@ Describe 'Infrastructure module setup configuration' {
         & $step.Summary | Should -Be '1 module(s) configured; review needed'
     }
 
+    It 'reports source modules and reserved scope parameters as invalid' {
+        $configuration = Get-SetupModuleConfiguration -Config @{
+            modules = @(
+                @{
+                    type = 'terraform'
+                    source = 'contoso/network'
+                    path = 'infra/main.tf'
+                    scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                    parameters = @{ alm_scope_type = 'ALM_SCOPE_TYPE' }
+                }
+            )
+        }
+
+        $messages = @(Get-SetupModuleConfigurationIssue -Configuration $configuration).Message
+        $messages | Should -Contain 'Module 1 must use a repository path for built-in deployment; source modules are not supported.'
+        $messages | Should -Contain 'Module 1 must define only one of source or path.'
+        $messages | Should -Contain "Module 1 parameter 'alm_scope_type' is reserved for the deployment scope."
+    }
+
     It 'formats source and path modules for the structured editor list' {
         Get-SetupModuleLabel -Module @{ type = 'terraform'; source = 'contoso/network' } |
             Should -Be 'terraform: contoso/network'
