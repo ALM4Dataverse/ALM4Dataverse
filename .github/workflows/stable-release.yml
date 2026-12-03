@@ -42,6 +42,24 @@ jobs:
             echo "SETUP_GITHUB_WSB_FILE=release/setup-github.wsb"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Pack global setup tool
+        id: pack_tool
+        run: |
+          TOOL_VERSION="${{ steps.get_tag.outputs.TAG_NAME }}"
+          TOOL_VERSION="${TOOL_VERSION#v}"
+          dotnet pack src/Alm4Dataverse.Tool/Alm4Dataverse.Tool.csproj \
+            --configuration Release \
+            --output release \
+            -p:Version="$TOOL_VERSION" \
+            -p:SetupScriptsDirectory="$GITHUB_WORKSPACE/release"
+          echo "TOOL_PACKAGE_FILE=$(find release -maxdepth 1 -name 'alm4dataverse.*.nupkg' -print -quit)" >> "$GITHUB_OUTPUT"
+
+      - name: Publish global setup tool to NuGet
+        run: dotnet nuget push "${{ steps.pack_tool.outputs.TOOL_PACKAGE_FILE }}" \
+          --api-key "${{ secrets.NUGET_API_KEY }}" \
+          --source https://api.nuget.org/v3/index.json \
+          --skip-duplicate
+
       - name: Update stable tag
         # Unlike immutable version tags, stable is an intentionally moving pointer.
         run: |
@@ -63,22 +81,28 @@ jobs:
           cat << EOF > release_notes.md
           ## Getting Started
           
-          ### Azure DevOps — Automated Setup (Recommended)
+          ### Install the setup tool (Recommended)
           
-          Run this command in Windows PowerShell to set up ALM4Dataverse with Azure DevOps:
-          
-          \`\`\`powershell
-          iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-azdo.ps1).TrimStart([char]0xFEFF))
-          \`\`\`
-          
-          ### GitHub Actions — Automated Setup
-          
-          Run this command in Windows PowerShell to set up ALM4Dataverse with GitHub Actions:
+          Install the release-matched .NET global tool:
           
           \`\`\`powershell
-          iex ((irm https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}/setup-github.ps1).TrimStart([char]0xFEFF))
+          dotnet tool install --global alm4dataverse --version ${TAG_NAME#v}
           \`\`\`
           
+          From an application repository, use the provider command. The repository's
+          .config/dotnet-tools.json manifest selects and checks the correct version:
+          
+          \`\`\`powershell
+          dotnet tool restore
+          dotnet tool run alm4dataverse github
+          # or: dotnet tool run alm4dataverse azdo
+          \`\`\`
+
+          ### Script fallback
+
+          The standalone provider scripts remain available as release assets for
+          environments that cannot install .NET global tools.
+
           📚 **Documentation:**
           - [Quickstart: GitHub Actions](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-github.md) and [Quickstart: Azure DevOps](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-azdo.md) - First deployment, step by step
           - [Upgrade Notes](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/usage/upgrade-notes.md) - Breaking changes that need action when upgrading
@@ -156,6 +180,7 @@ jobs:
             
             // Upload setup scripts and their provider-specific sandbox launchers.
             const setupFiles = [
+              { path: '${{ steps.pack_tool.outputs.TOOL_PACKAGE_FILE }}', name: 'alm4dataverse.${{ steps.get_tag.outputs.TAG_NAME }}.nupkg'.replace('v', '') },
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_GITHUB_FILE }}', name: 'setup-github.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_WSB_FILE }}', name: 'setup-azdo.wsb' },

@@ -24,7 +24,8 @@ Have the following ready:
 - The unique names of the unmanaged solutions in development, in dependency order.
 - Windows PowerShell 5.1 or PowerShell 7 on Windows, or PowerShell 7 and Git on Linux,
   with network access to the provider and Microsoft services. Setup can also run in
-  Azure Cloud Shell.
+  Azure Cloud Shell. The recommended route also needs the .NET 8 SDK or runtime so
+  you can install the `alm4dataverse` global tool.
 
 For **GitHub**, you need permission to create or configure a repository with Actions
 enabled, including its workflows, variables, secrets and environments. Check
@@ -44,7 +45,33 @@ See [organization requirements](azdo-organisation-requirements.md).
 
 ## Run Setup
 
-Download and review the released script for your provider, then run it in PowerShell:
+Install the release-matched global tool, then run it from the application repository.
+The tool checks the repository's `.config/dotnet-tools.json` manifest and stops if the
+global version does not match the repository version. If the repository already has a
+manifest, restore it instead of choosing a version manually:
+
+```powershell
+dotnet tool install --global alm4dataverse --version 1.2.3
+dotnet tool restore
+```
+
+Choose the provider:
+
+```powershell
+dotnet tool run alm4dataverse github
+dotnet tool run alm4dataverse azdo
+```
+
+The manifest is added to application repositories created by setup, so later runs use
+the same setup version. To change configuration, run the same `dotnet tool run` command
+from the repository root and review the generated changes. Running the global
+`alm4dataverse` command directly is also supported, but it fails clearly if its version
+does not match the repository manifest.
+
+### Script fallback
+
+If .NET cannot be installed, download and review the released script for your provider,
+then run it in PowerShell:
 
 **GitHub Actions**
 
@@ -61,6 +88,7 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 ```
 
 Use the released script: it embeds its helpers, unlike a raw source-repository download.
+The script fallback does not provide the .NET tool's manifest version check.
 For tenant and shared-ref options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
 
 ### Run in Azure Cloud Shell
