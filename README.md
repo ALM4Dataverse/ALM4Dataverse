@@ -90,9 +90,10 @@ For when each approach fits, see
 | GitHub Actions | [Quickstart](docs/getting-started/quickstart-github.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/github-manual-setup.md), [environment checklist](docs/setup/github-variables.md) |
 | Azure DevOps | [Quickstart](docs/getting-started/quickstart-azdo.md), [requirements](docs/setup/azdo-organisation-requirements.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/azdo-manual-setup.md) |
 
-For optional wizard settings and other setup modes, see
-[advanced guided setup](docs/setup/advanced-setup.md) and
-[console setup](docs/setup/console-setup.md).
+For optional wizard settings, see the focused [Advanced settings](docs/setup/advanced-settings.md),
+[infrastructure modules](docs/setup/infrastructure-modules.md), and
+[Apply Config](docs/setup/apply-committed-config.md) guides. For terminal-based setup,
+see [console setup](docs/setup/console-setup.md).
 
 ### Use It Day To Day
 

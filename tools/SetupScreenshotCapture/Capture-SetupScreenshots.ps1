@@ -2877,7 +2877,7 @@ IsOptional = $true
         }
         Invoke-SetupModuleEditor `
             -Configuration $captureModules `
-            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-advanced-menu' {
@@ -2902,7 +2902,7 @@ IsOptional = $true
             -ApplyAction { return $true } `
             -ApplyActionName 'Back to setup' `
             -ReturnToCaller `
-            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpDocRelativePath 'docs/setup/advanced-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-location-editor' {
@@ -2913,7 +2913,7 @@ IsOptional = $true
                 'Use a repository path for a module checked into this application repository.'
                 'Use a source for a Bicep registry reference, Terraform registry address, or other supported module source.'
             ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/advanced-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'module-source-editor' {
@@ -2921,7 +2921,7 @@ IsOptional = $true
             -Prompt 'Module source' `
             -DefaultValue 'br/public:storage' `
             -PromptGuidanceLines @('Enter the source address supported by the selected module type, such as a Bicep registry module or Terraform registry source.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/advanced-setup.md' `
+            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'module-path-browser' {
@@ -2934,7 +2934,7 @@ IsOptional = $true
             -Title 'Choose the module file or folder' `
             -AllowFiles `
             -RepositoryBranch '' `
-            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-parameter-editor' {
@@ -2944,7 +2944,7 @@ IsOptional = $true
         }
         Invoke-SetupModuleParameterEditor `
             -Parameters $captureParameters `
-            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'build-export-tuning-editor' {
