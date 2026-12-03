@@ -509,7 +509,6 @@ function Invoke-AlmInfrastructureModule {
                 $env:ARM_RESOURCE_GROUP = if ($module.Scope.Contains('resourceGroup')) { [string]$module.Scope.resourceGroup } else { $null }
                 $env:ARM_LOCATION = if ($module.Scope.Contains('location')) { [string]$module.Scope.location } else { $null }
                 $env:ARM_MANAGEMENT_GROUP_ID = if ($module.Scope.Contains('managementGroupId')) { [string]$module.Scope.managementGroupId } else { $null }
-                $env:ARM_TENANT_ID = if ($module.Scope.type -eq 'tenant') { 'tenant' } else { $null }
                 foreach ($parameter in $module.Parameters.GetEnumerator()) {
                     $variableName = "TF_VAR_$($parameter.Key)"
                     $savedTerraformVariables[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')

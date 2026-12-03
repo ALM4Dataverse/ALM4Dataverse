@@ -173,7 +173,7 @@ function Get-TerraformArchiveHash {
     )
 
     $sums = Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/$Version/terraform_${Version}_SHA256SUMS" -TimeoutSec 120
-    $pattern = '^(?<hash>[0-9a-fA-F]{64})\s+\*?{0}$' -f [regex]::Escape($ArchiveName)
+    $pattern = '^(?<hash>[0-9a-fA-F]{{64}})\s+\*?{0}$' -f [regex]::Escape($ArchiveName)
     $match = @($sums.Content -split "`r?`n" | Where-Object { $_ -match $pattern })
     if ($match.Count -ne 1) {
         throw "No vendor SHA-256 digest was published for Terraform archive '$ArchiveName'."
