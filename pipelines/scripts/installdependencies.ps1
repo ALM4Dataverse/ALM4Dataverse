@@ -137,6 +137,50 @@ function Get-ToolPlatform {
     throw 'Infrastructure CLI installation supports only Windows, Linux, and macOS.'
 }
 
+function Save-VerifiedToolDownload {
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][string]$OutFile,
+        [Parameter(Mandatory)][string]$ExpectedSha256
+    )
+
+    Invoke-WebRequest -Uri $Uri -OutFile $OutFile -TimeoutSec 120
+    $actualSha256 = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash
+    if ($actualSha256 -ne $ExpectedSha256.ToUpperInvariant()) {
+        Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+        throw "Downloaded tool '$Uri' failed SHA-256 verification."
+    }
+}
+
+function Get-BicepAssetHash {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Asset
+    )
+
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Azure/bicep/releases/tags/v$Version" -Headers @{ Accept = 'application/vnd.github+json' } -TimeoutSec 120
+    $assetInfo = @($release.assets | Where-Object name -eq $Asset)
+    if ($assetInfo.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$assetInfo[0].digest)) {
+        throw "No vendor SHA-256 digest was published for Bicep asset '$Asset'."
+    }
+    return ([string]$assetInfo[0].digest) -replace '^sha256:', ''
+}
+
+function Get-TerraformArchiveHash {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$ArchiveName
+    )
+
+    $sums = Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/$Version/terraform_${Version}_SHA256SUMS" -TimeoutSec 120
+    $pattern = '^(?<hash>[0-9a-fA-F]{64})\s+\*?{0}$' -f [regex]::Escape($ArchiveName)
+    $match = @($sums.Content -split "`r?`n" | Where-Object { $_ -match $pattern })
+    if ($match.Count -ne 1) {
+        throw "No vendor SHA-256 digest was published for Terraform archive '$ArchiveName'."
+    }
+    return ([regex]::Match($match[0], '^[0-9a-fA-F]{64}')).Value
+}
+
 function Install-ConfiguredInfrastructureTool {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
 
@@ -156,7 +200,7 @@ function Install-ConfiguredInfrastructureTool {
             $bicepArchitecture = if ($platform.Arch -eq 'amd64') { 'x64' } else { $platform.Arch }
             $asset = "bicep-$bicepPlatform-$bicepArchitecture$(if ($platform.OS -eq 'windows') { '.exe' })"
             $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
-            Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
+            Save-VerifiedToolDownload -Uri $url -OutFile $exe -ExpectedSha256 (Get-BicepAssetHash -Version $bicepVersion -Asset $asset)
             if (-not $IsWindows) { & chmod +x $exe }
         }
         Add-ToolDirectoryToPath -Directory $dir
@@ -170,8 +214,9 @@ function Install-ConfiguredInfrastructureTool {
         $exe = Join-Path $dir $(if ($IsWindows) { 'terraform.exe' } else { 'terraform' })
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            $archive = Join-Path $downloadRoot "terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip"
-            Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/$terraformVersion/terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip" -OutFile $archive -TimeoutSec 120
+            $archiveName = "terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip"
+            $archive = Join-Path $downloadRoot $archiveName
+            Save-VerifiedToolDownload -Uri "https://releases.hashicorp.com/terraform/$terraformVersion/$archiveName" -OutFile $archive -ExpectedSha256 (Get-TerraformArchiveHash -Version $terraformVersion -ArchiveName $archiveName)
             Expand-Archive -LiteralPath $archive -DestinationPath $dir -Force
         }
         Add-ToolDirectoryToPath -Directory $dir

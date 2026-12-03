@@ -104,6 +104,10 @@ modules = @(
 | `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
+
+When infrastructure modules are configured, Bicep and Terraform archives are downloaded
+only after their vendor-published SHA-256 digests have been checked. The verified tools
+are cached under the runner user's `.alm4dataverse/tools` directory.
 | `importTimeoutSeconds` | Number of seconds | `10800` per import. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated callers. |

@@ -799,6 +799,15 @@ foreach ($module in @($config.modules)) {
         $destinationParent = Split-Path -Parent $destination
         New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
         Copy-Item -LiteralPath $modulePath -Destination $destination -Recurse -Force
+        if ($module.Type -eq 'terraform' -and (Test-Path -LiteralPath $destination -PathType Container)) {
+            Get-ChildItem -LiteralPath $destination -Force -Recurse |
+                Where-Object {
+                    ($_.PSIsContainer -and $_.Name -eq '.terraform') -or
+                    (-not $_.PSIsContainer -and $_.Name -match '^terraform\.tfstate(?:\..*)?$')
+                } |
+                Sort-Object FullName -Descending |
+                Remove-Item -Recurse -Force
+        }
     }
 }
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
