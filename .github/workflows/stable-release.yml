@@ -93,9 +93,8 @@ jobs:
           .config/dotnet-tools.json manifest selects and checks the correct version:
           
           \`\`\`powershell
-          dotnet tool restore
-          dotnet tool run alm4dataverse github
-          # or: dotnet tool run alm4dataverse azdo
+          dnx alm4dataverse github
+          # or: dnx alm4dataverse azdo
           \`\`\`
 
           ### Script fallback

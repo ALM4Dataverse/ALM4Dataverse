@@ -33,9 +33,7 @@ below.
 Install the release-matched global tool and run it from the application repository:
 
 ```powershell
-dotnet tool install --global alm4dataverse --version 1.2.3
-dotnet tool restore
-dotnet tool run alm4dataverse github
+dnx alm4dataverse github
 ```
 
 Setup opens a guided wizard in your browser. Pass `-Console` to use the console menu

@@ -49,8 +49,8 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
   `setup-azdo.ps1 -ApplyConfig` locally. See
   [re-running setup](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/usage/updating.md#re-run-setup-carefully).
 - The `.config/dotnet-tools.json` manifest pins the ALM4Dataverse setup tool version.
-  Run `dotnet tool restore` from the repository root and use `dotnet tool run
-  alm4dataverse ...`; do not run a different global version against this repository.
+  Run `dnx alm4dataverse ...` from the repository root; do not run a different global
+  version against this repository.
 
 The [repository layout](https://github.com/ALM4Dataverse/ALM4Dataverse/blob/main/docs/concepts/application-repository.md)
 page describes each file.
