@@ -103,6 +103,7 @@ function Invoke-SetupModuleEditor {
         [Parameter(Mandatory)][pscustomobject]$Configuration,
         [Parameter()][string]$RepositoryRoot,
         [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][AllowNull()][object]$InitialEditTarget,
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
@@ -120,6 +121,36 @@ function Invoke-SetupModuleEditor {
     }
 
     while ($true) {
+        if ($null -ne $InitialEditTarget) {
+            $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Kind')
+            if ($targetKind -eq 'AddModule') {
+                $module = Read-SetupModuleEntry -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -ne $module) { $currentModules.Add($module) }
+            }
+            elseif ($targetKind -eq 'ModuleEntry') {
+                $targetLabel = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Label')
+                $targetIndex = -1
+                for ($index = 0; $index -lt $currentModules.Count; $index++) {
+                    if ((Get-SetupModuleLabel -Module $currentModules[$index]) -eq $targetLabel) {
+                        $targetIndex = $index
+                        break
+                    }
+                }
+                if ($targetIndex -ge 0) {
+                    Invoke-SetupModuleItemEditor `
+                        -Modules $currentModules `
+                        -Index $targetIndex `
+                        -RepositoryRoot $RepositoryRoot `
+                        -RepositoryBranch $RepositoryBranch `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                }
+            }
+            $InitialEditTarget = $null
+            $Configuration.Modules = @($currentModules.ToArray())
+            $Configuration.ShapeError = ''
+            return $true
+        }
         Write-Section `
             -Message 'Bicep and Terraform modules' `
             -GuidanceLines @(
@@ -138,13 +169,6 @@ function Invoke-SetupModuleEditor {
         for ($index = 0; $index -lt $currentModules.Count; $index++) {
             $labels.Add("Edit module $($index + 1): $(Get-SetupModuleLabel -Module $currentModules[$index])")
             $actions.Add([pscustomobject]@{ Kind = 'Edit'; Index = $index })
-            $labels.Add("Remove module $($index + 1): $(Get-SetupModuleLabel -Module $currentModules[$index])")
-            $actions.Add([pscustomobject]@{ Kind = 'Remove'; Index = $index })
-        }
-        if ($currentModules.Count -gt 0) {
-            $labels.Add('Remove all modules')
-            $actions.Add([pscustomobject]@{ Kind = 'RemoveAll' })
-            $actionLabels.Add('Remove all modules')
         }
         $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' }); $actionLabels.Add('Done')
 
@@ -178,14 +202,6 @@ function Invoke-SetupModuleEditor {
                     -HelpRef $HelpRef
                 if ($null -ne $module) { $currentModules[$action.Index] = $module }
             }
-            'Remove' {
-                $currentModules.RemoveAt([int]$action.Index)
-            }
-            'RemoveAll' {
-                if (Read-YesNo -Prompt 'Remove every configured module?' -DefaultNo) {
-                    $currentModules.Clear()
-                }
-            }
             'Done' {
                 $candidate = [pscustomobject]@{
                     Modules = $currentModules.ToArray()
@@ -199,6 +215,79 @@ function Invoke-SetupModuleEditor {
                 $Configuration.Modules = @($currentModules.ToArray())
                 $Configuration.ShapeError = ''
                 return $true
+            }
+        }
+    }
+}
+
+function Get-SetupModuleMenuItems {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Modules = @())
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    foreach ($module in @($Modules)) {
+        $label = Get-SetupModuleLabel -Module $module
+        $items.Add([pscustomobject]@{
+                Label = $label
+                Depth = 1
+                Icon = 'package'
+                Target = [pscustomobject]@{ Kind = 'ModuleEntry'; Label = $label }
+            })
+    }
+    $items.Add([pscustomobject]@{
+            Label = 'Add a module'
+            Depth = 1
+            Icon = 'plus'
+            Target = [pscustomobject]@{ Kind = 'AddModule' }
+        })
+    return @($items.ToArray())
+}
+
+function Invoke-SetupModuleItemEditor {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.Generic.List[object]]$Modules,
+        [Parameter(Mandatory)][int]$Index,
+        [Parameter()][string]$RepositoryRoot,
+        [Parameter()][string]$RepositoryBranch = 'main',
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    while ($Index -ge 0 -and $Index -lt $Modules.Count) {
+        $module = $Modules[$Index]
+        $label = Get-SetupModuleLabel -Module $module
+        $selection = Select-FromMenu `
+            -Title "Edit module: $label" `
+            -Items @('Edit module details', 'Configure parameters', 'Remove module', 'Done') `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @('Remove is available inside the module editor.') `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection -or $selection -eq 3) { return }
+        switch ($selection) {
+            0 {
+                $updated = Read-SetupModuleEntry -ExistingModule $module -SkipParameters `
+                    -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch `
+                    -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -ne $updated) { $Modules[$Index] = $updated }
+            }
+            1 {
+                $parameters = [ordered]@{}
+                $existingParameters = Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'parameters'
+                if ($existingParameters -is [System.Collections.IDictionary]) {
+                    foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = [string]$existingParameters[$key] }
+                }
+                Invoke-SetupModuleParameterEditor -Parameters $parameters -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
+            }
+            2 {
+                if (Read-YesNo -Prompt "Remove module '$label'?" -DefaultNo) {
+                    $Modules.RemoveAt($Index)
+                    return
+                }
             }
         }
     }
@@ -262,6 +351,7 @@ function Read-SetupModuleEntry {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][AllowNull()]$ExistingModule,
+        [Parameter()][switch]$SkipParameters,
         [Parameter()][string]$RepositoryRoot,
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][string]$HelpDocRelativePath,
@@ -343,10 +433,12 @@ function Read-SetupModuleEntry {
     if ($existingParameters -is [System.Collections.IDictionary]) {
         foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = [string]$existingParameters[$key] }
     }
-    Invoke-SetupModuleParameterEditor `
-        -Parameters $parameters `
-        -HelpDocRelativePath $HelpDocRelativePath `
-        -HelpRef $HelpRef
+    if (-not $SkipParameters) {
+        Invoke-SetupModuleParameterEditor `
+            -Parameters $parameters `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef
+    }
     if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
     return $module
 }
@@ -368,8 +460,6 @@ function Invoke-SetupModuleParameterEditor {
         foreach ($name in $Parameters.Keys) {
             $items.Add("Edit parameter '$name' (environment variable: $($Parameters[$name]))")
             $actions.Add([pscustomobject]@{ Kind = 'Edit'; Name = [string]$name })
-            $items.Add("Remove parameter '$name'")
-            $actions.Add([pscustomobject]@{ Kind = 'Remove'; Name = [string]$name })
         }
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
@@ -404,14 +494,25 @@ function Invoke-SetupModuleParameterEditor {
                 if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) { $Parameters[$name] = $environmentVariable.Trim() }
             }
             'Edit' {
-                $environmentVariable = Read-TextWithDefault `
-                    -Prompt "Environment variable for '$($action.Name)'" `
-                    -DefaultValue ([string]$Parameters[$action.Name]) `
+                $parameterAction = Select-FromMenu `
+                    -Title "Edit parameter '$($action.Name)'" `
+                    -Items @('Edit environment variable', 'Remove parameter', 'Done') `
+                    -ActionItems @('Done') `
+                    -ActionSectionTitle '---' `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef
-                if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) { $Parameters[$action.Name] = $environmentVariable.Trim() }
+                if ($parameterAction -eq 0) {
+                    $environmentVariable = Read-TextWithDefault `
+                        -Prompt "Environment variable for '$($action.Name)'" `
+                        -DefaultValue ([string]$Parameters[$action.Name]) `
+                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                        -PromptGuidanceRef $HelpRef
+                    if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) { $Parameters[$action.Name] = $environmentVariable.Trim() }
+                }
+                elseif ($parameterAction -eq 1) {
+                    $Parameters.Remove($action.Name)
+                }
             }
-            'Remove' { $Parameters.Remove($action.Name) }
             'Done' { return }
         }
     }
@@ -432,10 +533,14 @@ function New-SetupModuleWizardStep {
 
     $issueCommand = Get-SetupCommandBinding -Name Get-SetupModuleConfigurationIssue
     $editorCommand = Get-SetupCommandBinding -Name Invoke-SetupModuleEditor
+    $menuCommand = Get-SetupCommandBinding -Name Get-SetupModuleMenuItems
     return [pscustomobject]@{
         Name = 'Bicep and Terraform modules'
         IsComplete = $true
         IsOptional = $true
+        SubItems = {
+            & $menuCommand -Modules @($WizardState.Modules.Modules)
+        }.GetNewClosure()
         Summary = {
             $count = @($WizardState.Modules.Modules).Count
             $issueCount = @(& $issueCommand -Configuration $WizardState.Modules).Count
@@ -444,6 +549,7 @@ function New-SetupModuleWizardStep {
             else { "$count module(s) configured" }
         }.GetNewClosure()
         Action = {
+            param($menuTarget)
             $issues = @(& $issueCommand -Configuration $WizardState.Modules)
             if ($issues.Count -gt 0) {
                 Write-Host "Fix the module configuration before editing: $($issues[0].Message)" -ForegroundColor Yellow
@@ -453,6 +559,7 @@ function New-SetupModuleWizardStep {
                     -Configuration $WizardState.Modules `
                     -RepositoryRoot ([string]$WizardState.RepositoryRoot) `
                     -RepositoryBranch ([string]$WizardState.RepositoryBranch) `
+                    -InitialEditTarget $menuTarget `
                     -HelpDocRelativePath $HelpDocRelativePath `
                     -HelpRef $HelpRef) {
                 $WizardState.ModulesChanged = $true

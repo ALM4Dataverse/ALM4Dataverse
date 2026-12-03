@@ -105,6 +105,15 @@ Describe 'Infrastructure module setup configuration' {
         Get-SetupModuleLabel -Module @{ type = 'bicep'; path = 'infra/main.bicep' } |
             Should -Be 'bicep: infra/main.bicep'
     }
+
+    It 'lists modules and the add action without exposing removal at the top level' {
+        $items = @(Get-SetupModuleMenuItems -Modules @(
+                @{ type = 'bicep'; path = 'infra/main.bicep' }
+            ))
+
+        $items.Label | Should -Be @('bicep: infra/main.bicep', 'Add a module')
+        $items.Target.Kind | Should -Be @('ModuleEntry', 'AddModule')
+    }
 }
 
 Describe 'Configuration settings menu entries' {

@@ -1194,6 +1194,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'module-advanced-menu'
+            Provider = 'common'
+            ExpectedText = 'Bicep and Terraform modules'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'module-location-editor'
             Provider = 'common'
             ExpectedText = 'Module location'
@@ -2870,6 +2877,31 @@ IsOptional = $true
         }
         Invoke-SetupModuleEditor `
             -Configuration $captureModules `
+            -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'module-advanced-menu' {
+        $captureModuleState = [pscustomobject]@{
+            Modules = [pscustomobject]@{
+                Modules = @(
+                    [ordered]@{
+                        type = 'bicep'
+                        path = 'infrastructure/main.bicep'
+                        parameters = [ordered]@{ location = 'AZURE_LOCATION' }
+                    }
+                )
+                ShapeError = ''
+            }
+            ModulesChanged = $false
+            RepositoryRoot = ''
+            RepositoryBranch = 'main'
+        }
+        Invoke-SetupWizard `
+            -Title 'Advanced setup' `
+            -Steps @(New-SetupModuleWizardStep -WizardState $captureModuleState -HelpRef $script:ALM4DataverseRef) `
+            -ApplyAction { return $true } `
+            -ApplyActionName 'Back to setup' `
+            -ReturnToCaller `
             -HelpDocRelativePath 'docs/setup/advanced-setup.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
