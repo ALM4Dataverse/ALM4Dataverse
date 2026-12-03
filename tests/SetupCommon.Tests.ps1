@@ -406,6 +406,30 @@ Describe 'Common module version management' {
             $Name -eq 'SetupTestModule' -and $RequiredVersion -eq '1.2.3'
         }
     }
+
+    It 'loads PackageManagement and PowerShellGet when their commands are not available' {
+        Mock Get-Command {
+            if ($Name -in @('Get-PackageProvider', 'Save-Module')) {
+                return $null
+            }
+
+            Microsoft.PowerShell.Management\Get-Command @PSBoundParameters
+        } -ParameterFilter {
+            $Name -in @('Get-PackageProvider', 'Save-Module')
+        }
+        Mock Import-Module {}
+        Mock Get-PackageProvider { [pscustomobject]@{ Name = 'NuGet' } }
+        Mock Save-Module {}
+
+        Save-ModuleExact -Name 'SetupTestModule' -RequiredVersion '1.2.3' -Destination $TestDrive
+
+        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'PackageManagement' -and $ErrorAction -eq 'Stop'
+        }
+        Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'PowerShellGet' -and $ErrorAction -eq 'Stop'
+        }
+    }
 }
 
 Describe 'Setup authentication helpers' {
