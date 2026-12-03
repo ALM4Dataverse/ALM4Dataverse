@@ -152,7 +152,8 @@ function Install-ConfiguredInfrastructureTools {
         $exe = Join-Path $dir $(if ($IsWindows) { 'bicep.exe' } else { 'bicep' })
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            $asset = "bicep-$($platform.OS)-$($platform.Arch)"
+            $bicepPlatform = if ($platform.OS -eq 'darwin') { 'osx' } else { $platform.OS }
+            $asset = "bicep-$bicepPlatform-$($platform.Arch)"
             $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
             Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
             if (-not $IsWindows) { & chmod +x $exe }
