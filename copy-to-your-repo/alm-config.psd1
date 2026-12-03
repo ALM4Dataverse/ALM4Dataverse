@@ -443,7 +443,7 @@
     )
 
     # Optional Bicep/Terraform modules deployed automatically after preDeploy.
-    # Each item must set type, exactly one source/path, and an explicit scope.
+    # Each item must set type, a repository path, and an explicit scope.
     # modules = @(
     #     @{
     #         type = 'bicep'

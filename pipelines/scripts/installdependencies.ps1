@@ -137,7 +137,7 @@ function Get-ToolPlatform {
     throw 'Infrastructure CLI installation supports only Windows, Linux, and macOS.'
 }
 
-function Install-ConfiguredInfrastructureTools {
+function Install-ConfiguredInfrastructureTool {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
 
     $root = Join-Path $HOME '.alm4dataverse/tools'
@@ -153,7 +153,8 @@ function Install-ConfiguredInfrastructureTools {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
             $bicepPlatform = if ($platform.OS -eq 'darwin') { 'osx' } else { $platform.OS }
-            $asset = "bicep-$bicepPlatform-$($platform.Arch)"
+            $bicepArchitecture = if ($platform.OS -eq 'windows' -and $platform.Arch -eq 'amd64') { 'x64' } else { $platform.Arch }
+            $asset = "bicep-$bicepPlatform-$bicepArchitecture$(if ($platform.OS -eq 'windows') { '.exe' })"
             $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
             Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
             if (-not $IsWindows) { & chmod +x $exe }
@@ -414,9 +415,7 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
-if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
-    Install-ConfiguredInfrastructureTools -Config $config
-}
+Install-ConfiguredInfrastructureTool -Config $config
 
 function Get-PacCliInstalledPackageVersion {
     # Use the NuGet tool-list version for locking; absence/unmatched output yields

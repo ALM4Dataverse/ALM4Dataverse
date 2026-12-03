@@ -71,7 +71,7 @@ Describe 'Module configuration validation' {
                 modules = @(
                     @{
                         type = 'terraform'
-                        source = 'contoso/network'
+                        path = 'infrastructure/terraform'
                         scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
                         parameters = @{ subscription_id = 'ALM_TEST_MODULE_PARAMETER' }
                     }

@@ -55,11 +55,9 @@ function Get-SetupModuleConfigurationIssue {
         if ($type -notin @('bicep', 'terraform')) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index type must be 'bicep' or 'terraform'." })
         }
-        $hasSource = $module.Contains('source')
         $hasPath = $module.Contains('path')
-        if ($hasSource -eq $hasPath -or
-            [string]::IsNullOrWhiteSpace([string]$(if ($hasSource) { $module['source'] } else { $module['path'] }))) {
-            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define exactly one non-empty source or path." })
+        if (-not $hasPath -or [string]::IsNullOrWhiteSpace([string]$module['path'])) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define a non-empty repository path for built-in deployment." })
         }
         if ($module.Contains('parameters') -and $null -ne $module.parameters -and
             $module.parameters -isnot [System.Collections.IDictionary]) {
@@ -74,10 +72,25 @@ function Get-SetupModuleConfigurationIssue {
                 }
             }
         }
-        if ($module.Contains('scope') -and
-            ($module['scope'] -isnot [System.Collections.IDictionary] -or
-            [string]$module.scope.type -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant'))) {
+        $scope = $module['scope']
+        if ($scope -isnot [System.Collections.IDictionary] -or
+            [string]$scope.type -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant')) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define a valid deployment scope." })
+        }
+        elseif ([string]$scope.type -eq 'resourceGroup' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.resourceGroup))) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index resourceGroup scope requires subscriptionId and resourceGroup." })
+        }
+        elseif ([string]$scope.type -eq 'subscription' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.location))) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index subscription scope requires subscriptionId and location." })
+        }
+        elseif ([string]$scope.type -eq 'managementGroup' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope.managementGroupId) -or [string]::IsNullOrWhiteSpace([string]$scope.location))) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index managementGroup scope requires managementGroupId and location." })
+        }
+        elseif ([string]$scope.type -eq 'tenant' -and [string]::IsNullOrWhiteSpace([string]$scope.location)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index tenant scope requires location." })
         }
     }
     return @($issues.ToArray())
@@ -135,14 +148,7 @@ function Invoke-SetupModuleEditor {
                 if ($null -ne $module) { $currentModules.Add($module) }
             }
             elseif ($targetKind -eq 'ModuleEntry') {
-                $targetLabel = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Label')
-                $targetIndex = -1
-                for ($index = 0; $index -lt $currentModules.Count; $index++) {
-                    if ((Get-SetupModuleLabel -Module $currentModules[$index]) -eq $targetLabel) {
-                        $targetIndex = $index
-                        break
-                    }
-                }
+                $targetIndex = [int](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Index')
                 if ($targetIndex -ge 0) {
                     Invoke-SetupModuleItemEditor `
                         -Modules $currentModules `
@@ -239,7 +245,7 @@ function Get-SetupModuleMenuItem {
                 Label = $label
                 Depth = 1
                 Icon = 'package'
-                Target = [pscustomobject]@{ Kind = 'ModuleEntry'; Label = $label }
+                Target = [pscustomobject]@{ Kind = 'ModuleEntry'; Index = $index }
             })
     }
     $items.Add([pscustomobject]@{
@@ -382,13 +388,7 @@ function Read-SetupModuleEntry {
     $module['type'] = $typeItems[$typeSelection].ToLowerInvariant()
 
     $existingPath = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingModule -PropertyName 'path')
-    $existingSource = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingModule -PropertyName 'source')
-    $locationItems = if (-not [string]::IsNullOrWhiteSpace($existingPath)) {
-        @('Use a repository path', 'Use a module source')
-    }
-    else {
-        @('Use a module source', 'Use a repository path')
-    }
+    $locationItems = @('Use a repository path')
     $locationSelection = Select-FromMenu `
         -Title 'Module location' `
         -Items $locationItems `
@@ -424,23 +424,14 @@ function Read-SetupModuleEntry {
         if ([string]::IsNullOrWhiteSpace($path)) { return $null }
         $module['path'] = $path.Trim().Replace('\', '/')
     }
-    else {
-        $source = Read-TextWithDefault `
-            -Prompt 'Module source' `
-            -DefaultValue $existingSource `
-            -PromptGuidanceLines @('Enter the source address supported by the selected module type, such as a Bicep registry module or Terraform registry source.') `
-            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-            -PromptGuidanceRef $HelpRef
-        if ([string]::IsNullOrWhiteSpace($source)) { return $null }
-        $module['source'] = $source.Trim()
-    }
 
     $existingScope = if ($ExistingModule -is [System.Collections.IDictionary] -and $ExistingModule['scope'] -is [System.Collections.IDictionary]) {
         $ExistingModule['scope']
     } else { @{} }
-    $scopeTypes = @('resourceGroup', 'subscription', 'managementGroup', 'tenant')
+    $scopeOptions = @('resourceGroup', 'subscription', 'managementGroup', 'tenant')
     $scopeType = [string]$existingScope['type']
-    if ($scopeType -notin $scopeTypes) { $scopeType = 'resourceGroup' }
+    if ($scopeType -notin $scopeOptions) { $scopeType = 'resourceGroup' }
+    $scopeTypes = @($scopeType) + @($scopeOptions | Where-Object { $_ -ne $scopeType })
     $scopeChoice = Select-FromMenu -Title 'Deployment scope' -Items $scopeTypes `
         -PromptGuidanceLines @('Choose the Azure deployment scope for this module.') `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
@@ -592,11 +583,6 @@ function New-SetupModuleWizardStep {
         }.GetNewClosure()
         Action = {
             param($menuTarget)
-            $issues = @(& $issueCommand -Configuration $WizardState.Modules)
-            if ($issues.Count -gt 0) {
-                Write-Host "Fix the module configuration before editing: $($issues[0].Message)" -ForegroundColor Yellow
-                return
-            }
             if (& $editorCommand `
                     -Configuration $WizardState.Modules `
                     -RepositoryRoot ([string]$WizardState.RepositoryRoot) `

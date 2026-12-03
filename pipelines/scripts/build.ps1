@@ -784,7 +784,14 @@ $moduleIndex = 0
 foreach ($module in @($config.modules)) {
     $moduleIndex++
     if ($module.IsPath) {
-        $modulePath = Join-Path $SourceDirectory $module.Source
+        if ([System.IO.Path]::IsPathRooted($module.Source)) {
+            throw "Module $moduleIndex path '$($module.Source)' must be relative to the source directory."
+        }
+        $sourceRoot = [System.IO.Path]::GetFullPath($SourceDirectory).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+        $modulePath = [System.IO.Path]::GetFullPath((Join-Path $SourceDirectory $module.Source))
+        if (-not $modulePath.StartsWith($sourceRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Module $moduleIndex path '$($module.Source)' must remain inside the source directory."
+        }
         if (-not (Test-Path -LiteralPath $modulePath)) {
             throw "Module $moduleIndex path '$($module.Source)' was not found."
         }
@@ -880,28 +887,41 @@ foreach ($solution in $config.solutions) {
             Pop-Location
             Write-Host "##[endgroup]"
 
-            if (@($config.modules).Count -gt 0) {
-                Write-Host "##[section]Validating infrastructure modules"
-                foreach ($module in @($config.modules)) {
-                    if ($module.Type -eq 'bicep' -and $module.Source -match '\.bicep$') {
-                        & bicep build (Join-Path $ArtifactStagingDirectory $module.Source) --stdout | Out-Null
-                        if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
-                    }
-                    elseif ($module.Type -eq 'terraform') {
-                        $terraformPath = Join-Path $ArtifactStagingDirectory $module.Source
-                        if (-not (Test-Path -LiteralPath $terraformPath -PathType Container)) {
-                            throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
-                        }
-                        Push-Location $terraformPath
-                        try {
-                            & terraform init -backend=false -input=false
-                            if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
-                            & terraform validate
-                            if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
-                        }
-                        finally { Pop-Location }
-                    }
-                }
+        }
+    }
+}
+
+if (@($config.modules).Count -gt 0) {
+    Write-Host "##[section]Validating infrastructure modules"
+    foreach ($module in @($config.modules)) {
+        $modulePath = Join-Path $ArtifactStagingDirectory $module.Source
+        if ($module.Type -eq 'bicep') {
+            $templatePath = if (Test-Path -LiteralPath $modulePath -PathType Leaf) {
+                $modulePath
+            } else {
+                $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
+                if ($candidates.Count -ne 1) { throw "Bicep module '$($module.Source)' must be a .bicep file or contain exactly one main.bicep file." }
+                $candidates[0].FullName
+            }
+            & bicep build $templatePath --stdout | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
+        }
+        elseif ($module.Type -eq 'terraform') {
+            if (-not (Test-Path -LiteralPath $modulePath -PathType Container)) {
+                throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
+            }
+            $validationPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-terraform-validation-$([guid]::NewGuid().ToString('N'))"
+            try {
+                Copy-Item -LiteralPath $modulePath -Destination $validationPath -Recurse -Force
+                Push-Location $validationPath
+                & terraform init -backend=false -input=false
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+                & terraform validate
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+            }
+            finally {
+                if ((Get-Location).Path -eq $validationPath) { Pop-Location }
+                if (Test-Path -LiteralPath $validationPath) { Remove-Item -LiteralPath $validationPath -Recurse -Force }
             }
         }
     }

@@ -148,7 +148,12 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
         if ($config.ContainsKey($toolKey) -and $null -ne $config[$toolKey]) {
-            $defaults.($toolKey.Substring(0,1).ToUpperInvariant() + $toolKey.Substring(1)) = [string]$config[$toolKey]
+            $propertyName = switch ($toolKey) {
+                'azureCliVersion' { 'AzureCliVersion' }
+                'bicepCliVersion' { 'BicepCliVersion' }
+                'terraformCliVersion' { 'TerraformCliVersion' }
+            }
+            $defaults.$propertyName = [string]$config[$toolKey]
         }
     }
     if ($config.ContainsKey('scriptDependencies')) {
@@ -212,9 +217,9 @@ function Get-SetupRuntimeDependencyConfiguration {
     return [pscustomobject]@{
         PacCliVersion                 = $pacCliVersion
         NodeVersion                   = $nodeVersion
-        AzureCliVersion               = $toolVersions.AzureCliVersion
-        BicepCliVersion               = $toolVersions.BicepCliVersion
-        TerraformCliVersion           = $toolVersions.TerraformCliVersion
+        AzureCliVersion               = if ($toolVersions.ContainsKey('AzureCliVersion')) { $toolVersions['AzureCliVersion'] } else { $null }
+        BicepCliVersion               = if ($toolVersions.ContainsKey('BicepCliVersion')) { $toolVersions['BicepCliVersion'] } else { $null }
+        TerraformCliVersion           = if ($toolVersions.ContainsKey('TerraformCliVersion')) { $toolVersions['TerraformCliVersion'] } else { $null }
         ScriptDependencies            = $scriptDependencies
         NuGetDependencies             = $nugetDependencies
         ScriptDependenciesShapeError  = $scriptDependencyShapeError
@@ -940,7 +945,6 @@ function Invoke-SetupRuntimeDependencyEditor {
                 'BicepCliVersion' { 'Bicep CLI version' }
                 default { 'Terraform CLI version' }
             }
-            $configKey = $propertyName.Substring(0,1).ToLowerInvariant() + $propertyName.Substring(1)
             while ($true) {
                 Write-Section -Message $displayName -GuidanceLines $guidanceLines -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
                 $current = $Configuration.$propertyName

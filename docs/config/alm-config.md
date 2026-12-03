@@ -45,11 +45,10 @@ Declare infrastructure modules in the top-level `modules` array. BUILD validates
 them and DEPLOY deploys them automatically. Each entry must contain:
 
 - `type`: `bicep` or `terraform`.
-- Exactly one of `source` or `path`, identifying the module.
+- `path`, identifying a repository-local file or folder.
 - `scope`, describing the Azure deployment scope.
 - Built-in deployment requires `path` to a repository-local Bicep template or
-  Terraform root configuration; `source` is retained for declaration metadata
-  and is rejected when DEPLOY attempts to execute it.
+  Terraform root configuration.
 - Optional `parameters`: a map whose keys are the parameter names exposed by the
   module. Values may be environment-variable names or descriptors with `env` and
   `optional = $true`.
@@ -59,7 +58,7 @@ variables must be present; optional variables may be absent and are omitted so
 the module default applies. An explicitly present empty value is valid.
 This keeps secrets and target-specific values out of `alm-config.psd1`. BUILD
 validates the module declarations before packing and fails early when a type,
-source/path, parameter map, or environment variable is invalid. Guided setup edits
+path, parameter map, scope, or environment variable is invalid. Guided setup edits
 the declaration and validates its shape, but does not read environment-variable
 values.
 
@@ -76,13 +75,6 @@ modules = @(
         parameters = @{
             location = @{ env = 'AZURE_LOCATION'; optional = $true }
             environmentName = 'TARGET_ENVIRONMENT'
-        }
-    }
-    @{
-        type = 'terraform'
-        source = 'contoso/network'
-        parameters = @{
-            subscription_id = 'AZURE_SUBSCRIPTION_ID'
         }
     }
 )

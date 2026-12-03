@@ -362,6 +362,9 @@ function Get-AlmModuleConfiguration {
         if ($module.Contains('source') -and $module.Contains('path')) {
             throw "Module $moduleIndex must define only one of source or path."
         }
+        if ($sourceKey -eq 'source') {
+            throw "Module $moduleIndex must use a repository path for built-in deployment; source modules are not deployable."
+        }
 
         $scope = if ($module.Contains('scope')) { $module['scope'] } else { $null }
         if ($scope -isnot [System.Collections.IDictionary]) {
@@ -428,7 +431,7 @@ function Get-AlmModuleConfiguration {
     return @($resolvedModules.ToArray())
 }
 
-function Invoke-AlmInfrastructureModules {
+function Invoke-AlmInfrastructureModule {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object[]]$Modules,
@@ -463,11 +466,16 @@ function Invoke-AlmInfrastructureModules {
                 'managementGroup' { $arguments += @('--management-group-id', $scope.managementGroupId, '--location', $scope.location) }
                 'tenant' { $arguments += @('--location', $scope.location) }
             }
-            foreach ($parameter in $module.Parameters.GetEnumerator()) {
-                $arguments += @('--parameters', "$($parameter.Key)=$($parameter.Value)")
+            $parameterFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-bicep-$([guid]::NewGuid().ToString('N')).json"
+            try {
+                $module.Parameters | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $parameterFile -Encoding utf8
+                $arguments += @('--parameters', "@$parameterFile")
+                & az @arguments
+                if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
             }
-            & az @arguments
-            if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
+            finally {
+                if (Test-Path -LiteralPath $parameterFile) { Remove-Item -LiteralPath $parameterFile -Force }
+            }
         }
         else {
             $workingDirectory = Join-Path $BaseDirectory $source
@@ -475,17 +483,37 @@ function Invoke-AlmInfrastructureModules {
                 throw "Terraform module $moduleIndex root directory '$source' was not found in '$BaseDirectory'."
             }
             Push-Location $workingDirectory
+            $savedAzureVariables = @{
+                ARM_SUBSCRIPTION_ID = $env:ARM_SUBSCRIPTION_ID
+                ARM_RESOURCE_GROUP = $env:ARM_RESOURCE_GROUP
+                ARM_LOCATION = $env:ARM_LOCATION
+            }
+            $savedTerraformVariables = @{}
             try {
+                $env:ARM_SUBSCRIPTION_ID = [string]$module.Scope.subscriptionId
+                $env:ARM_RESOURCE_GROUP = [string]$module.Scope.resourceGroup
+                $env:ARM_LOCATION = [string]$module.Scope.location
+                foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                    $variableName = "TF_VAR_$($parameter.Key)"
+                    $savedTerraformVariables[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')
+                    [Environment]::SetEnvironmentVariable($variableName, [string]$parameter.Value, 'Process')
+                }
                 & terraform init -input=false -upgrade=false
                 if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
-                $terraformArguments = @('apply', '-input=false', '-auto-approve')
-                foreach ($parameter in $module.Parameters.GetEnumerator()) {
-                    $terraformArguments += @('-var', "$($parameter.Key)=$($parameter.Value)")
-                }
-                & terraform @terraformArguments
+                & terraform apply -input=false -auto-approve
                 if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex apply failed with exit code $LASTEXITCODE." }
             }
-            finally { Pop-Location }
+            finally {
+                foreach ($name in $savedAzureVariables.Keys) {
+                    if ($null -eq $savedAzureVariables[$name]) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "Env:$name" -Value $savedAzureVariables[$name] }
+                }
+                foreach ($name in $savedTerraformVariables.Keys) {
+                    if ($null -eq $savedTerraformVariables[$name]) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "Env:$name" -Value $savedTerraformVariables[$name] }
+                }
+                Pop-Location
+            }
         }
     }
 }

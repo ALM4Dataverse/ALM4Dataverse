@@ -61,7 +61,8 @@ Describe 'Infrastructure module setup configuration' {
             modules = @(
                 @{
                     type = 'terraform'
-                    source = 'contoso/network'
+                    path = 'infrastructure/main.tf'
+                    scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
                     parameters = @{ subscription_id = 'AZURE_SUBSCRIPTION_ID' }
                 }
             )
@@ -75,7 +76,7 @@ Describe 'Infrastructure module setup configuration' {
         $configPath = Join-Path $TestDrive 'alm-config.psd1'
         Set-Content -LiteralPath $configPath -Value "@{`n    modules = @()`n    provider = 'GitHub'`n}"
         $configuration = [pscustomobject]@{
-            Modules = @([ordered]@{ type = 'bicep'; path = 'infra/main.bicep'; parameters = @{ location = 'AZURE_LOCATION' } })
+            Modules = @([ordered]@{ type = 'bicep'; path = 'infra/main.bicep'; scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }; parameters = @{ location = 'AZURE_LOCATION' } })
             ShapeError = ''
         }
 
