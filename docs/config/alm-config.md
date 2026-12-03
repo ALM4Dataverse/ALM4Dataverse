@@ -62,6 +62,11 @@ path, parameter map, scope, or environment variable is invalid. Guided setup edi
 the declaration and validates its shape, but does not read environment-variable
 values.
 
+For `resourceGroup` and `subscription` scopes, `subscriptionId` and
+`resourceGroup` contain environment-variable names, not Azure values. BUILD and
+DEPLOY resolve them for the target environment at runtime. The variables must be
+present and non-empty because they identify the deployment target.
+
 ```powershell
 modules = @(
     @{
@@ -69,8 +74,8 @@ modules = @(
         path = 'infrastructure/main.bicep'
         scope = @{
             type = 'resourceGroup'
-            subscriptionId = '00000000-0000-0000-0000-000000000000'
-            resourceGroup = 'contoso-rg'
+            subscriptionId = 'AZURE_SUBSCRIPTION_ID'
+            resourceGroup = 'AZURE_RESOURCE_GROUP'
         }
         parameters = @{
             location = @{ env = 'AZURE_LOCATION'; optional = $true }

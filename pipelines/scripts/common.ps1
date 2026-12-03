@@ -392,6 +392,31 @@ function Get-AlmModuleConfiguration {
             throw "Module $moduleIndex managementGroup scope requires managementGroupId."
         }
 
+        $resolvedScope = [ordered]@{}
+        foreach ($scopeKey in $scope.Keys) {
+            $resolvedScope[[string]$scopeKey] = $scope[$scopeKey]
+        }
+        foreach ($scopeKey in @('subscriptionId', 'resourceGroup')) {
+            if (-not $scope.Contains($scopeKey)) { continue }
+            $scopeDefinition = $scope[$scopeKey]
+            $environmentVariableName = if ($scopeDefinition -is [System.Collections.IDictionary]) {
+                [string]$scopeDefinition['env']
+            } else {
+                [string]$scopeDefinition
+            }
+            if ([string]::IsNullOrWhiteSpace($environmentVariableName)) {
+                throw "Module $moduleIndex scope '$scopeKey' must name an environment variable."
+            }
+            $processEnvironment = [Environment]::GetEnvironmentVariables('Process')
+            if (-not $processEnvironment.Contains($environmentVariableName)) {
+                throw "Module $moduleIndex scope '$scopeKey' requires missing environment variable '$environmentVariableName'."
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$processEnvironment[$environmentVariableName])) {
+                throw "Module $moduleIndex scope '$scopeKey' environment variable '$environmentVariableName' must not be empty."
+            }
+            $resolvedScope[$scopeKey] = [string]$processEnvironment[$environmentVariableName]
+        }
+
         $parameters = [ordered]@{}
         if ($module.Contains('parameters') -and $null -ne $module.parameters) {
             if ($module.parameters -isnot [System.Collections.IDictionary]) {
@@ -423,7 +448,7 @@ function Get-AlmModuleConfiguration {
                 Type       = $type
                 Source     = [string]$module[$sourceKey]
                 IsPath     = ($sourceKey -eq 'path')
-                Scope      = $scope
+                Scope      = $resolvedScope
                 Parameters = $parameters
             })
     }

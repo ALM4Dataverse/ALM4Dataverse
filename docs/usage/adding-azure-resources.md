@@ -35,8 +35,8 @@ modules = @(
         path = 'infrastructure/main.bicep'
         scope = @{
             type = 'resourceGroup'
-            subscriptionId = '00000000-0000-0000-0000-000000000000'
-            resourceGroup = 'contoso-rg'
+            subscriptionId = 'AZURE_SUBSCRIPTION_ID'
+            resourceGroup = 'AZURE_RESOURCE_GROUP'
         }
         parameters = @{
             location = @{ env = 'AZURE_LOCATION'; optional = $true }

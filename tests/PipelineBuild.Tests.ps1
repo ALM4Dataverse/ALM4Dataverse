@@ -38,11 +38,20 @@ public static class AlmBuildMappingTestCapture
 Describe 'Module configuration validation' {
     BeforeEach {
         $script:savedModuleEnvironment = $env:ALM_TEST_MODULE_PARAMETER
+        $script:savedScopeEnvironment = @{
+            sub = $env:sub
+            rg = $env:rg
+        }
         $env:ALM_TEST_MODULE_PARAMETER = $null
+        $env:sub = 'test-subscription'
+        $env:rg = 'test-resource-group'
     }
 
     AfterEach {
         $env:ALM_TEST_MODULE_PARAMETER = $script:savedModuleEnvironment
+        foreach ($name in $script:savedScopeEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedScopeEnvironment[$name])
+        }
     }
 
     It 'resolves module parameters from present environment variables including empty values' {
@@ -63,6 +72,24 @@ Describe 'Module configuration validation' {
         $modules[0].Type | Should -Be 'bicep'
         $modules[0].Source | Should -Be 'infrastructure/main.bicep'
         $modules[0].Parameters.location | Should -Be ''
+        $modules[0].Scope.subscriptionId | Should -Be 'test-subscription'
+        $modules[0].Scope.resourceGroup | Should -Be 'test-resource-group'
+    }
+
+    It 'fails when a deployment scope environment variable is absent' {
+        $env:sub = $null
+
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'bicep'
+                        path = 'infrastructure/main.bicep'
+                        scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }
+                    }
+                )
+            }
+        } | Should -Throw "*scope 'subscriptionId' requires missing environment variable 'sub'*"
     }
 
     It 'fails when a declared parameter environment variable is absent' {
@@ -100,6 +127,8 @@ Describe 'Build artifacts and solution-check helpers' {
             ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED
             ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE
             ALM_BUILD_TEST_PACKAGE_DIRECTORY = $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY
+            sub                             = $env:sub
+            rg                              = $env:rg
         }
         $env:ALM_BUILD_TEST_REAL_PARALLEL = $null
         $env:ALM_BUILD_TEST_MODULE_PATH = $null
@@ -107,6 +136,8 @@ Describe 'Build artifacts and solution-check helpers' {
         $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $null
         $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $null
         $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY = $null
+        $env:sub = 'test-subscription'
+        $env:rg = 'test-resource-group'
         $script:savedExitCode = $global:LASTEXITCODE
         $fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:sourceDirectory = Join-Path $fixtureRoot 'source'

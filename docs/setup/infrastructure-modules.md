@@ -11,11 +11,15 @@ each exposed module parameter and enter the name of the environment variable tha
 will provide its value. Mark a parameter optional when the module declares a
 default; an absent optional variable is then omitted from deployment.
 
-Choose the deployment scope and its subscription, resource group, management
-group, or location values in the module editor. Setup validates the declaration
-but never reads environment-variable values. BUILD validates local modules and
-DEPLOY runs them before solution imports. Required variables fail when absent;
-present-but-empty values are passed through. Keep secrets out of `alm-config.psd1`.
+Choose the deployment scope in the module editor. For resource-group and
+subscription scopes, enter the names of the environment variables that provide
+the subscription ID and resource group for the target environment; the values
+are not stored in `alm-config.psd1`. Management-group and location settings
+remain configuration values. Setup validates the declaration but never reads
+environment-variable values. BUILD validates local modules and DEPLOY runs them
+before solution imports. Required variables fail when absent; present-but-empty
+module parameter values are passed through. Keep secrets and target identifiers
+out of `alm-config.psd1`.
 
 The shared dependency installer manages Azure CLI, Bicep CLI, and Terraform when
 modules are configured. For the development workflow and state requirements, see

@@ -79,7 +79,7 @@ function Get-SetupModuleConfigurationIssue {
         }
         elseif ([string]$scope.type -eq 'resourceGroup' -and
             ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.resourceGroup))) {
-            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index resourceGroup scope requires subscriptionId and resourceGroup." })
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index resourceGroup scope requires subscriptionId and resourceGroup environment variable names." })
         }
         elseif ([string]$scope.type -eq 'subscription' -and
             ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.location))) {
@@ -440,10 +440,10 @@ function Read-SetupModuleEntry {
     $scopeType = $scopeTypes[$scopeChoice]
     $scope = [ordered]@{ type = $scopeType }
     if ($scopeType -eq 'resourceGroup' -or $scopeType -eq 'subscription') {
-        $scope['subscriptionId'] = Read-TextWithDefault -Prompt 'Azure subscription ID' -DefaultValue ([string]$existingScope['subscriptionId']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        $scope['subscriptionId'] = Read-TextWithDefault -Prompt 'Azure subscription ID environment variable name' -DefaultValue ([string]$existingScope['subscriptionId']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
     }
     if ($scopeType -eq 'resourceGroup') {
-        $scope['resourceGroup'] = Read-TextWithDefault -Prompt 'Azure resource group' -DefaultValue ([string]$existingScope['resourceGroup']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+        $scope['resourceGroup'] = Read-TextWithDefault -Prompt 'Azure resource group environment variable name' -DefaultValue ([string]$existingScope['resourceGroup']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
     }
     if ($scopeType -eq 'managementGroup') {
         $scope['managementGroupId'] = Read-TextWithDefault -Prompt 'Management group ID' -DefaultValue ([string]$existingScope['managementGroupId']) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
