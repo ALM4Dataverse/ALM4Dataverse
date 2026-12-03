@@ -890,12 +890,7 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
-                $dependencySummary = Get-SetupRuntimeDependencySummary `
-                    -Configuration $wizardState.RuntimeDependencies `
-                    -Defaults $wizardState.RuntimeDependencyDefaults `
-                    -Compact
-                $tuningSummary = Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning
-                "$dependencySummary; $tuningSummary"
+                'Configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
             }
             Warning = {
                 $warnings = @(

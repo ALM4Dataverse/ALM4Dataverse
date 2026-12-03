@@ -1148,37 +1148,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    $hasWifCredential = $false
-                    foreach ($branchState in @($wizardState.BranchStates)) {
-                        $environmentConfigurations = @($branchState.DevEnvironmentConfiguration) +
-                            @($branchState.DeploymentEnvironments) +
-                            @($branchState.BuildValidationEnvironmentConfiguration)
-                        foreach ($environmentConfiguration in $environmentConfigurations) {
-                            if (Test-GitHubEnvironmentConfigurationUsesWif -EnvironmentConfiguration $environmentConfiguration) {
-                                $hasWifCredential = $true
-                                break
-                            }
-                        }
-                        if ($hasWifCredential) {
-                            break
-                        }
-                    }
-
-                    $oidcSummary = if (-not $hasWifCredential) {
-                        'OIDC subjects: not required'
-                    }
-                    elseif ($wizardState.UseImmutableWifSubject) {
-                        $oidcSummary = 'OIDC subjects: immutable'
-                    }
-                    else {
-                        $oidcSummary = 'OIDC subjects: legacy'
-                    }
-                    $dependencySummary = Get-SetupRuntimeDependencySummary `
-                        -Configuration $wizardState.RuntimeDependencies `
-                        -Defaults $wizardState.RuntimeDependencyDefaults `
-                        -Compact
-                    $tuningSummary = Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning
-                    "$oidcSummary; $dependencySummary; $tuningSummary"
+                    'GitHub OIDC subjects; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
                 }
                 Warning = {
                     $warnings = @(

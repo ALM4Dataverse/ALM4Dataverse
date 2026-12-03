@@ -818,7 +818,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $script:allSetupWizardSteps | Should -Contain $stepName
         }
         $script:setupWizardSteps | Should -Contain 'Advanced'
-        $script:setupWizardStepSummary['Advanced'] | Should -Match 'PAC CLI'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'runtime dependencies'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'Bicep/Terraform modules'
         $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
     }
 
@@ -855,7 +856,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         $advancedStep = $script:setupWizardStepByName['Advanced']
         $advancedStep | Should -Not -BeNullOrEmpty
-        $script:setupWizardStepSummary['Advanced'] | Should -Match 'export parallel \(max 2/4\)'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'build, export and deployment tuning'
     }
 
     It 'preserves committed tuning when the Advanced step is unchanged' {
