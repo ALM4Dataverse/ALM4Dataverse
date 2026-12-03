@@ -1205,14 +1205,13 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Module location'
             Rows = 32
-            Interactions = @()
-        },
-        [pscustomobject]@{
-            Name = 'module-source-editor'
-            Provider = 'common'
-            ExpectedText = 'Module source'
-            Rows = 32
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Module type'; Input = $enter }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Bicep' }
+            )
+            WebWaitText = 'Module location'
         },
         [pscustomobject]@{
             Name = 'module-path-browser'
@@ -2870,6 +2869,11 @@ IsOptional = $true
                 [ordered]@{
                     type = 'bicep'
                     path = 'infrastructure/main.bicep'
+                    scope = [ordered]@{
+                        type = 'resourceGroup'
+                        subscriptionId = 'AZURE_SUBSCRIPTION_ID'
+                        resourceGroup = 'AZURE_RESOURCE_GROUP'
+                    }
                     parameters = [ordered]@{ location = 'AZURE_LOCATION' }
                 }
             )
@@ -2906,23 +2910,9 @@ IsOptional = $true
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-location-editor' {
-        Select-FromMenu `
-            -Title 'Module location' `
-            -Items @('Use a repository path', 'Use a module source') `
-            -PromptGuidanceLines @(
-                'Use a repository path for a module checked into this application repository.'
-                'Use a source for a Bicep registry reference, Terraform registry address, or other supported module source.'
-            ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
-            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
-    }
-    'module-source-editor' {
-        Read-TextWithDefault `
-            -Prompt 'Module source' `
-            -DefaultValue 'br/public:storage' `
-            -PromptGuidanceLines @('Enter the source address supported by the selected module type, such as a Bicep registry module or Terraform registry source.') `
-            -PromptGuidanceDocRelativePath 'docs/setup/infrastructure-modules.md' `
-            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+        Read-SetupModuleEntry `
+            -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-path-browser' {
         $captureModuleRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-module-capture-repository'

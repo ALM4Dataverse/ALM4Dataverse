@@ -79,9 +79,6 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-SetupSolutionCheckerSettings {}
         Mock Show-SetupRuntimeDependencyTable {}
         Mock Show-SetupBuildExportTuningTable {}
-        # The orchestration tests execute every step action; the module editor has
-        # its own focused coverage and should not open an interactive prompt here.
-        Mock Invoke-SetupModuleEditor { $false }
         Mock Confirm-SetupReviewAction {}
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.
@@ -175,6 +172,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:runtimeDependencyEdit = $false
         $script:buildExportTuningEdit = $false
         Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupModuleEditor' = {
+                [CmdletBinding()]
+                param($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
+                $null = @($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
+                $false
+            }
             'Invoke-SetupRuntimeDependencyEditor' = {
                 [CmdletBinding()]
                 param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
@@ -1303,26 +1306,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $edited = & $EditEnvironmentScriptBlock @($added, $script:target) $added 0
             return @($edited)
         }
-        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
-            'Read-TextWithDefault' = {
+        $bindingOverrides = Get-Variable -Name SetupCommandBindingOverrides -Scope Global -ValueOnly
+        $bindingOverrides['Read-TextWithDefault'] = {
                 [CmdletBinding()]
                 param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
                 $null = @($Prompt, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
                 if ($DefaultValue) { return $DefaultValue }
                 return 'UAT'
-            }
-            'Invoke-SetupRuntimeDependencyEditor' = {
-                [CmdletBinding()]
-                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
-                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
-                $Configuration
-            }
-            'Invoke-SetupBuildExportTuningEditor' = {
-                [CmdletBinding()]
-                param($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
-                $null = @($Scope, $HelpDocRelativePath, $HelpRef)
-                return $Settings
-            }
         }
 
         try {

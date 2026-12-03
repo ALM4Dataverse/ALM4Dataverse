@@ -69,7 +69,7 @@ function Get-SetupModuleConfigurationIssue {
             $module.parameters -isnot [System.Collections.IDictionary]) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index parameters must be a hashtable." })
         }
-        elseif ($module.Contains('parameters')) {
+        elseif ($module.Contains('parameters') -and $null -ne $module['parameters']) {
             foreach ($parameterName in $module.parameters.Keys) {
                 if ([string]$parameterName -in @(
                     'alm_scope_type',
@@ -89,23 +89,35 @@ function Get-SetupModuleConfigurationIssue {
         }
         $scope = $module['scope']
         if ($scope -isnot [System.Collections.IDictionary] -or
-            [string]$scope.type -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant')) {
+            [string]$scope['type'] -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant')) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index must define a valid deployment scope." })
         }
-        elseif ([string]$scope.type -eq 'resourceGroup' -and
-            ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.resourceGroup))) {
+        elseif ([string]$scope['type'] -eq 'resourceGroup' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope['subscriptionId']) -or [string]::IsNullOrWhiteSpace([string]$scope['resourceGroup']))) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index resourceGroup scope requires subscriptionId and resourceGroup environment variable names." })
         }
-        elseif ([string]$scope.type -eq 'subscription' -and
-            ([string]::IsNullOrWhiteSpace([string]$scope.subscriptionId) -or [string]::IsNullOrWhiteSpace([string]$scope.location))) {
+        elseif ([string]$scope['type'] -eq 'subscription' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope['subscriptionId']) -or [string]::IsNullOrWhiteSpace([string]$scope['location']))) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index subscription scope requires subscriptionId and location." })
         }
-        elseif ([string]$scope.type -eq 'managementGroup' -and
-            ([string]::IsNullOrWhiteSpace([string]$scope.managementGroupId) -or [string]::IsNullOrWhiteSpace([string]$scope.location))) {
+        elseif ([string]$scope['type'] -eq 'managementGroup' -and
+            ([string]::IsNullOrWhiteSpace([string]$scope['managementGroupId']) -or [string]::IsNullOrWhiteSpace([string]$scope['location']))) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index managementGroup scope requires managementGroupId and location." })
         }
-        elseif ([string]$scope.type -eq 'tenant' -and [string]::IsNullOrWhiteSpace([string]$scope.location)) {
+        elseif ([string]$scope['type'] -eq 'tenant' -and [string]::IsNullOrWhiteSpace([string]$scope['location'])) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index tenant scope requires location." })
+        }
+        if ($scope -is [System.Collections.IDictionary]) {
+            foreach ($scopeKey in @('subscriptionId', 'resourceGroup', 'managementGroupId', 'location')) {
+                if (-not $scope.Contains($scopeKey)) { continue }
+                $value = $scope[$scopeKey]
+                if ($scopeKey -in @('subscriptionId', 'resourceGroup') -and $value -is [System.Collections.IDictionary]) {
+                    $value = $value['env']
+                }
+                if ([string]::IsNullOrWhiteSpace([string]$value)) {
+                    $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Module $index scope '$scopeKey' must not be empty." })
+                }
+            }
         }
     }
     return @($issues.ToArray())
@@ -158,14 +170,15 @@ function Invoke-SetupModuleEditor {
     while ($true) {
         if ($null -ne $InitialEditTarget) {
             $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Kind')
+            $changed = $false
             if ($targetKind -eq 'AddModule') {
                 $module = Read-SetupModuleEntry -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                if ($null -ne $module) { $currentModules.Add($module) }
+                if ($null -ne $module) { $currentModules.Add($module); $changed = $true }
             }
             elseif ($targetKind -eq 'ModuleEntry') {
                 $targetIndex = [int](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Index')
                 if ($targetIndex -ge 0) {
-                    Invoke-SetupModuleItemEditor `
+                    $changed = Invoke-SetupModuleItemEditor `
                         -Modules $currentModules `
                         -Index $targetIndex `
                         -RepositoryRoot $RepositoryRoot `
@@ -174,7 +187,7 @@ function Invoke-SetupModuleEditor {
                         -HelpRef $HelpRef
                 }
             }
-            $InitialEditTarget = $null
+            if (-not $changed) { return $false }
             $Configuration.Modules = @($currentModules.ToArray())
             $Configuration.ShapeError = ''
             return $true
@@ -183,7 +196,7 @@ function Invoke-SetupModuleEditor {
             -Message 'Bicep and Terraform modules' `
             -GuidanceLines @(
                 'Add each infrastructure module that BUILD and DEPLOY should validate and deploy.'
-                'Choose a file or folder from the repository browser for a path module, or enter a registry/Git source.'
+                'Choose a module file or folder from the repository browser.'
                 'Parameter values are environment-variable names. Setup never reads or stores their values.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
@@ -274,6 +287,7 @@ function Get-SetupModuleMenuItem {
 }
 
 function Invoke-SetupModuleItemEditor {
+    # Changes are made to the caller's working copy; a cancelled item must not be committed.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.Generic.List[object]]$Modules,
@@ -284,6 +298,7 @@ function Invoke-SetupModuleItemEditor {
         [Parameter()][string]$HelpRef
     )
 
+    $changed = $false
     while ($Index -ge 0 -and $Index -lt $Modules.Count) {
         $module = $Modules[$Index]
         $label = Get-SetupModuleLabel -Module $module
@@ -295,13 +310,14 @@ function Invoke-SetupModuleItemEditor {
             -PromptGuidanceLines @('Remove is available inside the module editor.') `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
-        if ($null -eq $selection -or $selection -eq 3) { return }
+        if ($null -eq $selection) { return $false }
+        if ($selection -eq 3) { return $changed }
         switch ($selection) {
             0 {
                 $updated = Read-SetupModuleEntry -ExistingModule $module -SkipParameters `
                     -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch `
                     -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                if ($null -ne $updated) { $Modules[$Index] = $updated }
+                if ($null -ne $updated) { $Modules[$Index] = $updated; $changed = $true }
             }
             1 {
                 $parameters = [ordered]@{}
@@ -309,14 +325,17 @@ function Invoke-SetupModuleItemEditor {
                 if ($existingParameters -is [System.Collections.IDictionary]) {
                     foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = Copy-SetupDataValue -Value $existingParameters[$key] }
                 }
-                Invoke-SetupModuleParameterEditor -Parameters $parameters -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
+                if (Invoke-SetupModuleParameterEditor -Parameters $parameters -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef) {
+                    if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
+                    $changed = $true
+                }
             }
             2 {
                 if (Read-YesNo -Prompt "Remove module '$label'?" -DefaultNo) {
                     $Modules.RemoveAt($Index)
-                    return
+                    return $true
                 }
+                return $false
             }
         }
     }
@@ -472,17 +491,17 @@ function Read-SetupModuleEntry {
     if ($existingParameters -is [System.Collections.IDictionary]) {
         foreach ($key in $existingParameters.Keys) { $parameters[[string]$key] = Copy-SetupDataValue -Value $existingParameters[$key] }
     }
-    if (-not $SkipParameters) {
-        Invoke-SetupModuleParameterEditor `
+    if (-not $SkipParameters -and (Invoke-SetupModuleParameterEditor `
             -Parameters $parameters `
             -HelpDocRelativePath $HelpDocRelativePath `
-            -HelpRef $HelpRef
+            -HelpRef $HelpRef)) {
+        if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
     }
-    if ($parameters.Count -gt 0) { $module['parameters'] = $parameters } else { $module.Remove('parameters') }
     return $module
 }
 
 function Invoke-SetupModuleParameterEditor {
+    # The caller supplies a working copy and commits it only when this returns true.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Parameters,
@@ -490,6 +509,7 @@ function Invoke-SetupModuleParameterEditor {
         [Parameter()][string]$HelpRef
     )
 
+    $changed = $false
     while ($true) {
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
@@ -518,7 +538,7 @@ function Invoke-SetupModuleParameterEditor {
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
-        if ($null -eq $selection) { return }
+        if ($null -eq $selection) { return $false }
         $action = $actions[$selection]
         switch ($action.Kind) {
             'Add' {
@@ -536,6 +556,7 @@ function Invoke-SetupModuleParameterEditor {
                 if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) {
                     $optional = Read-YesNo -Prompt 'May this variable be omitted to use the module default?' -DefaultNo
                     $Parameters[$name] = [ordered]@{ env = $environmentVariable.Trim(); optional = $optional }
+                    $changed = $true
                 }
             }
             'Edit' {
@@ -555,13 +576,15 @@ function Invoke-SetupModuleParameterEditor {
                     if (-not [string]::IsNullOrWhiteSpace($environmentVariable)) {
                         $optional = $Parameters[$action.Name] -is [System.Collections.IDictionary] -and [bool]$Parameters[$action.Name]['optional']
                         $Parameters[$action.Name] = [ordered]@{ env = $environmentVariable.Trim(); optional = $optional }
+                        $changed = $true
                     }
                 }
                 elseif ($parameterAction -eq 1) {
                     $Parameters.Remove($action.Name)
+                    $changed = $true
                 }
             }
-            'Done' { return }
+            'Done' { return $changed }
         }
     }
 }

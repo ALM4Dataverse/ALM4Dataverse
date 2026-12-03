@@ -57,12 +57,31 @@ them and DEPLOY deploys them automatically. Each entry must contain:
 
 BUILD and deployment resolve parameters from the process environment. Required
 variables must be present; optional variables may be absent and are omitted so
-the module default applies. An explicitly present empty value is valid.
+the module default applies. An explicitly present empty value is passed through,
+but may not be valid for the module's parameter type.
 This keeps secrets and target-specific values out of `alm-config.psd1`. BUILD
 validates the module declarations before packing and fails early when a type,
 path, parameter map, scope, or environment variable is invalid. Guided setup edits
 the declaration and validates its shape, but does not read environment-variable
 values.
+
+For Bicep, DEPLOY reads parameter types from the compiled template. Environment
+values for `string` and `secureString` are literal, including values such as
+`true` or `123`. Use JSON for other types: for example, `42` for `int`, `true`
+or `false` for `bool`, `[1,2]` for `array`, and `{"name":"example"}` for
+`object` or `secureObject`. Nullable non-string parameters also accept JSON
+`null`. Invalid values, undeclared parameters, and missing template-required
+parameters fail deployment without reporting their values. Secret-bearing
+parameter files are access-restricted and removed after deployment.
+
+Local module paths are packaged automatically, but dependencies outside those
+paths must be listed explicitly in [`assets`](#assets), using their repository
+paths. For example, list `infrastructure/shared.bicep` for a Bicep file that
+references that sibling, or `infrastructure/shared` for a Terraform root at
+`infrastructure/app` using `../shared`. Assets are staged before validation.
+Terraform validation uses a filtered temporary copy of the staged module and
+asset paths, preserving their relative layout; its generated files are removed
+after validation.
 
 For `resourceGroup` and `subscription` scopes, `subscriptionId` and
 `resourceGroup` contain environment-variable names, not Azure values. BUILD and
@@ -944,7 +963,11 @@ moves that configuration data cannot express, see
 
 ### Assets
 
-Extra folders or files to include in build artifacts, copied verbatim to the artifacts directory.
+Extra folders or files to include in build artifacts. Without Terraform modules,
+assets are copied verbatim. With Terraform modules configured, BUILD excludes
+Terraform state and `.terraform` directories. Assets overlapping a Terraform
+module path also retain that module copy's filtering of common variable, plan,
+and credential filenames. Other asset contents are copied as-is.
 
 ```powershell
 assets = @(
@@ -961,7 +984,12 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 > [!IMPORTANT]
 > Include every application-owned deployment hook and its supporting files in `assets`.
 > Listing a hook does not automatically package its script. Do not include credentials
-> or environment-specific secrets in assets.
+> or environment-specific secrets in assets. Also exclude Terraform variable
+> files and saved plans. When Terraform modules are configured, BUILD omits files named
+> `*.tfstate` and their backups, and `.terraform` directories, even if explicitly
+> listed as assets or found in automatically packaged data folders. Without
+> Terraform modules, assets and data folders are not filtered. This filename filtering is
+> not secret-content detection; keep sensitive files out of all packaged paths.
 
 Guided setup can edit assets and hooks with the
 [assets and hooks step](../setup/assets-and-hooks.md).

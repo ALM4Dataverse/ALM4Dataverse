@@ -466,6 +466,16 @@ function Get-AlmModuleConfiguration {
 }
 
 function Invoke-AlmInfrastructureModule {
+    <#
+    .SYNOPSIS
+        Deploys configured infrastructure modules.
+    .DESCRIPTION
+        Bicep parameter types come from the compiled ARM template. String and secureString
+        values remain literal; other types must be JSON values of the declared type
+        (or JSON null when nullable). Omitted parameters are left to ARM defaults.
+        Deployment errors are deliberately
+        not echoed because Azure CLI diagnostics can contain parameter values.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object[]]$Modules,
@@ -498,7 +508,14 @@ function Invoke-AlmInfrastructureModule {
                 'managementGroup' { 'mg' }
                 'tenant' { 'tenant' }
             }
-            $arguments = @('deployment', $deploymentCommand, 'create', '--name', "alm4dataverse-$moduleIndex", '--template-file', $template)
+            # ARM fixes the deployment location for a name at non-resource-group scopes.
+            $deploymentName = "alm4dataverse-$moduleIndex"
+            if ($scope.type -ne 'resourceGroup') {
+                $locationBytes = [System.Text.Encoding]::UTF8.GetBytes(([string]$scope.location).Trim().ToLowerInvariant())
+                $locationHash = [System.Security.Cryptography.SHA256]::HashData($locationBytes)
+                $deploymentName += '-' + [Convert]::ToHexString($locationHash).Substring(0, 16).ToLowerInvariant()
+            }
+            $arguments = @('deployment', $deploymentCommand, 'create', '--name', $deploymentName)
             switch ($scope.type) {
                 'resourceGroup' { $arguments += @('--subscription', $scope.subscriptionId, '--resource-group', $scope.resourceGroup) }
                 'subscription' { $arguments += @('--subscription', $scope.subscriptionId, '--location', $scope.location) }
@@ -506,22 +523,155 @@ function Invoke-AlmInfrastructureModule {
                 'tenant' { $arguments += @('--location', $scope.location) }
             }
             $parameterFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-bicep-$([guid]::NewGuid().ToString('N')).json"
+            $compiledFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-arm-$([guid]::NewGuid().ToString('N')).json"
+            $ownsParameterFile = $false
+            $ownsCompiledFile = $false
             try {
-                $parameterDocument = [ordered]@{
-                    '$schema' = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
-                    contentVersion = '1.0.0'
-                    parameters = [ordered]@{}
+                $PSNativeCommandUseErrorActionPreference = $false
+                try { $compiledText = & bicep build $template --stdout 2>$null }
+                catch { throw "Bicep module $moduleIndex compilation could not be started." }
+                if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex compilation failed with exit code $LASTEXITCODE." }
+                try {
+                    $compiledJson = $compiledText -join "`n"
+                    $compiled = ConvertFrom-Json -InputObject $compiledJson -AsHashtable -ErrorAction Stop
+                    if ($compiled -isnot [System.Collections.IDictionary]) { throw 'Invalid template.' }
+                    if (-not $compiled.Contains('parameters') -or $null -eq $compiled['parameters']) { $compiled['parameters'] = @{} }
+                    if ($compiled.parameters -isnot [System.Collections.IDictionary]) { throw 'Invalid parameters.' }
                 }
+                catch { throw "Bicep module $moduleIndex produced an invalid ARM template." }
+
+                $parameterTypes = [ordered]@{}
                 foreach ($parameter in $module.Parameters.GetEnumerator()) {
-                    $parameterDocument.parameters[$parameter.Key] = [ordered]@{ value = $parameter.Value }
+                    $name = [string]$parameter.Key
+                    $matchingNames = @($compiled.parameters.Keys | Where-Object { $_ -ieq $name })
+                    if ($matchingNames.Count -ne 1) { throw "Bicep module $moduleIndex parameter '$name' is not uniquely declared in the compiled template." }
+                    $definition = $compiled.parameters[$matchingNames[0]]
+                    $nullable = $false
+                    $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                    while ($definition -is [System.Collections.IDictionary] -and $definition.Contains('$ref')) {
+                        if ($definition.Contains('nullable') -and $definition['nullable'] -eq $true) { $nullable = $true }
+                        $reference = [string]$definition['$ref']
+                        if (-not $reference.StartsWith('#/definitions/', [StringComparison]::Ordinal) -or -not $visited.Add($reference)) {
+                            throw "Bicep module $moduleIndex parameter '$name' has an unsupported type reference."
+                        }
+                        $definition = $compiled
+                        foreach ($part in $reference.Substring(2).Split('/')) {
+                            $key = $part.Replace('~1', '/').Replace('~0', '~')
+                            if ($definition -isnot [System.Collections.IDictionary] -or -not $definition.Contains($key)) {
+                                throw "Bicep module $moduleIndex parameter '$name' has an unresolved type reference."
+                            }
+                            $definition = $definition[$key]
+                        }
+                    }
+                    if ($definition -isnot [System.Collections.IDictionary] -or -not $definition.Contains('type') -or [string]$definition['type'] -notin @('string', 'secureString', 'int', 'bool', 'array', 'object', 'secureObject')) {
+                        throw "Bicep module $moduleIndex parameter '$name' has an unsupported ARM type."
+                    }
+                    if ($definition.Contains('nullable') -and $definition['nullable'] -eq $true) { $nullable = $true }
+                    $parameterTypes[$name] = @{ Type = [string]$definition['type']; Nullable = $nullable }
                 }
-                $parameterDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $parameterFile -Encoding utf8
-                $arguments += @('--parameters', "@$parameterFile")
-                & az @arguments
+                foreach ($name in $compiled.parameters.Keys) {
+                    if ($compiled.parameters[$name] -isnot [System.Collections.IDictionary]) {
+                        throw "Bicep module $moduleIndex parameter '$name' has an invalid declaration."
+                    }
+                    if (-not @($module.Parameters.Keys | Where-Object { $_ -ieq $name }).Count -and
+                        -not $compiled.parameters[$name].Contains('defaultValue')) {
+                        throw "Bicep module $moduleIndex required parameter '$name' was not supplied."
+                    }
+                }
+
+                # Create the secret-bearing file atomically with access limited to the current user.
+                $options = [System.IO.FileStreamOptions]::new()
+                $options.Mode = [System.IO.FileMode]::CreateNew
+                $options.Access = [System.IO.FileAccess]::Write
+                $options.Share = [System.IO.FileShare]::None
+                if ($IsWindows) {
+                    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+                    try {
+                        $security = [System.Security.AccessControl.FileSecurity]::new()
+                        $security.SetAccessRuleProtection($true, $false)
+                        $security.SetOwner($identity.User)
+                        $security.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                            $identity.User, [System.Security.AccessControl.FileSystemRights]::FullControl,
+                            [System.Security.AccessControl.AccessControlType]::Allow))
+                        $stream = [System.IO.FileSystemAclExtensions]::Create(
+                            [System.IO.FileInfo]::new($parameterFile), [System.IO.FileMode]::CreateNew,
+                            [System.Security.AccessControl.FileSystemRights]::Write, [System.IO.FileShare]::None,
+                            4096, [System.IO.FileOptions]::None, $security)
+                    }
+                    finally { $identity.Dispose() }
+                }
+                else {
+                    $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+                    $stream = [System.IO.FileStream]::new($parameterFile, $options)
+                }
+                $ownsParameterFile = $true
+                $writer = $null
+                try {
+                    $writer = [System.Text.Json.Utf8JsonWriter]::new($stream)
+                    $writer.WriteStartObject()
+                    $writer.WriteString('$schema', 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#')
+                    $writer.WriteString('contentVersion', '1.0.0')
+                    $writer.WriteStartObject('parameters')
+                    foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                        $name = [string]$parameter.Key
+                        $type = $parameterTypes[$name].Type
+                        $value = [string]$parameter.Value
+                        $writer.WriteStartObject($name)
+                        $writer.WritePropertyName('value')
+                        if ($type -in @('string', 'secureString')) {
+                            $writer.WriteStringValue($value)
+                        }
+                        else {
+                            try {
+                                $document = [System.Text.Json.JsonDocument]::Parse($value)
+                                try {
+                                    $element = $document.RootElement
+                                    $valid = if ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::Null) {
+                                        $parameterTypes[$name].Nullable
+                                    } else {
+                                        switch ($type) {
+                                            'int' { $number = [long]0; $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Number -and $element.TryGetInt64([ref]$number) }
+                                            'bool' { $element.ValueKind -in @([System.Text.Json.JsonValueKind]::True, [System.Text.Json.JsonValueKind]::False) }
+                                            'array' { $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Array }
+                                            default { $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object }
+                                        }
+                                    }
+                                    if (-not $valid) { throw 'Invalid type.' }
+                                    $element.WriteTo($writer)
+                                }
+                                finally { $document.Dispose() }
+                            }
+                            catch { throw "Bicep module $moduleIndex parameter '$name' must be a valid JSON $type value." }
+                        }
+                        $writer.WriteEndObject()
+                    }
+                    $writer.WriteEndObject()
+                    $writer.WriteEndObject()
+                    $writer.Flush()
+                }
+                finally { if ($null -ne $writer) { $writer.Dispose() }; $stream.Dispose() }
+                $compiledStream = if ($IsWindows) {
+                    [System.IO.FileSystemAclExtensions]::Create(
+                        [System.IO.FileInfo]::new($compiledFile), [System.IO.FileMode]::CreateNew,
+                        [System.Security.AccessControl.FileSystemRights]::Write, [System.IO.FileShare]::None,
+                        4096, [System.IO.FileOptions]::None, $security)
+                } else {
+                    [System.IO.FileStream]::new($compiledFile, $options)
+                }
+                $ownsCompiledFile = $true
+                try {
+                    $compiledBytes = [System.Text.Encoding]::UTF8.GetBytes($compiledJson)
+                    $compiledStream.Write($compiledBytes, 0, $compiledBytes.Length)
+                }
+                finally { $compiledStream.Dispose() }
+                $arguments += @('--template-file', $compiledFile, '--parameters', "@$parameterFile", '--output', 'none', '--only-show-errors')
+                try { & az @arguments 2>$null | Out-Null }
+                catch { throw "Bicep module $moduleIndex deployment could not be started." }
                 if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
             }
             finally {
-                if (Test-Path -LiteralPath $parameterFile) { Remove-Item -LiteralPath $parameterFile -Force }
+                if ($ownsParameterFile -and (Test-Path -LiteralPath $parameterFile)) { Remove-Item -LiteralPath $parameterFile -Force }
+                if ($ownsCompiledFile -and (Test-Path -LiteralPath $compiledFile)) { Remove-Item -LiteralPath $compiledFile -Force }
             }
         }
         else {

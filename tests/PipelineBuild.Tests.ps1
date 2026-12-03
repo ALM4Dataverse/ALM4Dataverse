@@ -143,10 +143,23 @@ Describe 'Infrastructure module deployment' {
     It 'passes Bicep scope and parameters through a temporary deployment file' {
         $modulePath = Join-Path $TestDrive 'main.bicep'
         Set-Content -LiteralPath $modulePath -Value 'targetScope = ''resourceGroup'''
+        function bicep {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester replaces this command.')]
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+        }
+        Mock bicep {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            if ($Arguments[0] -ne 'build' -or $Arguments[-1] -ne '--stdout') { throw 'Unexpected Bicep invocation.' }
+            $global:LASTEXITCODE = 0
+            '{"parameters":{"location":{"type":"string"}},"resources":[]}'
+        }
         $script:azArguments = @()
+        $script:bicepParameters = $null
         Mock az {
             param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
             $script:azArguments = @($Arguments)
+            $parameterPath = $Arguments[[array]::IndexOf($Arguments, '--parameters') + 1].Substring(1)
+            $script:bicepParameters = Get-Content -LiteralPath $parameterPath -Raw | ConvertFrom-Json -AsHashtable
             $global:LASTEXITCODE = 0
         }
 
@@ -164,6 +177,8 @@ Describe 'Infrastructure module deployment' {
         $script:azArguments | Should -Contain 'subscription'
         $script:azArguments | Should -Contain '--resource-group'
         $script:azArguments | Should -Contain 'resource-group'
+        $script:bicepParameters.parameters.location.value | Should -Be 'westeurope'
+        Should -Invoke bicep -Times 1 -Exactly
         $parameterArgument = @($script:azArguments | Where-Object { $_ -like '@*.json' })
         $parameterArgument.Count | Should -Be 1
         Test-Path -LiteralPath $parameterArgument[0].Substring(1) | Should -BeFalse

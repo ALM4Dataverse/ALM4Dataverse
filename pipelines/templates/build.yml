@@ -305,19 +305,57 @@ stages:
                 $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
               }
 
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
-
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+              $candidateConfig = Get-AlmConfig -BaseDirectory "$(Build.ArtifactStagingDirectory)" -LogConfig $false
+              $candidateHasModules = $null -ne $candidateConfig.modules -and @($candidateConfig.modules).Count -gt 0
               $baselineBuildId = '$(BuildValidationBaselineBuildId)'
+              $baselineHasModules = $false
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 $baselineArtifactsPath = '$(Pipeline.Workspace)/build-validation-baseline'
                 $baselineDeployScript = Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1'
                 if (-not (Test-Path -LiteralPath $baselineDeployScript)) {
                   throw "Downloaded baseline run '$baselineBuildId' does not contain the expected deployment script."
                 }
+                # Read both bundled configurations: the baseline may predate the
+                # current helpers and may have different module declarations.
+                $baselineConfig = Import-PowerShellDataFile -Path (Join-Path $baselineArtifactsPath 'alm-config.psd1')
+                $baselineHasModules = $null -ne $baselineConfig.modules -and @($baselineConfig.modules).Count -gt 0
+                $baselineDefaultsPath = Join-Path $baselineArtifactsPath 'alm/alm-config-defaults.psd1'
+                if (Test-Path -LiteralPath $baselineDefaultsPath -PathType Leaf) {
+                  $baselineDefaults = Import-PowerShellDataFile -Path $baselineDefaultsPath
+                  $baselineHasModules = $baselineHasModules -or
+                    ($null -ne $baselineDefaults.modules -and @($baselineDefaults.modules).Count -gt 0)
+                }
+                if ($baselineHasModules) {
+                  # Use the baseline's CLI lock without reloading its PowerShell
+                  # dependencies into the candidate's existing process.
+                  Push-Location $baselineArtifactsPath
+                  try {
+                    & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -InfrastructureOnly
+                  }
+                  finally {
+                    Pop-Location
+                  }
+                }
+              }
+
+              # Authenticate with the current helper even for older baselines that
+              # do not contain it. Module-free deployments do not require Azure CLI.
+              if ($baselineHasModules -or $candidateHasModules) {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+              }
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+
+              if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
                 & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
               }
 
+              if ($baselineHasModules -and $candidateHasModules) {
+                # Restore the candidate's CLI lock after deploying the baseline.
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -InfrastructureOnly
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+              }
               Write-Host '##[section]Deploying candidate build artifacts to the BUILD validation environment'
               & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
                 -ArtifactsPath "$(Build.ArtifactStagingDirectory)"
@@ -326,7 +364,10 @@ stages:
             workingDirectory: '$(Build.ArtifactStagingDirectory)'
             env:
               ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
+                AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+                AZURE_TENANT_ID: $(AZURE_TENANT_ID)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+                AZURE_FEDERATED_TOKEN_FILE: $(AZURE_FEDERATED_TOKEN_FILE)
               ${{ if ne(parameters.useAlm4DataverseExtension, true) }}:
                 AZURE_CLIENT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.ApplicationId)
                 AZURE_TENANT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.TenantId)

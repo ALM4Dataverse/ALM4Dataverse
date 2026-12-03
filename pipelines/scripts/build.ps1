@@ -6,6 +6,8 @@
     This script packs the solutions from the source directory into managed and unmanaged
     zip files in the artifact staging directory. It also copies any additional assets
     defined in alm-config.psd1 and creates a lock file for script dependencies.
+    Module dependencies outside their configured paths must be listed as assets.
+    Assets are staged before infrastructure validation and refreshed after packing.
     Folders configured under data in alm-config.psd1 are packaged automatically; a
     folder that has not been exported yet is skipped.
 
@@ -774,12 +776,169 @@ function Invoke-SolutionCheck {
     }
 }
 
+function Copy-AlmBuildTree {
+    <#
+    .SYNOPSIS
+        Merges one repository-relative file or directory into another tree.
+    .DESCRIPTION
+        Rejects linked paths and preserves directory layout on repeated or overlapping
+        copies. Terraform builds omit state and .terraform from copied assets.
+        Infrastructure validation also omits common credential and runtime files;
+        assets overlapping Terraform module paths cannot restore those files there.
+        Filename filtering does not replace careful curation of asset contents.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$SourceRoot,
+        [Parameter(Mandatory)][string]$DestinationRoot,
+        [Parameter(Mandatory)][string]$RelativePath,
+        [switch]$ExcludeTerraformState,
+        [switch]$ExcludeInfrastructureSecrets,
+        [string[]]$TerraformModulePaths = @()
+    )
+
+    if ([System.IO.Path]::IsPathRooted($RelativePath)) { throw "Path '$RelativePath' must be relative to the repository." }
+    $source = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot $RelativePath))
+    $root = [System.IO.Path]::GetFullPath($SourceRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    $comparison = if ($IsWindows) { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if (-not $source.StartsWith($root, $comparison)) { throw "Path '$RelativePath' must remain inside the repository." }
+    if (-not (Test-Path -LiteralPath $source)) { throw "Asset path not found: $source" }
+    $relative = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceRoot), $source)
+    foreach ($modulePath in $TerraformModulePaths) {
+        $moduleRoot = [System.IO.Path]::GetFullPath((Join-Path $SourceRoot $modulePath))
+        if ($source.Equals($moduleRoot, $comparison) -or
+            $source.StartsWith($moduleRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar, $comparison)) {
+            $ExcludeInfrastructureSecrets = $true
+            break
+        }
+    }
+    if ($ExcludeTerraformState -or $ExcludeInfrastructureSecrets) {
+        foreach ($component in ($relative -split '[/\\]')) {
+            if ($component -ieq '.terraform' -or
+                ($ExcludeInfrastructureSecrets -and $component -in @('.git', '.aws', '.azure'))) { return }
+        }
+    }
+    $destination = Join-Path $DestinationRoot $relative
+    $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $SourceRoot -Path $source
+    $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $DestinationRoot -Path $destination
+
+    $item = Get-Item -LiteralPath $source -Force
+    $destinationRootPath = [System.IO.Path]::GetFullPath($DestinationRoot)
+    if ($item.PSIsContainer -and ($destinationRootPath.Equals($source, $comparison) -or
+        $destinationRootPath.StartsWith($source.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar, $comparison))) {
+        throw "Cannot copy '$source' into its own directory tree."
+    }
+    if (($ExcludeTerraformState -or $ExcludeInfrastructureSecrets) -and
+        -not $item.PSIsContainer -and $item.Name -imatch '(^|\.)tfstate(\.|$)') { return }
+    if ($ExcludeInfrastructureSecrets) {
+        if (-not $item.PSIsContainer -and (
+            $item.Name -imatch '(^|\.)(tfstate|tfvars)(\.|$)|(^|\.)(tfplan|plan)(\.|$)' -or
+            $item.Name -imatch '^(\.env(\..*)?|\.npmrc|\.terraformrc|terraform\.rc|credentials(\..*)?|serviceaccount\.json|.*(private[-_]?key|client[-_]?secret).*)$' -or
+            $item.Name -imatch '\.(pem|key|pfx|p12|p8|jks|crt|cer|der|cert)$' -or
+            $item.Name -imatch '^id_(rsa|ecdsa|ed25519)([._-].*)?$'
+        )) { return }
+    }
+
+    if ($item.PSIsContainer) {
+        if (Test-Path -LiteralPath $destination -PathType Leaf) { throw "Cannot merge directory '$source' into file '$destination'." }
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        foreach ($child in @(Get-ChildItem -LiteralPath $source -Force)) {
+            $childRelative = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceRoot), $child.FullName)
+            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths $TerraformModulePaths
+        }
+    }
+    else {
+        if (Test-Path -LiteralPath $destination -PathType Container) { throw "Cannot merge file '$source' into directory '$destination'." }
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath $source -Destination $destination -Force
+    }
+}
+
+function Copy-AlmBuildAsset {
+    param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [switch]$AllowMissing)
+    if ($Config.ContainsKey('assets') -and $Config.assets) {
+        $hasModules = $Config.ContainsKey('modules') -and $null -ne $Config.modules -and @($Config.modules).Count -gt 0
+        $terraformPaths = @($Config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        foreach ($asset in $Config.assets) {
+            if ($AllowMissing -and -not (Test-Path -LiteralPath (Join-Path $SourceRoot $asset))) { continue }
+            if ($hasModules) {
+                Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath ([string]$asset) -ExcludeTerraformState:($terraformPaths.Count -gt 0) -TerraformModulePaths $terraformPaths
+            }
+            else {
+                $sourcePath = Join-Path $SourceRoot $asset
+                if (-not (Test-Path $sourcePath)) { throw "Asset path not found: $sourcePath" }
+                Copy-Item $sourcePath -Destination (Join-Path $DestinationRoot $asset) -Recurse -Force -Verbose
+            }
+        }
+    }
+}
+
+function Invoke-AlmInfrastructureValidation {
+    <#
+    .SYNOPSIS
+        Validates staged modules, isolating Terraform's generated files.
+    .DESCRIPTION
+        Terraform gets a filtered temporary copy of configured module and asset paths,
+        retaining repository-relative layout for local dependencies. Assets in the
+        published artifact omit Terraform state but otherwise require user curation.
+    #>
+    param([object[]]$Modules, [hashtable]$Config, [string]$ArtifactStagingDirectory)
+
+    foreach ($module in $Modules) {
+        $modulePath = Join-Path $ArtifactStagingDirectory $module.Source
+        if ($module.Type -eq 'bicep') {
+            $moduleItem = Get-Item -LiteralPath $modulePath -ErrorAction Stop
+            $templatePath = if (-not $moduleItem.PSIsContainer) {
+                $moduleItem.FullName
+            } else {
+                $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
+                if ($candidates.Count -ne 1) { throw "Bicep module '$($module.Source)' must be a .bicep file or contain exactly one main.bicep file." }
+                $candidates[0].FullName
+            }
+            & bicep build $templatePath --stdout | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
+        }
+        elseif ($module.Type -eq 'terraform') {
+            if (-not (Test-Path -LiteralPath $modulePath -PathType Container)) {
+                throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
+            }
+            $validationRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-terraform-validation-$([guid]::NewGuid().ToString('N'))"
+            $pushed = $false
+            $created = $false
+            try {
+                New-Item -ItemType Directory -Path $validationRoot -ErrorAction Stop | Out-Null
+                $created = $true
+                if (-not $IsWindows) {
+                    [System.IO.File]::SetUnixFileMode($validationRoot, [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite -bor [System.IO.UnixFileMode]::UserExecute)
+                }
+                foreach ($path in @($Modules | ForEach-Object { $_.Source }) + @($Config.assets)) {
+                    if (-not [string]::IsNullOrWhiteSpace([string]$path) -and
+                        (Test-Path -LiteralPath (Join-Path $ArtifactStagingDirectory $path))) {
+                        Copy-AlmBuildTree -SourceRoot $ArtifactStagingDirectory -DestinationRoot $validationRoot -RelativePath ([string]$path) -ExcludeInfrastructureSecrets
+                    }
+                }
+                $validationPath = Join-Path $validationRoot $module.Source
+                Push-Location -LiteralPath $validationPath
+                $pushed = $true
+                & terraform init -backend=false -input=false
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+                & terraform validate
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
+            }
+            finally {
+                if ($pushed) { Pop-Location }
+                if ($created -and (Test-Path -LiteralPath $validationRoot)) { Remove-Item -LiteralPath $validationRoot -Recurse -Force }
+            }
+        }
+    }
+}
+
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $buildSettings = Get-AlmBuildSetting -Config $config
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 $config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
+New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
 $moduleIndex = 0
 foreach ($module in @($config.modules)) {
     $moduleIndex++
@@ -795,19 +954,7 @@ foreach ($module in @($config.modules)) {
         if (-not (Test-Path -LiteralPath $modulePath)) {
             throw "Module $moduleIndex path '$($module.Source)' was not found."
         }
-        $destination = Join-Path $ArtifactStagingDirectory $module.Source
-        $destinationParent = Split-Path -Parent $destination
-        New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
-        Copy-Item -LiteralPath $modulePath -Destination $destination -Recurse -Force
-        if ($module.Type -eq 'terraform' -and (Test-Path -LiteralPath $destination -PathType Container)) {
-            Get-ChildItem -LiteralPath $destination -Force -Recurse |
-                Where-Object {
-                    ($_.PSIsContainer -and $_.Name -eq '.terraform') -or
-                    (-not $_.PSIsContainer -and $_.Name -match '^terraform\.tfstate(?:\..*)?$')
-                } |
-                Sort-Object FullName -Descending |
-                Remove-Item -Recurse -Force
-        }
+        Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $module.Source -ExcludeTerraformState:($module.Type -eq 'terraform') -ExcludeInfrastructureSecrets:($module.Type -eq 'terraform')
     }
 }
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -902,44 +1049,8 @@ foreach ($solution in $config.solutions) {
 
 if (@($config.modules).Count -gt 0) {
     Write-Host "##[section]Validating infrastructure modules"
-    foreach ($module in @($config.modules)) {
-        $modulePath = Join-Path $ArtifactStagingDirectory $module.Source
-        if ($module.Type -eq 'bicep') {
-            $moduleItem = if (Test-Path -LiteralPath $modulePath) {
-                Get-Item -LiteralPath $modulePath -ErrorAction SilentlyContinue
-            }
-            $templatePath = if ($moduleItem -and -not $moduleItem.PSIsContainer) {
-                $moduleItem.FullName
-            } else {
-                $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
-                if ($candidates.Count -ne 1) { throw "Bicep module '$($module.Source)' must be a .bicep file or contain exactly one main.bicep file." }
-                $candidates[0].FullName
-            }
-            & bicep build $templatePath --stdout | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
-        }
-        elseif ($module.Type -eq 'terraform') {
-            $moduleItem = if (Test-Path -LiteralPath $modulePath) {
-                Get-Item -LiteralPath $modulePath -ErrorAction SilentlyContinue
-            }
-            if (-not $moduleItem -or -not $moduleItem.PSIsContainer) {
-                throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
-            }
-            $validationPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-terraform-validation-$([guid]::NewGuid().ToString('N'))"
-            try {
-                Copy-Item -LiteralPath $modulePath -Destination $validationPath -Recurse -Force
-                Push-Location $validationPath
-                & terraform init -backend=false -input=false
-                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
-                & terraform validate
-                if ($LASTEXITCODE -ne 0) { throw "Terraform module '$($module.Source)' failed validation." }
-            }
-            finally {
-                if ((Get-Location).Path -eq $validationPath) { Pop-Location }
-                if (Test-Path -LiteralPath $validationPath) { Remove-Item -LiteralPath $validationPath -Recurse -Force }
-            }
-        }
-    }
+    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
+    Invoke-AlmInfrastructureValidation -Modules @($config.modules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
 }
 
 $buildCommandPlans = @(Get-SolutionBuildCommandPlan -MappingPlans $mappingPlans -SourceDirectory $SourceDirectory)
@@ -1210,26 +1321,15 @@ elseif (-not $SkipVersionCollisionGuard) {
 
 if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
     Write-Host "##[group]Copying extra asset files"
-    foreach ($asset in $config.assets) {
-        $sourcePath = Join-Path $SourceDirectory $asset
-        $destinationPath = Join-Path $ArtifactStagingDirectory $asset
-
-        if (Test-Path $sourcePath) {
-            Write-Host "Copying asset: $asset"
-            Copy-Item $sourcePath -Destination $destinationPath -Recurse -Force -Verbose
-        } else {
-            write-Host "##[error]Asset path not found: $sourcePath"
-            throw "Asset path not found: $sourcePath"
-        }
-    }
+    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
     Write-Host "##[endgroup]"
 }
 
 if ($dataEntries.Count -gt 0) {
     Write-Host "##[group]Copying configuration data"
-    # Assets copy the same folders verbatim. Skip a data folder that an asset
-    # already includes, and merge folder contents so an asset nested inside a
-    # data folder is not replaced.
+    # Skip a data folder already covered by an asset, and merge folder contents
+    # so an asset nested inside a data folder is not replaced. Terraform builds
+    # also exclude state when an asset covers configuration data.
     $assetPaths = @()
     if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
         $assetPaths = @($config.assets | ForEach-Object { ([string]$_).Trim().Replace('\', '/').TrimEnd('/') } | Where-Object { $_ })
@@ -1252,10 +1352,16 @@ if ($dataEntries.Count -gt 0) {
             throw "Configuration data '$($entry.Path)' must be a folder: $sourcePath"
         }
 
-        $destinationPath = Join-Path $ArtifactStagingDirectory $entry.Path
-        New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
-        if (@(Get-ChildItem -LiteralPath $sourcePath -Force).Count -gt 0) {
-            Copy-Item -Path (Join-Path $sourcePath '*') -Destination $destinationPath -Recurse -Force
+        $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        if ($terraformPaths.Count -gt 0) {
+            Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $entry.Path -ExcludeTerraformState -TerraformModulePaths $terraformPaths
+        }
+        else {
+            $destinationPath = Join-Path $ArtifactStagingDirectory $entry.Path
+            New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
+            if (@(Get-ChildItem -LiteralPath $sourcePath -Force).Count -gt 0) {
+                Copy-Item -Path (Join-Path $sourcePath '*') -Destination $destinationPath -Recurse -Force
+            }
         }
     }
     Write-Host "##[endgroup]"

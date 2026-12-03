@@ -47,13 +47,32 @@ modules = @(
 ```
 
 Required variables fail when absent. An absent optional variable is omitted so
-the module default applies; a present empty value is passed through. Configure
+the module default applies; a present empty value is passed through and must
+still match the parameter type. Bicep string values are passed literally; for
+other types, supply JSON such as `true`, `42`, `[1,2]`, or `{"name":"example"}`.
+See the [Bicep parameter reference](../config/alm-config.md#bicep-and-terraform-modules)
+for details. Configure
 target-specific values as CI variables or secrets. See [GitHub secrets](../config/github-secrets.md)
 and [Azure DevOps variable groups](../config/azdo-environment-variable-group.md#secret-values).
 
 The shared dependency installer manages Azure CLI, Bicep CLI and Terraform for
 configured modules, and BUILD records the resolved versions in the artifact lock
-file. Local module paths are copied into the artifact automatically.
+file. Local module paths are copied into the artifact automatically. Files outside
+those paths are not: list each local dependency in `assets`, preserving its
+repository-relative location. For example, a Bicep file at
+`infrastructure/main.bicep` that references `./shared.bicep` needs
+`'infrastructure/shared.bicep'` in `assets`. A Terraform root at
+`infrastructure/app` using `../shared` needs `'infrastructure/shared'` in
+`assets`. BUILD stages these assets before validation; DEPLOY uses the same layout.
+
+When Terraform modules are configured, BUILD excludes Terraform state files, their backups,
+and `.terraform` directories from assets and automatically packaged data folders,
+including explicitly listed paths. Assets overlapping a Terraform module path
+also exclude common variable, plan, and credential filenames. Other asset files
+are copied as-is.
+Never include variable files, saved plans, credentials, or other secrets in an
+asset. Check module folders too: filename filtering is not a substitute for
+keeping sensitive files out of the repository and build artifact.
 
 ## Build and deploy
 

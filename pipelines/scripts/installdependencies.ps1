@@ -6,6 +6,10 @@
     NuGet libraries and PAC CLI version are needed for the scripts to run. Use -ForBuild
     when the operation may build configured Power Apps code apps; Node.js is installed
     only when that operation has at least one configured code app.
+    Use -InfrastructureOnly to install only the configured infrastructure CLIs,
+    including when no infrastructure modules are configured in the current directory.
+    -InfrastructureConfigPath selects another directory's configuration and lock
+    while retaining the current framework's defaults.
 
     It supports version pinning via a scriptDependencies.lock.json file which is used
     for consistent dependency versions in the version that goes into artifacts.
@@ -26,7 +30,8 @@
     Run from the directory containing alm-config.psd1 and any lock file. Installs
     modules for CurrentUser, imports their exact installed manifests in this process,
     downloads configured NuGet libraries and installs/updates PAC under
-    HOME/.alm4dataverse/tools using dotnet.
+    HOME/.alm4dataverse/tools using dotnet. Azure CLI uses a versioned Python
+    virtual environment with an isolated launcher; Python and pip are required.
     A lock replaces module selectors and, when present, the CLI and NuGet selectors.
     Resolved module versions must meet the bundled numeric minimums.
     PATH is updated for this process and exported through available CI path channels.
@@ -37,7 +42,13 @@
 
 param(
     [Parameter()]
-    [switch]$ForBuild
+    [switch]$ForBuild,
+
+    [Parameter()]
+    [switch]$InfrastructureOnly,
+
+    [Parameter()]
+    [string]$InfrastructureConfigPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -106,9 +117,8 @@ function Add-ToolDirectoryToPath {
     )
 
     $pathSeparator = [System.IO.Path]::PathSeparator
-    if (-not (($env:PATH -split [regex]::Escape([string]$pathSeparator)) -contains $Directory)) {
-        $env:PATH = "$Directory$pathSeparator$env:PATH"
-    }
+    $remainingPaths = @($env:PATH -split [regex]::Escape([string]$pathSeparator) | Where-Object { $_ -ne $Directory })
+    $env:PATH = (@($Directory) + $remainingPaths) -join $pathSeparator
 
     if ($env:GITHUB_PATH) {
         $Directory | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
@@ -181,6 +191,69 @@ function Get-TerraformArchiveHash {
     return ([regex]::Match($match[0], '^[0-9a-fA-F]{64}')).Value
 }
 
+function Install-AzureCliPackage {
+    param(
+        [Parameter(Mandatory)][string]$Python,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    # Ignore pip configuration and environment variables that could redirect
+    # installation out of the virtual environment.
+    & $Python -I -m pip --isolated install --disable-pip-version-check "azure-cli==$Version"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install Azure CLI $Version." }
+}
+
+function Initialize-AzureCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    $python = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python) { throw "Python is required to install Azure CLI $Version." }
+    & $python.Source -I -m venv $Directory
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create a Python virtual environment for Azure CLI $Version." }
+
+    $venvPython = Join-Path $Directory $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+    Install-AzureCliPackage -Python $venvPython -Version $Version
+
+    # A separate launcher avoids pip's absolute shebangs and Windows executable
+    # wrappers, and -I prevents a caller's Python environment from leaking in.
+    $launcherDirectory = Join-Path $Directory 'launcher'
+    New-Item -ItemType Directory -Path $launcherDirectory -Force | Out-Null
+    if ($IsWindows) {
+        $launcher = Join-Path $launcherDirectory 'az.cmd'
+        $content = '@"%~dp0..\Scripts\python.exe" -I -m azure.cli %*' + "`r`n"
+    }
+    else {
+        $launcher = Join-Path $launcherDirectory 'az'
+        $content = "#!/bin/sh`n" + 'exec "$(dirname "$0")/../bin/python" -I -m azure.cli "$@"' + "`n"
+    }
+    [System.IO.File]::WriteAllText($launcher, $content, [System.Text.UTF8Encoding]::new($false))
+    if (-not $IsWindows) {
+        & chmod +x $launcher
+        if ($LASTEXITCODE -ne 0) { throw "Failed to make the Azure CLI launcher executable." }
+    }
+}
+
+function Test-AzureCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Launcher,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    if (-not (Test-Path -LiteralPath $Launcher -PathType Leaf)) { return $false }
+    try {
+        $output = @(& $Launcher version --output json 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $false }
+        $actualVersion = ($output -join "`n" | ConvertFrom-Json -ErrorAction Stop).'azure-cli'
+        return [string]$actualVersion -eq $Version
+    }
+    catch {
+        return $false
+    }
+}
+
 function Install-ConfiguredInfrastructureTool {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
 
@@ -227,13 +300,21 @@ function Install-ConfiguredInfrastructureTool {
     if ($azureVersion) {
         if ($azureVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Azure CLI version '$azureVersion' is invalid." }
         $dir = Join-Path $root "azure-cli/$azureVersion"
-        $az = Join-Path $dir $(if ($IsWindows) { 'Scripts/az.cmd' } else { 'bin/az' })
-        if (-not (Test-Path -LiteralPath $az -PathType Leaf)) {
-            $python = Get-Command python -ErrorAction SilentlyContinue
-            if (-not $python) { throw "Python is required to install Azure CLI $azureVersion." }
-            New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            & $python.Source -m pip install --disable-pip-version-check --no-warn-script-location --target $dir "azure-cli==$azureVersion"
-            if ($LASTEXITCODE -ne 0) { throw "Failed to install Azure CLI $azureVersion." }
+        $az = Join-Path $dir $(if ($IsWindows) { 'launcher/az.cmd' } else { 'launcher/az' })
+        if (-not (Test-AzureCliEnvironment -Launcher $az -Version $azureVersion)) {
+            # Old --target installs and interrupted or relocated environments are
+            # not trusted merely because they contain an executable.
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+            try {
+                Initialize-AzureCliEnvironment -Directory $dir -Version $azureVersion
+                if (-not (Test-AzureCliEnvironment -Launcher $az -Version $azureVersion)) {
+                    throw "Installed Azure CLI $azureVersion failed its version check."
+                }
+            }
+            catch {
+                if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+                throw
+            }
         }
         Add-ToolDirectoryToPath -Directory (Split-Path -Parent $az)
         Write-Host "Using Azure CLI $azureVersion from cache"
@@ -366,7 +447,29 @@ function Install-ConfiguredNodeVersion {
 
 Write-Host "##[group] Installing Dependencies"
 
-$config = Get-AlmConfig
+$configDirectory = (Get-Location).Path
+if (-not [string]::IsNullOrWhiteSpace($InfrastructureConfigPath)) {
+    if (-not $InfrastructureOnly) { throw 'InfrastructureConfigPath requires InfrastructureOnly.' }
+    $configDirectory = [System.IO.Path]::GetFullPath($InfrastructureConfigPath, $configDirectory)
+    if (-not (Test-Path -LiteralPath $configDirectory -PathType Container)) {
+        throw "Infrastructure configuration directory '$configDirectory' was not found."
+    }
+}
+$config = Get-AlmConfig -BaseDirectory $configDirectory
+
+if ($InfrastructureOnly) {
+    $lockFile = Join-Path $configDirectory 'scriptDependencies.lock.json'
+    if (Test-Path $lockFile) {
+        $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+            if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
+        }
+        Write-Host "Using pinned infrastructure CLI versions from lock file"
+    }
+    Install-ConfiguredInfrastructureTool -Config $config
+    Write-Host "##[endgroup]"
+    return
+}
 
 if ($ForBuild) {
     $configuredCodeApps = @()
