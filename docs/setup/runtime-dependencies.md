@@ -33,9 +33,9 @@ floating selectors for later jobs.
 | --- | --- | --- |
 | `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Installs `Microsoft.PowerApps.CLI.Tool` under `HOME/.alm4dataverse/tools`. BUILD records the installed version in `scriptDependencies.lock.json`. |
 | `nodeVersion` | BUILD, IMPORT | Installs Node.js only when at least one solution configures `codeApps`. A major version accepts an installed compatible release or downloads the latest stable patch; an exact version pins it. |
-| `azureCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Requires the selected Azure CLI version on the runner. |
-| `bicepCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Requires the selected Bicep CLI version on the runner. |
-| `terraformCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | Requires the selected Terraform CLI version on the runner. |
+| `azureCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Azure CLI used by built-in infrastructure deployment. |
+| `bicepCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Bicep CLI used by built-in infrastructure deployment. |
+| `terraformCliVersion` | BUILD and DEPLOY when modules are configured | Selects the Terraform CLI used by built-in infrastructure deployment. |
 | `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Installs PowerShell Gallery modules before pipeline scripts run. Default modules must remain at or above their shared version. BUILD records the exact loaded versions in the lock file. |
 | `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Downloads exact NuGet packages under `HOME/.alm4dataverse/tools/nuget`. DEPLOY and IMPORT load the assembly for filtered placeholders such as `$(NAME \| url_encode)`. |
 

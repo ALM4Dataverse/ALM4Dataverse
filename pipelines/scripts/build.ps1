@@ -896,8 +896,11 @@ if (@($config.modules).Count -gt 0) {
     foreach ($module in @($config.modules)) {
         $modulePath = Join-Path $ArtifactStagingDirectory $module.Source
         if ($module.Type -eq 'bicep') {
-            $templatePath = if (Test-Path -LiteralPath $modulePath -PathType Leaf) {
-                $modulePath
+            $moduleItem = if (Test-Path -LiteralPath $modulePath) {
+                Get-Item -LiteralPath $modulePath -ErrorAction SilentlyContinue
+            }
+            $templatePath = if ($moduleItem -and -not $moduleItem.PSIsContainer) {
+                $moduleItem.FullName
             } else {
                 $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
                 if ($candidates.Count -ne 1) { throw "Bicep module '$($module.Source)' must be a .bicep file or contain exactly one main.bicep file." }
@@ -907,7 +910,10 @@ if (@($config.modules).Count -gt 0) {
             if ($LASTEXITCODE -ne 0) { throw "Bicep module '$($module.Source)' failed validation." }
         }
         elseif ($module.Type -eq 'terraform') {
-            if (-not (Test-Path -LiteralPath $modulePath -PathType Container)) {
+            $moduleItem = if (Test-Path -LiteralPath $modulePath) {
+                Get-Item -LiteralPath $modulePath -ErrorAction SilentlyContinue
+            }
+            if (-not $moduleItem -or -not $moduleItem.PSIsContainer) {
                 throw "Terraform module '$($module.Source)' must be a repository path to a root module directory."
             }
             $validationPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-terraform-validation-$([guid]::NewGuid().ToString('N'))"
@@ -1317,7 +1323,7 @@ $lockConfig.pacCliVersion = $resolvedPacVersion
 if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
 foreach ($tool in @(
         @{ Key = 'azureCliVersion'; Command = 'az'; Arguments = @('version', '--output', 'json'); Pattern = '"azure-cli"\s*:\s*"([^"]+)"' }
-        @{ Key = 'bicepCliVersion'; Command = 'bicep'; Arguments = @('--version'); Pattern = '^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$' }
+        @{ Key = 'bicepCliVersion'; Command = 'bicep'; Arguments = @('--version'); Pattern = 'Bicep CLI version\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)' }
         @{ Key = 'terraformCliVersion'; Command = 'terraform'; Arguments = @('version'); Pattern = 'Terraform v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)' }
     )) {
     $command = Get-Command $tool.Command -ErrorAction SilentlyContinue

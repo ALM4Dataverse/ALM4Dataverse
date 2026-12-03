@@ -152,8 +152,8 @@ function Install-ConfiguredInfrastructureTool {
         $exe = Join-Path $dir $(if ($IsWindows) { 'bicep.exe' } else { 'bicep' })
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             New-Item -ItemType Directory -Path $dir -Force | Out-Null
-            $bicepPlatform = if ($platform.OS -eq 'darwin') { 'osx' } else { $platform.OS }
-            $bicepArchitecture = if ($platform.OS -eq 'windows' -and $platform.Arch -eq 'amd64') { 'x64' } else { $platform.Arch }
+            $bicepPlatform = if ($platform.OS -eq 'windows') { 'win' } elseif ($platform.OS -eq 'darwin') { 'osx' } else { 'linux' }
+            $bicepArchitecture = if ($platform.Arch -eq 'amd64') { 'x64' } else { $platform.Arch }
             $asset = "bicep-$bicepPlatform-$bicepArchitecture$(if ($platform.OS -eq 'windows') { '.exe' })"
             $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
             Invoke-WebRequest -Uri $url -OutFile $exe -TimeoutSec 120
@@ -415,7 +415,9 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
-Install-ConfiguredInfrastructureTool -Config $config
+if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+    Install-ConfiguredInfrastructureTool -Config $config
+}
 
 function Get-PacCliInstalledPackageVersion {
     # Use the NuGet tool-list version for locking; absence/unmatched output yields

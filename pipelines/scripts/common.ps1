@@ -278,7 +278,7 @@ function Get-AlmConfig {
 
     # Load main config and merge
     $configPath = Join-Path $BaseDirectory "alm-config.psd1"
-    if (-not (Test-Path $configPath)) {
+    if (-not [System.IO.File]::Exists($configPath)) {
         Write-Host "##[error]Configuration file not found: $configPath"
         throw "alm-config.psd1 not found at $configPath"
     }
@@ -446,8 +446,13 @@ function Invoke-AlmInfrastructureModule {
         }
         $source = [string]$module.Source
         if ($module.Type -eq 'bicep') {
-            $template = if (Test-Path -LiteralPath (Join-Path $BaseDirectory $source) -PathType Leaf) {
-                Join-Path $BaseDirectory $source
+            $modulePath = Join-Path $BaseDirectory $source
+            $template = if (Test-Path -LiteralPath $modulePath -PathType Leaf) {
+                $modulePath
+            } elseif (Test-Path -LiteralPath $modulePath -PathType Container) {
+                $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
+                if ($candidates.Count -ne 1) { throw "Bicep module $moduleIndex must be a .bicep file or contain exactly one main.bicep file." }
+                $candidates[0].FullName
             } else { $source }
             if (-not (Test-Path -LiteralPath $template -PathType Leaf)) {
                 throw "Bicep module $moduleIndex template '$source' was not found in '$BaseDirectory'."
@@ -468,7 +473,15 @@ function Invoke-AlmInfrastructureModule {
             }
             $parameterFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-bicep-$([guid]::NewGuid().ToString('N')).json"
             try {
-                $module.Parameters | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $parameterFile -Encoding utf8
+                $parameterDocument = [ordered]@{
+                    '$schema' = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
+                    contentVersion = '1.0.0'
+                    parameters = [ordered]@{}
+                }
+                foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                    $parameterDocument.parameters[$parameter.Key] = [ordered]@{ value = $parameter.Value }
+                }
+                $parameterDocument | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $parameterFile -Encoding utf8
                 $arguments += @('--parameters', "@$parameterFile")
                 & az @arguments
                 if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }

@@ -12,7 +12,7 @@
     # Supports: '' (latest stable), 'prerelease', or an exact version.
     pacCliVersion = '2.16.1'
 
-    # Infrastructure command-line tools used by hooks and module deployments.
+    # Infrastructure command-line tools used by built-in module deployments.
     # Values are exact versions; BUILD records the installed versions in the lock file.
     azureCliVersion = '2.77.0'
     bicepCliVersion = '0.37.4'

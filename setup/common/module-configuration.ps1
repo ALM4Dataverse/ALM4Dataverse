@@ -239,7 +239,8 @@ function Get-SetupModuleMenuItem {
     param([Parameter()][AllowEmptyCollection()][object[]]$Modules = @())
 
     $items = [System.Collections.Generic.List[object]]::new()
-    foreach ($module in @($Modules)) {
+    for ($index = 0; $index -lt @($Modules).Count; $index++) {
+        $module = $Modules[$index]
         $label = Get-SetupModuleLabel -Module $module
         $items.Add([pscustomobject]@{
                 Label = $label
