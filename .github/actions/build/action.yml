@@ -78,7 +78,7 @@ runs:
     - name: Require generated workflows to be applied
       shell: pwsh
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-replacement-workflows.ps1" -RepositoryRoot "${{ github.workspace }}/self"
+        & "$env:GITHUB_ACTION_PATH/../common/validate-replacement-workflows.ps1" -RepositoryRoot "$env:GITHUB_WORKSPACE/self"
 
     # Branch identity drives versioning and downstream dispatch, independently of
     # source-ref checkout. A non-branch workflow ref needs an explicit branch override.
@@ -97,7 +97,7 @@ runs:
           throw "BUILD SemVer requires a branch source; selected ref type is '$($env:GITHUB_REF_TYPE)'."
         }
         . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/common.ps1"
-        $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
+        $config = Get-AlmConfig -BaseDirectory "$env:GITHUB_WORKSPACE/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber $env:BUILD_RUN_NUMBER -Provider github
         "version=$($version.Version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         "tag_name=$($version.TagName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -113,7 +113,7 @@ runs:
       working-directory: ${{ github.workspace }}/self
       run: |
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/resolvedependencycache.ps1" `
-          -BaseDirectory "${{ github.workspace }}/self" `
+          -BaseDirectory "$env:GITHUB_WORKSPACE/self" `
           -AlmScriptsRoot "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts"
 
     - name: Cache PowerShell modules
@@ -201,10 +201,10 @@ runs:
         $buildError = $null
         try {
           & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/build.ps1" `
-            -SourceDirectory "${{ github.workspace }}/self" `
+            -SourceDirectory "$env:GITHUB_WORKSPACE/self" `
             -ArtifactStagingDirectory $artifactsPath
           . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/common.ps1"
-          $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
+          $config = Get-AlmConfig -BaseDirectory "$env:GITHUB_WORKSPACE/self" -LogConfig $false
           $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber '${{ github.run_number }}' -Provider github
           Write-AlmBuildVersionInfo `
             -ArtifactsPath $artifactsPath `

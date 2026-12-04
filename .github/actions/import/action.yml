@@ -49,7 +49,7 @@ runs:
       working-directory: ${{ github.workspace }}/self
       run: |
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/resolvedependencycache.ps1" `
-          -BaseDirectory "${{ github.workspace }}/self" `
+          -BaseDirectory "$env:GITHUB_WORKSPACE/self" `
           -AlmScriptsRoot "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts"
 
     - name: Cache PowerShell modules
@@ -112,5 +112,5 @@ runs:
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/import.ps1" `
-          -SourceDirectory "${{ github.workspace }}/self" `
+          -SourceDirectory "$env:GITHUB_WORKSPACE/self" `
           -ArtifactStagingDirectory "${{ runner.temp }}/import-staging"
