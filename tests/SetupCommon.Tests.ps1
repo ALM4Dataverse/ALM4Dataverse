@@ -7869,6 +7869,22 @@ Describe 'SharePoint PnP setup configuration' {
         $data.sets[0].export | Should -BeFalse
     }
 
+    It 'preserves unknown root properties and rejects unsafe names and variables' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT-SITE-URL'
+                futureOption = 'preserve-me'
+                sets = @(@{ name = '../outside'; path = 'sharepoint/site' })
+            }
+        }
+
+        $data = ConvertTo-SetupSharePointPnpData -Configuration $configuration
+        $data.futureOption | Should -Be 'preserve-me'
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration)
+        $issues.Message | Should -Contain 'The default SharePoint site URL environment variable name is invalid.'
+        $issues.Message | Should -Contain "PnP template set '../outside' must be a safe filename-compatible name."
+    }
+
     It 'rejects duplicate names and invalid paths' {
         $configuration = [pscustomobject]@{
             SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'

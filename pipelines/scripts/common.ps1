@@ -355,7 +355,7 @@ function Get-AlmSharePointPnpConfiguration {
         if ($set -isnot [System.Collections.IDictionary]) { throw "sharepointpnp.sets[$index] must be a hashtable." }
         $name = [string]$set['name']
         $path = [string]$set['path']
-        if ([string]::IsNullOrWhiteSpace($name) -or -not $names.Add($name)) { throw "sharepointpnp.sets[$index] must have a unique non-empty name." }
+        if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or $name -match '[\\/:*?"<>|]' -or -not $names.Add($name)) { throw "sharepointpnp.sets[$index] must have a unique, safe filename-compatible name." }
         if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) { throw "SharePoint PnP set '$name' path must be a non-empty repository-relative path." }
         $variable = if ($set.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) { [string]$set.siteUrlEnvironmentVariable } else { $defaultVariable }
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "SharePoint PnP set '$name' has an invalid site URL environment variable name." }

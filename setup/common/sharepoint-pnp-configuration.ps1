@@ -32,10 +32,16 @@ function Get-SetupSharePointPnpConfiguration {
         $sets.Add($normalizedSet)
     }
 
-    return [pscustomobject]@{
+    $configuration = [pscustomobject]@{
         SiteUrlEnvironmentVariable = $defaultVariable
         Sets = @($sets)
     }
+    foreach ($key in $value.Keys) {
+        if ([string]$key -notin @('siteUrlEnvironmentVariable', 'sets')) {
+            Add-Member -InputObject $configuration -NotePropertyName ([string]$key) -NotePropertyValue $value[$key]
+        }
+    }
+    return $configuration
 }
 
 function Test-SetupSharePointPnpConfiguration {
@@ -49,6 +55,8 @@ function Test-SetupSharePointPnpConfiguration {
     $issues = [System.Collections.Generic.List[object]]::new()
     if ([string]::IsNullOrWhiteSpace($Configuration.SiteUrlEnvironmentVariable)) {
         $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = 'The default SharePoint site URL environment variable is required.' })
+    } elseif ([string]$Configuration.SiteUrlEnvironmentVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = 'The default SharePoint site URL environment variable name is invalid.' })
     }
     $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $index = 0
@@ -56,6 +64,8 @@ function Test-SetupSharePointPnpConfiguration {
         $index++
         if ([string]::IsNullOrWhiteSpace($set.name)) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set $index must have a name." })
+        } elseif ($set.name -in @('.', '..') -or $set.name -match '[\\/:*?"<>|]') {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must be a safe filename-compatible name." })
         } elseif (-not $names.Add([string]$set.name)) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set name '$($set.name)' is duplicated." })
         }
@@ -118,6 +128,11 @@ function ConvertTo-SetupSharePointPnpData {
             }
         )
     }
+    foreach ($property in $Configuration.PSObject.Properties) {
+        if ($property.Name -notin @('SiteUrlEnvironmentVariable', 'Sets')) {
+            $data[$property.Name] = $property.Value
+        }
+    }
     return $data
 }
 
@@ -173,6 +188,11 @@ function Invoke-SetupSharePointPnpEditor {
             }
         )
     }
+    foreach ($property in $Configuration.PSObject.Properties) {
+        if ($property.Name -notin @('SiteUrlEnvironmentVariable', 'Sets')) {
+            Add-Member -InputObject $current -NotePropertyName $property.Name -NotePropertyValue $property.Value
+        }
+    }
     $original = ConvertTo-Json $current -Depth 20 -Compress
     $target = $InitialEditTarget
 
@@ -204,7 +224,7 @@ function Invoke-SetupSharePointPnpEditor {
                 $set = @($current.Sets | Where-Object { [string]$_.name -ieq $name })[0]
                 if ($null -ne $set) {
                     $set.path = Read-TextWithDefault -Prompt "Repository path for '$name'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                    $set.siteUrlEnvironmentVariable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (empty uses default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $set.siteUrlEnvironmentVariable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (empty uses default)" -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                     $set.export = if ($set.export) {
                         Read-YesNo -Prompt "Export '$name' during EXPORT?"
                     } else {
