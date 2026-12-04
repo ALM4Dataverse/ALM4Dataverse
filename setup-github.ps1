@@ -1008,6 +1008,7 @@ $providerOptions = [ordered]@{
     GitHubDeploymentPromotionMode       = [string]$deploymentPromotionMode
     GitHubUseRepositoryVariablePrefix   = [bool]$useRepositoryVariablePrefix
     GitHubUseImmutableWifSubject        = [bool]$useImmutableWifSubject
+    runner                              = Get-SetupRunnerConfiguration -Configuration $existingConfiguration
 }
 
 $approvalsAvailable = if ($ApplyConfig) {

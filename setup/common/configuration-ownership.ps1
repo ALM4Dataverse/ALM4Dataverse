@@ -25,6 +25,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'GitHubUseRepositoryVariablePrefix' = 'Managed'
         'GitHubUseImmutableWifSubject'     = 'Managed'
         'azDOUseAlm4DataverseExtension'    = 'Managed'
+        'runner'                            = 'Managed'
         'branches'                         = 'Managed'
         'solutions'                        = 'Managed'
         'modules'                          = 'Managed'
@@ -82,6 +83,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'buildVersion'                = @('default', 'branches')
         'export'                      = @('parallel', 'maxParallel', 'maxConcurrentOperations')
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
+        'runner'                       = @('GitHub', 'azDO')
         'hooks'                       = @()
     }
 }

@@ -39,9 +39,10 @@ Set-Content -LiteralPath "$ArtifactsPath/terraform.tfstate" -Value 'validation s
 if ($env:TEST_DEPLOY_FAIL -eq 'true') { throw 'deployment failed' }
 '@
         $script:savedEnvironment = @{}
-        foreach ($name in @('GITHUB_WORKSPACE', 'RUNNER_TEMP', 'GITHUB_OUTPUT', 'BUILD_ENVIRONMENT_NAME', 'BUILD_BRANCH', 'TEST_BUILD_FAIL', 'TEST_DEPLOY_FAIL', 'TEST_STATE_IN_BUILD')) {
+        foreach ($name in @('GITHUB_ACTION_PATH', 'GITHUB_WORKSPACE', 'RUNNER_TEMP', 'GITHUB_OUTPUT', 'BUILD_ENVIRONMENT_NAME', 'BUILD_BRANCH', 'TEST_BUILD_FAIL', 'TEST_DEPLOY_FAIL', 'TEST_STATE_IN_BUILD')) {
             $script:savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
         }
+        $env:GITHUB_ACTION_PATH = $script:actionPath
         $env:GITHUB_WORKSPACE = $workspace
         $env:RUNNER_TEMP = $script:fixture
         $env:GITHUB_OUTPUT = Join-Path $script:fixture 'outputs.txt'

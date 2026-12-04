@@ -2103,7 +2103,7 @@ stages:
 
         $content = Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/EXPORT.yml') -Raw
         $content | Should -Match '(?m)^\s+name: shared\s*$'
-        $content | Should -Match "sharedTemplateVersion: '2'"
+        $content | Should -Match "sharedTemplateVersion: '3'"
         $content | Should -Match '(?m)^    secretVariables:\r?\n    - DataverseEnvVar_contoso_APIKey\r?\n      # nested comment\r?\n    - DataverseEnvVar_contoso_Other\s*$'
     }
 

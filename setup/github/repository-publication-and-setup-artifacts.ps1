@@ -309,6 +309,13 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
+    $script:SetupRunnerConfiguration = if ($SetupSettings -and $SetupSettings.Contains('runner')) {
+        Get-SetupRunnerConfiguration -Configuration @{ runner = $SetupSettings.runner }
+    }
+    else {
+        @{}
+    }
+
     Copy-WorkflowTemplatesToRepo `
         -SourceRoot $CopyRoot `
         -TargetRoot $RepoRoot `

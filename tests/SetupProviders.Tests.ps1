@@ -1478,7 +1478,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '2'"
+        $content | Should -Match "shared-template-version: '3'"
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
         $buildNameLine = @($content -split "`n" | Where-Object { $_ -match '^\s+build-name:' }) | Select-Object -First 1
@@ -1562,10 +1562,10 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $importContent
 
         $exportContent | Should -Match 'uses: owner/shared/.github/actions/export@stable'
-        $exportContent | Should -Match "shared-template-version: '2'"
+        $exportContent | Should -Match "shared-template-version: '3'"
         $exportContent | Should -Match 'WORKFLOW_DISPATCH_TOKEN'
         $importContent | Should -Match 'uses: owner/shared/.github/actions/import@stable'
-        $importContent | Should -Match "shared-template-version: '2'"
+        $importContent | Should -Match "shared-template-version: '3'"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
@@ -1739,7 +1739,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/BUILD.yml')
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '2'"
+        $content | Should -Match "sharedTemplateVersion: '3'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
         $deployContent = Get-Content (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml') -Raw
@@ -1747,7 +1747,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml')
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
-        $deployContent | Should -Match "sharedTemplateVersion: '2'"
+        $deployContent | Should -Match "sharedTemplateVersion: '3'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
     }

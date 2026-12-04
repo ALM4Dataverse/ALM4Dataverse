@@ -529,6 +529,11 @@ $azDevOpsAccessToken = $initialization.AzDevOpsAccessToken
 $sharedRepoName = $initialization.SharedRepoName
 $sharedRepositoryRef = $initialization.SharedRepositoryRef
 $isNewRepository = [bool]$initialization.MainRepoIsNew
+$existingConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+if ($ApplyConfig) {
+    [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
+    Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
+}
 
 if ($webMode) {
     $repositoryUrlName = [System.Uri]::EscapeDataString([string]$mainRepo.Name)
@@ -922,6 +927,7 @@ catch {
 # with branch choices intact. Earlier branch publications are not rolled back.
 $providerOptions = [ordered]@{
     azDOUseAlm4DataverseExtension = [bool]$script:useAlm4DataverseExtension
+    runner = Get-SetupRunnerConfiguration -Configuration $existingConfiguration
 }
 try {
     $postApplyAction = $null

@@ -61,10 +61,11 @@ runs:
       env:
         ALM_SHARED_TEMPLATE_VERSION: ${{ inputs.shared-template-version }}
       run: |
-        & "${{ github.action_path }}/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
+        & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
 
     # Build the explicitly selected source, not necessarily the caller workflow SHA.
-    # Action implementation paths remain github.action_path rather than self/alm.
+    # Resolve implementation paths from the container's action mount rather than
+    # the host-side action path exposed by the expression context.
     - name: Checkout source code
       uses: actions/checkout@v4
       with:
@@ -77,7 +78,7 @@ runs:
     - name: Require generated workflows to be applied
       shell: pwsh
       run: |
-        & "${{ github.action_path }}/../common/validate-replacement-workflows.ps1" -RepositoryRoot "${{ github.workspace }}/self"
+        & "$env:GITHUB_ACTION_PATH/../common/validate-replacement-workflows.ps1" -RepositoryRoot "$env:GITHUB_WORKSPACE/self"
 
     # Branch identity drives versioning and downstream dispatch, independently of
     # source-ref checkout. A non-branch workflow ref needs an explicit branch override.
@@ -95,8 +96,8 @@ runs:
         if ([string]::IsNullOrWhiteSpace($env:BUILD_BRANCH_OVERRIDE) -and $env:GITHUB_REF_TYPE -ne 'branch') {
           throw "BUILD SemVer requires a branch source; selected ref type is '$($env:GITHUB_REF_TYPE)'."
         }
-        . "${{ github.action_path }}/../../../pipelines/scripts/common.ps1"
-        $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
+        . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/common.ps1"
+        $config = Get-AlmConfig -BaseDirectory "$env:GITHUB_WORKSPACE/self" -LogConfig $false
         $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber $env:BUILD_RUN_NUMBER -Provider github
         "version=$($version.Version)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         "tag_name=$($version.TagName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
@@ -111,9 +112,9 @@ runs:
       shell: pwsh
       working-directory: ${{ github.workspace }}/self
       run: |
-        & "${{ github.action_path }}/../../../pipelines/scripts/resolvedependencycache.ps1" `
-          -BaseDirectory "${{ github.workspace }}/self" `
-          -AlmScriptsRoot "${{ github.action_path }}/../../../pipelines/scripts"
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/resolvedependencycache.ps1" `
+          -BaseDirectory "$env:GITHUB_WORKSPACE/self" `
+          -AlmScriptsRoot "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts"
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
@@ -153,13 +154,13 @@ runs:
         SELECTED_SECRETS_JSON: ${{ inputs.secrets-json }}
         RESOLVED_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
       run: |
-        & "${{ github.action_path }}/../common/resolve-prefixed-env.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-prefixed-env.ps1"
 
     - name: Validate authentication inputs
       if: inputs.environment-name != ''
       shell: pwsh
       run: |
-        & "${{ github.action_path }}/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
 
     # No client secret selects OIDC; otherwise the mapper supplies secret credentials.
     # Authentication is subscription-less because the target is Dataverse.
@@ -189,9 +190,9 @@ runs:
         BUILD_RUN_NUMBER: ${{ github.run_number }}
       run: |
         $ErrorActionPreference = 'Stop'
-        & "${{ github.action_path }}/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
         if (-not [string]::IsNullOrWhiteSpace($env:BUILD_ENVIRONMENT_NAME)) {
-          & "${{ github.action_path }}/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
+          & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         }
         $artifactsPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
         if ((Test-Path -LiteralPath $artifactsPath) -and @(Get-ChildItem -LiteralPath $artifactsPath -Force).Count -gt 0) {
@@ -199,11 +200,11 @@ runs:
         }
         $buildError = $null
         try {
-          & "${{ github.action_path }}/../../../pipelines/scripts/build.ps1" `
-            -SourceDirectory "${{ github.workspace }}/self" `
+          & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/build.ps1" `
+            -SourceDirectory "$env:GITHUB_WORKSPACE/self" `
             -ArtifactStagingDirectory $artifactsPath
-          . "${{ github.action_path }}/../../../pipelines/scripts/common.ps1"
-          $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
+          . "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/common.ps1"
+          $config = Get-AlmConfig -BaseDirectory "$env:GITHUB_WORKSPACE/self" -LogConfig $false
           $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber '${{ github.run_number }}' -Provider github
           Write-AlmBuildVersionInfo `
             -ArtifactsPath $artifactsPath `
@@ -217,7 +218,7 @@ runs:
         try {
           if (Test-Path -LiteralPath $artifactsPath -PathType Container) {
             $publishPath = Join-Path $env:RUNNER_TEMP "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
-            & "${{ github.action_path }}/../../../pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $artifactsPath -DestinationPath $publishPath
+            & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $artifactsPath -DestinationPath $publishPath
             "publish_path=$publishPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
         }
@@ -240,7 +241,7 @@ runs:
           }
 
           Write-Host '##[group]Deploying build artifacts to the BUILD validation environment'
-          & "${{ github.action_path }}/../common/deploy-build-validation.ps1" `
+          & "$env:GITHUB_ACTION_PATH/../common/deploy-build-validation.ps1" `
             -ArtifactsPath $artifactsPath `
             -EnvironmentName $env:BUILD_ENVIRONMENT_NAME `
             -BranchName $env:BUILD_BRANCH
