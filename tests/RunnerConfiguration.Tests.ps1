@@ -46,4 +46,21 @@ Describe 'Runner configuration' {
             }
         } | Should -Throw '*Unsupported runner scope*'
     }
+
+    It 'retains the Azure hosted pool when no runner configuration is provided' {
+        (Get-SetupEffectiveRunner -Provider azDO -Scope build -Configuration @{}).pool.vmImage |
+            Should -Be 'windows-2022'
+    }
+
+    It 'quotes a single GitHub runner label' {
+        Get-SetupGitHubRunsOnValue -Scope build -Configuration @{
+            GitHub = @{ default = @{ runsOn = @('Linux: x64') } }
+        } | Should -Be "runs-on: 'Linux: x64'"
+    }
+
+    It 'does not accept setup or release runner scopes' {
+        {
+            Get-SetupEffectiveRunner -Provider GitHub -Scope setup -Configuration @{}
+        } | Should -Throw
+    }
 }

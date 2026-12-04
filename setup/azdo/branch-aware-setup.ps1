@@ -139,6 +139,7 @@ function Invoke-AzDoBranchAwareSetup {
         AssetsAndHooksChanged = $false
         BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         BuildExportTuningChanged = $false
+        RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
@@ -903,12 +904,6 @@ function Invoke-AzDoBranchAwareSetup {
                 $warnings -join ' '
             }
             Action = {
-                $runnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) {
-                    $ProviderOptions['runner']
-                }
-                else {
-                    [ordered]@{}
-                }
                 $ownershipStep = [pscustomobject]@{
                     Name = 'Configuration ownership'
                     IsComplete = $true
@@ -927,12 +922,12 @@ function Invoke-AzDoBranchAwareSetup {
                     IsComplete = $true
                     IsOptional = $true
                     Summary = {
-                        Get-SetupRunnerConfigurationSummary -Configuration $runnerConfiguration
+                        Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
                     }.GetNewClosure()
                     Action = {
-                        $runnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                        $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
                             -Provider azDO `
-                            -InitialConfiguration $runnerConfiguration `
+                            -InitialConfiguration $wizardState.RunnerConfiguration `
                             -HelpDocRelativePath 'docs/config/alm-config.md' `
                             -HelpRef $ALM4DataverseRef
                     }.GetNewClosure()
@@ -946,7 +941,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                     -HelpRef $ALM4DataverseRef
                 if ($null -ne $ProviderOptions) {
-                    $ProviderOptions['runner'] = $runnerConfiguration
+                    $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
                 }
             }
         },

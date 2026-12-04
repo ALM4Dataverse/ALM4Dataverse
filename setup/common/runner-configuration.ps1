@@ -55,7 +55,7 @@ function Assert-SetupRunnerConfiguration {
         $Configuration = @{}
     }
 
-    $knownScopes = @('build', 'export', 'import', 'deployment', 'setup', 'release')
+    $knownScopes = @('build', 'export', 'import', 'deployment')
     foreach ($provider in @('GitHub', 'azDO')) {
         if (-not $Configuration.Contains($provider)) { continue }
         $providerConfiguration = $Configuration[$provider]
@@ -122,7 +122,7 @@ function Get-SetupEffectiveRunner {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter(Mandatory)][ValidateSet('GitHub', 'azDO')][string]$Provider,
-        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment', 'setup', 'release')][string]$Scope,
+        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
     )
 
@@ -141,6 +141,9 @@ function Get-SetupEffectiveRunner {
     }
 
     $effective = [ordered]@{}
+    if ($Provider -eq 'azDO') {
+        $effective['pool'] = [ordered]@{ vmImage = 'windows-2022' }
+    }
     foreach ($source in @($defaults, $override)) {
         foreach ($key in $source.Keys) {
             $effective[[string]$key] = $source[$key]
@@ -172,14 +175,14 @@ function Get-SetupGitHubRunsOnValue {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment', 'setup', 'release')][string]$Scope,
+        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
     )
 
     $effective = Get-SetupEffectiveRunner -Provider GitHub -Scope $Scope -Configuration $Configuration
     $labels = if ($effective.Contains('runsOn')) { @($effective.runsOn) } else { @('ubuntu-latest') }
     $quoted = @($labels | ForEach-Object { "'" + ([string]$_).Replace("'", "''") + "'" })
-    if ($quoted.Count -eq 1) { return "runs-on: $($quoted[0].Trim(""'""))" }
+    if ($quoted.Count -eq 1) { return "runs-on: $($quoted[0])" }
     return "runs-on: [$($quoted -join ', ')]"
 }
 
@@ -187,7 +190,7 @@ function Get-SetupGitHubContainerYaml {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment', 'setup', 'release')][string]$Scope,
+        [Parameter(Mandatory)][ValidateSet('build', 'export', 'import', 'deployment')][string]$Scope,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration = @{}
     )
 
@@ -326,14 +329,14 @@ function Invoke-SetupRunnerConfigurationEditor {
     $providerSettings['default'] = & $editRunner $(if ($providerSettings.Contains('default')) { $providerSettings.default } else { @{} })
 
     while ($true) {
-            $scopeItems = @('Build', 'Export', 'Import', 'Deployment', 'Setup', 'Release', 'Done')
+            $scopeItems = @('Build', 'Export', 'Import', 'Deployment', 'Done')
             $scopeSelection = Select-FromMenu `
                 -Title "$Provider job overrides" `
                 -Items $scopeItems `
                 -PromptGuidanceLines @('Overrides replace the matching provider default for only the selected job scope.') `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
-            if ($scopeSelection -eq 6 -or $null -eq $scopeSelection) { break }
+            if ($scopeSelection -eq 4 -or $null -eq $scopeSelection) { break }
 
             $scope = $scopeItems[$scopeSelection].ToLowerInvariant()
             $existingOverride = if ($providerSettings.Contains('jobs') -and $providerSettings.jobs.Contains($scope)) { $providerSettings.jobs[$scope] } else { @{} }

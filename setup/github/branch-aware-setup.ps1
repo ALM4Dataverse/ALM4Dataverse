@@ -157,6 +157,7 @@ function Invoke-GitHubBranchAwareSetup {
             AssetsAndHooksChanged = $false
             BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             BuildExportTuningChanged = $false
+            RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
@@ -1194,24 +1195,18 @@ function Invoke-GitHubBranchAwareSetup {
                     }
 
                     $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
-                    $runnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) {
-                        $ProviderOptions['runner']
-                    }
-                    else {
-                        [ordered]@{}
-                    }
                     $advancedSteps = @(
                         [pscustomobject]@{
                             Name = 'Configure job runners'
                             IsComplete = $true
                             IsOptional = $true
                             Summary = {
-                                Get-SetupRunnerConfigurationSummary -Configuration $runnerConfiguration
+                                Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
                             }.GetNewClosure()
                             Action = {
-                                $runnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                                $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
                                     -Provider GitHub `
-                                    -InitialConfiguration $runnerConfiguration `
+                                    -InitialConfiguration $wizardState.RunnerConfiguration `
                                     -HelpDocRelativePath 'docs/config/alm-config.md' `
                                     -HelpRef $ALM4DataverseRef
                             }.GetNewClosure()
@@ -1272,7 +1267,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -HelpDocRelativePath 'docs/config/github-secrets.md' `
                         -HelpRef $ALM4DataverseRef
                     if ($null -ne $ProviderOptions) {
-                        $ProviderOptions['runner'] = $runnerConfiguration
+                        $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
                     }
                     $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
                 }

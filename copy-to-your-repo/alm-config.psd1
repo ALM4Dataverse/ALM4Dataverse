@@ -70,7 +70,7 @@
 
     # Optional provider-specific job runner settings. Each provider has a default
     # used by every job, with optional per-job overrides. Supported job scopes are
-    # build, export, import, deployment, setup and release. Omit runner to retain
+    # build, export, import and deployment. Omit runner to retain
     # the current hosted-runner defaults.
     #
     # GitHub uses runsOn labels and an optional job container. Azure DevOps uses a

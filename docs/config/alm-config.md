@@ -78,12 +78,12 @@ you want to version.
 ### Job runners
 
 The optional `runner` setting controls where generated build, export, import,
-deployment, setup and release jobs run. It is provider-specific because GitHub
+deployment jobs run. It is provider-specific because GitHub
 Actions uses runner labels while Azure DevOps uses agent pools and demands.
 
 Each provider can define a `default`, then override only selected job scopes in
-`jobs`. Supported scopes are `build`, `export`, `import`, `deployment`, `setup`
-and `release`. A missing setting preserves the existing hosted-runner defaults.
+`jobs`. Supported scopes are `build`, `export`, `import`, and `deployment`. A
+missing setting preserves the existing hosted-runner defaults.
 
 ```powershell
 runner = @{

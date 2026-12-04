@@ -337,6 +337,10 @@ function Get-AlmSetupConfiguration {
         [void](Assert-SetupRunnerConfiguration -Configuration $RunnerConfiguration)
         $settings.runner = $RunnerConfiguration
     }
+    elseif ($ProviderOptions.Contains('runner')) {
+        [void](Assert-SetupRunnerConfiguration -Configuration $ProviderOptions.runner)
+        $settings.runner = $ProviderOptions.runner
+    }
     elseif ($null -ne $ExistingConfiguration -and $ExistingConfiguration.Contains('runner')) {
         $settings.runner = Get-SetupRunnerConfiguration -Configuration $ExistingConfiguration
     }
