@@ -34,10 +34,16 @@ Describe 'Classic Power Pages site setup helpers' {
     It 'validates the runtime contract for each site' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal/deployment-profiles') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'pages/portal/deployment-profiles/test.deployment.yml') -Value 'a: b'
         $good = @{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString(); modelVersion = 2; deploymentProfiles = @{ Test = 'test' } }
 
         @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $root -Site @($good)).Count | Should -Be 0
         Get-SetupClassicPowerPagesSiteWarning -RepositoryRoot $root -Site @($good) | Should -Be ''
+
+        $missingProfile = @{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString(); deploymentProfiles = @{ Prod = 'prod' } }
+        (Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $root -Site @($missingProfile)).Message |
+            Should -Match 'deployment-profiles/prod.deployment.yml was not found'
 
         $bad = @(
             @{ name = 'Portal'; path = 'missing'; websiteId = 'nope'; modelVersion = 3; deploymentProfiles = @{ Test = 'a/b' } }
@@ -77,8 +83,12 @@ Describe 'Classic Power Pages site setup helpers' {
         Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value "@{ classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal' }) }"
 
         @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site $null)[0]['path'] | Should -Be 'pages/portal'
-        @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site @(@{ name = 'Other'; path = 'pages/other' }))[0]['path'] | Should -Be 'pages/other'
         @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot (Join-Path $TestDrive 'nowhere') -Site $null).Count | Should -Be 0
+
+        # Edited and relocated sites keep the folders already in the committed configuration.
+        $paths = @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site @(@{ name = 'Other'; path = 'pages\other\' }, @{ name = 'Again'; path = 'pages/other' })).path
+        $paths | Should -Be @('pages\other\', 'pages/portal')
+        @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site @()).path | Should -Be @('pages/portal')
     }
 
     It 'lists unique environment names and builds setup-map items' {
@@ -264,6 +274,24 @@ Describe 'Classic Power Pages site setup prompts' {
         @($result.Issues).Count | Should -Be 0
     }
 
+    It 'does not add a site when the data-model prompt is cancelled' {
+        $root = Join-Path $TestDrive 'repo-cancel'
+        New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
+        $id = [guid]::NewGuid().ToString()
+        Mock Show-SetupClassicPowerPagesSiteTable {}
+        Mock Read-TextWithDefault { if ($Prompt -like 'Name*') { 'Portal' } else { $id } }
+        Mock Select-SetupRepositoryPath { 'pages/portal' }
+        Mock Select-FromMenu { $null }
+        Mock Read-YesNo { $false }
+
+        $result = Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @() -HelpDocRelativePath 'docs/x.md' -HelpRef 'main' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Add' })
+
+        $result.Changed | Should -BeFalse
+        @($result.Site).Count | Should -Be 0
+        Should -Invoke Read-YesNo -Times 0 -Exactly
+    }
+
     It 'edits then removes a site from the main menu and reports the change' {
         $root = Join-Path $TestDrive 'repo-edit'
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
@@ -284,7 +312,7 @@ Describe 'Classic Power Pages site setup prompts' {
     It 'leaves the list unchanged on Done and returns null when the menu is cancelled' {
         $root = Join-Path $TestDrive 'repo-done'
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
-        $site = @{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString() }
+        $site = @(Get-SetupClassicPowerPagesSiteConfiguration -Config @{ classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString() }) })[0]
         Mock Show-SetupClassicPowerPagesSiteTable {}
         # With one site the menu is Add, Edit, Remove, Done.
         Mock Select-FromMenu { 3 }

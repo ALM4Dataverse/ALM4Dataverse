@@ -2520,7 +2520,11 @@ IsOptional = $true
     }
     'classic-power-pages-sites' {
         $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
-        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'power-pages/contoso-portal') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'power-pages/contoso-portal/deployment-profiles') -Force | Out-Null
+        # The validator requires every mapped profile file, so the sample site has one for each mapping.
+        foreach ($profileName in 'default', 'test', 'prod') {
+            Set-Content -LiteralPath (Join-Path $captureRepositoryRoot "power-pages/contoso-portal/deployment-profiles/$profileName.deployment.yml") -Value 'adx_sitesetting: []'
+        }
         $site = @{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal'; websiteId = '00000000-0000-0000-0000-000000000001'; modelVersion = 1; deploymentProfiles = @{ '*' = 'default'; Test = 'test'; Prod = 'prod' } }
         Invoke-SetupClassicPowerPagesSiteEditor `
             -RepositoryRoot $captureRepositoryRoot `

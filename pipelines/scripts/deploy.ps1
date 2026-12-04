@@ -70,6 +70,30 @@ $null = @(Get-AlmDataEntry -Config $solutionsConfig)
 $solutionsConfig['modules'] = @(Get-AlmModuleConfiguration -Config $solutionsConfig)
 Write-Host "##[debug]Loaded configuration"
 
+# Resolve Power Pages content and its deployment profile before any environment change
+# (settings, hooks, infrastructure, imports) so a missing profile or site fails the
+# deployment while the target is still untouched.
+$codeSitePaths = @()
+foreach ($solutionConfig in $solutionsConfig.solutions) {
+    $codeSitePaths += @(Get-SolutionCodeSitePath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
+}
+$codeSitePaths = @($codeSitePaths | Select-Object -Unique)
+$deployEnvironmentName = [string]$env:ALM_ENVIRONMENT_NAME
+$classicSitePlans = @()
+foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig -BaseDirectory $ArtifactsPath)) {
+    if ($classicSite.DeploymentProfiles.Count -gt 0 -and [string]::IsNullOrWhiteSpace($deployEnvironmentName)) {
+        Write-Warning "ALM_ENVIRONMENT_NAME is not set, so only the '*' deployment profile entry applies to Power Pages site '$($classicSite.Name)'."
+    }
+    $classicSitePlans += [pscustomobject]@{
+        Site        = $classicSite
+        SiteRoot    = $classicSite.Path
+        ProfileName = Resolve-ClassicPowerPagesDeploymentProfile -Site $classicSite -EnvironmentName $deployEnvironmentName -SiteRoot $classicSite.Path
+    }
+}
+if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+    throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
+}
+
 $organizationSettingsContext = @{
     HookType = 'preDeploy'
     BaseDirectory = $ArtifactsPath
@@ -126,29 +150,6 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
         CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
         CodeAppPublishMethod = $codeAppPublishMethod
     }
-}
-
-# Resolve Power Pages content and its deployment profile before any import so a
-# missing profile or site fails the deployment before the environment is changed.
-$codeSitePaths = @()
-foreach ($solutionConfig in $solutionsConfig.solutions) {
-    $codeSitePaths += @(Get-SolutionCodeSitePath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
-}
-$codeSitePaths = @($codeSitePaths | Select-Object -Unique)
-$deployEnvironmentName = [string]$env:ALM_ENVIRONMENT_NAME
-$classicSitePlans = @()
-foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig -BaseDirectory $ArtifactsPath)) {
-    if ($classicSite.DeploymentProfiles.Count -gt 0 -and [string]::IsNullOrWhiteSpace($deployEnvironmentName)) {
-        Write-Warning "ALM_ENVIRONMENT_NAME is not set, so only the '*' deployment profile entry applies to Power Pages site '$($classicSite.Name)'."
-    }
-    $classicSitePlans += [pscustomobject]@{
-        Site        = $classicSite
-        SiteRoot    = $classicSite.Path
-        ProfileName = Resolve-ClassicPowerPagesDeploymentProfile -Site $classicSite -EnvironmentName $deployEnvironmentName -SiteRoot $classicSite.Path
-    }
-}
-if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
-    throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
 }
 
 Write-Host "##[section]Preparing Code App solution packages"

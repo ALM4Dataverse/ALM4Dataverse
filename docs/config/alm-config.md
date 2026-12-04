@@ -697,7 +697,7 @@ secrets rather than in the repository. DEPLOY selects the profile in this order:
 4. otherwise no profile is passed and PAC uses `default`.
 
 A mapped profile whose file is missing fails BUILD and DEPLOY before the environment is
-changed, so a site is never uploaded with values meant for another environment.
+changed (DEPLOY checks it before settings, hooks, infrastructure and imports), so a site is never uploaded with values meant for another environment.
 
 **Deletions.** PAC tracks removed content with two manifest files in the site folder:
 

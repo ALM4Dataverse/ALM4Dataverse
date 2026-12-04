@@ -184,6 +184,16 @@ Describe 'Classic Power Pages runtime helpers' {
             $script:pacCalls[0] | Should -Not -Contain '--deploymentProfile'
         }
     }
+
+    It 'resolves Power Pages sites and profiles in DEPLOY before any environment-changing step' {
+        $deploy = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'pipelines/scripts/deploy.ps1') -Raw
+        $resolved = $deploy.IndexOf('Resolve-ClassicPowerPagesDeploymentProfile -Site')
+
+        $resolved | Should -BeGreaterThan 0
+        foreach ($mutation in 'Invoke-ConfiguredOrganizationSettingMap', 'Invoke-PowerPlatformSettingMap', 'Invoke-Hook -HookType "preDeploy"', 'Invoke-AlmInfrastructureModule') {
+            $resolved | Should -BeLessThan $deploy.IndexOf($mutation)
+        }
+    }
 }
 
 Describe 'Power Pages code site helpers' {

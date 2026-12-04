@@ -28,11 +28,13 @@ function Get-SetupClassicPowerPagesSiteForPreservation {
     .SYNOPSIS
         Returns the classic site entries whose folders publication must preserve.
     .DESCRIPTION
-        A null Site means the user did not change the sites, and publication then writes
-        no classicPowerPagesSites key. The folders of the sites already in the
-        repository's alm-config.psd1 still hold local site and deployment profile edits
-        that the publication reset would discard, so they are read from the file.
-        An unreadable file yields no sites rather than blocking publication.
+        Publication resets the working tree, which would discard uncommitted site and
+        deployment profile edits. The folders of the sites already in the repository's
+        alm-config.psd1 are always preserved, together with the folders of the edited
+        list when Site is supplied, so removing or relocating a site leaves its old
+        folder alone. A null Site means the user did not change the sites, and
+        publication then writes no classicPowerPagesSites key. An unreadable file
+        contributes no existing sites rather than blocking publication.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -41,16 +43,25 @@ function Get-SetupClassicPowerPagesSiteForPreservation {
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Site
     )
 
-    if ($null -ne $Site) { return @($Site) }
+    $existing = @()
     $configPath = Join-Path $RepositoryRoot 'alm-config.psd1'
-    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return @() }
-    try {
-        return @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath $configPath))
+    if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        try {
+            $existing = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath $configPath))
+        }
+        catch {
+            Write-Verbose "Could not read classic Power Pages sites from '$configPath': $($_.Exception.Message)"
+        }
     }
-    catch {
-        Write-Verbose "Could not read classic Power Pages sites from '$configPath': $($_.Exception.Message)"
-        return @()
+
+    $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $preserved = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @($Site) + @($existing)) {
+        if ($null -eq $entry) { continue }
+        $path = ([string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'path')).Trim().Replace('\', '/').Trim('/')
+        if ($seenPaths.Add($path)) { $preserved.Add($entry) }
     }
+    return @($preserved.ToArray())
 }
 
 function Get-SetupClassicPowerPagesSiteDevEnvironmentUrl {
@@ -158,11 +169,17 @@ function Get-SetupClassicPowerPagesSiteIssue {
                 & $add 'deploymentProfiles must map environment names to profile names.'
             }
             else {
+                $siteFolder = if ($pathError) { '' } else { Join-Path $RepositoryRoot $path.Trim().Replace('\', '/').TrimEnd('/') }
                 foreach ($key in $profiles.Keys) {
                     $profileName = ([string]$profiles[$key]).Trim()
                     # Same file-stem rule as the runtime, because the name becomes <name>.deployment.yml.
                     if ([string]::IsNullOrWhiteSpace([string]$key) -or $profileName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
                         & $add "deploymentProfiles entry '$key' needs a profile name made of letters, digits, '.', '_' or '-'."
+                    }
+                    # BUILD and DEPLOY throw when a mapped profile has no file, so catch it before publishing.
+                    elseif ($siteFolder -and (Test-Path -LiteralPath $siteFolder -PathType Container) -and
+                        -not (Test-Path -LiteralPath (Join-Path (Join-Path $siteFolder 'deployment-profiles') "$profileName.deployment.yml") -PathType Leaf)) {
+                        & $add "deploymentProfiles entry '$key' maps to '$profileName', but deployment-profiles/$profileName.deployment.yml was not found in the site folder."
                     }
                 }
             }
@@ -619,11 +636,12 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
                     } while ($ok -and -not $filled)
                     if (-not $ok) { $completed = $false; break }
                 }
+                if ($completed -and -not $entry.Contains('modelVersion')) {
+                    $arguments = & $fieldArguments $entry
+                    # Backing out of the data-model prompt abandons the new site like the required fields do.
+                    if (-not (Read-SetupClassicPowerPagesSiteField -Field ModelVersion @arguments)) { $completed = $false }
+                }
                 if ($completed) {
-                    if (-not $entry.Contains('modelVersion')) {
-                        $arguments = & $fieldArguments $entry
-                        [void](Read-SetupClassicPowerPagesSiteField -Field ModelVersion @arguments)
-                    }
                     if (Read-YesNo -Prompt "Set per-environment deployment profiles for '$($entry['name'])'?" -DefaultNo) {
                         $arguments = & $fieldArguments $entry
                         [void](Read-SetupClassicPowerPagesSiteField -Field Profiles @arguments)
