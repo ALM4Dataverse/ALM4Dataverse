@@ -524,6 +524,26 @@ function Read-SetupClassicPowerPagesSiteField {
     return $true
 }
 
+function ConvertTo-SetupClassicPowerPagesSiteComparable {
+    # Rebuilds dictionaries with sorted keys so change detection ignores the enumeration
+    # order of unordered hashtables, which differs between a value and its deep copy.
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary], [object[]], [object])]
+    param([Parameter()][AllowNull()][object]$Value)
+
+    if ($Value -is [System.Collections.IDictionary]) {
+        $sorted = [ordered]@{}
+        foreach ($key in @($Value.Keys | Sort-Object { [string]$_ })) {
+            $sorted[[string]$key] = ConvertTo-SetupClassicPowerPagesSiteComparable -Value $Value[$key]
+        }
+        return $sorted
+    }
+    if ($Value -is [System.Array] -or $Value -is [System.Collections.IList]) {
+        return , @(foreach ($item in $Value) { ConvertTo-SetupClassicPowerPagesSiteComparable -Value $item })
+    }
+    return $Value
+}
+
 function Invoke-SetupClassicPowerPagesSiteEditor {
     <#
     .SYNOPSIS
@@ -556,7 +576,7 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
-    $originalText = ConvertTo-SetupPowerShellDataLiteral -Value @($Site)
+    $originalText = ConvertTo-SetupPowerShellDataLiteral -Value (ConvertTo-SetupClassicPowerPagesSiteComparable -Value @($Site))
     $current = [System.Collections.Generic.List[object]]::new()
     foreach ($entry in @($Site)) { $current.Add((Copy-SetupDataValue -Value $entry)) }
     $pendingTarget = $InitialEditTarget
@@ -582,7 +602,7 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         $issues = @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $RepositoryRoot -Site @($current))
         [pscustomobject]@{
             Site    = @($current)
-            Changed = ((ConvertTo-SetupPowerShellDataLiteral -Value @($current)) -ne $originalText)
+            Changed = ((ConvertTo-SetupPowerShellDataLiteral -Value (ConvertTo-SetupClassicPowerPagesSiteComparable -Value @($current))) -ne $originalText)
             Issues  = $issues
         }
     }

@@ -322,4 +322,14 @@ Describe 'Classic Power Pages site setup prompts' {
         Mock Select-FromMenu { $null }
         Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main' | Should -BeNullOrEmpty
     }
+
+    It 'ignores key order when deciding whether the sites changed' {
+        $root = Join-Path $TestDrive 'repo-order'
+        New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
+        $site = [ordered]@{ websiteId = [guid]::NewGuid().ToString(); path = 'pages/portal'; name = 'Portal'; deploymentProfiles = [ordered]@{ Test = 'x'; Prod = 'y' } }
+        Mock Show-SetupClassicPowerPagesSiteTable {}
+        Mock Select-FromMenu { 3 }
+
+        (Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main').Changed | Should -BeFalse
+    }
 }
