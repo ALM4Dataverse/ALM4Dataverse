@@ -736,6 +736,12 @@ environment-specific values out of the compiled bundle and read them at run time
 need PAC CLI 1.44 or later, and the repository's pinned PAC version already satisfies it.
 Do not also list the project in `assets`.
 
+The first upload creates an inactive site in the target environment. Activate it before
+the next upload to that environment: PAC updates the active site by name, but repeated
+uploads before activation can create additional inactive sites. This also applies when
+BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
+[activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
+
 ### Export Processing
 
 ```powershell
