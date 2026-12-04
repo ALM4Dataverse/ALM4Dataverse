@@ -467,6 +467,50 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
     }
 
+    It 'blocks applying invalid SharePoint PnP paths before publication' {
+        $wizardState = [pscustomobject]@{
+            SharePointPnp = [pscustomobject]@{
+                SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                Sets = @([pscustomobject]@{
+                    name = 'core'
+                    path = [System.IO.Path]::GetFullPath('outside')
+                    siteUrlEnvironmentVariable = ''
+                    export = $true
+                })
+            }
+        }
+
+        if ($Provider -eq 'GitHub') {
+            {
+                Invoke-GitHubBranchAwareSetupApply `
+                    -CloneRoot $TestDrive `
+                    -CopyRoot $TestDrive `
+                    -DefaultBranch 'main' `
+                    -ExistingSetupState $script:existingState `
+                    -SharedWorkflowRepository 'owner/shared' `
+                    -SharedWorkflowReference 'stable' `
+                    -PromotionMode 'manual-gate-tag' `
+                    -WizardState $wizardState
+            } | Should -Throw '*SharePoint PnP configuration is invalid*'
+            Should -Invoke Publish-GitHubBranchSetupChange -Times 0 -Exactly
+        }
+        else {
+            {
+                Invoke-AzDoBranchAwareSetupApply `
+                    -MainRepoWorkingRoot $TestDrive `
+                    -MainRepo ([pscustomobject]@{ Name = 'repo' }) `
+                    -DefaultBranch 'main' `
+                    -AccessToken 'test-token' `
+                    -CopyRoot $TestDrive `
+                    -SharedRepositoryName 'shared' `
+                    -SharedRepositoryRef 'main' `
+                    -UseAlm4DataverseExtension $true `
+                    -WizardState $wizardState
+            } | Should -Throw '*SharePoint PnP configuration is invalid*'
+            Should -Invoke Publish-AzDoBranchSetupChange -Times 0 -Exactly
+        }
+    }
+
     It 'includes DEV environment and publication details in the Azure preview' -Skip:($Provider -ne 'Azure DevOps') {
         $null = & $Wizard @script:wizardParameters
 

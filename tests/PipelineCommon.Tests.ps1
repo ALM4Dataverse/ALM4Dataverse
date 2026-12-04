@@ -5,6 +5,17 @@ BeforeAll {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($Area, $Operation)
     }
+    function Connect-PnPOnline {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Url,
+            [string]$ClientId,
+            [string]$Tenant,
+            [switch]$FederatedIdentity,
+            [switch]$AzureADWorkloadIdentity
+        )
+    }
 }
 
 Describe 'ALM configuration loading' {
@@ -32,6 +43,98 @@ Describe 'ALM configuration loading' {
     It 'configures the DotLiquid NuGet library for filtered placeholders' {
         $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
         $defaults.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
+}
+
+Describe 'SharePoint PnP federation' {
+    BeforeAll {
+        $script:pnpFederationEnvironmentNames = @(
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_AUTHORITY_HOST'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $script:originalPnpFederationEnvironment = @{}
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            $script:originalPnpFederationEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+    }
+
+    BeforeEach {
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        Mock Connect-PnPOnline {}
+    }
+
+    AfterEach {
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $script:originalPnpFederationEnvironment[$name])
+        }
+    }
+
+    It 'uses renewable provider-native federation in GitHub Actions' {
+        [Environment]::SetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL', 'https://token.example.test')
+        [Environment]::SetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'request-token')
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $Url -eq 'https://contoso.sharepoint.com/sites/core' -and
+                $ClientId -eq 'client-id' -and
+                $Tenant -eq 'tenant-id' -and
+                $FederatedIdentity
+        }
+    }
+
+    It 'uses provider-native federation in Azure DevOps service connection tasks' {
+        [Environment]::SetEnvironmentVariable('SYSTEM_OIDCREQUESTURI', 'https://oidc.example.test')
+        [Environment]::SetEnvironmentVariable('SYSTEM_ACCESSTOKEN', 'access-token')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_SERVICE_CONNECTION_ID', 'service-connection-id')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $ClientId -eq 'client-id' -and $Tenant -eq 'tenant-id' -and $FederatedIdentity
+        }
+    }
+
+    It 'requires an authority host for a workload identity token file' {
+        $tokenPath = Join-Path $TestDrive 'federated-token'
+        Set-Content -LiteralPath $tokenPath -Value 'token'
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        { Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core' } |
+            Should -Throw '*AZURE_AUTHORITY_HOST*'
+        Should -Invoke Connect-PnPOnline -Times 0 -Exactly
+    }
+
+    It 'uses the workload identity token file when no provider-native context is present' {
+        $tokenPath = Join-Path $TestDrive 'federated-token'
+        Set-Content -LiteralPath $tokenPath -Value 'token'
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com/')
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $Url -eq 'https://contoso.sharepoint.com/sites/core' -and $AzureADWorkloadIdentity
+        }
     }
 }
 

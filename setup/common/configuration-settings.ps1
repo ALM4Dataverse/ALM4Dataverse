@@ -249,7 +249,7 @@ function Get-SetupConfigurationSettingsSummary {
     $count = 0
     foreach ($mapName in @('organizationSettings', 'orgDbOrgSettings', 'powerPlatformSettings',
             'postDeployOrganizationSettings', 'postDeployOrgDbOrgSettings', 'postDeployPowerPlatformSettings')) {
-        if ($Settings.Contains($mapName)) { $count += @($Settings[$mapName].Keys).Count }
+        if ($null -ne $Settings -and $Settings.Contains($mapName)) { $count += @($Settings[$mapName].Keys).Count }
     }
     if ($count -eq 0) { return 'No organization or Power Platform settings configured' }
     return "$count organization/Power Platform setting(s) configured"
@@ -269,7 +269,7 @@ function Get-SetupConfigurationSettingMenuItems {
     $formatCommand = Get-SetupCommandBinding -Name Format-AlmSetupPowerShellDataValue
     foreach ($mapName in @('organizationSettings', 'orgDbOrgSettings', 'powerPlatformSettings',
             'postDeployOrganizationSettings', 'postDeployOrgDbOrgSettings', 'postDeployPowerPlatformSettings')) {
-        if (-not $Settings.Contains($mapName)) { continue }
+        if ($null -eq $Settings -or -not $Settings.Contains($mapName)) { continue }
         foreach ($name in $Settings[$mapName].Keys) {
             $value = & $formatCommand -Value $Settings[$mapName][$name]
             $menuItems += [pscustomobject]@{

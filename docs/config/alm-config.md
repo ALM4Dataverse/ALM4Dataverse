@@ -1196,12 +1196,27 @@ automatically, so they do not need to be repeated in `assets`.
 The provider environment must define the selected variable for each EXPORT or
 DEPLOY target. Azure DevOps values belong in the target variable group; GitHub
 values belong in the target environment or repository variable configuration.
-The workflow must also provide Azure workload identity federation through
-`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE`.
-Missing or empty variables fail the operation without logging their values.
-The workflow also needs the `PnP.PowerShell` module; add a pinned
-`'PnP.PowerShell'` entry to `scriptDependencies` so BUILD records and later
-EXPORT, DEPLOY, and IMPORT runs install the same version.
+GitHub Actions must allow the workflow to request an ID token (`id-token:
+write`) and provide `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. PnP PowerShell
+requests fresh GitHub federation assertions as needed. Azure DevOps can use its
+provider-native federation context when available; the workload-identity file
+fallback requires `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, and `AZURE_AUTHORITY_HOST`. For Azure public cloud, set
+`AZURE_AUTHORITY_HOST` to `https://login.microsoftonline.com/`. Any token-file
+producer must refresh the assertion during long-running provisioning.
+
+The Entra application also needs SharePoint permissions; Dataverse access
+alone is not sufficient. For templates using all handlers, grant the SharePoint
+application permission `Sites.FullControl.All` and admin consent. If using
+`Sites.Selected`, grant the permission and separately assign the application
+appropriate access (normally `FullControl`) on every target site. Handlers that
+use Microsoft Graph may need additional Graph application permissions; grant
+only the permissions required by the handlers in use.
+
+The workflow also needs `PnP.PowerShell` 3.2.0 or later for renewable,
+provider-native federation. Add a pinned `'PnP.PowerShell'` entry to
+`scriptDependencies` so BUILD records and later EXPORT, DEPLOY, and IMPORT runs
+install the same version.
 
 Guided setup can edit these settings with the
 [SharePoint PnP templates step](../setup/sharepoint-pnp.md).
@@ -1337,7 +1352,7 @@ PowerShell modules required by the scripts, with optional version pinning.
 
 ```powershell
 scriptDependencies = @{
-    'PnP.PowerShell' = '2.12.1'     # Specific version
+    'PnP.PowerShell' = '3.2.0'      # Minimum for provider-native federation
     'PSFramework'    = ''           # Latest stable
     'MyModule'       = 'prerelease' # Latest prerelease
 }
@@ -1347,7 +1362,7 @@ scriptDependencies = @{
 
 - Empty string (`''`): Installs the latest stable version
 - `'prerelease'`: Installs the latest prerelease version
-- Specific version (e.g., `'2.12.1'` or `'1.0.0-beta.1'`): Installs that exact version
+- Specific version (e.g., `'3.2.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
 The build writes the exact loaded module versions and installed PAC version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 

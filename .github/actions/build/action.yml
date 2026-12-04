@@ -175,21 +175,6 @@ runs:
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
 
-    - name: Prepare Azure workload identity token for SharePoint PnP
-      if: inputs.environment-name != '' && env.AZURE_CLIENT_SECRET == ''
-      shell: pwsh
-      env:
-        ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
-        ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
-      run: |
-        $tokenPath = Join-Path $env:RUNNER_TEMP 'azure-federated-token'
-        $response = Invoke-RestMethod `
-          -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" `
-          -Headers @{ Authorization = "Bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" }
-        Set-Content -LiteralPath $tokenPath -Value $response.value -NoNewline
-        "AZURE_FEDERATED_TOKEN_FILE=$tokenPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-        "AZURE_AUTHORITY_HOST=https://login.microsoftonline.com/" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
     # Keep module installation, connection, build and validation in one pwsh process:
     # loaded modules/default Dataverse connection cannot cross action step boundaries.
     # Metadata records checked-out HEAD, while connection-reference JSON becomes

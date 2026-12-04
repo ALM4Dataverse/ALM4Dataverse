@@ -138,6 +138,15 @@ Describe 'Infrastructure module setup configuration' {
 }
 
 Describe 'Configuration settings menu entries' {
+    It 'handles null settings with an empty summary and add entry' {
+        Get-SetupConfigurationSettingsSummary -Settings $null |
+            Should -Be 'No organization or Power Platform settings configured'
+
+        $items = @(Get-SetupConfigurationSettingMenuItems -Settings $null)
+        $items | Should -HaveCount 1
+        $items[0].Target.Kind | Should -Be 'AddConfigurationSetting'
+    }
+
     It 'lists configured settings as selectable edit targets' {
         $settings = Get-SetupConfigurationSettingMaps -Configuration @{
             organizationSettings = @{ isemailmonitoringallowed = '$ORG_EMAIL_MONITORING' }
@@ -7905,6 +7914,21 @@ Describe 'SharePoint PnP setup configuration' {
 
         $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
         $issues.Message | Should -Contain "PnP template set name 'CORE' is duplicated."
+        $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
+    }
+
+    It 'rejects rooted paths without a repository root' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @([ordered]@{
+                name = 'core'
+                path = [System.IO.Path]::GetFullPath('outside')
+                siteUrlEnvironmentVariable = ''
+                export = $true
+            })
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration)
         $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
     }
 

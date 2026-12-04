@@ -757,6 +757,11 @@ function Invoke-GitHubBranchAwareSetupApply {
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{}
     )
 
+    $pnpConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SharePointPnp'
+    if ($null -ne $pnpConfiguration) {
+        Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $CloneRoot
+    }
+
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
     $branchStates = @($WizardState.BranchStates)

@@ -266,6 +266,11 @@ function Invoke-AzDoBranchAwareSetupApply {
         [Parameter()][switch]$ApplyConfig
     )
 
+    $pnpConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'SharePointPnp'
+    if ($null -ne $pnpConfiguration) {
+        Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $MainRepoWorkingRoot
+    }
+
     $branchStates = @($WizardState.BranchStates)
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $branchStates
     $buildValidationEnabled = $buildValidationEnvironments.Count -gt 0

@@ -16,10 +16,20 @@ setting. Add a set when the repository contains templates for another site.
 
 ![SharePoint PnP template set menu](./screenshots/sharepoint-pnp-editor.png)
 
-EXPORT and DEPLOY use the existing Azure workload identity federation
-credentials. The provider environment must expose `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE`; no SharePoint site
-credentials are stored in the repository configuration.
+GitHub Actions uses provider-native federation and needs workflow permission
+`id-token: write`, plus `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. For Azure
+DevOps, use its native federation context when available, or provide a
+refreshable `AZURE_FEDERATED_TOKEN_FILE` with `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, and `AZURE_AUTHORITY_HOST` (`https://login.microsoftonline.com/`
+for Azure public cloud). Do not use a one-time assertion file for long-running
+provisioning. Use PnP.PowerShell 3.2.0 or later.
+
+The Entra application also needs SharePoint permissions, not just Dataverse
+access. `Sites.FullControl.All` with admin consent supports templates using all
+handlers. If you use `Sites.Selected`, separately grant the application
+appropriate access to every target site. Some handlers may also need Graph
+application permissions. See the [full configuration and permissions
+reference](../config/alm-config.md#sharepoint-pnp-template-sets).
 
 For the configuration reference and CI variable requirements, see
 [SharePoint PnP template sets](../config/alm-config.md#sharepoint-pnp-template-sets).
