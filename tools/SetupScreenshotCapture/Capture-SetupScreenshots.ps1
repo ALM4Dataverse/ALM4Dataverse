@@ -1137,9 +1137,13 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'sharepoint-pnp-editor'
             Provider = 'common'
-            ExpectedText = 'SharePoint PnP templates'
+            ExpectedText = 'Default site URL variable: SHAREPOINT_SITE_URL'
             Rows = 36
             Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+            )
+            WebWaitText = 'Default site URL variable: SHAREPOINT_SITE_URL'
         },
         [pscustomobject]@{
             Name = 'sharepoint-pnp-default-variable'
@@ -1147,6 +1151,10 @@ function Get-CaptureScene {
             ExpectedText = 'Default SharePoint site URL environment variable'
             Rows = 32
             Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+            )
+            WebWaitText = 'Default SharePoint site URL environment variable'
         },
         [pscustomobject]@{
             Name = 'sharepoint-pnp-add-set'
@@ -1154,13 +1162,34 @@ function Get-CaptureScene {
             ExpectedText = 'Template set name'
             Rows = 32
             Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+            )
+            WebWaitText = 'Template set name'
+        },
+        [pscustomobject]@{
+            Name = 'sharepoint-pnp-set-name'
+            Provider = 'common'
+            ExpectedText = 'Template set name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+            )
+            WebWaitText = 'Template set name'
         },
         [pscustomobject]@{
             Name = 'sharepoint-pnp-set'
             Provider = 'common'
             ExpectedText = "Repository path for 'core-site'"
             Rows = 32
-            Interactions = @()
+            Interactions = @([pscustomobject]@{ WaitForText = 'Template set name'; Input = "`r" })
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+                [ordered]@{ waitText = 'Template set name'; timeoutMs = 15000 }
+                [ordered]@{ press = 'Enter' }
+            )
+            WebWaitText = "Repository path for 'core-site'"
         },
         [pscustomobject]@{
             Name = 'configuration-settings-menu'
@@ -2203,20 +2232,24 @@ if ($captureMode -eq 'Web') {
     [Console]::Out.Flush()
 }
 
-function Invoke-CaptureDataPrompt {
-    param([Parameter(Mandatory)][scriptblock]$Action)
+function Invoke-CaptureEditorPrompt {
+    param(
+        [Parameter(Mandatory)][scriptblock]$Action,
+        [Parameter()][string]$StepName = 'Configure data',
+        [Parameter()][string]$StepSummary = '1 entry: contoso_setting -> data/contoso_setting'
+    )
 
-    $dataPromptSteps = @(
+    $editorPromptSteps = @(
         [pscustomobject]@{
-            Name = 'Configure data'
-            Summary = '1 entry: contoso_setting -> data/contoso_setting'
+            Name = $StepName
+            Summary = $StepSummary
             IsComplete = $true
             Action = $Action
         }
     )
     Invoke-SetupWizard `
         -Title 'GitHub Actions ALM4Dataverse setup' `
-        -Steps $dataPromptSteps `
+        -Steps $editorPromptSteps `
         -PreviewAction {} `
         -ApplyAction {} | Out-Null
 }
@@ -2759,7 +2792,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     { $_ -in @('assets-and-hooks-menu', 'assets-and-hooks-editor', 'assets-and-hooks-asset-source', 'assets-and-hooks-hook-stage') } {
         $captureAssetRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-assets'
@@ -2771,7 +2804,7 @@ IsOptional = $true
             Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1', 'scripts/preDeploy.ps1') }
         }
     }
-    { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set') } {
+    { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $captureSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
         sharepointpnp = @{
             siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
@@ -2816,11 +2849,11 @@ IsOptional = $true
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
     }
-    { $_ -in @('sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set') } {
+    { $_ -in @('sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
         $initialEditTarget = switch ($scene) {
             'sharepoint-pnp-default-variable' { [pscustomobject]@{ Kind = 'DefaultVariable' } }
             'sharepoint-pnp-add-set' { [pscustomobject]@{ Kind = 'Add' } }
-            'sharepoint-pnp-set' { [pscustomobject]@{ Kind = 'Set'; Name = 'core-site' } }
+            { $_ -in @('sharepoint-pnp-set-name', 'sharepoint-pnp-set') } { [pscustomobject]@{ Kind = 'Set'; Name = 'core-site'; Index = 0 } }
             default { $null }
         }
         $action = {
@@ -2830,7 +2863,9 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/config/alm-config.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') {
+            Invoke-CaptureEditorPrompt -Action $action -StepName 'Configure SharePoint PnP templates' -StepSummary '1 template set; default URL variable SHAREPOINT_SITE_URL'
+        } else { & $action }
     }
     'assets-and-hooks-editor' {
         Invoke-SetupDeploymentAssetAndHookEditor `
@@ -2880,7 +2915,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     'data-entry-fetchxml' {
         $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
@@ -2891,7 +2926,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     'data-entry-fetchxml-error' {
         $sampleFetchXml = "<fetch>`n  <entity name=`"queue`">`n    <attribute name=`"name`" />`n  </entity>`n</fetch>"
@@ -2903,7 +2938,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     'data-entry-text' {
         $action = {
@@ -2912,7 +2947,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     'data-entry-menu' {
         $sampleTables = @(
@@ -2935,7 +2970,7 @@ IsOptional = $true
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }
-        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
     { $_ -in @('data-entry-add', 'data-entry-edit') } {
         $dataEntry = @{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }

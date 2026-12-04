@@ -7957,4 +7957,48 @@ Describe 'SharePoint PnP setup configuration' {
         $result.Configuration.Sets[0].name | Should -Be 'new-site'
         $result.Configuration.Sets[0].export | Should -BeTrue
     }
+
+    It 'renames invalid and duplicate sets by their menu index' {
+        Mock Write-Section {}
+        $script:requestedSharePointPnpSetName = 'safe-name'
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            if ($Prompt -eq 'Template set name') { return $script:requestedSharePointPnpSetName }
+            return $DefaultValue
+        }
+        Mock Read-YesNo { $true }
+        Mock Select-FromMenu { $null }
+
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = '../outside'; path = 'sharepoint/first'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'core'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'CORE'; path = 'sharepoint/duplicate'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+        $initialMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $configuration)
+        $initialMenuItems[1].Label | Should -Match '^Set 1 - \.\./outside:'
+        $initialMenuItems[3].Target.Index | Should -Be 2
+
+        $firstEdit = Invoke-SetupSharePointPnpEditor `
+            -Configuration $configuration `
+            -InitialEditTarget $initialMenuItems[1].Target `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $script:requestedSharePointPnpSetName = 'renamed-core'
+        $secondMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $firstEdit.Configuration)
+        $secondEdit = Invoke-SetupSharePointPnpEditor `
+            -Configuration $firstEdit.Configuration `
+            -InitialEditTarget $secondMenuItems[3].Target `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $secondEdit.Configuration.Sets[0].name | Should -Be 'safe-name'
+        $secondEdit.Configuration.Sets[1].name | Should -Be 'core'
+        $secondEdit.Configuration.Sets[2].name | Should -Be 'renamed-core'
+        $secondEdit.Issues | Should -HaveCount 0
+    }
 }

@@ -11,8 +11,10 @@ are supplied by the target Azure DevOps variable group or GitHub environment at
 EXPORT and DEPLOY time. The default site URL variable is
 `SHAREPOINT_SITE_URL`; an individual template set can override it.
 
-Select a template set to change its path, URL variable override, or EXPORT
-setting. Add a set when the repository contains templates for another site.
+Select a numbered template set to rename it or change its path, URL variable
+override, or EXPORT setting. The number distinguishes sets if their names are
+already duplicated, so setup can repair an invalid configuration. Add a set
+when the repository contains templates for another site.
 
 ![SharePoint PnP template set menu](./screenshots/sharepoint-pnp-editor.png)
 

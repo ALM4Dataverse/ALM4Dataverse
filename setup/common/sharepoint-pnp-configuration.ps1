@@ -167,13 +167,15 @@ function Get-SetupSharePointPnpMenuItems {
             Target = [pscustomobject]@{ Kind = 'DefaultVariable' }
         }
     )
+    $setIndex = 0
     foreach ($set in @($Configuration.Sets)) {
+        $setIndex++
         $variable = if ([string]::IsNullOrWhiteSpace($set.siteUrlEnvironmentVariable)) { $Configuration.SiteUrlEnvironmentVariable } else { $set.siteUrlEnvironmentVariable }
         $items += [pscustomobject]@{
-            Label = "$($set.name): $($set.path) [$variable; export $($set.export)]"
+            Label = "Set $setIndex - $($set.name): $($set.path) [$variable; export $($set.export)]"
             Depth = 1
             Icon = 'package'
-            Target = [pscustomobject]@{ Kind = 'Set'; Name = [string]$set.name }
+            Target = [pscustomobject]@{ Kind = 'Set'; Name = [string]$set.name; Index = $setIndex - 1 }
         }
     }
     $items += [pscustomobject]@{
@@ -224,6 +226,7 @@ function Invoke-SetupSharePointPnpEditor {
         if ($null -ne $target) {
             $kind = [string](Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Kind')
             $name = [string](Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Name')
+            $setIndex = Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Index'
             $target = $null
             if ($kind -eq 'DefaultVariable') {
                 $current.SiteUrlEnvironmentVariable = Read-TextWithDefault -Prompt 'Default SharePoint site URL environment variable' -DefaultValue $current.SiteUrlEnvironmentVariable -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
@@ -242,8 +245,30 @@ function Invoke-SetupSharePointPnpEditor {
                 continue
             }
             if ($kind -eq 'Set') {
-                $set = @($current.Sets | Where-Object { [string]$_.name -ieq $name })[0]
+                $set = if ($null -ne $setIndex -and [int]$setIndex -ge 0 -and [int]$setIndex -lt $current.Sets.Count) {
+                    $current.Sets[[int]$setIndex]
+                } else {
+                    $null
+                }
                 if ($null -ne $set) {
+                    $requestedName = Read-TextWithDefault -Prompt 'Template set name' -DefaultValue ([string]$set.name) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $invalidName = [string]::IsNullOrWhiteSpace($requestedName) -or
+                        $requestedName -in @('.', '..') -or
+                        $requestedName -match '[\\/:*?"<>|]'
+                    if (-not $invalidName) {
+                        for ($candidateIndex = 0; $candidateIndex -lt $current.Sets.Count; $candidateIndex++) {
+                            if ($candidateIndex -ne [int]$setIndex -and [string]$current.Sets[$candidateIndex].name -ieq $requestedName) {
+                                $invalidName = $true
+                                break
+                            }
+                        }
+                    }
+                    if ($invalidName) {
+                        Write-Host "Template set name '$requestedName' is invalid or already used." -ForegroundColor Red
+                    } else {
+                        $set.name = $requestedName
+                        $name = $requestedName
+                    }
                     $set.path = Read-TextWithDefault -Prompt "Repository path for '$name'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                     $variable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (Enter keeps current; type --clear-- to use default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                     $set.siteUrlEnvironmentVariable = if ($variable -eq '--clear--') { '' } else { $variable }

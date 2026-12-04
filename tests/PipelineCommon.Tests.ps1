@@ -16,6 +16,15 @@ BeforeAll {
             [switch]$AzureADWorkloadIdentity
         )
     }
+    function Get-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Out,
+            [string[]]$Handlers,
+            [switch]$Force
+        )
+    }
 }
 
 Describe 'ALM configuration loading' {
@@ -134,6 +143,66 @@ Describe 'SharePoint PnP federation' {
 
         Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
             $Url -eq 'https://contoso.sharepoint.com/sites/core' -and $AzureADWorkloadIdentity
+        }
+    }
+}
+
+Describe 'SharePoint PnP export path safety' {
+    It 'rejects linked template paths before connecting or exporting' {
+        $sourceDirectory = Join-Path $TestDrive 'repository'
+        New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
+        Mock Assert-CodeAppPathHasNoReparsePoint { throw 'linked path rejected' }
+        Mock Connect-AlmSharePointPnpSite {}
+
+        $sets = @([pscustomobject]@{
+            Name = 'core'
+            Path = 'sharepoint/core'
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Export = $true
+        })
+
+        { Invoke-AlmSharePointPnpExport -Sets $sets -SourceDirectory $sourceDirectory } |
+            Should -Throw '*linked path rejected*'
+
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 1 -Exactly -ParameterFilter {
+            $BaseDirectory -eq $sourceDirectory -and
+                $Path -eq [System.IO.Path]::GetFullPath((Join-Path $sourceDirectory 'sharepoint/core')) -and
+                $PathLabel -eq "SharePoint PnP set 'core' path"
+        }
+        Should -Invoke Connect-AlmSharePointPnpSite -Times 0 -Exactly
+    }
+
+    It 'checks the XML output path before exporting' {
+        $sourceDirectory = Join-Path $TestDrive 'output-path-repository'
+        New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
+        $expectedOutputPath = Join-Path $sourceDirectory 'sharepoint/core/core.xml'
+        $previousSiteUrl = [Environment]::GetEnvironmentVariable('SHAREPOINT_SITE_URL')
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        Mock Assert-CodeAppPathHasNoReparsePoint { $Path }
+        Mock Connect-AlmSharePointPnpSite {}
+        Mock Get-PnPSiteTemplate {}
+
+        $sets = @([pscustomobject]@{
+            Name = 'core'
+            Path = 'sharepoint/core'
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Export = $true
+        })
+
+        try {
+            Invoke-AlmSharePointPnpExport -Sets $sets -SourceDirectory $sourceDirectory
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', $previousSiteUrl)
+        }
+
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 3 -Exactly
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $expectedOutputPath -and
+                $PathLabel -eq "SharePoint PnP set 'core' output path"
+        }
+        Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly -ParameterFilter {
+            $Out -eq $expectedOutputPath -and $Force
         }
     }
 }

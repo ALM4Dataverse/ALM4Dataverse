@@ -436,10 +436,15 @@ function Invoke-AlmSharePointPnpExport {
     )
 
     foreach ($set in @($Sets | Where-Object Export)) {
-        Connect-AlmSharePointPnpSite -SiteUrl ([Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable))
-        $setPath = Join-Path $SourceDirectory $set.Path
+        $sourceRoot = [System.IO.Path]::GetFullPath($SourceDirectory)
+        $setPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $set.Path))
+        $setPathLabel = "SharePoint PnP set '$($set.Name)' path"
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
         New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
         $outputPath = Join-Path $setPath "$($set.Name).xml"
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $outputPath -PathLabel "SharePoint PnP set '$($set.Name)' output path"
+        Connect-AlmSharePointPnpSite -SiteUrl ([Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable))
         Write-Host "Exporting SharePoint PnP template set '$($set.Name)'"
         Get-PnPSiteTemplate -Out $outputPath -Handlers All -Force
     }
@@ -1987,6 +1992,8 @@ function Assert-CodeAppPathHasNoReparsePoint {
         Trusted repository or code app root.
     .PARAMETER Path
         Existing path that must remain on ordinary filesystem directories.
+    .PARAMETER PathLabel
+        Human-readable path description used in validation errors.
     .OUTPUTS
         The normalized path when no reparse point is found.
     #>
@@ -1995,7 +2002,8 @@ function Assert-CodeAppPathHasNoReparsePoint {
         [Parameter(Mandatory = $true)]
         [string]$BaseDirectory,
         [Parameter(Mandatory = $true)]
-        [string]$Path
+        [string]$Path,
+        [Parameter()][string]$PathLabel = 'Code app path'
     )
 
     $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
@@ -2004,12 +2012,12 @@ function Assert-CodeAppPathHasNoReparsePoint {
         [System.IO.Path]::DirectorySeparatorChar
     if (-not $targetPath.StartsWith($basePrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
         -not $targetPath.Equals($basePath, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Code app path '$Path' must stay within '$BaseDirectory'."
+        throw "$PathLabel '$Path' must stay within '$BaseDirectory'."
     }
 
     $baseItem = Get-Item -LiteralPath $basePath -Force -ErrorAction Stop
     if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Code app path '$Path' uses a linked or reparse base directory '$basePath'."
+        throw "$PathLabel '$Path' uses a linked or reparse base directory '$basePath'."
     }
 
     $relativePath = [System.IO.Path]::GetRelativePath($basePath, $targetPath)
@@ -2019,7 +2027,7 @@ function Assert-CodeAppPathHasNoReparsePoint {
         if (Test-Path -LiteralPath $currentPath) {
             $item = Get-Item -LiteralPath $currentPath -Force -ErrorAction Stop
             if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Code app path '$Path' contains a linked or reparse path component '$currentPath'."
+                throw "$PathLabel '$Path' contains a linked or reparse path component '$currentPath'."
             }
         }
     }
