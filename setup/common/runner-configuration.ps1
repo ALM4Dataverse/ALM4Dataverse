@@ -218,14 +218,29 @@ function Invoke-SetupRunnerConfigurationEditor {
         if ($InitialConfiguration.Contains($initialProvider)) {
             $configuration[$initialProvider] = [ordered]@{}
             foreach ($key in $InitialConfiguration[$initialProvider].Keys) {
-                $configuration[$initialProvider][$key] = $InitialConfiguration[$initialProvider][$key]
+                $configuration[$initialProvider][$key] = Copy-RunnerValue -Value $InitialConfiguration[$initialProvider][$key]
             }
         }
     }
 
     function ConvertTo-RunnerList {
         param([string]$Value)
-        @($Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        return @($Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+
+    function Copy-RunnerValue {
+        param($Value)
+        if ($Value -is [System.Collections.IDictionary]) {
+            $copy = [ordered]@{}
+            foreach ($key in $Value.Keys) {
+                $copy[[string]$key] = Copy-RunnerValue -Value $Value[$key]
+            }
+            return $copy
+        }
+        if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+            return @($Value | ForEach-Object { Copy-RunnerValue -Value $_ })
+        }
+        return $Value
     }
 
     function Get-RunnerContainerImage {
@@ -238,9 +253,22 @@ function Invoke-SetupRunnerConfigurationEditor {
 
     function Edit-RunnerContainerImage {
         param([System.Collections.IDictionary]$Runner, [string]$ExistingImage)
+        if (-not [string]::IsNullOrWhiteSpace($ExistingImage)) {
+            $imageAction = Select-FromMenu `
+                -Title 'Container image' `
+                -Items @('Keep current image', 'Change image', 'Remove image') `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            if ($imageAction -eq 0) {
+                $Runner['container'] = [ordered]@{ image = $ExistingImage }
+                return
+            }
+            if ($imageAction -eq 2) {
+                return
+            }
+        }
         $image = Read-TextWithDefault `
             -Prompt 'Container image (optional; leave blank for no container)' `
-            -DefaultValue $ExistingImage `
             -AllowEmpty `
             -PromptGuidanceLines @('Use a fully qualified image reference, for example ghcr.io/example/runner:1.0.') `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
@@ -305,15 +333,35 @@ function Invoke-SetupRunnerConfigurationEditor {
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
             $demandsText = if ($existingPool.Contains('demands')) { @($existingPool.demands) -join ', ' } else { '' }
-            $demands = Read-TextWithDefault `
-                -Prompt 'Agent demands (comma-separated, optional)' `
-                -DefaultValue $demandsText `
-                -AllowEmpty `
-                -PromptGuidanceLines @('For example: Agent.OS -equals Linux, npm -equals true.') `
-                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                -PromptGuidanceRef $HelpRef
             $runner['pool'] = [ordered]@{ name = $poolName }
-            $demandList = ConvertTo-RunnerList -Value $demands
+            $demandList = @()
+            if (-not [string]::IsNullOrWhiteSpace($demandsText)) {
+                $demandAction = Select-FromMenu `
+                    -Title 'Agent demands' `
+                    -Items @('Keep current demands', 'Change demands', 'Remove demands') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($demandAction -eq 0) {
+                    $demandList = @(ConvertTo-RunnerList -Value $demandsText)
+                }
+                elseif ($demandAction -eq 1) {
+                    $demands = Read-TextWithDefault `
+                        -Prompt 'Agent demands (comma-separated)' `
+                        -PromptGuidanceLines @('For example: Agent.OS -equals Linux, npm -equals true.') `
+                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                        -PromptGuidanceRef $HelpRef
+                    $demandList = @(ConvertTo-RunnerList -Value $demands)
+                }
+            }
+            else {
+                $demands = Read-TextWithDefault `
+                    -Prompt 'Agent demands (comma-separated, optional)' `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @('For example: Agent.OS -equals Linux, npm -equals true.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                $demandList = @(ConvertTo-RunnerList -Value $demands)
+            }
             if ($demandList.Count -gt 0) { $runner.pool['demands'] = $demandList }
         }
         Edit-RunnerContainerImage -Runner $runner -ExistingImage (Get-RunnerContainerImage -Runner $Existing)
