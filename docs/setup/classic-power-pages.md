@@ -76,8 +76,8 @@ variables on the runner, so keep secrets out of the files.
 
 Setup does not create or edit these files, but it helps to know what they do:
 
-- `manifest.yml` in the site folder tracks what was deleted. Keep it in source control;
+- `.portalconfig/manifest.yml` in the site folder tracks what was deleted. Keep it in source control;
   `pac pages upload` applies it in every environment.
-- The per-environment `*-manifest.yml` file records the state of the last DEV export.
+- The per-environment `.portalconfig/<environment-host>-manifest.yml` file records the state of the last DEV export.
   EXPORT keeps it committed so unattended exports can notice deletions, and BUILD leaves
   it out of the build artifact.

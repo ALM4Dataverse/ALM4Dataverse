@@ -17,9 +17,10 @@
     exported after solutions are unpacked and versioned, before the postExport hook.
 
     Each classicPowerPagesSites entry is downloaded with pac pages download after the
-    solutions. The download updates manifest.yml (the record of deleted site content)
-    and the per-environment *-manifest.yml; commit both so later exports detect
-    deletions, and keep the deployment-profiles folder, which PAC does not write.
+    solutions. The download updates .portalconfig/manifest.yml (the record of deleted site
+    content) and the per-environment .portalconfig/<host>-manifest.yml; commit both so
+    later exports detect deletions, and keep the deployment-profiles folder, which PAC
+    does not write.
     Inline mappings redirect unpacked components to their configured source paths
     without running buildCommand entries. Old/new comparison packages use the same
     mappings; Git change detection includes mapped source paths inside the repository.

@@ -2444,10 +2444,11 @@ function Copy-ClassicPowerPagesSiteContent {
         Copies a downloaded Power Pages site into a BUILD artifact.
     .DESCRIPTION
         Keeps everything PAC needs to apply the site to any environment, including
-        deployment-profiles and the delete-tracking manifest.yml. The per-environment
-        <org-url>-manifest.yml in the site root is not copied: it describes the export
+        deployment-profiles and the delete-tracking .portalconfig/manifest.yml. PAC keeps
+        its manifests in the .portalconfig folder of the site root. The per-environment
+        .portalconfig/<org-host>-manifest.yml is not copied: it describes the export
         environment's state and would make uploads to that environment skip changed
-        content. Files with the same suffix deeper in the site are real content and are kept.
+        content. Files with the same suffix elsewhere in the site are real content and are kept.
         Linked or reparse paths fail instead of being followed out of the repository.
     #>
     param(
@@ -2463,6 +2464,7 @@ function Copy-ClassicPowerPagesSiteContent {
     }
     New-Item -ItemType Directory -Path $DestinationPath -Force | Out-Null
 
+    $portalConfigPath = Join-Path $sourceRoot '.portalconfig'
     foreach ($item in @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -Force)) {
         if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
             throw "Power Pages site content contains a linked or reparse path '$($item.FullName)'."
@@ -2474,7 +2476,7 @@ function Copy-ClassicPowerPagesSiteContent {
         if (-not $item.PSIsContainer -and
             $item.Name -like '*-manifest.yml' -and
             $item.Name -ne 'manifest.yml' -and
-            $item.DirectoryName -eq $sourceRoot.TrimEnd('\', '/')) {
+            $item.DirectoryName -eq $portalConfigPath) {
             continue
         }
         $target = Join-Path $DestinationPath $relativePath
@@ -2542,13 +2544,13 @@ function Export-ClassicPowerPagesSite {
         to pac pages upload). The download therefore runs in a scratch folder and its
         child folder is copied over the site root.
 
-        PAC owns the delete tracking: manifest.yml accumulates records removed in the
-        environment since the previous download, which relies on the committed
-        environment manifest from that previous download. When the site root already
-        exists, a second download runs over a copy of it so PAC sees that history; the
-        first download only reveals the child folder name. The deployment-profiles
-        folder and manifest.yml are not part of the download, so they are kept if the
-        overwrite removed them.
+        PAC owns the delete tracking: .portalconfig/manifest.yml accumulates records
+        removed in the environment since the previous download, which relies on the
+        committed .portalconfig/<org-host>-manifest.yml from that previous download.
+        When the site root already exists, a second download runs over a copy of it so
+        PAC sees that history; the first download only reveals the child folder name.
+        The deployment-profiles folder is not part of the downloaded content, so it is
+        kept if the overwrite removed it.
     .PARAMETER Site
         Site object from Get-AlmClassicPowerPagesSite.
     .PARAMETER EnvironmentUrl
@@ -2593,17 +2595,15 @@ function Export-ClassicPowerPagesSite {
             $seedParent = Join-Path $scratchRoot 'seeded'
             $seedSite = Join-Path $seedParent $downloaded.Name
             New-Item -ItemType Directory -Path $seedSite -Force | Out-Null
-            Copy-Item -Path (Join-Path $Site.Path '*') -Destination $seedSite -Recurse -Force
+            foreach ($child in @(Get-ChildItem -LiteralPath $Site.Path -Force)) {
+                Copy-Item -LiteralPath $child.FullName -Destination $seedSite -Recurse -Force
+            }
             $downloaded = & $downloadSite $seedParent
         }
 
         New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
-        $keepExisting = @('deployment-profiles')
-        if (-not (Test-Path -LiteralPath (Join-Path $downloaded.FullName 'manifest.yml'))) {
-            $keepExisting += 'manifest.yml'
-        }
         foreach ($existing in @(Get-ChildItem -LiteralPath $Site.Path -Force)) {
-            if ($existing.Name -in $keepExisting) {
+            if ($existing.Name -eq 'deployment-profiles') {
                 continue
             }
             Remove-Item -LiteralPath $existing.FullName -Recurse -Force
@@ -2624,7 +2624,7 @@ function Publish-ClassicPowerPagesSite {
     .DESCRIPTION
         Runs pac pages upload with the resolved deployment profile. The artifact has
         no environment manifest, so PAC performs a full upload and applies the
-        records listed in manifest.yml as deletions in this environment.
+        records listed in .portalconfig/manifest.yml as deletions in this environment.
     .PARAMETER ProfileName
         Deployment profile from Resolve-ClassicPowerPagesDeploymentProfile, or empty
         for PAC's default profile.

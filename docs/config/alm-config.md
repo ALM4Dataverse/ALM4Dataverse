@@ -672,13 +672,12 @@ solutions have been exported and before configuration data and the `postExport` 
 PAC downloads into a folder named after the site, so EXPORT downloads into a temporary
 folder and copies the result into `path`. When `path` already has content, EXPORT first
 downloads a copy of it, so PAC sees the previous environment manifest and can record
-deletions. The deployment profile folder is not produced by PAC, so EXPORT keeps it, and
-restores `manifest.yml` if the download removed it. The downloaded files are committed
-with the other exported changes.
+deletions. The deployment profile folder is not produced by PAC, so EXPORT keeps it. The
+downloaded files are committed with the other exported changes.
 
 **Build and deploy.** BUILD copies each site folder into the artifact, including
-`deployment-profiles` and `manifest.yml`, but without the per-environment
-`*-manifest.yml` files. DEPLOY runs `pac pages upload` against the target environment
+`deployment-profiles` and `.portalconfig/manifest.yml`, but without the per-environment
+`.portalconfig/*-manifest.yml` file. DEPLOY runs `pac pages upload` against the target environment
 after solutions are imported and published, and before configuration data and the
 `postDeploy` hook. Deployment does not pass `--forceUploadAll`: without an environment
 manifest PAC already uploads everything.
@@ -699,21 +698,22 @@ secrets rather than in the repository. DEPLOY selects the profile in this order:
 A mapped profile whose file is missing fails BUILD and DEPLOY before the environment is
 changed (DEPLOY checks it before settings, hooks, infrastructure and imports), so a site is never uploaded with values meant for another environment.
 
-**Deletions.** PAC tracks removed content with two manifest files in the site folder:
+**Deletions.** PAC tracks removed content with two manifest files in the `.portalconfig`
+folder of the site folder:
 
-- `manifest.yml` records the records and files deleted in the development
+- `.portalconfig/manifest.yml` records the records and files deleted in the development
   environment. Commit it. It applies to every upload, so each environment removes the
   same content.
-- `<environment-url>-manifest.yml` records what PAC last downloaded from or uploaded to
-  that environment. Microsoft suggests keeping it out of source control. ALM4Dataverse
+- `.portalconfig/<environment-host>-manifest.yml` records what PAC last downloaded from or
+  uploaded to that environment. Microsoft suggests keeping it out of source control. ALM4Dataverse
   EXPORT runs in a fresh checkout, so it needs the development environment's file from
   the previous export to detect what you deleted since. Commit that one file, and do not
   add `*-manifest.yml` to `.gitignore`. BUILD never copies the per-environment manifest
   into the artifact, so every deployment is a complete upload plus the deletions listed in
-  `manifest.yml`.
+  `.portalconfig/manifest.yml`.
 
 To delete content: run EXPORT first so the repository is current, delete the content in
-the development environment, then run EXPORT again so `manifest.yml` records the
+the development environment, then run EXPORT again so `.portalconfig/manifest.yml` records the
 deletion. The next BUILD and DEPLOY remove it from the other environments.
 
 > [!NOTE]

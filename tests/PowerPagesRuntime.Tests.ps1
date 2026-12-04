@@ -84,10 +84,12 @@ Describe 'Classic Power Pages runtime helpers' {
     }
 
     Context 'Copy-ClassicPowerPagesSiteContent' {
-        It 'keeps manifest.yml and profiles but drops environment manifests' {
+        It 'keeps .portalconfig/manifest.yml and profiles but drops environment manifests' {
             $source = Join-Path $script:root 'pages/portal'
-            Set-Content -LiteralPath (Join-Path $source 'manifest.yml') -Value 'deleted'
-            Set-Content -LiteralPath (Join-Path $source 'org.crm-manifest.yml') -Value 'state'
+            New-Item -ItemType Directory -Path (Join-Path $source '.portalconfig') | Out-Null
+            Set-Content -LiteralPath (Join-Path $source '.portalconfig/manifest.yml') -Value 'deleted'
+            Set-Content -LiteralPath (Join-Path $source '.portalconfig/org.crm.dynamics.com-manifest.yml') -Value 'state'
+            Set-Content -LiteralPath (Join-Path $source '.portalconfig/portallanguage.yml') -Value 'language'
             Set-Content -LiteralPath (Join-Path $source 'deployment-profiles/prod.deployment.yml') -Value ''
             New-Item -ItemType Directory -Path (Join-Path $source 'web-pages') | Out-Null
             Set-Content -LiteralPath (Join-Path $source 'web-pages/home.yml') -Value 'page'
@@ -95,23 +97,24 @@ Describe 'Classic Power Pages runtime helpers' {
             $destination = Join-Path $script:root 'artifact/pages/portal'
             Copy-ClassicPowerPagesSiteContent -SourcePath $source -DestinationPath $destination
 
-            Test-Path (Join-Path $destination 'manifest.yml') | Should -BeTrue
+            Test-Path (Join-Path $destination '.portalconfig/manifest.yml') | Should -BeTrue
+            Test-Path (Join-Path $destination '.portalconfig/portallanguage.yml') | Should -BeTrue
             Test-Path (Join-Path $destination 'deployment-profiles/prod.deployment.yml') | Should -BeTrue
             Test-Path (Join-Path $destination 'web-pages/home.yml') | Should -BeTrue
-            Test-Path (Join-Path $destination 'org.crm-manifest.yml') | Should -BeFalse
+            Test-Path (Join-Path $destination '.portalconfig/org.crm.dynamics.com-manifest.yml') | Should -BeFalse
         }
 
-        It 'only drops environment manifests in the site root' {
+        It 'only drops environment manifests in the .portalconfig folder' {
             $source = Join-Path $script:root 'pages/portal'
-            New-Item -ItemType Directory -Path (Join-Path $source 'web-files') -Force | Out-Null
+            New-Item -ItemType Directory -Path (Join-Path $source 'web-files'), (Join-Path $source '.portalconfig') -Force | Out-Null
             Set-Content -LiteralPath (Join-Path $source 'web-files/example-manifest.yml') -Value 'content'
-            Set-Content -LiteralPath (Join-Path $source 'org.crm-manifest.yml') -Value 'state'
+            Set-Content -LiteralPath (Join-Path $source '.portalconfig/org.crm.dynamics.com-manifest.yml') -Value 'state'
 
             $destination = Join-Path $script:root 'artifact/pages/portal'
             Copy-ClassicPowerPagesSiteContent -SourcePath $source -DestinationPath $destination
 
             Test-Path (Join-Path $destination 'web-files/example-manifest.yml') | Should -BeTrue
-            Test-Path (Join-Path $destination 'org.crm-manifest.yml') | Should -BeFalse
+            Test-Path (Join-Path $destination '.portalconfig/org.crm.dynamics.com-manifest.yml') | Should -BeFalse
         }
     }
 
@@ -125,9 +128,10 @@ Describe 'Classic Power Pages runtime helpers' {
             }
         }
 
-        It 'downloads into a scratch child folder, seeds the second download with the existing site and keeps profiles and manifest.yml' {
-            Set-Content -LiteralPath (Join-Path $script:site.Path 'manifest.yml') -Value 'deleted'
-            Set-Content -LiteralPath (Join-Path $script:site.Path 'org.crm-manifest.yml') -Value 'previous state'
+        It 'downloads into a scratch child folder, seeds the second download with the existing site and keeps profiles' {
+            New-Item -ItemType Directory -Path (Join-Path $script:site.Path '.portalconfig') | Out-Null
+            Set-Content -LiteralPath (Join-Path $script:site.Path '.portalconfig/manifest.yml') -Value 'deleted'
+            Set-Content -LiteralPath (Join-Path $script:site.Path '.portalconfig/org.crm.dynamics.com-manifest.yml') -Value 'previous state'
             Set-Content -LiteralPath (Join-Path $script:site.Path 'deployment-profiles/prod.deployment.yml') -Value 'p'
             Set-Content -LiteralPath (Join-Path $script:site.Path 'old-page.yml') -Value 'stale'
             Mock Invoke-PacPagesCommand {
@@ -136,9 +140,9 @@ Describe 'Classic Power Pages runtime helpers' {
                 $child = Join-Path $parent 'Contoso Portal'
                 New-Item -ItemType Directory -Path $child -Force | Out-Null
                 # PAC records the previous state only when the folder it overwrites already holds it.
-                $seeded = Test-Path -LiteralPath (Join-Path $child 'org.crm-manifest.yml')
+                $seeded = Test-Path -LiteralPath (Join-Path $child '.portalconfig/org.crm.dynamics.com-manifest.yml')
                 Set-Content -LiteralPath (Join-Path $child 'home.yml') -Value "seeded=$seeded"
-                Remove-Item -LiteralPath (Join-Path $child 'manifest.yml'), (Join-Path $child 'old-page.yml') -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath (Join-Path $child 'old-page.yml') -Force -ErrorAction SilentlyContinue
             }
 
             Export-ClassicPowerPagesSite -Site $script:site -EnvironmentUrl 'https://dev.example.invalid'
@@ -150,7 +154,6 @@ Describe 'Classic Power Pages runtime helpers' {
             (Get-Content -LiteralPath (Join-Path $script:site.Path 'home.yml') -Raw).Trim() | Should -Be 'seeded=True'
             Test-Path (Join-Path $script:site.Path 'old-page.yml') | Should -BeFalse
             Test-Path (Join-Path $script:site.Path 'Contoso Portal') | Should -BeFalse
-            Test-Path (Join-Path $script:site.Path 'manifest.yml') | Should -BeTrue
             Test-Path (Join-Path $script:site.Path 'deployment-profiles/prod.deployment.yml') | Should -BeTrue
         }
 

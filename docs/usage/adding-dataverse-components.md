@@ -298,7 +298,7 @@ Two kinds of Power Pages content are supported besides what travels in solutions
   data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with
   `pac pages download`, BUILD packs the folder, and DEPLOY runs `pac pages upload` using
   a deployment profile chosen for the target environment. Commit the site folder,
-  including `manifest.yml` and the development environment's `*-manifest.yml`, so
+  including `.portalconfig/manifest.yml` and the development environment's `.portalconfig/*-manifest.yml`, so
   deletions you make in development reach the other environments. See
   [Classic Power Pages sites](../config/alm-config.md#classic-power-pages-sites) for the
   format, per-environment profiles and the delete-and-export workflow.

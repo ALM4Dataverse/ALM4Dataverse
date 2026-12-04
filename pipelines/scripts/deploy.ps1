@@ -40,7 +40,7 @@
     with PAC after customizations are published. A classic site uses the deployment
     profile that deploymentProfiles maps to ALM_ENVIRONMENT_NAME (then '*', then a
     profile named after the lower-cased environment). The artifact holds no
-    environment manifest, so PAC uploads everything and applies manifest.yml
+    environment manifest, so PAC uploads everything and applies .portalconfig/manifest.yml
     deletions to the target. Deployment-time inputs: DATAVERSE_URL (set by connect.ps1)
     and the optional ALM_ENVIRONMENT_NAME.
 .EXAMPLE
@@ -318,7 +318,7 @@ foreach ($codeSitePath in $codeSitePaths) {
 foreach ($plan in $classicSitePlans) {
     Write-Host "##[group]Uploading classic Power Pages site '$($plan.Site.Name)'"
     $profileText = if ($plan.ProfileName) { "deployment profile '$($plan.ProfileName)'" } else { 'the PAC default deployment profile' }
-    Write-Host "Using $profileText. Records listed in manifest.yml are deleted from this environment."
+    Write-Host "Using $profileText. Records listed in .portalconfig/manifest.yml are deleted from this environment."
     Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
     Write-Host "##[endgroup]"
 }
