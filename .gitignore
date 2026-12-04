@@ -366,3 +366,6 @@ FodyWeavers.xsd
 
 # Setup E2E recordings and the local configuration with real identifiers
 tools/SetupE2e/config.local.psd1
+
+# Local infrastructure validation fixtures
+.local-validation-tmp/

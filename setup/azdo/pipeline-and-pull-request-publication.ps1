@@ -350,6 +350,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -370,7 +371,8 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SolutionCheckerSettings $SolutionCheckerSettings `
         -RuntimeDependencies $RuntimeDependencies `
         -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
-        -BuildExportTuning $BuildExportTuning | Out-Null
+        -BuildExportTuning $BuildExportTuning `
+        -Modules $Modules | Out-Null
 
     Update-AzDoBuildPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
@@ -453,6 +455,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -591,6 +594,7 @@ function Publish-AzDoBranchSetupChange {
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
+            -Modules $Modules `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

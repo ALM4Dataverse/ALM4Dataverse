@@ -37,6 +37,8 @@ stages:
         displayName: 'Build'
         timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
         variables:
+          - name: BuildSnapshotStarted
+            value: 'false'
           # The branch map is authoritative when present. The fallback variable and
           # group are emitted only for an empty map, so a branch entry can never
           # duplicate the fallback group or redefine its variable.
@@ -182,6 +184,7 @@ stages:
 
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
 
+              Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/build.ps1" `
                 -SourceDirectory "$(Pipeline.Workspace)/self" `
                 -ArtifactStagingDirectory "$(Build.ArtifactStagingDirectory)"
@@ -202,6 +205,7 @@ stages:
         - ${{ if or(eq(parameters.buildEnvironmentName, ''), ne(convertToJson(parameters.buildValidationEnvironments), '{}')) }}:
           - pwsh: |
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild
+              Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/build.ps1" `
                 -SourceDirectory "$(Pipeline.Workspace)/self" `
                 -ArtifactStagingDirectory "$(Build.ArtifactStagingDirectory)"
@@ -225,6 +229,24 @@ stages:
               -SourceCommit "$(Build.SourceVersion)"
           displayName: 'Record BUILD version metadata'
 
+        # Capture even a failed partial build, but never publish an incomplete copy.
+        # The validation deployment below uses the original staging tree instead.
+        - pwsh: |
+            $ErrorActionPreference = 'Stop'
+            $source = '$(Build.ArtifactStagingDirectory)'
+            if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+              throw "BUILD produced no artifact staging directory: '$source'."
+            }
+            $destination = Join-Path $env:AGENT_TEMPDIRECTORY "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
+            & "$(Pipeline.Workspace)/alm/pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $source -DestinationPath $destination
+            Write-Host "##vso[task.setvariable variable=PublishPath;isOutput=true]$destination"
+            $baselinePath = Join-Path $env:AGENT_TEMPDIRECTORY "alm-build-baseline-$([guid]::NewGuid().ToString('N'))"
+            Write-Host "##vso[task.setvariable variable=BaselinePath;isOutput=true]$baselinePath"
+            Write-Host "##vso[task.setvariable variable=Ready;isOutput=true]true"
+          name: snapshot
+          displayName: 'Snapshot BUILD artifacts before validation'
+          condition: and(always(), eq(variables['BuildSnapshotStarted'], 'true'))
+
         # Baseline resolution sets a runtime variable, so downloading uses a task
         # condition rather than a compile-time template expression.
         - ${{ if or(ne(parameters.buildEnvironmentName, ''), ne(convertToJson(parameters.buildValidationEnvironments), '{}')) }}:
@@ -239,14 +261,14 @@ stages:
                 -AccessToken $env:SYSTEM_ACCESSTOKEN `
                 -BranchName "$(Build.SourceBranch)"
             displayName: 'Resolve BUILD validation baseline'
-            condition: and(succeeded(), ne(variables['BuildValidationEnvironmentName'], ''))
+            condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Pipeline.Workspace)/self'
             env:
               SYSTEM_ACCESSTOKEN: $(System.AccessToken)
 
           - task: DownloadPipelineArtifact@2
             displayName: 'Download BUILD validation baseline artifacts'
-            condition: and(succeeded(), ne(variables['BuildValidationEnvironmentName'], ''), ne(variables['BuildValidationBaselineBuildId'], ''))
+            condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''), ne(variables['BuildValidationBaselineBuildId'], ''))
             inputs:
               buildType: 'specific'
               project: '$(System.TeamProject)'
@@ -254,7 +276,7 @@ stages:
               buildVersionToDownload: 'specific'
               pipelineId: '$(BuildValidationBaselineBuildId)'
               artifactName: 'artifacts'
-              targetPath: '$(Pipeline.Workspace)/build-validation-baseline'
+              targetPath: '$(snapshot.BaselinePath)'
 
           - pwsh: |
               $ErrorActionPreference = 'Stop'
@@ -305,28 +327,69 @@ stages:
                 $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
               }
 
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
-
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+              $candidateConfig = Get-AlmConfig -BaseDirectory "$(Build.ArtifactStagingDirectory)" -LogConfig $false
+              $candidateHasModules = $null -ne $candidateConfig.modules -and @($candidateConfig.modules).Count -gt 0
               $baselineBuildId = '$(BuildValidationBaselineBuildId)'
+              $baselineHasModules = $false
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
-                $baselineArtifactsPath = '$(Pipeline.Workspace)/build-validation-baseline'
+                $baselineArtifactsPath = '$(snapshot.BaselinePath)'
                 $baselineDeployScript = Join-Path $baselineArtifactsPath 'alm/pipelines/scripts/deploy.ps1'
                 if (-not (Test-Path -LiteralPath $baselineDeployScript)) {
                   throw "Downloaded baseline run '$baselineBuildId' does not contain the expected deployment script."
                 }
+                # Read both bundled configurations: the baseline may predate the
+                # current helpers and may have different module declarations.
+                $baselineConfig = Import-PowerShellDataFile -Path (Join-Path $baselineArtifactsPath 'alm-config.psd1')
+                $baselineHasModules = $null -ne $baselineConfig.modules -and @($baselineConfig.modules).Count -gt 0
+                $baselineDefaultsPath = Join-Path $baselineArtifactsPath 'alm/alm-config-defaults.psd1'
+                if (Test-Path -LiteralPath $baselineDefaultsPath -PathType Leaf) {
+                  $baselineDefaults = Import-PowerShellDataFile -Path $baselineDefaultsPath
+                  $baselineHasModules = $baselineHasModules -or
+                    ($null -ne $baselineDefaults.modules -and @($baselineDefaults.modules).Count -gt 0)
+                }
+                if ($baselineHasModules) {
+                  # Use the baseline's CLI lock without reloading its PowerShell
+                  # dependencies into the candidate's existing process.
+                  Push-Location $baselineArtifactsPath
+                  try {
+                    & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -InfrastructureOnly
+                  }
+                  finally {
+                    Pop-Location
+                  }
+                }
+              }
+
+              # Authenticate with the current helper even for older baselines that
+              # do not contain it. Module-free deployments do not require Azure CLI.
+              if ($baselineHasModules -or $candidateHasModules) {
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+              }
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
+
+              if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {
                 Write-Host "##[section]Deploying baseline BUILD run $baselineBuildId to the BUILD validation environment"
                 & $baselineDeployScript -ArtifactsPath $baselineArtifactsPath
               }
 
+              if ($baselineHasModules -and $candidateHasModules) {
+                # Restore the candidate's CLI lock after deploying the baseline.
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -InfrastructureOnly
+                & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+              }
               Write-Host '##[section]Deploying candidate build artifacts to the BUILD validation environment'
               & "$(Build.ArtifactStagingDirectory)/alm/pipelines/scripts/deploy.ps1" `
                 -ArtifactsPath "$(Build.ArtifactStagingDirectory)"
             displayName: 'Deploy baseline and candidate to BUILD validation environment'
-            condition: and(succeeded(), ne(variables['BuildValidationEnvironmentName'], ''))
+            condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Build.ArtifactStagingDirectory)'
             env:
               ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
+                AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+                AZURE_TENANT_ID: $(AZURE_TENANT_ID)
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+                AZURE_FEDERATED_TOKEN_FILE: $(AZURE_FEDERATED_TOKEN_FILE)
               ${{ if ne(parameters.useAlm4DataverseExtension, true) }}:
                 AZURE_CLIENT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.ApplicationId)
                 AZURE_TENANT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.TenantId)
@@ -334,17 +397,17 @@ stages:
               ${{ each secretVariable in parameters.secretVariables }}:
                 ${{ secretVariable }}: $(${{ secretVariable }})
 
-        # Preserve checker diagnostics even when build/validation fails. Publishing
-        # on failure does not make that artifact a successful deployable release.
+        # Publish only a completed pre-validation snapshot, including partial build
+        # diagnostics after failure. Failed builds are not deployable releases.
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Artifacts'
-          condition: succeededOrFailed()
+          condition: and(always(), eq(variables['snapshot.Ready'], 'true'))
           inputs:
-            targetPath: '$(Build.ArtifactStagingDirectory)'
+            targetPath: '$(snapshot.PublishPath)'
             artifact: 'artifacts'
 
         - pwsh: |
-            if (Test-Path "$(Build.ArtifactStagingDirectory)/solution-check") {
+            if (Test-Path "$(snapshot.PublishPath)/solution-check") {
               Write-Host "##vso[task.setvariable variable=HasSolutionCheckReport]true"
               Write-Host "Solution check report folder detected."
             } else {
@@ -352,13 +415,13 @@ stages:
               Write-Host "No solution check report folder found."
             }
           displayName: 'Detect Solution Check Report'
-          condition: succeededOrFailed()
+          condition: and(always(), eq(variables['snapshot.Ready'], 'true'))
 
         - task: PublishPipelineArtifact@1
           displayName: 'Publish Solution Check Report'
-          condition: and(succeededOrFailed(), eq(variables['HasSolutionCheckReport'], 'true'))
+          condition: and(always(), eq(variables['snapshot.Ready'], 'true'), eq(variables['HasSolutionCheckReport'], 'true'))
           inputs:
-            targetPath: '$(Build.ArtifactStagingDirectory)/solution-check'
+            targetPath: '$(snapshot.PublishPath)/solution-check'
             artifact: 'solution-check-report'
 
         # Successful builds alone get version tags. A rerun may reuse a tag only

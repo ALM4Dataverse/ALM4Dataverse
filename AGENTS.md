@@ -63,11 +63,11 @@ setup output and application `AGENTS.md` files link to them.
 
 Keep [Automated Setup](docs/setup/automated-setup.md) focused on the basic first-run
 journey for both providers. The quickstarts take readers through the first deployment.
-Link optional and advanced choices to [Advanced Guided Setup](docs/setup/advanced-setup.md),
-existing focused guides, or configuration references instead of adding detailed prompt
-catalogs to the main guide. Keep important prerequisites, security warnings, side effects,
-and recovery information easy to find. Use expandable sections for optional detail when
-helpful, but do not hide essential steps or safety warnings inside them.
+Link optional and advanced choices to the focused guides in `docs/setup/`, or configuration
+references instead of adding detailed prompt catalogs to the main guide. Keep important
+prerequisites, security warnings, side effects, and recovery information easy to find.
+Use expandable sections for optional detail when helpful, but do not hide essential steps
+or safety warnings inside them.
 
 Maintain a generated screenshot for every guided setup step, whether or not it appears
 in a guide. Add capture scenes for new steps and update affected scenes and screenshots

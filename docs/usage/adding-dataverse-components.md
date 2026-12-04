@@ -4,6 +4,8 @@ Use this guide to get common Dataverse components into an ALM4Dataverse release.
 For the full solution configuration reference, see [Solutions](../config/alm-config.md#solutions). For export, build, and
 deployment behavior, see [Exporting changes](exporting-changes.md),
 [Building releases](building-releases.md), and [Deploying](deploying.md).
+For Azure resources used by your application, see
+[Adding Azure resources](adding-azure-resources.md).
 
 ## Organization-Wide Settings
 

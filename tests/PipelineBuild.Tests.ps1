@@ -26,12 +26,204 @@ public static class AlmBuildMappingTestCapture
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($Verb, $Operation, [Parameter(ValueFromRemainingArguments = $true)][string[]]$RemainingArguments)
     }
+    function az {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester supplies the arguments.')]
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    }
+    function terraform {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester supplies the arguments.')]
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    }
     function Invoke-CodeAppTestNpm {
         $global:LASTEXITCODE = 0
     }
     function Register-AlmSolutionContent {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($RepositoryPath, $SolutionName, $Version, $Fingerprint)
+    }
+}
+
+Describe 'Module configuration validation' {
+    BeforeEach {
+        $script:savedModuleEnvironment = $env:ALM_TEST_MODULE_PARAMETER
+        $script:savedScopeEnvironment = @{
+            sub = $env:sub
+            rg = $env:rg
+        }
+        $env:ALM_TEST_MODULE_PARAMETER = $null
+        $env:sub = 'test-subscription'
+        $env:rg = 'test-resource-group'
+    }
+
+    AfterEach {
+        $env:ALM_TEST_MODULE_PARAMETER = $script:savedModuleEnvironment
+        foreach ($name in $script:savedScopeEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedScopeEnvironment[$name])
+        }
+    }
+
+    It 'resolves module parameters from present environment variables including empty values' {
+        $env:ALM_TEST_MODULE_PARAMETER = ''
+
+        $modules = @(Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'bicep'
+                        path = 'infrastructure/main.bicep'
+                        scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }
+                        parameters = @{ location = 'ALM_TEST_MODULE_PARAMETER' }
+                    }
+                )
+            })
+
+        $modules.Count | Should -Be 1
+        $modules[0].Type | Should -Be 'bicep'
+        $modules[0].Source | Should -Be 'infrastructure/main.bicep'
+        $modules[0].Parameters.location | Should -Be ''
+        $modules[0].Scope.subscriptionId | Should -Be 'test-subscription'
+        $modules[0].Scope.resourceGroup | Should -Be 'test-resource-group'
+    }
+
+    It 'fails when a deployment scope environment variable is absent' {
+        $env:sub = $null
+
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'bicep'
+                        path = 'infrastructure/main.bicep'
+                        scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }
+                    }
+                )
+            }
+        } | Should -Throw "*scope 'subscriptionId' requires missing environment variable 'sub'*"
+    }
+
+    It 'fails when a declared parameter environment variable is absent' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'terraform'
+                        path = 'infrastructure/terraform'
+                        scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                        parameters = @{ subscription_id = 'ALM_TEST_MODULE_PARAMETER' }
+                    }
+                )
+            }
+        } | Should -Throw "*missing environment variable 'ALM_TEST_MODULE_PARAMETER'*"
+    }
+
+    It 'fails invalid module declarations before build work starts' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(@{ type = 'bicep'; source = 'one'; path = 'two' })
+            }
+        } | Should -Throw '*only one of source or path*'
+    }
+
+    It 'rejects Terraform parameters reserved for the declared deployment scope' {
+        {
+            Get-AlmModuleConfiguration -Config @{
+                modules = @(
+                    @{
+                        type = 'terraform'
+                        path = 'infrastructure/terraform'
+                        scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                        parameters = @{ alm_scope_type = 'ALM_SCOPE_TYPE' }
+                    }
+                )
+            }
+        } | Should -Throw "*parameter 'alm_scope_type' is reserved*"
+    }
+}
+
+Describe 'Infrastructure module deployment' {
+    It 'passes Bicep scope and parameters through a temporary deployment file' {
+        $modulePath = Join-Path $TestDrive 'main.bicep'
+        Set-Content -LiteralPath $modulePath -Value 'targetScope = ''resourceGroup'''
+        function bicep {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester replaces this command.')]
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+        }
+        Mock bicep {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            if ($Arguments[0] -ne 'build' -or $Arguments[-1] -ne '--stdout') { throw 'Unexpected Bicep invocation.' }
+            $global:LASTEXITCODE = 0
+            '{"parameters":{"location":{"type":"string"}},"resources":[]}'
+        }
+        $script:azArguments = @()
+        $script:bicepParameters = $null
+        Mock az {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            $script:azArguments = @($Arguments)
+            $parameterPath = $Arguments[[array]::IndexOf($Arguments, '--parameters') + 1].Substring(1)
+            $script:bicepParameters = Get-Content -LiteralPath $parameterPath -Raw | ConvertFrom-Json -AsHashtable
+            $global:LASTEXITCODE = 0
+        }
+
+        Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @(
+            [pscustomobject]@{
+                Type = 'bicep'
+                IsPath = $true
+                Source = 'main.bicep'
+                Scope = @{ type = 'resourceGroup'; subscriptionId = 'subscription'; resourceGroup = 'resource-group' }
+                Parameters = @{ location = 'westeurope' }
+            }
+        )
+
+        $script:azArguments | Should -Contain '--subscription'
+        $script:azArguments | Should -Contain 'subscription'
+        $script:azArguments | Should -Contain '--resource-group'
+        $script:azArguments | Should -Contain 'resource-group'
+        $script:bicepParameters.parameters.location.value | Should -Be 'westeurope'
+        Should -Invoke bicep -Times 1 -Exactly
+        $parameterArgument = @($script:azArguments | Where-Object { $_ -like '@*.json' })
+        $parameterArgument.Count | Should -Be 1
+        Test-Path -LiteralPath $parameterArgument[0].Substring(1) | Should -BeFalse
+    }
+
+    It 'passes Terraform scope through reserved variables and restores the process environment' {
+        $modulePath = Join-Path $TestDrive 'terraform'
+        New-Item -ItemType Directory -Path $modulePath | Out-Null
+        $savedTenant = $env:AZURE_TENANT_ID
+        $savedScope = $env:TF_VAR_alm_scope_type
+        $script:terraformEnvironment = @()
+        Mock terraform {
+            param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+            $script:terraformEnvironment += [pscustomobject]@{
+                Command = [string]$Arguments[0]
+                Tenant = $env:ARM_TENANT_ID
+                Scope = $env:TF_VAR_alm_scope_type
+                Subscription = $env:TF_VAR_alm_subscription_id
+            }
+            $global:LASTEXITCODE = 0
+        }
+
+        try {
+            $env:AZURE_TENANT_ID = 'tenant-id'
+            $env:TF_VAR_alm_scope_type = 'original'
+            Invoke-AlmInfrastructureModule -BaseDirectory $TestDrive -Modules @(
+                [pscustomobject]@{
+                    Type = 'terraform'
+                    IsPath = $true
+                    Source = 'terraform'
+                    Scope = @{ type = 'subscription'; subscriptionId = 'subscription'; location = 'westeurope' }
+                    Parameters = @{}
+                }
+            )
+
+            $script:terraformEnvironment | Should -HaveCount 2
+            @($script:terraformEnvironment | ForEach-Object Tenant) | Should -Be @('tenant-id', 'tenant-id')
+            @($script:terraformEnvironment | ForEach-Object Scope) | Should -Be @('subscription', 'subscription')
+            @($script:terraformEnvironment | ForEach-Object Subscription) | Should -Be @('subscription', 'subscription')
+            $env:TF_VAR_alm_scope_type | Should -Be 'original'
+        }
+        finally {
+            $env:AZURE_TENANT_ID = $savedTenant
+            $env:TF_VAR_alm_scope_type = $savedScope
+        }
     }
 }
 
@@ -46,6 +238,8 @@ Describe 'Build artifacts and solution-check helpers' {
             ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED
             ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE
             ALM_BUILD_TEST_PACKAGE_DIRECTORY = $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY
+            sub                             = $env:sub
+            rg                              = $env:rg
         }
         $env:ALM_BUILD_TEST_REAL_PARALLEL = $null
         $env:ALM_BUILD_TEST_MODULE_PATH = $null
@@ -53,6 +247,8 @@ Describe 'Build artifacts and solution-check helpers' {
         $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $null
         $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $null
         $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY = $null
+        $env:sub = 'test-subscription'
+        $env:rg = 'test-resource-group'
         $script:savedExitCode = $global:LASTEXITCODE
         $fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         $script:sourceDirectory = Join-Path $fixtureRoot 'source'

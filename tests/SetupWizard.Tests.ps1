@@ -172,6 +172,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:runtimeDependencyEdit = $false
         $script:buildExportTuningEdit = $false
         Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
+            'Invoke-SetupModuleEditor' = {
+                [CmdletBinding()]
+                param($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
+                $null = @($Configuration, $RepositoryRoot, $RepositoryBranch, $InitialEditTarget, $HelpDocRelativePath, $HelpRef)
+                $false
+            }
             'Invoke-SetupRuntimeDependencyEditor' = {
                 [CmdletBinding()]
                 param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
@@ -815,7 +821,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $script:allSetupWizardSteps | Should -Contain $stepName
         }
         $script:setupWizardSteps | Should -Contain 'Advanced'
-        $script:setupWizardStepSummary['Advanced'] | Should -Match 'PAC CLI'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'runtime dependencies'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'Bicep/Terraform modules'
         $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
     }
 
@@ -852,7 +859,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         $advancedStep = $script:setupWizardStepByName['Advanced']
         $advancedStep | Should -Not -BeNullOrEmpty
-        $script:setupWizardStepSummary['Advanced'] | Should -Match 'export parallel \(max 2/4\)'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'build, export and deployment tuning'
     }
 
     It 'preserves committed tuning when the Advanced step is unchanged' {
@@ -1299,26 +1306,13 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $edited = & $EditEnvironmentScriptBlock @($added, $script:target) $added 0
             return @($edited)
         }
-        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{
-            'Read-TextWithDefault' = {
+        $bindingOverrides = Get-Variable -Name SetupCommandBindingOverrides -Scope Global -ValueOnly
+        $bindingOverrides['Read-TextWithDefault'] = {
                 [CmdletBinding()]
                 param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
                 $null = @($Prompt, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
                 if ($DefaultValue) { return $DefaultValue }
                 return 'UAT'
-            }
-            'Invoke-SetupRuntimeDependencyEditor' = {
-                [CmdletBinding()]
-                param($Item, $Configuration, $Defaults, $HelpDocRelativePath, $HelpRef)
-                $null = @($Item, $Defaults, $HelpDocRelativePath, $HelpRef)
-                $Configuration
-            }
-            'Invoke-SetupBuildExportTuningEditor' = {
-                [CmdletBinding()]
-                param($Settings, $Scope, $HelpDocRelativePath, $HelpRef)
-                $null = @($Scope, $HelpDocRelativePath, $HelpRef)
-                return $Settings
-            }
         }
 
         try {

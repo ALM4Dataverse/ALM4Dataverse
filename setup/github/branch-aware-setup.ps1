@@ -139,6 +139,8 @@ function Invoke-GitHubBranchAwareSetup {
         # Keep editable choices separate from reconstructed remote state. One BUILD
         # validation environment is shared by every branch; DEV/deploy selections are not.
         $wizardState = [pscustomobject]@{
+            RepositoryRoot      = $CloneRoot
+            RepositoryBranch    = [string]$DefaultBranch
             BranchStates        = @($branchStates)
             SolutionResult      = $null
             LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'LegacyConfigurationConversion')
@@ -161,6 +163,8 @@ function Invoke-GitHubBranchAwareSetup {
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
             RuntimeDependenciesChanged = $false
+            Modules = Get-SetupModuleConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            ModulesChanged = $false
             # Checker rows are explicit global overrides read from the same config as
             # the other editors. The configured flag keeps the BUILD-validation default
             # in charge of solutionCheck.enabled until the user deliberately reviews it.
@@ -177,6 +181,9 @@ function Invoke-GitHubBranchAwareSetup {
             foreach ($dependencyItem in @(
                     [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
                     [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
+                    [pscustomobject]@{ Name = 'Azure CLI version'; Item = 'AzureCliVersion' }
+                    [pscustomobject]@{ Name = 'Bicep CLI version'; Item = 'BicepCliVersion' }
+                    [pscustomobject]@{ Name = 'Terraform CLI version'; Item = 'TerraformCliVersion' }
                     [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
                     [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
                 )) {
@@ -194,6 +201,7 @@ function Invoke-GitHubBranchAwareSetup {
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
         )
+        $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef
 
         # Existing repositories do not need to visit this step when the saved mappings
         # already contain every value it would prompt for; new repositories start empty.
@@ -1143,37 +1151,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    $hasWifCredential = $false
-                    foreach ($branchState in @($wizardState.BranchStates)) {
-                        $environmentConfigurations = @($branchState.DevEnvironmentConfiguration) +
-                            @($branchState.DeploymentEnvironments) +
-                            @($branchState.BuildValidationEnvironmentConfiguration)
-                        foreach ($environmentConfiguration in $environmentConfigurations) {
-                            if (Test-GitHubEnvironmentConfigurationUsesWif -EnvironmentConfiguration $environmentConfiguration) {
-                                $hasWifCredential = $true
-                                break
-                            }
-                        }
-                        if ($hasWifCredential) {
-                            break
-                        }
-                    }
-
-                    $oidcSummary = if (-not $hasWifCredential) {
-                        'OIDC subjects: not required'
-                    }
-                    elseif ($wizardState.UseImmutableWifSubject) {
-                        $oidcSummary = 'OIDC subjects: immutable'
-                    }
-                    else {
-                        $oidcSummary = 'OIDC subjects: legacy'
-                    }
-                    $dependencySummary = Get-SetupRuntimeDependencySummary `
-                        -Configuration $wizardState.RuntimeDependencies `
-                        -Defaults $wizardState.RuntimeDependencyDefaults `
-                        -Compact
-                    $tuningSummary = Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning
-                    "$oidcSummary; $dependencySummary; $tuningSummary"
+                    'GitHub OIDC subjects; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
                 }
                 Warning = {
                     $warnings = @(
@@ -1239,7 +1217,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
                             }
                         }
-                    ) + @($runtimeDependencySteps) + @($buildExportTuningSteps)
+                    ) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
                     $null = Invoke-SetupWizard `
                         -Title 'Advanced GitHub settings' `
@@ -1266,6 +1244,11 @@ function Invoke-GitHubBranchAwareSetup {
                             Where-Object { $_.Severity -eq 'Error' })
                     if ($runtimeDependencyErrors.Count -gt 0) {
                         Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
+                        return
+                    }
+                    $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
+                    if ($moduleErrors.Count -gt 0) {
+                        Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
                         return
                     }
                     $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
@@ -1301,7 +1284,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                         -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                         -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
-                        -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null })
+                        -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
+                        -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null })
 
                     $resourceChanges = @()
                     $resourceChangeNote = if ($ApplyConfig) {
@@ -1365,6 +1349,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
+                            'Infrastructure modules'  = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
                             'Build and export tuning' = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Files to add'            = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count
                             'Files to modify'         = [string]@($fileChanges | Where-Object { $_.Status -eq 'Modified' }).Count

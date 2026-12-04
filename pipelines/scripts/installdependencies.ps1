@@ -6,6 +6,8 @@
     NuGet libraries and PAC CLI version are needed for the scripts to run. Use -ForBuild
     when the operation may build configured Power Apps code apps; Node.js is installed
     only when that operation has at least one configured code app.
+    Use -InfrastructureOnly to install only the configured infrastructure CLIs,
+    including when no infrastructure modules are configured in the current directory.
 
     It supports version pinning via a scriptDependencies.lock.json file which is used
     for consistent dependency versions in the version that goes into artifacts.
@@ -18,15 +20,17 @@
     NuGet libraries in nugetDependencies must use exact versions. They are downloaded
     from nuget.org and cached under HOME/.alm4dataverse/tools/nuget.
 
-    The PAC CLI selector is read from the merged alm-config.psd1 configuration.
+    The PAC CLI and infrastructure CLI selectors are read from the merged
+    alm-config.psd1 configuration.
     When scriptDependencies.lock.json is present, its pacCliVersion value takes
     precedence and pins the exact version recorded by BUILD.
 .NOTES
     Run from the directory containing alm-config.psd1 and any lock file. Installs
     modules for CurrentUser, imports their exact installed manifests in this process,
     downloads configured NuGet libraries and installs/updates PAC under
-    HOME/.alm4dataverse/tools using dotnet.
-    A lock replaces module selectors and, when present, the PAC and NuGet selectors.
+    HOME/.alm4dataverse/tools using dotnet. Azure CLI uses a versioned Python
+    virtual environment with an isolated launcher; Python and pip are required.
+    A lock replaces module selectors and, when present, the CLI and NuGet selectors.
     Resolved module versions must meet the bundled numeric minimums.
     PATH is updated for this process and exported through available CI path channels.
 .EXAMPLE
@@ -36,7 +40,10 @@
 
 param(
     [Parameter()]
-    [switch]$ForBuild
+    [switch]$ForBuild,
+
+    [Parameter()]
+    [switch]$InfrastructureOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -105,15 +112,207 @@ function Add-ToolDirectoryToPath {
     )
 
     $pathSeparator = [System.IO.Path]::PathSeparator
-    if (-not (($env:PATH -split [regex]::Escape([string]$pathSeparator)) -contains $Directory)) {
-        $env:PATH = "$Directory$pathSeparator$env:PATH"
-    }
+    $remainingPaths = @($env:PATH -split [regex]::Escape([string]$pathSeparator) | Where-Object { $_ -ne $Directory })
+    $env:PATH = (@($Directory) + $remainingPaths) -join $pathSeparator
 
     if ($env:GITHUB_PATH) {
         $Directory | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
     }
+
     if ($env:TF_BUILD -eq 'True') {
         Write-Host "##vso[task.prependpath]$Directory"
+    }
+}
+
+function Get-ExternalToolVersion {
+    param([Parameter(Mandatory)][string]$CommandPath, [Parameter(Mandatory)][string[]]$Arguments, [Parameter(Mandatory)][string]$Pattern)
+    $output = @(& $CommandPath @Arguments 2>&1)
+    if ($LASTEXITCODE -ne 0) { return '' }
+    foreach ($line in $output) { if ($line -match $Pattern) { return $Matches[1] } }
+    return ''
+}
+
+function Get-ToolPlatform {
+    $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    $arch = @{ x64 = 'amd64'; arm64 = 'arm64' }[$arch]
+    if (-not $arch) { throw 'Infrastructure CLI installation supports only x64 and arm64 runners.' }
+    if ($IsWindows) { return @{ OS = 'windows'; Arch = $arch; Extension = 'zip' } }
+    if ($IsLinux) { return @{ OS = 'linux'; Arch = $arch; Extension = 'zip' } }
+    if ($IsMacOS) { return @{ OS = 'darwin'; Arch = $arch; Extension = 'zip' } }
+    throw 'Infrastructure CLI installation supports only Windows, Linux, and macOS.'
+}
+
+function Save-VerifiedToolDownload {
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [Parameter(Mandatory)][string]$OutFile,
+        [Parameter(Mandatory)][string]$ExpectedSha256
+    )
+
+    Invoke-WebRequest -Uri $Uri -OutFile $OutFile -TimeoutSec 120
+    $actualSha256 = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash
+    if ($actualSha256 -ne $ExpectedSha256.ToUpperInvariant()) {
+        Remove-Item -LiteralPath $OutFile -Force -ErrorAction SilentlyContinue
+        throw "Downloaded tool '$Uri' failed SHA-256 verification."
+    }
+}
+
+function Get-BicepAssetHash {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Asset
+    )
+
+    $release = Invoke-RestMethod -Uri "https://api.github.com/repos/Azure/bicep/releases/tags/v$Version" -Headers @{ Accept = 'application/vnd.github+json' } -TimeoutSec 120
+    $assetInfo = @($release.assets | Where-Object name -eq $Asset)
+    if ($assetInfo.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$assetInfo[0].digest)) {
+        throw "No vendor SHA-256 digest was published for Bicep asset '$Asset'."
+    }
+    return ([string]$assetInfo[0].digest) -replace '^sha256:', ''
+}
+
+function Get-TerraformArchiveHash {
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$ArchiveName
+    )
+
+    $sums = Invoke-WebRequest -Uri "https://releases.hashicorp.com/terraform/$Version/terraform_${Version}_SHA256SUMS" -TimeoutSec 120
+    $pattern = '^(?<hash>[0-9a-fA-F]{{64}})\s+\*?{0}$' -f [regex]::Escape($ArchiveName)
+    $match = @($sums.Content -split "`r?`n" | Where-Object { $_ -match $pattern })
+    if ($match.Count -ne 1) {
+        throw "No vendor SHA-256 digest was published for Terraform archive '$ArchiveName'."
+    }
+    return ([regex]::Match($match[0], '^[0-9a-fA-F]{64}')).Value
+}
+
+function Install-AzureCliPackage {
+    param(
+        [Parameter(Mandatory)][string]$Python,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    # Ignore pip configuration and environment variables that could redirect
+    # installation out of the virtual environment.
+    & $Python -I -m pip --isolated install --disable-pip-version-check "azure-cli==$Version"
+    if ($LASTEXITCODE -ne 0) { throw "Failed to install Azure CLI $Version." }
+}
+
+function Initialize-AzureCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Directory,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    $python = Get-Command python, python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python) { throw "Python is required to install Azure CLI $Version." }
+    & $python.Source -I -m venv $Directory
+    if ($LASTEXITCODE -ne 0) { throw "Failed to create a Python virtual environment for Azure CLI $Version." }
+
+    $venvPython = Join-Path $Directory $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+    Install-AzureCliPackage -Python $venvPython -Version $Version
+
+    # A separate launcher avoids pip's absolute shebangs and Windows executable
+    # wrappers, and -I prevents a caller's Python environment from leaking in.
+    $launcherDirectory = Join-Path $Directory 'launcher'
+    New-Item -ItemType Directory -Path $launcherDirectory -Force | Out-Null
+    if ($IsWindows) {
+        $launcher = Join-Path $launcherDirectory 'az.cmd'
+        $content = '@"%~dp0..\Scripts\python.exe" -I -m azure.cli %*' + "`r`n"
+    }
+    else {
+        $launcher = Join-Path $launcherDirectory 'az'
+        $content = "#!/bin/sh`n" + 'exec "$(dirname "$0")/../bin/python" -I -m azure.cli "$@"' + "`n"
+    }
+    [System.IO.File]::WriteAllText($launcher, $content, [System.Text.UTF8Encoding]::new($false))
+    if (-not $IsWindows) {
+        & chmod +x $launcher
+        if ($LASTEXITCODE -ne 0) { throw "Failed to make the Azure CLI launcher executable." }
+    }
+}
+
+function Test-AzureCliEnvironment {
+    param(
+        [Parameter(Mandatory)][string]$Launcher,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    if (-not (Test-Path -LiteralPath $Launcher -PathType Leaf)) { return $false }
+    try {
+        $output = @(& $Launcher version --output json 2>$null)
+        if ($LASTEXITCODE -ne 0) { return $false }
+        $actualVersion = ($output -join "`n" | ConvertFrom-Json -ErrorAction Stop).'azure-cli'
+        return [string]$actualVersion -eq $Version
+    }
+    catch {
+        return $false
+    }
+}
+
+function Install-ConfiguredInfrastructureTool {
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Config)
+
+    $root = Join-Path $HOME '.alm4dataverse/tools'
+    $platform = Get-ToolPlatform
+    $downloadRoot = Join-Path $root 'downloads'
+    New-Item -ItemType Directory -Path $root, $downloadRoot -Force | Out-Null
+
+    $bicepVersion = ([string]$Config.bicepCliVersion).Trim() -replace '^v', ''
+    if ($bicepVersion) {
+        if ($bicepVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Bicep CLI version '$bicepVersion' is invalid." }
+        $dir = Join-Path $root "bicep/$bicepVersion"
+        $exe = Join-Path $dir $(if ($IsWindows) { 'bicep.exe' } else { 'bicep' })
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $bicepPlatform = if ($platform.OS -eq 'windows') { 'win' } elseif ($platform.OS -eq 'darwin') { 'osx' } else { 'linux' }
+            $bicepArchitecture = if ($platform.Arch -eq 'amd64') { 'x64' } else { $platform.Arch }
+            $asset = "bicep-$bicepPlatform-$bicepArchitecture$(if ($platform.OS -eq 'windows') { '.exe' })"
+            $url = "https://github.com/Azure/bicep/releases/download/v$bicepVersion/$asset"
+            Save-VerifiedToolDownload -Uri $url -OutFile $exe -ExpectedSha256 (Get-BicepAssetHash -Version $bicepVersion -Asset $asset)
+            if (-not $IsWindows) { & chmod +x $exe }
+        }
+        Add-ToolDirectoryToPath -Directory $dir
+        Write-Host "Using Bicep CLI $bicepVersion from cache"
+    }
+
+    $terraformVersion = ([string]$Config.terraformCliVersion).Trim() -replace '^v', ''
+    if ($terraformVersion) {
+        if ($terraformVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Terraform CLI version '$terraformVersion' is invalid." }
+        $dir = Join-Path $root "terraform/$terraformVersion"
+        $exe = Join-Path $dir $(if ($IsWindows) { 'terraform.exe' } else { 'terraform' })
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            $archiveName = "terraform_$terraformVersion`_$($platform.OS)_$($platform.Arch).zip"
+            $archive = Join-Path $downloadRoot $archiveName
+            Save-VerifiedToolDownload -Uri "https://releases.hashicorp.com/terraform/$terraformVersion/$archiveName" -OutFile $archive -ExpectedSha256 (Get-TerraformArchiveHash -Version $terraformVersion -ArchiveName $archiveName)
+            Expand-Archive -LiteralPath $archive -DestinationPath $dir -Force
+        }
+        Add-ToolDirectoryToPath -Directory $dir
+        Write-Host "Using Terraform CLI $terraformVersion from cache"
+    }
+
+    $azureVersion = ([string]$Config.azureCliVersion).Trim() -replace '^v', ''
+    if ($azureVersion) {
+        if ($azureVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') { throw "Azure CLI version '$azureVersion' is invalid." }
+        $dir = Join-Path $root "azure-cli/$azureVersion"
+        $az = Join-Path $dir $(if ($IsWindows) { 'launcher/az.cmd' } else { 'launcher/az' })
+        if (-not (Test-AzureCliEnvironment -Launcher $az -Version $azureVersion)) {
+            # Old --target installs and interrupted or relocated environments are
+            # not trusted merely because they contain an executable.
+            if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+            try {
+                Initialize-AzureCliEnvironment -Directory $dir -Version $azureVersion
+                if (-not (Test-AzureCliEnvironment -Launcher $az -Version $azureVersion)) {
+                    throw "Installed Azure CLI $azureVersion failed its version check."
+                }
+            }
+            catch {
+                if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+                throw
+            }
+        }
+        Add-ToolDirectoryToPath -Directory (Split-Path -Parent $az)
+        Write-Host "Using Azure CLI $azureVersion from cache"
     }
 }
 
@@ -243,7 +442,22 @@ function Install-ConfiguredNodeVersion {
 
 Write-Host "##[group] Installing Dependencies"
 
-$config = Get-AlmConfig
+$configDirectory = (Get-Location).Path
+$config = Get-AlmConfig -BaseDirectory $configDirectory
+
+if ($InfrastructureOnly) {
+    $lockFile = Join-Path $configDirectory 'scriptDependencies.lock.json'
+    if (Test-Path $lockFile) {
+        $lockData = Get-Content $lockFile -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+            if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
+        }
+        Write-Host "Using pinned infrastructure CLI versions from lock file"
+    }
+    Install-ConfiguredInfrastructureTool -Config $config
+    Write-Host "##[endgroup]"
+    return
+}
 
 if ($ForBuild) {
     $configuredCodeApps = @()
@@ -271,6 +485,9 @@ if (Test-Path $lockFile) {
     }
     if ($lockData.ContainsKey('nugetDependencies')) {
         $config.nugetDependencies = $lockData.nugetDependencies
+    }
+    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        if ($lockData.ContainsKey($toolKey)) { $config[$toolKey] = $lockData[$toolKey] }
     }
     Write-Host "Using pinned versions from lock file"
 }
@@ -334,6 +551,9 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
+if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+    Install-ConfiguredInfrastructureTool -Config $config
+}
 
 function Get-PacCliInstalledPackageVersion {
     # Use the NuGet tool-list version for locking; absence/unmatched output yields

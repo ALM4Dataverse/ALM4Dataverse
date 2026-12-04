@@ -3,6 +3,7 @@
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
     . (Join-Path $repoRoot 'setup/common/configuration-settings.ps1')
+    . (Join-Path $repoRoot 'setup/common/module-configuration.ps1')
     # CI does not install the Dataverse module; provide a fail-closed command
     # so Pester can mock connection creation without a live environment.
     function Get-DataverseConnection {
@@ -51,6 +52,87 @@ public static class Alm4DataverseSetupAccessTokenTestRunner
     }
 }
 '@
+    }
+}
+
+Describe 'Infrastructure module setup configuration' {
+    It 'reads and validates module declarations without resolving environment variables' {
+        $configuration = Get-SetupModuleConfiguration -Config @{
+            modules = @(
+                @{
+                    type = 'terraform'
+                    path = 'infrastructure/main.tf'
+                    scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                    parameters = @{ subscription_id = 'AZURE_SUBSCRIPTION_ID' }
+                }
+            )
+        }
+
+        $configuration.Modules.Count | Should -Be 1
+        @(Get-SetupModuleConfigurationIssue -Configuration $configuration) | Should -BeNullOrEmpty
+    }
+
+    It 'writes modules while preserving unrelated configuration' {
+        $configPath = Join-Path $TestDrive 'alm-config.psd1'
+        Set-Content -LiteralPath $configPath -Value "@{`n    modules = @()`n    provider = 'GitHub'`n}"
+        $configuration = [pscustomobject]@{
+            Modules = @([ordered]@{ type = 'bicep'; path = 'infra/main.bicep'; scope = @{ type = 'resourceGroup'; subscriptionId = 'sub'; resourceGroup = 'rg' }; parameters = @{ location = 'AZURE_LOCATION' } })
+            ShapeError = ''
+        }
+
+        Set-AlmConfigModulesInFile -ConfigPath $configPath -Configuration $configuration | Should -BeTrue
+        $written = Import-PowerShellDataFile -LiteralPath $configPath
+        $written.provider | Should -Be 'GitHub'
+        $written.modules[0].parameters.location | Should -Be 'AZURE_LOCATION'
+    }
+
+    It 'summarizes invalid modules as needing review instead of blocking the editor' {
+        $wizardState = [pscustomobject]@{
+            Modules = [pscustomobject]@{
+                Modules = @([ordered]@{ type = 'bicep'; path = '' })
+                ShapeError = ''
+            }
+            ModulesChanged = $false
+        }
+
+        $step = New-SetupModuleWizardStep -WizardState $wizardState
+
+        & $step.Summary | Should -Be '1 module(s) configured; review needed'
+    }
+
+    It 'reports source modules and reserved scope parameters as invalid' {
+        $configuration = Get-SetupModuleConfiguration -Config @{
+            modules = @(
+                @{
+                    type = 'terraform'
+                    source = 'contoso/network'
+                    path = 'infra/main.tf'
+                    scope = @{ type = 'subscription'; subscriptionId = 'sub'; location = 'westeurope' }
+                    parameters = @{ alm_scope_type = 'ALM_SCOPE_TYPE' }
+                }
+            )
+        }
+
+        $messages = @(Get-SetupModuleConfigurationIssue -Configuration $configuration).Message
+        $messages | Should -Contain 'Module 1 must use a repository path for built-in deployment; source modules are not supported.'
+        $messages | Should -Contain 'Module 1 must define only one of source or path.'
+        $messages | Should -Contain "Module 1 parameter 'alm_scope_type' is reserved for the deployment scope."
+    }
+
+    It 'formats source and path modules for the structured editor list' {
+        Get-SetupModuleLabel -Module @{ type = 'terraform'; source = 'contoso/network' } |
+            Should -Be 'terraform: contoso/network'
+        Get-SetupModuleLabel -Module @{ type = 'bicep'; path = 'infra/main.bicep' } |
+            Should -Be 'bicep: infra/main.bicep'
+    }
+
+    It 'lists modules and the add action without exposing removal at the top level' {
+        $items = @(Get-SetupModuleMenuItem -Modules @(
+                @{ type = 'bicep'; path = 'infra/main.bicep' }
+            ))
+
+        $items.Label | Should -Be @('bicep: infra/main.bicep', 'Add a module')
+        $items.Target.Kind | Should -Be @('ModuleEntry', 'AddModule')
     }
 }
 
@@ -6702,7 +6784,7 @@ namespace Spectre.Console {
         $scriptSummary | Should -Match 'A\.Module = 1\.0\.0'
         $scriptSummary | Should -Match 'B\.Module = 2\.0\.0'
         Get-SetupRuntimeDependencySummary -Configuration $explicit -Defaults $script:runtimeDefaults |
-            Should -Match 'PAC CLI: latest stable; Node.js: 22; Modules: 2 overrides; NuGet: 1 override'
+            Should -Match 'PAC CLI: latest stable; Node.js: 22; Azure CLI: shared default; Bicep CLI: shared default; Terraform CLI: shared default; Modules: 2 overrides; NuGet: 1 override'
     }
 
     It 'copies a dependency configuration and detects every change' {
