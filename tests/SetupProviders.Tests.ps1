@@ -1127,6 +1127,31 @@ Describe 'GitHub setup authentication and application repository context' {
         }
     }
 
+    It 'does not promote GitHub CLI sign-in stderr into a terminating error' {
+        $previousErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Stop'
+        try {
+            Mock Get-SetupWebHost { [pscustomobject]@{ Server = [pscustomobject]@{} } }
+            Mock Write-Host {}
+            Mock Publish-SetupWebBusy {}
+            Mock Publish-SetupWebDeviceCode {}
+            Mock gh {
+                $global:LASTEXITCODE = 0
+                Write-Error 'Open this URL to continue in your web browser: https://github.com/login/device'
+            }
+
+            $exitCode = Invoke-GitHubCliAuthenticationCommand `
+                -Arguments @('auth', 'login', '--web', '--hostname', 'github.com') `
+                -Status 'Waiting for GitHub sign-in in your browser...' `
+                -ShowDeviceMessages
+
+            $exitCode | Should -Be 0
+        }
+        finally {
+            $ErrorActionPreference = $previousErrorActionPreference
+        }
+    }
+
     It 'clones and inspects the selected existing repository in setup mode' {
         $script:selectedRepository = [pscustomobject]@{
             name             = 'application'
