@@ -106,6 +106,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             if ($script:classicSitesRemoved) { return [pscustomobject]@{ Site = @(); Changed = $true; Issues = @() } }
             [pscustomobject]@{ Site = @($Site); Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupSharePointPnpEditor {
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
