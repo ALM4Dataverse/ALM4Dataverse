@@ -217,6 +217,10 @@ function Invoke-SetupSharePointPnpEditor {
                 $path = Read-TextWithDefault -Prompt 'Repository-relative template set path' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                 $variable = Read-TextWithDefault -Prompt 'Site URL environment variable override (leave empty for default)' -DefaultValue '' -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
                 $export = Read-YesNo -Prompt 'Export this set during EXPORT?'
+                if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or $name -match '[\\/:*?"<>|]' -or @($current.Sets | Where-Object { [string]$_.name -ieq $name }).Count -gt 0) {
+                    Write-Host "Template set name '$name' is invalid or already used." -ForegroundColor Red
+                    continue
+                }
                 $current.Sets += [ordered]@{ name = $name; path = $path; siteUrlEnvironmentVariable = $variable; export = $export }
                 continue
             }
