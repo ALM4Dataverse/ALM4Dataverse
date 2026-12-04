@@ -1177,7 +1177,7 @@ function Initialize-GitHubApplicationRepositoryContext {
     $repos = @()
     if (-not $NewSetupMode) {
         if (-not [string]::IsNullOrWhiteSpace($RepoFullName)) {
-            # A headless caller supplies the repository. Fetch it directly so an
+            # A caller can supply the repository. Fetch it directly so an
             # installation token, which cannot list /user/repos, still works.
             $repoParts = $RepoFullName.Split('/', 2)
             if ($repoParts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($repoParts[0]) -or [string]::IsNullOrWhiteSpace($repoParts[1])) {
@@ -1220,8 +1220,7 @@ function Initialize-GitHubApplicationRepositoryContext {
         $repoAction = @{ Type = 'CreateNew' }
     }
     elseif (-not [string]::IsNullOrWhiteSpace($RepoFullName)) {
-        # Headless repository selection: the caller supplies the repository so the
-        # guided setup menu is skipped.
+        # A supplied repository skips the guided selection menu.
         $matchingRepos = @($repos | Where-Object { $_.nameWithOwner -ieq $RepoFullName })
         if ($matchingRepos.Count -eq 0) {
             throw "Repository '$RepoFullName' is not accessible with the authenticated account or does not exist."

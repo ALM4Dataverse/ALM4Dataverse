@@ -179,12 +179,14 @@ conflicts are posted as an *Upstream release details* comment.
 
 ## Re-Run Setup Carefully
 
-Use a reviewed released setup script. Select existing resources deliberately, review
-generated diffs, and keep custom hooks/settings under source control.
+For routine configuration changes, [run the application launcher](../setup/automated-setup.md#re-running-setup)
+to open setup at the configured shared ref. Use a reviewed released setup script if
+the application does not have the launcher yet, or to change the shared version
+explicitly. Review generated diffs and keep custom hooks and settings under source control.
 
-Setup checks the shared repository automatically and asks for an update strategy only
-when the configured ref differs. Review that strategy before continuing, especially when
-the shared repository has local changes.
+When run directly, guided setup checks the shared repository and may ask for an update
+strategy. Review it before continuing, especially when the shared repository has local
+changes. A launcher run with a version that supports it keeps the shared source fixed.
 
 Setup copies the scaffold again when it re-runs. It keeps these application files and
 settings:
@@ -197,12 +199,9 @@ settings:
 
 Other scaffold files that differ from the release are replaced. That includes BUILD,
 EXPORT and IMPORT, which setup regenerates from `alm-config.psd1` on both platforms, and
-every `DEPLOY-<branch>` workflow or pipeline. To apply committed configuration changes, run
-`setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`, or run the APPLY-CONFIG
-pipeline or workflow in the repository, which opens a pull request with the regenerated
-files. On GitHub, the built-in token cannot change workflow files, so the pull request puts
-them in `replace-github-workflows/`. Replace `.github/workflows` with that folder and commit,
-or BUILD fails; see [apply configuration](../config/github-secrets.md#apply-configuration).
+every `DEPLOY-<branch>` workflow or pipeline. To regenerate these files without the
+guided editors, see [Apply a committed configuration](../setup/apply-committed-config.md)
+for workstation and hosted instructions.
 
 > [!CAUTION]
 > Setup is not a generic merge tool for arbitrary customization. If interrupted, inspect

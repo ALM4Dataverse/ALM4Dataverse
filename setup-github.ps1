@@ -47,6 +47,9 @@
     diffs to view without publishing. Selected diffs are written without paging.
     Supplying RepositoryFullName makes the run unattended (used by the APPLY-CONFIG
     caller's preview option).
+.PARAMETER ConfiguredSharedRepository
+    Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
+    Keeps the shared source fixed during guided setup and checks it against committed configuration.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -90,10 +93,17 @@ param(
     [switch]$Commit,
 
     [Parameter()]
-    [string]$RepositoryFullName
+    [string]$RepositoryFullName,
+
+    [Parameter()]
+    [string]$ConfiguredSharedRepository
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
+$useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
+if ($useConfiguredSource -and (-not $RepositoryFullName -or -not $ALM4DataverseRef -or $Commit)) {
+    throw 'ConfiguredSharedRepository requires RepositoryFullName and ALM4DataverseRef and cannot be used with Commit.'
+}
 
 $resolveDevRefAfterGitIsAvailable = $false
 
@@ -144,7 +154,7 @@ if ($Commit -and [string]::IsNullOrWhiteSpace($RepositoryFullName)) {
 
 # A supplied repository name makes ApplyConfig run unattended for Commit and
 # PreviewOnly (the apply-config caller uses this); without it, setup stays interactive.
-$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and -not [string]::IsNullOrWhiteSpace($RepositoryFullName)
+$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and -not [string]::IsNullOrWhiteSpace($RepositoryFullName)
 
 # Dot-sourced helper fragments share this script's state; release preparation embeds
 # the same source so the published installer remains a single file.
@@ -204,7 +214,7 @@ Write-Host "Using temp module root: $TempModuleRoot"
 # The product version is distinct from the upstream template ref.
 $script:ALM4DataverseVersion = '__ALM4DATAVERSE_VERSION__'
 if ($script:ALM4DataverseVersion -like '__*') {
-    $script:ALM4DataverseVersion = 'Development'
+    $script:ALM4DataverseVersion = if ($useConfiguredSource) { 'Configured source' } else { 'Development' }
 }
 
 if ($webMode) {
@@ -468,7 +478,7 @@ else {
 
 
 
-if ($ApplyConfig) {
+if ($ApplyConfig -or $useConfiguredSource) {
     $script:existingSetupMode = $true
 }
 else {
@@ -505,7 +515,8 @@ $startupSteps = @(
                 -TenantId $script:TenantId `
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$script:existingSetupMode `
-                -NewSetupMode:(-not $script:existingSetupMode)
+                -NewSetupMode:(-not $script:existingSetupMode) `
+                -RepoFullName $(if ($useConfiguredSource) { $RepositoryFullName })
         }
     }
 )
@@ -560,6 +571,9 @@ $existingSetupState = $script:githubRepositoryContext.ExistingSetupState
 $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
+if ($useConfiguredSource) {
+    Assert-AlmConfiguredSetupSource -Configuration $existingConfiguration -Provider GitHub -Repository $ConfiguredSharedRepository -Reference $ALM4DataverseRef
+}
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider GitHub)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1') -Heading 'Configuration ownership'
@@ -609,7 +623,7 @@ if ($existingSetupState.SharedWorkflowReference) {
 Write-Section -Message $(if ($ApplyConfig) { 'Reading shared workflow source from alm-config.psd1' } else { 'Selecting Shared Workflow Repository' })
 
 $sharedWorkflowRepositoryValidationError = ''
-if ($ApplyConfig) {
+if ($ApplyConfig -or $useConfiguredSource) {
     $sharedWorkflowRepository = [string]$existingConfiguration.repository
     $sharedWorkflowReference = [string]$existingConfiguration.ref
 }
@@ -718,7 +732,7 @@ $script:sharedWorkflowRepositoryState = [ordered]@{
 # shared repository changes. Selecting the strategy step refreshes it again.
 $refreshSharedWorkflowRepositoryUpdateState = {
     if (
-        $ApplyConfig -or
+        $ApplyConfig -or $useConfiguredSource -or
         [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Repository) -or
         -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError)
     ) {
@@ -770,7 +784,7 @@ $initialSetupSteps += [pscustomobject]@{
         & $refreshSharedWorkflowRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError)
-    IsLocked = [bool]$ApplyConfig
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
@@ -778,6 +792,9 @@ $initialSetupSteps += [pscustomobject]@{
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
+        }
+        elseif ($useConfiguredSource) {
+            'Using the configured shared ref; no shared repository update.'
         }
         else {
             Get-GitHubSharedWorkflowRepositoryUpdateSummary `
@@ -853,7 +870,7 @@ $initialSetupSteps += [pscustomobject]@{
         Write-Host "Shared workflow repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
     IsComplete = (
-        [bool]$ApplyConfig -or (
+        $ApplyConfig -or $useConfiguredSource -or (
             [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError) -and
             [string]$script:sharedWorkflowRepositoryState.UpdateKind -ne 'Error' -and (
                 -not [bool]$script:sharedWorkflowRepositoryState.PendingUpdate -or
@@ -861,7 +878,7 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     )
-    IsLocked = [bool]$ApplyConfig
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
 }
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
@@ -1066,7 +1083,7 @@ if (-not $ApplyConfig) {
 }
 
 $preApplyAction = $null
-if (-not $ApplyConfig) {
+if (-not $ApplyConfig -and -not $useConfiguredSource) {
     # The shared workflow repository is reconciled only when the user applies, so
     # preview and the menu leave its content and access policy untouched.
     $preApplyAction = {

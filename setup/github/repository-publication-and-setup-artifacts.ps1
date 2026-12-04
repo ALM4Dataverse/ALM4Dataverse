@@ -210,7 +210,11 @@ function Publish-GitHubRepoChange {
             $replacementSection = (@(
                     '## Replace workflow files'
                     ''
-                    'GitHub does not allow the default token to change files under `.github/workflows`, so the generated workflows are in `replace-github-workflows/` in this pull request. To apply them, delete `.github/workflows`, rename `replace-github-workflows` to `.github/workflows`, and commit. Until this is done, the build fails.'
+                    'The generated workflows are in `replace-github-workflows/`, not yet in `.github/workflows/`. Before merging, check out this pull request branch and compare the two folders. Check for any workflow changes made since setup ran.'
+                    ''
+                    'On this branch, replace `.github/workflows/` with `replace-github-workflows/` by moving the replacement folder into its place. Commit and push with an account allowed to update workflow files, then review the workflow diff and merge. Ask a maintainer if you cannot push to this branch.'
+                    ''
+                    'BUILD fails on a branch that still contains `replace-github-workflows/`. If this pull request has already been merged as-is, make the replacement in a follow-up pull request.'
                 ) -join [Environment]::NewLine)
             $pullRequestDescription = @($PublishPlan.PullRequestDescription, $replacementSection) -join ([Environment]::NewLine * 2)
         }
@@ -256,7 +260,7 @@ function Publish-GitHubRepoChange {
                     throw
                 }
 
-                throw "Branch '$($PublishPlan.BranchName)' was pushed, but the pull request could not be created: $pullRequestError Open a pull request for that branch manually. The workflow files are in replace-github-workflows/ on that branch and in the apply-config-files run artifact; to apply them, replace .github/workflows with that folder and commit."
+                throw "Branch '$($PublishPlan.BranchName)' was pushed, but the pull request could not be created: $pullRequestError Open a pull request for that branch manually. The workflow files are in replace-github-workflows/ on that branch and in the apply-config-files run artifact. Before merging, compare the folders, replace .github/workflows with the replacement folder on the pull request branch, then commit and push using an account allowed to update workflow files."
             }
         }
 

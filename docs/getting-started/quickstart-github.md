@@ -84,7 +84,8 @@ To deploy again or choose a different build, run DEPLOY-main manually; see
 
 When test deployments are working:
 
-1. Re-run setup and add your production environment. Use a separate application
+1. [Re-run setup for your existing repository](../setup/automated-setup.md#re-running-setup)
+   and add your production environment. Use a separate application
    identity for production.
 2. Make sure the production GitHub environment has **required reviewers**, so a person
    approves every production deployment. Setup configures them when your plan supports

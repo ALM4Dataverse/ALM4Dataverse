@@ -85,7 +85,8 @@ To deploy a different build, run DEPLOY-main manually and pick the build under
 
 When test deployments are working:
 
-1. Re-run setup and add your production environment. Use a separate application
+1. [Re-run setup for your existing repository](../setup/automated-setup.md#re-running-setup)
+   and add your production environment. Use a separate application
    identity for production.
 2. Add the people who approve production releases to the production approvers team.
 3. Promote the build you tested: approve its production stage, or run DEPLOY-main

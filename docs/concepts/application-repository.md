@@ -9,6 +9,7 @@ a first EXPORT, and who changes each part.
 
 ```text
 alm-config.psd1                 # ALM configuration: solutions, assets, hooks, options
+edit-alm-config.ps1              # Opens setup at the application's configured shared ref
 AGENTS.md                       # Instructions for AI coding agents
 solutions/
   ContosoCore/                  # Unpacked solution, written by EXPORT
@@ -38,6 +39,7 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `solutions/<unique-name>/` | **EXPORT** | Deleted and re-created from the development environment on every export. Hand edits are lost at the next EXPORT unless the same change is made in Dataverse. Review it in pull requests; don't edit it directly. |
 | `solutions/<unique-name>/Other/Solution.xml` version | **EXPORT** | Incremented when the solution changes. See [version increments](../usage/exporting-changes.md#version-increments). |
 | `alm-config.psd1` | You | Solution list and order, configuration data, assets, hooks, mappings and options. See the [configuration reference](../config/alm-config.md). |
+| `edit-alm-config.ps1` | **Setup** | Run this launcher from an application clone to [change an existing setup](../setup/automated-setup.md#re-running-setup). |
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |

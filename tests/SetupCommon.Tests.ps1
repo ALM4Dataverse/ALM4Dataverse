@@ -3880,6 +3880,15 @@ Describe 'Setup configuration and validation helpers' {
             Should -Throw "*Configuration for branch 'main'*"
     }
 
+    It 'requires the committed source to match the source loaded by the application launcher' {
+        $source = @{ Provider = 'GitHub'; Repository = 'owner/shared'; Reference = 'stable' }
+        $config = @{ provider = 'GitHub'; repository = 'owner/shared'; ref = 'stable' }
+
+        { Assert-AlmConfiguredSetupSource -Configuration $config @source } | Should -Not -Throw
+        $config.ref = 'Stable'
+        { Assert-AlmConfiguredSetupSource -Configuration $config @source } | Should -Throw '*Run the launcher again*'
+    }
+
     It 'builds provider-neutral setup settings with explicit per-branch validation state' {
         $branchStates = @(
             [pscustomobject]@{

@@ -81,11 +81,9 @@ applying the configuration writes `pipelines/BUILD.yml`, `pipelines/EXPORT.yml`,
 `alm-config.psd1` — `provider = 'azDO'`, the shared repository name in `repository`, its
 branch in `ref`, and the application branches with their environments under `branches` —
 commit it, then create the APPLY-CONFIG pipeline described in
-[pipeline creation](#8-pipeline-creation) and run it to generate and publish the pipeline
-files; set the pipeline's **preview** parameter to see the generated file diffs in the
-run output without committing them. Alternatively, run `setup-azdo.ps1 -ApplyConfig`
-from the application repository root on a workstation; add `-PreviewOnly` to review the
-generated file diffs without publishing. See
+[pipeline creation](#8-pipeline-creation). Follow the steps to
+[run APPLY-CONFIG on Azure DevOps](apply-committed-config.md#run-on-azure-devops) or
+[apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation). See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
 and [setup script parameters](../config/pipelines.md#setup-script-parameters).
 
