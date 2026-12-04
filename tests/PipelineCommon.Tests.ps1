@@ -234,6 +234,40 @@ Describe 'SharePoint PnP export path safety' {
         Should -Invoke Connect-AlmSharePointPnpSite -Times 0 -Exactly
     }
 
+    It 'switches sites and applies each set in filename order' {
+        $artifactDirectory = Join-Path $TestDrive 'deploy-pnp-order-artifacts'
+        $firstSetPath = Join-Path $artifactDirectory 'sharepoint/first'
+        $secondSetPath = Join-Path $artifactDirectory 'sharepoint/second'
+        New-Item -ItemType Directory -Path $firstSetPath, $secondSetPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'z-last.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'a-first.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $secondSetPath 'b-second.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $secondSetPath 'a-first.xml') -Value '<pnp:ProvisioningTemplate />'
+        $script:pnpDeploymentEvents = [System.Collections.Generic.List[string]]::new()
+        Mock Connect-AlmSharePointPnpSite {
+            $script:pnpDeploymentEvents.Add("connect:$SiteUrl")
+        }
+        Mock Invoke-PnPSiteTemplate {
+            $script:pnpDeploymentEvents.Add("template:$([System.IO.Path]::GetFileName($Path))")
+        }
+
+        $sets = @(
+            [pscustomobject]@{ Name = 'first'; Path = 'sharepoint/first'; SiteUrl = 'https://contoso.sharepoint.com/sites/first' }
+            [pscustomobject]@{ Name = 'second'; Path = 'sharepoint/second'; SiteUrl = 'https://contoso.sharepoint.com/sites/second' }
+        )
+
+        Invoke-AlmSharePointPnpDeploy -Sets $sets -BaseDirectory $artifactDirectory
+
+        $script:pnpDeploymentEvents | Should -Be @(
+            'connect:https://contoso.sharepoint.com/sites/first'
+            'template:a-first.xml'
+            'template:z-last.xml'
+            'connect:https://contoso.sharepoint.com/sites/second'
+            'template:a-first.xml'
+            'template:b-second.xml'
+        )
+    }
+
     It 'rejects linked template paths before connecting or exporting' {
         $sourceDirectory = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
