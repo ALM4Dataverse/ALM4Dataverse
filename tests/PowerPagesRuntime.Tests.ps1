@@ -100,6 +100,19 @@ Describe 'Classic Power Pages runtime helpers' {
             Test-Path (Join-Path $destination 'web-pages/home.yml') | Should -BeTrue
             Test-Path (Join-Path $destination 'org.crm-manifest.yml') | Should -BeFalse
         }
+
+        It 'only drops environment manifests in the site root' {
+            $source = Join-Path $script:root 'pages/portal'
+            New-Item -ItemType Directory -Path (Join-Path $source 'web-files') -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $source 'web-files/example-manifest.yml') -Value 'content'
+            Set-Content -LiteralPath (Join-Path $source 'org.crm-manifest.yml') -Value 'state'
+
+            $destination = Join-Path $script:root 'artifact/pages/portal'
+            Copy-ClassicPowerPagesSiteContent -SourcePath $source -DestinationPath $destination
+
+            Test-Path (Join-Path $destination 'web-files/example-manifest.yml') | Should -BeTrue
+            Test-Path (Join-Path $destination 'org.crm-manifest.yml') | Should -BeFalse
+        }
     }
 
     Context 'PAC invocations' {
@@ -112,22 +125,51 @@ Describe 'Classic Power Pages runtime helpers' {
             }
         }
 
-        It 'downloads with overwrite and restores deployment profiles and manifest.yml that PAC removed' {
+        It 'downloads into a scratch child folder, seeds the second download with the existing site and keeps profiles and manifest.yml' {
             Set-Content -LiteralPath (Join-Path $script:site.Path 'manifest.yml') -Value 'deleted'
+            Set-Content -LiteralPath (Join-Path $script:site.Path 'org.crm-manifest.yml') -Value 'previous state'
             Set-Content -LiteralPath (Join-Path $script:site.Path 'deployment-profiles/prod.deployment.yml') -Value 'p'
+            Set-Content -LiteralPath (Join-Path $script:site.Path 'old-page.yml') -Value 'stale'
             Mock Invoke-PacPagesCommand {
                 $script:pacCalls.Add($Arguments)
-                Remove-Item -LiteralPath (Join-Path $script:site.Path 'deployment-profiles') -Recurse -Force
-                Remove-Item -LiteralPath (Join-Path $script:site.Path 'manifest.yml') -Force
+                $parent = $Arguments[($Arguments.IndexOf('--path') + 1)]
+                $child = Join-Path $parent 'Contoso Portal'
+                New-Item -ItemType Directory -Path $child -Force | Out-Null
+                # PAC records the previous state only when the folder it overwrites already holds it.
+                $seeded = Test-Path -LiteralPath (Join-Path $child 'org.crm-manifest.yml')
+                Set-Content -LiteralPath (Join-Path $child 'home.yml') -Value "seeded=$seeded"
+                Remove-Item -LiteralPath (Join-Path $child 'manifest.yml'), (Join-Path $child 'old-page.yml') -Force -ErrorAction SilentlyContinue
             }
 
             Export-ClassicPowerPagesSite -Site $script:site -EnvironmentUrl 'https://dev.example.invalid'
 
-            $arguments = $script:pacCalls[0]
-            $arguments | Should -Contain '--overwrite'
-            $arguments[($arguments.IndexOf('--modelVersion') + 1)] | Should -Be '2'
+            $script:pacCalls.Count | Should -Be 2
+            $script:pacCalls[1] | Should -Contain '--overwrite'
+            $script:pacCalls[1][($script:pacCalls[1].IndexOf('--modelVersion') + 1)] | Should -Be '2'
+            $script:pacCalls[1][($script:pacCalls[1].IndexOf('--path') + 1)] | Should -Not -Be $script:site.Path
+            (Get-Content -LiteralPath (Join-Path $script:site.Path 'home.yml') -Raw).Trim() | Should -Be 'seeded=True'
+            Test-Path (Join-Path $script:site.Path 'old-page.yml') | Should -BeFalse
+            Test-Path (Join-Path $script:site.Path 'Contoso Portal') | Should -BeFalse
             Test-Path (Join-Path $script:site.Path 'manifest.yml') | Should -BeTrue
             Test-Path (Join-Path $script:site.Path 'deployment-profiles/prod.deployment.yml') | Should -BeTrue
+        }
+
+        It 'downloads once for a site folder that does not exist yet' {
+            $site = [pscustomobject]@{
+                Name = 'New'; RelativePath = 'pages/new'; Path = (Join-Path $script:root 'pages/new')
+                WebsiteId = '11111111-1111-1111-1111-111111111111'; ModelVersion = 1
+            }
+            Mock Invoke-PacPagesCommand {
+                $script:pacCalls.Add($Arguments)
+                $child = Join-Path $Arguments[($Arguments.IndexOf('--path') + 1)] 'new-site'
+                New-Item -ItemType Directory -Path $child -Force | Out-Null
+                Set-Content -LiteralPath (Join-Path $child 'website.yml') -Value 'site'
+            }
+
+            Export-ClassicPowerPagesSite -Site $site -EnvironmentUrl 'https://dev.example.invalid'
+
+            $script:pacCalls.Count | Should -Be 1
+            Test-Path (Join-Path $site.Path 'website.yml') | Should -BeTrue
         }
 
         It 'uploads with the profile and never forces a full upload' {

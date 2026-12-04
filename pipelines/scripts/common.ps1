@@ -2445,8 +2445,9 @@ function Copy-ClassicPowerPagesSiteContent {
     .DESCRIPTION
         Keeps everything PAC needs to apply the site to any environment, including
         deployment-profiles and the delete-tracking manifest.yml. The per-environment
-        <org-url>-manifest.yml is not copied: it describes the export environment's
-        state and would make uploads to that environment skip changed content.
+        <org-url>-manifest.yml in the site root is not copied: it describes the export
+        environment's state and would make uploads to that environment skip changed
+        content. Files with the same suffix deeper in the site are real content and are kept.
         Linked or reparse paths fail instead of being followed out of the repository.
     #>
     param(
@@ -2470,12 +2471,15 @@ function Copy-ClassicPowerPagesSiteContent {
         if (($relativePath -split '[/\\]') -contains '.git') {
             continue
         }
+        if (-not $item.PSIsContainer -and
+            $item.Name -like '*-manifest.yml' -and
+            $item.Name -ne 'manifest.yml' -and
+            $item.DirectoryName -eq $sourceRoot.TrimEnd('\', '/')) {
+            continue
+        }
         $target = Join-Path $DestinationPath $relativePath
         if ($item.PSIsContainer) {
             New-Item -ItemType Directory -Path $target -Force | Out-Null
-            continue
-        }
-        if ($item.Name -like '*-manifest.yml' -and $item.Name -ne 'manifest.yml') {
             continue
         }
         New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
@@ -2532,12 +2536,19 @@ function Export-ClassicPowerPagesSite {
     .SYNOPSIS
         Downloads one classic Power Pages site into its repository folder.
     .DESCRIPTION
-        Runs pac pages download --overwrite for the connected environment. PAC owns
-        the delete tracking: manifest.yml accumulates records removed in the
+        pac pages download --path always creates a child folder named after the site
+        inside the path it is given, but the repository folder in alm-config.psd1 is
+        the site root itself (the folder that holds deployment-profiles and is passed
+        to pac pages upload). The download therefore runs in a scratch folder and its
+        child folder is copied over the site root.
+
+        PAC owns the delete tracking: manifest.yml accumulates records removed in the
         environment since the previous download, which relies on the committed
-        environment manifest from that previous download. The deployment-profiles
-        folder and manifest.yml are not part of the download, so they are restored if
-        the overwrite removed them.
+        environment manifest from that previous download. When the site root already
+        exists, a second download runs over a copy of it so PAC sees that history; the
+        first download only reveals the child folder name. The deployment-profiles
+        folder and manifest.yml are not part of the download, so they are kept if the
+        overwrite removed them.
     .PARAMETER Site
         Site object from Get-AlmClassicPowerPagesSite.
     .PARAMETER EnvironmentUrl
@@ -2550,49 +2561,58 @@ function Export-ClassicPowerPagesSite {
         [string]$EnvironmentUrl
     )
 
-    $siteExisted = Test-Path -LiteralPath $Site.Path -PathType Container
-    $preserveRoot = $null
-    $preserved = @('deployment-profiles', 'manifest.yml')
-    if ($siteExisted) {
-        $preserveRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-pages-$([guid]::NewGuid().ToString('N'))"
-        New-Item -ItemType Directory -Path $preserveRoot -Force | Out-Null
-        foreach ($name in $preserved) {
-            $existing = Join-Path $Site.Path $name
-            if (Test-Path -LiteralPath $existing) {
-                Copy-Item -LiteralPath $existing -Destination (Join-Path $preserveRoot $name) -Recurse -Force
-            }
-        }
-    }
-    else {
-        New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
-    }
-
-    try {
+    $downloadSite = {
+        param([string]$ParentPath)
         $arguments = @(
             'download'
-            '--path', $Site.Path
+            '--path', $ParentPath
             '--webSiteId', $Site.WebsiteId
             '--modelVersion', [string]$Site.ModelVersion
             '--environment', $EnvironmentUrl
             '--overwrite'
         )
         Invoke-PacPagesCommand -Arguments $arguments -Description "PAC pages download for Power Pages site '$($Site.Name)'"
+        $generated = @(Get-ChildItem -LiteralPath $ParentPath -Directory -Force)
+        if ($generated.Count -ne 1) {
+            throw "PAC pages download for Power Pages site '$($Site.Name)' was expected to create one site folder but created $($generated.Count) in '$ParentPath'."
+        }
+        return $generated[0]
+    }
 
-        if ($null -ne $preserveRoot) {
-            foreach ($name in $preserved) {
-                $saved = Join-Path $preserveRoot $name
-                $current = Join-Path $Site.Path $name
-                if ((Test-Path -LiteralPath $saved) -and -not (Test-Path -LiteralPath $current)) {
-                    Write-Host "Restoring '$name' that the download removed from '$($Site.RelativePath)'."
-                    Copy-Item -LiteralPath $saved -Destination $current -Recurse -Force
-                }
+    $scratchRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-pages-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $scratchRoot -Force | Out-Null
+    try {
+        $discoveryParent = Join-Path $scratchRoot 'download'
+        New-Item -ItemType Directory -Path $discoveryParent -Force | Out-Null
+        $downloaded = & $downloadSite $discoveryParent
+
+        $siteHasContent = (Test-Path -LiteralPath $Site.Path -PathType Container) -and
+            @(Get-ChildItem -LiteralPath $Site.Path -Force).Count -gt 0
+        if ($siteHasContent) {
+            $seedParent = Join-Path $scratchRoot 'seeded'
+            $seedSite = Join-Path $seedParent $downloaded.Name
+            New-Item -ItemType Directory -Path $seedSite -Force | Out-Null
+            Copy-Item -Path (Join-Path $Site.Path '*') -Destination $seedSite -Recurse -Force
+            $downloaded = & $downloadSite $seedParent
+        }
+
+        New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
+        $keepExisting = @('deployment-profiles')
+        if (-not (Test-Path -LiteralPath (Join-Path $downloaded.FullName 'manifest.yml'))) {
+            $keepExisting += 'manifest.yml'
+        }
+        foreach ($existing in @(Get-ChildItem -LiteralPath $Site.Path -Force)) {
+            if ($existing.Name -in $keepExisting) {
+                continue
             }
+            Remove-Item -LiteralPath $existing.FullName -Recurse -Force
+        }
+        foreach ($child in @(Get-ChildItem -LiteralPath $downloaded.FullName -Force)) {
+            Copy-Item -LiteralPath $child.FullName -Destination $Site.Path -Recurse -Force
         }
     }
     finally {
-        if ($null -ne $preserveRoot -and (Test-Path -LiteralPath $preserveRoot)) {
-            Remove-Item -LiteralPath $preserveRoot -Recurse -Force
-        }
+        Remove-Item -LiteralPath $scratchRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 

@@ -67,7 +67,7 @@ classicPowerPagesSites = @(
 PAC reads settings that differ per environment from
 `<folder>/deployment-profiles/<profile>.deployment.yml`. Setup asks for a profile name
 for each deployment environment of your branches, plus a `*` row used by every other
-environment. Leave a row blank to skip it. With no mapping, DEPLOY uses a profile named
+environment. Leave a row blank to skip it. When a row already has a profile, press Enter to keep it or type `-` to remove it. Profile names may use letters, numbers, `.`, `_` and `-`. With no mapping, DEPLOY uses a profile named
 after the lower-cased environment if that file exists, otherwise PAC's default. Profile
 files can hold `${OS.VARIABLE}` placeholders, which DEPLOY fills from environment
 variables on the runner, so keep secrets out of the files.

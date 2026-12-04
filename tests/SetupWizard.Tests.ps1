@@ -83,6 +83,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.
         Mock Invoke-SetupSolutionCheckerSettingsEditor { $InitialSettings }
+        Mock Invoke-SetupClassicPowerPagesSiteEditor {
+            [pscustomobject]@{ Site = @($Site); Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote

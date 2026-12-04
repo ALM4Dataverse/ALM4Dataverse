@@ -617,9 +617,12 @@ classicPowerPagesSites = @(
 
 **Export.** EXPORT runs `pac pages download --overwrite` for each site after the
 solutions have been exported and before configuration data and the `postExport` hook.
-The deployment profile folder is not produced by PAC, so EXPORT keeps it, and restores
-`manifest.yml` if the download removed it. The downloaded files are committed with the
-other exported changes.
+PAC downloads into a folder named after the site, so EXPORT downloads into a temporary
+folder and copies the result into `path`. When `path` already has content, EXPORT first
+downloads a copy of it, so PAC sees the previous environment manifest and can record
+deletions. The deployment profile folder is not produced by PAC, so EXPORT keeps it, and
+restores `manifest.yml` if the download removed it. The downloaded files are committed
+with the other exported changes.
 
 **Build and deploy.** BUILD copies each site folder into the artifact, including
 `deployment-profiles` and `manifest.yml`, but without the per-environment

@@ -43,6 +43,31 @@ Describe 'Classic Power Pages site setup helpers' {
         Get-SetupClassicPowerPagesSiteWarning -RepositoryRoot $root -Site $bad | Should -Match '^Fix \d+ classic Power Pages site issue'
     }
 
+    It 'applies the runtime profile-name and duplicate-folder rules' {
+        $root = Join-Path $TestDrive 'repo-rules'
+        New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
+        $id = [guid]::NewGuid().ToString()
+        $sites = @(
+            @{ name = 'First'; path = 'pages/portal'; websiteId = $id; deploymentProfiles = @{ Test = 'test west'; Prod = '.prod' } }
+            @{ name = 'Second'; path = 'Pages\Portal\'; websiteId = $id }
+        )
+
+        $messages = (Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $root -Site $sites).Message
+
+        @($messages | Where-Object { $_ -like "*needs a profile name*" }).Count | Should -Be 2
+        @($messages | Where-Object { $_ -like "*already used by another site*" }).Count | Should -Be 1
+    }
+
+    It 'reads the existing sites for preservation only when none were changed' {
+        $root = Join-Path $TestDrive 'repo-preserve'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value "@{ classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal' }) }"
+
+        @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site $null)[0]['path'] | Should -Be 'pages/portal'
+        @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $root -Site @(@{ name = 'Other'; path = 'pages/other' }))[0]['path'] | Should -Be 'pages/other'
+        @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot (Join-Path $TestDrive 'nowhere') -Site $null).Count | Should -Be 0
+    }
+
     It 'lists unique environment names and builds setup-map items' {
         $state = @([pscustomobject]@{ DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'Test' }, 'Prod') },
             [pscustomobject]@{ DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'Test' }) })

@@ -23,6 +23,36 @@ function Get-SetupClassicPowerPagesSiteConfiguration {
     return @($sites.ToArray())
 }
 
+function Get-SetupClassicPowerPagesSiteForPreservation {
+    <#
+    .SYNOPSIS
+        Returns the classic site entries whose folders publication must preserve.
+    .DESCRIPTION
+        A null Site means the user did not change the sites, and publication then writes
+        no classicPowerPagesSites key. The folders of the sites already in the
+        repository's alm-config.psd1 still hold local site and deployment profile edits
+        that the publication reset would discard, so they are read from the file.
+        An unreadable file yields no sites rather than blocking publication.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Site
+    )
+
+    if ($null -ne $Site) { return @($Site) }
+    $configPath = Join-Path $RepositoryRoot 'alm-config.psd1'
+    if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { return @() }
+    try {
+        return @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath $configPath))
+    }
+    catch {
+        Write-Verbose "Could not read classic Power Pages sites from '$configPath': $($_.Exception.Message)"
+        return @()
+    }
+}
+
 function Get-SetupClassicPowerPagesSiteDevEnvironmentUrl {
     # Prefers the DEV environment the solution step already used, then the first branch's DEV environment.
     [CmdletBinding()]
@@ -74,8 +104,8 @@ function Get-SetupClassicPowerPagesSiteIssue {
     .DESCRIPTION
         Mirrors the runtime contract: names are required and unique, the path is a
         repository-relative folder that exists, websiteId is a GUID, modelVersion is 1 or 2
-        and each deployment profile maps a non-empty environment name to a profile name
-        without path characters. Returns Error issues that block apply.
+        and each deployment profile maps a non-empty environment name to a profile name that
+        is a plain file stem (letters, digits, '.', '_' or '-'). Returns Error issues that block apply.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the issues found for a collection of sites.')]
     [CmdletBinding()]
@@ -87,10 +117,11 @@ function Get-SetupClassicPowerPagesSiteIssue {
 
     $issues = [System.Collections.Generic.List[object]]::new()
     $seenNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $index = 0
     foreach ($entry in @($Site)) {
         $index++
-        $name = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'name')
+        $name = ([string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'name')).Trim()
         $label = if ([string]::IsNullOrWhiteSpace($name)) { "#$index" } else { $name }
         $add = { param($message) $issues.Add([pscustomobject]@{ Severity = 'Error'; Site = $label; Message = "Site '$label': $message" }) }
 
@@ -100,8 +131,14 @@ function Get-SetupClassicPowerPagesSiteIssue {
         $path = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'path')
         $pathError = Get-SetupDeploymentRepositoryPathError -Path $path
         if ($pathError) { & $add "path is invalid. $pathError" }
-        elseif (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $path.Trim().Replace('\', '/').TrimEnd('/')) -PathType Container)) {
-            & $add "path '$path' is not a folder in the repository."
+        else {
+            $normalizedPath = $path.Trim().Replace('\', '/').TrimEnd('/')
+            if (-not (Test-Path -LiteralPath (Join-Path $RepositoryRoot $normalizedPath) -PathType Container)) {
+                & $add "path '$path' is not a folder in the repository."
+            }
+            # The runtime rejects two sites that would download into the same folder.
+            $resolvedPath = [System.IO.Path]::GetFullPath((Join-Path $RepositoryRoot $normalizedPath)).TrimEnd('\', '/')
+            if (-not $seenPaths.Add($resolvedPath)) { & $add "path '$path' is already used by another site." }
         }
 
         $websiteId = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'websiteId')
@@ -122,9 +159,10 @@ function Get-SetupClassicPowerPagesSiteIssue {
             }
             else {
                 foreach ($key in $profiles.Keys) {
-                    $profileName = [string]$profiles[$key]
-                    if ([string]::IsNullOrWhiteSpace([string]$key) -or [string]::IsNullOrWhiteSpace($profileName) -or $profileName -match '[\\/:*?"<>|]') {
-                        & $add "deploymentProfiles entry '$key' needs a profile name without path characters."
+                    $profileName = ([string]$profiles[$key]).Trim()
+                    # Same file-stem rule as the runtime, because the name becomes <name>.deployment.yml.
+                    if ([string]::IsNullOrWhiteSpace([string]$key) -or $profileName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+                        & $add "deploymentProfiles entry '$key' needs a profile name made of letters, digits, '.', '_' or '-'."
                     }
                 }
             }
@@ -329,7 +367,9 @@ function Read-SetupClassicPowerPagesDeploymentProfile {
         Prompts for the per-environment PAC deployment profile names of one site.
     .DESCRIPTION
         Asks for one profile name per known deployment environment and a "*" default.
-        Blank answers omit that row. Returns null when nothing is mapped, so the key is
+        Blank answers omit that row. A row that already has a profile keeps it on a
+        blank answer (Read-TextWithDefault's contract), so typing a dash removes it.
+        Returns null when nothing is mapped, so the key is
         not written and DEPLOY falls back to its documented default.
     #>
     [CmdletBinding()]
@@ -352,18 +392,20 @@ function Read-SetupClassicPowerPagesDeploymentProfile {
     foreach ($rowName in $rowNames) {
         $default = if ($null -ne $Current -and $Current.Contains($rowName)) { [string]$Current[$rowName] } else { '' }
         $label = if ($rowName -eq '*') { "Default deployment profile for other environments of '$SiteName'" } else { "Deployment profile for $rowName ('$SiteName')" }
+        # Read-TextWithDefault returns the default for blank input, so a typed dash is the only way to clear a mapping.
+        $blankGuidance = if ($default) { 'Press Enter to keep the current profile, or type - to remove it.' } else { 'Leave blank to skip.' }
         $value = Read-TextWithDefault `
             -Prompt $label `
             -DefaultValue $default `
             -AllowEmpty `
             -PromptGuidanceLines @(
-                'Enter the PAC profile name, for example test for deployment-profiles/test.deployment.yml. Leave blank to skip.',
+                "Enter the PAC profile name, for example test for deployment-profiles/test.deployment.yml. $blankGuidance",
                 'Profile files hold ${OS.VARIABLE} placeholders that DEPLOY resolves from runner environment variables.'
             ) `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ($null -eq $value) { return $Current }
-        if (-not [string]::IsNullOrWhiteSpace($value)) { $result[$rowName] = $value.Trim() }
+        if ($value.Trim() -ne '-' -and -not [string]::IsNullOrWhiteSpace($value)) { $result[$rowName] = $value.Trim() }
     }
     if ($result.Count -eq 0) { return $null }
     return $result
