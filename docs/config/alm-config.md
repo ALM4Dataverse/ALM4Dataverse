@@ -677,7 +677,9 @@ downloaded files are committed with the other exported changes.
 
 **Build and deploy.** BUILD copies each site folder into the artifact, including
 `deployment-profiles` and `.portalconfig/manifest.yml`, but without the per-environment
-`.portalconfig/*-manifest.yml` file. DEPLOY runs `pac pages upload` against the target environment
+`.portalconfig/*-manifest.yml` file. GitHub BUILD keeps the deletion manifest in both its
+workflow artifact and release archive without including other hidden files. DEPLOY runs
+`pac pages upload` against the target environment
 after solutions are imported and published, and before configuration data and the
 `postDeploy` hook. Deployment does not pass `--forceUploadAll`: without an environment
 manifest PAC already uploads everything.
