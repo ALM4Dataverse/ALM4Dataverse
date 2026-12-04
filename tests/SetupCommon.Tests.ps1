@@ -7929,6 +7929,24 @@ Describe 'SharePoint PnP setup configuration' {
         $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
     }
 
+    It 'rejects normalized paths shared by multiple export-enabled sets' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = 'first'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'second'; path = 'sharepoint/./core/'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        $issues.Message | Should -Contain "PnP export-enabled sets 'first' and 'second' share the same normalized path."
+
+        $configuration.Sets[1].export = $false
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        @($issues | ForEach-Object { $_.Message }) |
+            Should -Not -Contain "PnP export-enabled sets 'first' and 'second' share the same normalized path."
+    }
+
     It 'rejects rooted paths without a repository root' {
         $configuration = [pscustomobject]@{
             SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'

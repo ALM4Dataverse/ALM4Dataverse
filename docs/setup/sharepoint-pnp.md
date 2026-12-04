@@ -29,7 +29,7 @@ DevOps, use its native federation context when available, or provide a
 refreshable `AZURE_FEDERATED_TOKEN_FILE` with `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, and `AZURE_AUTHORITY_HOST` (`https://login.microsoftonline.com/`
 for Azure public cloud). Do not use a one-time assertion file for long-running
-provisioning. Use PnP.PowerShell 3.2.0 or later.
+provisioning. Use PnP.PowerShell 3.4.0 or later.
 
 The Entra application also needs SharePoint permissions, not just Dataverse
 access. `Sites.FullControl.All` with admin consent supports templates using all

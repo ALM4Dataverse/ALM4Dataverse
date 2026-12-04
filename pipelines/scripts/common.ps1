@@ -351,6 +351,7 @@ function Get-AlmSharePointPnpConfiguration {
         throw 'sharepointpnp.sets must be an array of hashtables.'
     }
     $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $exportPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $result = [System.Collections.Generic.List[object]]::new()
     $index = 0
     foreach ($set in @($sets)) {
@@ -366,8 +367,10 @@ function Get-AlmSharePointPnpConfiguration {
         if ($export -isnot [bool]) { throw "SharePoint PnP set '$name' export must be a Boolean." }
         $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
         $fullPath = [System.IO.Path]::GetFullPath((Join-Path $basePath $path))
+        $normalizedPath = [System.IO.Path]::TrimEndingDirectorySeparator($fullPath)
         $relativePath = [System.IO.Path]::GetRelativePath($basePath, $fullPath)
         if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
+        if ($export -and -not $exportPaths.Add($normalizedPath)) { throw "SharePoint PnP export-enabled sets must use unique paths; set '$name' shares a normalized path with another export-enabled set." }
         if (($RequirePaths -or $RequireTemplates) -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
         if ($RequireTemplates) {
             $templateFile = Get-ChildItem -LiteralPath $fullPath -Filter '*.xml' -File -ErrorAction Stop | Select-Object -First 1
@@ -385,14 +388,42 @@ function Get-AlmSharePointPnpConfiguration {
     return @($result)
 }
 
+function Assert-AlmSharePointPnpPrerequisite {
+    <#
+    .SYNOPSIS
+        Validates the installed PnP.PowerShell version and commands.
+    .PARAMETER ForExport
+        Also requires the site-template export command.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][switch]$ForExport)
+
+    $module = Get-Module -Name 'PnP.PowerShell' | Sort-Object Version -Descending | Select-Object -First 1
+    if ($null -eq $module) {
+        $module = Get-Module -Name 'PnP.PowerShell' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1
+    }
+    if ($null -eq $module) {
+        throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates. Add a pinned 'PnP.PowerShell' entry to scriptDependencies and rebuild the artifact."
+    }
+    if ($module.Version -lt [version]'3.4.0') {
+        throw "PnP.PowerShell $($module.Version) is installed, but version 3.4.0 or later is required for renewable federated identity. Update scriptDependencies and rebuild the artifact."
+    }
+
+    $requiredCommands = @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate')
+    if ($ForExport) { $requiredCommands += 'Get-PnPSiteTemplate' }
+    foreach ($commandName in $requiredCommands) {
+        if ($null -eq (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+            throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates; command '$commandName' is unavailable. Check scriptDependencies and rebuild the artifact."
+        }
+    }
+}
+
 function Connect-AlmSharePointPnpSite {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$SiteUrl)
 
+    Assert-AlmSharePointPnpPrerequisite
     $connectCommand = Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue
-    if ($null -eq $connectCommand) {
-        throw "SharePoint PnP requires the PnP.PowerShell module. Add 'PnP.PowerShell' to scriptDependencies in alm-config.psd1."
-    }
 
     $actionsTokenUrl = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL')
     $actionsToken = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
@@ -401,7 +432,7 @@ function Connect-AlmSharePointPnpSite {
             throw 'SharePoint PnP GitHub Actions federation requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
         }
         if (-not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
-            throw 'SharePoint PnP GitHub Actions federation requires PnP.PowerShell 3.2.0 or later.'
+            throw 'SharePoint PnP GitHub Actions federation requires PnP.PowerShell 3.4.0 or later.'
         }
         Connect-PnPOnline -Url $SiteUrl -ClientId $env:AZURE_CLIENT_ID -Tenant $env:AZURE_TENANT_ID -FederatedIdentity
         return
@@ -416,7 +447,7 @@ function Connect-AlmSharePointPnpSite {
         -not [string]::IsNullOrWhiteSpace($azureDevOpsClientId) -and
         -not [string]::IsNullOrWhiteSpace($azureDevOpsTenantId)) {
         if (-not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
-            throw 'SharePoint PnP Azure DevOps federation requires PnP.PowerShell 3.2.0 or later.'
+            throw 'SharePoint PnP Azure DevOps federation requires PnP.PowerShell 3.4.0 or later.'
         }
         Connect-PnPOnline -Url $SiteUrl -ClientId $azureDevOpsClientId -Tenant $azureDevOpsTenantId -FederatedIdentity
         return
@@ -444,7 +475,7 @@ function Invoke-AlmSharePointPnpExport {
 
     foreach ($set in @($Sets | Where-Object Export)) {
         $sourceRoot = [System.IO.Path]::GetFullPath($SourceDirectory)
-        $setPath = [System.IO.Path]::GetFullPath((Join-Path $sourceRoot $set.Path))
+        $setPath = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath((Join-Path $sourceRoot $set.Path)))
         $setPathLabel = "SharePoint PnP set '$($set.Name)' path"
         $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
         New-Item -ItemType Directory -Path $setPath -Force | Out-Null

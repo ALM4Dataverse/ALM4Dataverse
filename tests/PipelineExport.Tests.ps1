@@ -61,6 +61,21 @@ public static class AlmExportMappingTestCapture
         process { }
         end { }
     }
+    function Connect-PnPOnline {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Url, [string]$ClientId, [string]$Tenant, [switch]$FederatedIdentity, [switch]$AzureADWorkloadIdentity)
+    }
+    function Get-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Out, [string[]]$Handlers, [switch]$Force)
+    }
+    function Invoke-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Path)
+    }
 }
 
 Describe 'Export and version changes' {
@@ -255,6 +270,71 @@ Describe 'Export and version changes' {
         $result = & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main -PassThru
 
         $result.Parallel | Should -BeFalse
+    }
+
+    It 'runs the preExport hook before exporting SharePoint PnP templates' {
+        $eventLogPath = Join-Path $TestDrive 'pnp-export-events.txt'
+        $hookPath = Join-Path $script:exportSource 'hooks/pre-export.ps1'
+        New-Item -ItemType Directory -Path (Split-Path $hookPath -Parent) -Force | Out-Null
+        Set-Content -LiteralPath $hookPath -Value "Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'preExport'"
+        $pnpTokenPath = Join-Path $TestDrive 'pnp-federated-token'
+        Set-Content -LiteralPath $pnpTokenPath -Value 'test-token'
+        $pnpEnvironmentNames = @(
+            'SHAREPOINT_SITE_URL'
+            'ALM4DATAVERSE_TEST_EVENT_LOG'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_AUTHORITY_HOST'
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $previousPnpEnvironment = @{}
+        foreach ($name in $pnpEnvironmentNames) {
+            $previousPnpEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_EVENT_LOG', $eventLogPath)
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $pnpTokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+        [Environment]::SetEnvironmentVariable('AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com/')
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    solutions = @()
+    sharepointpnp = @{
+        sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+    }
+    hooks = @{ preExport = 'hooks/pre-export.ps1' }
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+}
+'@
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'3.4.0' } } -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Mock Connect-PnPOnline {}
+        Mock Get-PnPSiteTemplate {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'pnpExport'
+        }
+
+        Push-Location $script:exportSource
+        try {
+            & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main
+        }
+        finally {
+            Pop-Location
+            foreach ($name in $pnpEnvironmentNames) {
+                [Environment]::SetEnvironmentVariable($name, $previousPnpEnvironment[$name])
+            }
+        }
+
+        (Get-Content -LiteralPath $eventLogPath) -join ',' | Should -Be 'preExport,pnpExport'
+        Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly
     }
 
     It 'increments revision for additive changes and minor version for removals' -ForEach @(

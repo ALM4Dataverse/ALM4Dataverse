@@ -1194,6 +1194,8 @@ set explicitly sets `export = $false`. BUILD packages configured PnP paths
 automatically, so they do not need to be repeated in `assets`.
 EXPORT writes `<folder-name>.xml` in each set folder, where `folder-name` is
 the final path component; renaming the set does not rename its exported file.
+EXPORT runs the `preExport` hook before retrieving PnP templates, so the hook can
+prepare source-site state or refreshable federation credentials.
 BUILD and DEPLOY require each configured folder to contain at least one
 top-level XML file, and DEPLOY checks every set before it changes the target.
 
@@ -1217,7 +1219,7 @@ appropriate access (normally `FullControl`) on every target site. Handlers that
 use Microsoft Graph may need additional Graph application permissions; grant
 only the permissions required by the handlers in use.
 
-The workflow also needs `PnP.PowerShell` 3.2.0 or later for renewable,
+The workflow also needs `PnP.PowerShell` 3.4.0 or later for renewable,
 provider-native federation. Add a pinned `'PnP.PowerShell'` entry to
 `scriptDependencies` so BUILD records and later EXPORT, DEPLOY, and IMPORT runs
 install the same version.
@@ -1356,7 +1358,7 @@ PowerShell modules required by the scripts, with optional version pinning.
 
 ```powershell
 scriptDependencies = @{
-    'PnP.PowerShell' = '3.2.0'      # Minimum for provider-native federation
+    'PnP.PowerShell' = '3.4.0'      # Minimum for renewable provider-native federation
     'PSFramework'    = ''           # Latest stable
     'MyModule'       = 'prerelease' # Latest prerelease
 }
@@ -1366,7 +1368,7 @@ scriptDependencies = @{
 
 - Empty string (`''`): Installs the latest stable version
 - `'prerelease'`: Installs the latest prerelease version
-- Specific version (e.g., `'3.2.0'` or `'1.0.0-beta.1'`): Installs that exact version
+- Specific version (e.g., `'3.4.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
 The build writes the exact loaded module versions and installed PAC version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 

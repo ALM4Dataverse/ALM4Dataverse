@@ -59,6 +59,12 @@ function Test-SetupSharePointPnpConfiguration {
         $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = 'The default SharePoint site URL environment variable name is invalid.' })
     }
     $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $exportPaths = @{}
+    $comparisonRoot = if ([string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+        [System.IO.Path]::GetFullPath((Get-Location).Path)
+    } else {
+        [System.IO.Path]::GetFullPath($RepositoryRoot)
+    }
     $index = 0
     foreach ($set in @($Configuration.Sets)) {
         $index++
@@ -75,12 +81,24 @@ function Test-SetupSharePointPnpConfiguration {
             [string]$set.path -match '^[\\/]' -or
             [string]$set.path -match '^[A-Za-z]:[\\/]') {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must use a repository-relative path." })
-        } elseif (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
-            $fullPath = [System.IO.Path]::GetFullPath((Join-Path $RepositoryRoot ([string]$set.path)))
-            $repositoryPath = [System.IO.Path]::GetFullPath($RepositoryRoot)
-            $relativePath = [System.IO.Path]::GetRelativePath($repositoryPath, $fullPath)
-            if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
-                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must use a repository-relative path." })
+        } else {
+            $fullPath = [System.IO.Path]::GetFullPath((Join-Path $comparisonRoot ([string]$set.path)))
+            if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+                $relativePath = [System.IO.Path]::GetRelativePath($comparisonRoot, $fullPath)
+                if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
+                    $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must use a repository-relative path." })
+                }
+            }
+            if ($set.export -is [bool] -and $set.export) {
+                $normalizedPath = [System.IO.Path]::TrimEndingDirectorySeparator($fullPath)
+                if ($exportPaths.ContainsKey($normalizedPath)) {
+                    $issues.Add([pscustomobject]@{
+                            Severity = 'Error'
+                            Message = "PnP export-enabled sets '$($exportPaths[$normalizedPath])' and '$($set.name)' share the same normalized path."
+                        })
+                } else {
+                    $exportPaths[$normalizedPath] = [string]$set.name
+                }
             }
         }
         if (-not [string]::IsNullOrWhiteSpace($set.siteUrlEnvironmentVariable) -and

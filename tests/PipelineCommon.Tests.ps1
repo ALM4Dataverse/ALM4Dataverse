@@ -25,6 +25,11 @@ BeforeAll {
             [switch]$Force
         )
     }
+    function Invoke-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Path, [switch]$ClearSubScopes, [switch]$Handlers)
+    }
 }
 
 Describe 'ALM configuration loading' {
@@ -77,8 +82,12 @@ Describe 'SharePoint PnP federation' {
     }
 
     BeforeEach {
+        $script:pnpModuleVersion = '3.4.0'
         foreach ($name in $script:pnpFederationEnvironmentNames) {
             [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        Mock Get-Module { [pscustomobject]@{ Version = [version]$script:pnpModuleVersion } } -ParameterFilter {
+            $Name -eq 'PnP.PowerShell'
         }
         Mock Connect-PnPOnline {}
     }
@@ -145,6 +154,27 @@ Describe 'SharePoint PnP federation' {
             $Url -eq 'https://contoso.sharepoint.com/sites/core' -and $AzureADWorkloadIdentity
         }
     }
+
+    It 'requires PnP.PowerShell 3.4.0 or later' {
+        $script:pnpModuleVersion = '3.3.0'
+
+        { Assert-AlmSharePointPnpPrerequisite } |
+            Should -Throw '*version 3.4.0 or later is required*'
+    }
+
+    It 'requires the PnP commands used by deployment and export' {
+        Mock Get-Command {
+            if ($Name -eq $script:missingPnpCommand) { return $null }
+            return [pscustomobject]@{ Parameters = @{} }
+        } -ParameterFilter {
+            $Name -in @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate', 'Get-PnPSiteTemplate')
+        }
+
+        foreach ($script:missingPnpCommand in @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate', 'Get-PnPSiteTemplate')) {
+            { Assert-AlmSharePointPnpPrerequisite -ForExport } |
+                Should -Throw "*command '$script:missingPnpCommand' is unavailable*"
+        }
+    }
 }
 
 Describe 'SharePoint PnP export path safety' {
@@ -165,6 +195,25 @@ Describe 'SharePoint PnP export path safety' {
         Set-Content -LiteralPath (Join-Path $setPath 'core.xml') -Value '<pnp:ProvisioningTemplate />'
         $sets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $sourceDirectory -RequirePaths -RequireTemplates)
         $sets | Should -HaveCount 1
+    }
+
+    It 'rejects colliding export paths but allows a non-exporting set to share one' {
+        $config = @{
+            sharepointpnp = @{
+                sets = @(
+                    @{ name = 'first'; path = 'sharepoint/core'; export = $true }
+                    @{ name = 'second'; path = 'sharepoint/./core/'; export = $true }
+                )
+            }
+        }
+
+        {
+            Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $TestDrive
+        } | Should -Throw '*export-enabled sets must use unique paths*'
+
+        $config.sharepointpnp.sets[1].export = $false
+        $sets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $TestDrive)
+        $sets | Should -HaveCount 2
     }
 
     It 'validates every PnP set before connecting to any target site' {
@@ -193,7 +242,7 @@ Describe 'SharePoint PnP export path safety' {
 
         $sets = @([pscustomobject]@{
             Name = 'core'
-            Path = 'sharepoint/core'
+            Path = 'sharepoint/core/'
             SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
             Export = $true
         })

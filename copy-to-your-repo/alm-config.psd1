@@ -650,7 +650,7 @@
     # later dependency installation uses that lock.
     scriptDependencies = @{
         # Example:
-        # 'PnP.PowerShell' = '3.2.0'
+        # 'PnP.PowerShell' = '3.4.0'
     }
 
     # NuGet libraries used by the deployment runtime, downloaded from nuget.org and

@@ -128,6 +128,35 @@ Describe 'Deployment options' {
         Should -Invoke Invoke-Hook -Times 0 -Exactly
     }
 
+    It 'checks PnP.PowerShell before deployment side effects' {
+        $setPath = Join-Path $TestDrive 'sharepoint/pnp'
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $setPath 'site.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    sharepointpnp = @{
+        sets = @(@{ name = 'site'; path = 'sharepoint/pnp' })
+    }
+}
+'@
+        $previousSiteUrl = [Environment]::GetEnvironmentVariable('SHAREPOINT_SITE_URL')
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        Mock Get-Module { $null } -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Mock Invoke-Hook {}
+
+        try {
+            { & $script:deployScript -ArtifactsPath $TestDrive } |
+                Should -Throw '*PnP.PowerShell 3.4.0 or later is required*'
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', $previousSiteUrl)
+        }
+
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Invoke-Hook -Times 0 -Exactly
+    }
+
     It 'applies static and dynamic organization settings in pre- and post-deployment order' {
         $eventLogPath = Join-Path $TestDrive 'deployment-events.jsonl'
         $savedEventLogPath = $env:ALM4DATAVERSE_TEST_EVENT_LOG
