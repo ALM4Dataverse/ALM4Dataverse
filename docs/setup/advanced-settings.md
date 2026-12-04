@@ -25,3 +25,19 @@ not move existing credentials, so review the branch environments before Apply. S
 [approach comparison](../config/github-secrets.md#approach-comparison).
 
 See [Automated Setup](automated-setup.md) for the first-run journey.
+
+## Job runners
+
+The Advanced setup menu also includes **Configure job runners**. It sets the
+provider default and optional overrides for build, export, import, and
+deployment jobs. GitHub supports hosted or self-hosted labels and optional
+container images. Azure DevOps supports hosted images, self-hosted pools,
+demands, and optional container images.
+
+![GitHub Advanced settings with runner configuration](./screenshots/github-advanced-settings.png)
+
+![GitHub runner configuration editor](./screenshots/github-runner-configuration.png)
+
+![Azure DevOps Advanced settings with runner configuration](./screenshots/azdo-advanced-settings.png)
+
+![Azure DevOps runner configuration editor](./screenshots/azdo-runner-configuration.png)

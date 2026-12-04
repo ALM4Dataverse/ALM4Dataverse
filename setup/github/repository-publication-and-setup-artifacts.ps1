@@ -310,6 +310,13 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
+    $script:SetupRunnerConfiguration = if ($SetupSettings -and $SetupSettings.Contains('runner')) {
+        Get-SetupRunnerConfiguration -Configuration @{ runner = $SetupSettings.runner }
+    }
+    else {
+        @{}
+    }
+
     Copy-WorkflowTemplatesToRepo `
         -SourceRoot $CopyRoot `
         -TargetRoot $RepoRoot `
@@ -787,7 +794,7 @@ function Invoke-GitHubBranchAwareSetupApply {
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
     $classicPowerPagesSites = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSitesChanged')) {
-        @(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSites')
+        ,@(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSites')
     }
     else {
         $null

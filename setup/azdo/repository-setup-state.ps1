@@ -269,6 +269,7 @@ function Update-AzDoBuildPipelineInWorkingTree {
         $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
         $templateVersion = Get-AlmSharedTemplateVersion
         $validationEnvironmentsJson = ConvertTo-Json -InputObject $BuildValidationEnvironments -Depth 5 -Compress
+        $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope build -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
         $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $buildPipelinePath
         if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
@@ -296,6 +297,7 @@ stages:
     useAlm4DataverseExtension: $extensionLiteral
     buildEnvironmentName: '$escapedBuildEnvironmentName'
     buildValidationEnvironments: $validationEnvironmentsJson
+    runner: $runnerJson
     sharedTemplateVersion: '$templateVersion'$secretVariableBlock
 "@
 
@@ -334,6 +336,7 @@ function Update-AzDoExportPipelineInWorkingTree {
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
     $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
+    $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
     $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $exportPipelinePath
     if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
@@ -369,6 +372,7 @@ stages:
   parameters:
     commitMessage: `${{ parameters.commitMessage }}
     useAlm4DataverseExtension: $extensionLiteral
+    runner: $runnerJson
     sharedTemplateVersion: '$templateVersion'$secretVariableBlock
 "@
 
@@ -407,6 +411,7 @@ function Update-AzDoImportPipelineInWorkingTree {
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
     $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
+    $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope import -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
     $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $importPipelinePath
     if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
@@ -436,6 +441,7 @@ stages:
 - template: pipelines/templates/import.yml@ALM4Dataverse
   parameters:
     useAlm4DataverseExtension: $extensionLiteral
+    runner: $runnerJson
     sharedTemplateVersion: '$templateVersion'$secretVariableBlock
 "@
 

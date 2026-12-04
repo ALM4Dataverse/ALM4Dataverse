@@ -13,6 +13,11 @@ each job. These are composite actions invoked from `steps`, not reusable workflo
 invoked directly from `jobs`. Only `CLEANUP-RELEASES` is copied as-is from the shared
 repository's `copy-to-your-repo` scaffold.
 
+Job placement is configured in the `runner` section of
+[`alm-config.psd1`](alm-config.md#job-runners). Setup resolves the provider default
+and any job-scope override into the generated caller. The shared action or template
+does not choose a different runner at runtime.
+
 The templates reference `ALM4Dataverse/ALM4Dataverse/.github/actions/<action>@main`.
 Setup substitutes its selected ALM4Dataverse ref.
 

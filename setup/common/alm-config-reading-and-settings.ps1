@@ -320,6 +320,7 @@ function Get-AlmSetupConfiguration {
         [Parameter(Mandatory)][string]$Ref,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$RunnerConfiguration,
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][System.Collections.IDictionary]$ExistingConfiguration
     )
@@ -331,6 +332,17 @@ function Get-AlmSetupConfiguration {
     }
     foreach ($option in $ProviderOptions.GetEnumerator()) {
         $settings[[string]$option.Key] = $option.Value
+    }
+    if ($PSBoundParameters.ContainsKey('RunnerConfiguration')) {
+        [void](Assert-SetupRunnerConfiguration -Configuration $RunnerConfiguration)
+        $settings.runner = $RunnerConfiguration
+    }
+    elseif ($ProviderOptions.Contains('runner')) {
+        [void](Assert-SetupRunnerConfiguration -Configuration $ProviderOptions.runner)
+        $settings.runner = $ProviderOptions.runner
+    }
+    elseif ($null -ne $ExistingConfiguration -and $ExistingConfiguration.Contains('runner')) {
+        $settings.runner = Get-SetupRunnerConfiguration -Configuration $ExistingConfiguration
     }
     foreach ($settingMap in $ConfigurationSettings.GetEnumerator()) {
         $settings[[string]$settingMap.Key] = $settingMap.Value

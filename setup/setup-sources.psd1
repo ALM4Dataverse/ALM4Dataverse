@@ -10,6 +10,7 @@
         'common/solution-configuration.ps1'
         'common/component-mapping-configuration.ps1'
         'common/alm-config-reading-and-settings.ps1'
+        'common/runner-configuration.ps1'
         'common/orgdb-org-settings-catalog.ps1'
         'common/configuration-settings.ps1'
         'common/config-data-configuration.ps1'

@@ -51,7 +51,7 @@ runs:
       env:
         ALM_SHARED_TEMPLATE_VERSION: ${{ inputs.shared-template-version }}
       run: |
-        & "${{ github.action_path }}/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
+        & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
 
     # Resolve/validate branch, BUILD identity and promotion mode before credentials
     # or artifact execution. A retained Release may outlive its Actions run.
@@ -67,7 +67,7 @@ runs:
         INPUT_CALLER_INPUTS_JSON: ${{ inputs.caller-inputs-json }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        & "${{ github.action_path }}/../common/resolve-deployment.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-deployment.ps1"
 
     # Manual promotion checks existence of the predecessor's per-build success tag.
     # Approval mode emits no required gate and relies on the caller's job environment.
@@ -191,12 +191,12 @@ runs:
         SELECTED_SECRETS_JSON: ${{ inputs.secrets-json }}
         RESOLVED_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
       run: |
-        & "${{ github.action_path }}/../common/resolve-prefixed-env.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-prefixed-env.ps1"
 
     - name: Validate authentication inputs
       shell: pwsh
       run: |
-        & "${{ github.action_path }}/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
 
     # A supplied secret uses mapper-produced credentials; otherwise use OIDC.
     - name: Log in to Azure

@@ -49,6 +49,7 @@ function Update-DeployPipelineInWorkingTree {
     $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
     $escapedBuildPipelineName = ([string]$BuildPipelineName).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
+    $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
     if (-not (Test-Path -LiteralPath $deployYamlPath)) {
         $deployDirectory = Split-Path -Parent $deployYamlPath
         if (-not (Test-Path -LiteralPath $deployDirectory)) {
@@ -136,7 +137,7 @@ stages:
                     elseif ($parameterLine -match '^\s{6}useAlm4DataverseExtension:') {
                         $inExtraParameter = $false
                     }
-                    elseif ($parameterLine -match '^\s{6}sharedTemplateVersion:') {
+                    elseif ($parameterLine -match '^\s{6}(runner|sharedTemplateVersion):') {
                         $inExtraParameter = $false
                     }
                     elseif ($parameterLine -match '^\s{6}\S') {
@@ -165,6 +166,7 @@ stages:
         $newStages += "    parameters:`n"
         $newStages += "      environmentName: $($env.ShortName)`n"
         $newStages += "      useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())`n"
+        $newStages += "      runner: $runnerJson`n"
         $newStages += "      sharedTemplateVersion: '$templateVersion'`n"
         if ($preservedParameterLines.ContainsKey([string]$env.ShortName)) {
             foreach ($preservedLine in $preservedParameterLines[[string]$env.ShortName]) {
@@ -354,6 +356,13 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
+
+    $script:SetupRunnerConfiguration = if ($SetupSettings -and $SetupSettings.Contains('runner')) {
+        Get-SetupRunnerConfiguration -Configuration @{ runner = $SetupSettings.runner }
+    }
+    else {
+        @{}
+    }
 
     Sync-CopyToYourRepoIntoGitRepo `
         -SourceRoot $CopyRoot `

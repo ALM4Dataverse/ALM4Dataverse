@@ -68,6 +68,48 @@
     # supports client-secret connections only and never offers WIF.
     azDOUseAlm4DataverseExtension = $true
 
+    # Optional provider-specific job runner settings. Each provider has a default
+    # used by every job, with optional per-job overrides. Supported job scopes are
+    # build, export, import and deployment. Omit runner to retain
+    # the current hosted-runner defaults.
+    #
+    # GitHub uses runsOn labels and an optional job container. Azure DevOps uses a
+    # hosted vmImage or a self-hosted pool name with optional demands, plus an
+    # optional job container image.
+    #
+    # runner = @{
+    #     GitHub = @{
+    #         default = @{
+    #             runsOn = @('ubuntu-latest')
+    #         }
+    #         jobs = @{
+    #             deployment = @{
+    #                 runsOn = @('self-hosted', 'linux', 'x64', 'dataverse-deployment')
+    #             }
+    #             build = @{
+    #                 container = @{
+    #                     image = 'ghcr.io/contoso/dataverse-build:2026.01'
+    #                 }
+    #             }
+    #         }
+    #     }
+    #     azDO = @{
+    #         default = @{
+    #             pool = @{
+    #                 vmImage = 'ubuntu-latest'
+    #             }
+    #         }
+    #         jobs = @{
+    #             deployment = @{
+    #                 pool = @{
+    #                     name = 'Contoso-Production'
+    #                     demands = @('Agent.OS -equals Linux')
+    #                 }
+    #             }
+    #         }
+    #     }
+    # }
+
     # Per-branch environments, keyed by the exact application branch name. Quote keys
     # that contain '/'. Environment names must match credentials configured in the
     # selected provider. Example:

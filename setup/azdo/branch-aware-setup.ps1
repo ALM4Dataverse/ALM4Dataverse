@@ -143,6 +143,7 @@ function Invoke-AzDoBranchAwareSetup {
         ClassicPowerPagesSitesChanged = $false
         BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         BuildExportTuningChanged = $false
+        RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
@@ -961,14 +962,32 @@ function Invoke-AzDoBranchAwareSetup {
                         Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
                     }
                 }
+                $runnerStep = [pscustomobject]@{
+                    Name = 'Configure job runners'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary = {
+                        Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
+                    }.GetNewClosure()
+                    Action = {
+                        $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                            -Provider azDO `
+                            -InitialConfiguration $wizardState.RunnerConfiguration `
+                            -HelpDocRelativePath 'docs/config/alm-config.md' `
+                            -HelpRef $ALM4DataverseRef
+                    }.GetNewClosure()
+                }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
+                    -Steps (@($runnerStep) + @($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                     -HelpRef $ALM4DataverseRef
+                if ($null -ne $ProviderOptions) {
+                    $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
+                }
             }
         },
         [pscustomobject]@{
@@ -1022,7 +1041,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
                     -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
-                    -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { @($wizardState.ClassicPowerPagesSites) } else { $null }) `
+                    -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
