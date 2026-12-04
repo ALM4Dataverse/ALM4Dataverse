@@ -207,7 +207,9 @@ agents in a self-hosted pool may run the job.
 
 Both providers also accept an optional `container.image` in a default or job
 override. This selects a job container; it does not replace the host runner or
-agent pool. The image must be available to the selected provider and runner.
+agent pool. The image must be available to the selected provider and runner,
+and must include the tools required by the jobs it runs, such as PowerShell,
+Git, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
 
 ### Setup Metadata and Branch Environments
 
