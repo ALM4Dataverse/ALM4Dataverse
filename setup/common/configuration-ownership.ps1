@@ -28,6 +28,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'runner'                            = 'Managed'
         'branches'                         = 'Managed'
         'solutions'                        = 'Managed'
+        'modules'                          = 'Managed'
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
         'assets'                           = 'Managed'
@@ -42,6 +43,9 @@ function Get-SetupConfigurationOwnershipDefinition {
         'nugetDependencies'                = 'Managed'
         'pacCliVersion'                    = 'Managed'
         'nodeVersion'                      = 'Managed'
+        'azureCliVersion'                 = 'Managed'
+        'bicepCliVersion'                 = 'Managed'
+        'terraformCliVersion'             = 'Managed'
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
@@ -64,6 +68,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
+        'modules'                     = @('type', 'source', 'path', 'parameters')
         'solutions.solutionCheck'     = @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')
         'data'                        = @(
             'tableName', 'name', 'dependsOn', 'path', 'columns', 'excludeColumns', 'filterValues',

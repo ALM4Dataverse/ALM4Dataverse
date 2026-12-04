@@ -869,7 +869,7 @@ Describe 'GitHub API response handling' {
 Describe 'GitHub setup authentication and application repository context' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
-        foreach ($name in @('Invoke-GitHubCliAuthenticationCommand', 'Get-GitHubCliScopeState', 'Initialize-GitHubCliWorkflowScope', 'Initialize-GitHubSetupAuthentication', 'Set-GitHubCloneCredentialHelper', 'Initialize-GitHubApplicationRepositoryContext')) {
+        foreach ($name in @('Invoke-GitHubCliAuthenticationCommand', 'Invoke-GitHubCliCapture', 'Get-GitHubCliScopeState', 'Initialize-GitHubCliWorkflowScope', 'Initialize-GitHubSetupAuthentication', 'Set-GitHubCloneCredentialHelper', 'Initialize-GitHubApplicationRepositoryContext')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -939,6 +939,18 @@ Describe 'GitHub setup authentication and application repository context' {
         $result.GitHubUserId | Should -Be 42
         $script:authenticationGhCalls.Count | Should -Be 4
         Should -Invoke Select-FromMenu -Times 1 -Exactly
+    }
+
+    It 'captures an unauthenticated GitHub CLI status without terminating under strict errors' {
+        Mock gh {
+            $global:LASTEXITCODE = 1
+            Write-Error 'You are not logged into any GitHub hosts.'
+        }
+
+        $result = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+
+        $result.ExitCode | Should -Be 1
+        ($result.Output -join ' ') | Should -Match 'not logged into any GitHub hosts'
     }
 
     It 'continues headless apply-config when a token cannot read the user profile' {

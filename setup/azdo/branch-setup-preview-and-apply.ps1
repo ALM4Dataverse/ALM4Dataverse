@@ -165,6 +165,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -218,6 +219,7 @@ function Get-AzDoSetupArtifactsPreview {
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
+            -Modules $Modules `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -302,6 +304,11 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $runtimeDependencyConfiguration) {
         [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
     }
+    $moduleConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Modules'
+    if ($null -ne $moduleConfiguration) {
+        $moduleIssues = @(Get-SetupModuleConfigurationIssue -Configuration $moduleConfiguration | Where-Object Severity -eq 'Error')
+        if ($moduleIssues.Count -gt 0) { throw "Module configuration is invalid: $($moduleIssues[0].Message)" }
+    }
     $buildExportTuning = if ($WizardState.BuildExportTuningChanged) { $WizardState.BuildExportTuning } else { $null }
     # Validate the effective selection even when the user did not edit it: apply must not
     # publish a hand-edited value that BUILD, EXPORT or DEPLOY rejects.
@@ -363,6 +370,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -RuntimeDependencies $runtimeDependencies `
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -BuildExportTuning $buildExportTuning `
+                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 

@@ -305,6 +305,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -332,7 +333,8 @@ function Invoke-GitHubSetupArtifactGeneration {
         -SolutionCheckerSettings $SolutionCheckerSettings `
         -RuntimeDependencies $RuntimeDependencies `
         -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
-        -BuildExportTuning $BuildExportTuning | Out-Null
+        -BuildExportTuning $BuildExportTuning `
+        -Modules $Modules | Out-Null
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
@@ -422,6 +424,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -537,6 +540,7 @@ function Publish-GitHubBranchSetupChange {
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
+            -Modules $Modules `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -656,7 +660,8 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -703,7 +708,8 @@ function Get-GitHubSetupArtifactsPreview {
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
-            -BuildExportTuning $BuildExportTuning
+            -BuildExportTuning $BuildExportTuning `
+            -Modules $Modules
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -794,6 +800,13 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $runtimeDependencyConfiguration) {
         [void](Assert-SetupRuntimeDependencyConfiguration -Configuration $runtimeDependencyConfiguration -Defaults $runtimeDependencyDefaults)
     }
+    $moduleConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Modules'
+    if ($null -ne $moduleConfiguration) {
+        $moduleIssues = @(Get-SetupModuleConfigurationIssue -Configuration $moduleConfiguration | Where-Object Severity -eq 'Error')
+        if ($moduleIssues.Count -gt 0) {
+            throw "Module configuration is invalid: $($moduleIssues[0].Message)"
+        }
+    }
     $buildExportTuning = if ($WizardState.BuildExportTuningChanged) { $WizardState.BuildExportTuning } else { $null }
     # Validate the effective selection even when the user did not edit it: apply must not
     # publish a hand-edited value that BUILD, EXPORT or DEPLOY rejects.
@@ -844,7 +857,8 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
-                -BuildExportTuning $buildExportTuning
+                -BuildExportTuning $buildExportTuning `
+                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null })
         }
 
     $publishResults += [pscustomobject]@{

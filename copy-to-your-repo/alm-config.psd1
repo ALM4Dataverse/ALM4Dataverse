@@ -484,6 +484,24 @@
         # @{ tableName = 'contoso_category' }
     )
 
+    # Optional Bicep/Terraform modules deployed automatically after preDeploy.
+    # Each item must set type, a repository path, and an explicit scope.
+    # modules = @(
+    #     @{
+    #         type = 'bicep'
+    #         path = 'infrastructure/main.bicep'
+    #         scope = @{
+    #             type = 'resourceGroup'
+    #             subscriptionId = 'AZURE_SUBSCRIPTION_ID'
+    #             resourceGroup = 'AZURE_RESOURCE_GROUP'
+    #         }
+    #         parameters = @{
+    #             location = @{ env = 'AZURE_LOCATION'; optional = $true }
+    #         }
+    #     }
+    # )
+    modules = @()
+
     # Configuration data job scheduling. Defaults are defined in
     # alm-config-defaults.psd1.
     dataJobs = @{
@@ -608,6 +626,13 @@
     # BUILD records the exact installed version in scriptDependencies.lock.json,
     # and later dependency installs use that locked value.
     # pacCliVersion = '2.13.1'
+
+    # Infrastructure CLI versions used by hooks and module deployment tooling.
+    # Omitted values inherit the shared defaults. BUILD records resolved versions
+    # in scriptDependencies.lock.json.
+    # azureCliVersion = '2.77.0'
+    # bicepCliVersion = '0.37.4'
+    # terraformCliVersion = '1.13.3'
 
     # Client-side timeout in seconds for each solution import. Omitted uses the
     # shared default in alm-config-defaults.psd1. Increase this value when large

@@ -70,6 +70,7 @@ stages:
         # The embedded resolver returns the first usable credential candidate, or
         # null. Reject unexpanded $(...) macros left by the other task provider.
         - pwsh: |
+            $ErrorActionPreference = 'Stop'
             & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild
             $environmentUrl = '$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)'
             if ([string]::IsNullOrWhiteSpace($environmentUrl) -or $environmentUrl -match '^\$\(.+\)$') {
@@ -118,6 +119,11 @@ stages:
               $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
             }
 
+            . "$(Pipeline.Workspace)/alm/pipelines/scripts/common.ps1"
+            $config = Get-AlmConfig -BaseDirectory "$(Pipeline.Workspace)/self" -LogConfig $false
+            if ($null -ne $config.modules -and @($config.modules).Count -gt 0) {
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
+            }
             & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
             & "$(Pipeline.Workspace)/alm/pipelines/scripts/import.ps1" `
               -SourceDirectory "$(Pipeline.Workspace)/self" `
@@ -126,7 +132,10 @@ stages:
           workingDirectory: '$(Pipeline.Workspace)/self'    
           env:
             ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
+              AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+              AZURE_TENANT_ID: $(AZURE_TENANT_ID)
               AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+              AZURE_FEDERATED_TOKEN_FILE: $(AZURE_FEDERATED_TOKEN_FILE)
             ${{ if ne(parameters.useAlm4DataverseExtension, true) }}:
               AZURE_CLIENT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.ApplicationId)
               AZURE_TENANT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.TenantId)
