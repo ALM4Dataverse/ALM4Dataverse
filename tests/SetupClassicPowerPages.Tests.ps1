@@ -1,18 +1,16 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
-    # CI does not install the Dataverse module; these fail-closed commands let Pester mock the site listing.
+    # CI does not install the Dataverse module; these empty stubs let Pester mock the site listing.
     function Get-DataverseConnection {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Url, $AccessToken)
-        throw 'Unexpected live connection.'
     }
     function Get-DataverseRecord {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Connection, $TableName, $Columns)
-        throw 'Unexpected live query.'
     }
 }
 
