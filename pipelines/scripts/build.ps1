@@ -943,7 +943,7 @@ $buildSettings = Get-AlmBuildSetting -Config $config
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 $config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
-$sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths)
+$sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
 New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
 $moduleIndex = 0
 foreach ($module in @($config.modules)) {

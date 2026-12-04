@@ -1192,6 +1192,10 @@ the top-level `siteUrlEnvironmentVariable` when no per-set override is present.
 The default variable name is `SHAREPOINT_SITE_URL`. Export is enabled unless a
 set explicitly sets `export = $false`. BUILD packages configured PnP paths
 automatically, so they do not need to be repeated in `assets`.
+EXPORT writes `<folder-name>.xml` in each set folder, where `folder-name` is
+the final path component; renaming the set does not rename its exported file.
+BUILD and DEPLOY require each configured folder to contain at least one
+top-level XML file, and DEPLOY checks every set before it changes the target.
 
 The provider environment must define the selected variable for each EXPORT or
 DEPLOY target. Azure DevOps values belong in the target variable group; GitHub

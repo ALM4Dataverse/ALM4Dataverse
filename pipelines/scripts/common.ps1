@@ -317,6 +317,8 @@ function Get-AlmSharePointPnpConfiguration {
     <#
     .SYNOPSIS
         Validates SharePoint PnP template sets and optionally resolves target URLs.
+    .PARAMETER RequireTemplates
+        Requires every set path to contain at least one top-level XML template file.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -324,7 +326,8 @@ function Get-AlmSharePointPnpConfiguration {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][string]$BaseDirectory,
         [Parameter()][switch]$RequireSiteUrls,
-        [Parameter()][switch]$RequirePaths
+        [Parameter()][switch]$RequirePaths,
+        [Parameter()][switch]$RequireTemplates
     )
 
     if (-not $Config.Contains('sharepointpnp') -or $null -eq $Config.sharepointpnp) {
@@ -365,7 +368,11 @@ function Get-AlmSharePointPnpConfiguration {
         $fullPath = [System.IO.Path]::GetFullPath((Join-Path $basePath $path))
         $relativePath = [System.IO.Path]::GetRelativePath($basePath, $fullPath)
         if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
-        if ($RequirePaths -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
+        if (($RequirePaths -or $RequireTemplates) -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
+        if ($RequireTemplates) {
+            $templateFile = Get-ChildItem -LiteralPath $fullPath -Filter '*.xml' -File -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $templateFile) { throw "SharePoint PnP set '$name' contains no top-level XML template files at '$fullPath'." }
+        }
         $siteUrl = $null
         if ($RequireSiteUrls) {
             $siteUrl = [Environment]::GetEnvironmentVariable($variable)
@@ -442,7 +449,9 @@ function Invoke-AlmSharePointPnpExport {
         $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
         New-Item -ItemType Directory -Path $setPath -Force | Out-Null
         $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
-        $outputPath = Join-Path $setPath "$($set.Name).xml"
+        $outputFileName = [System.IO.Path]::GetFileName($setPath)
+        if ([string]::IsNullOrWhiteSpace($outputFileName)) { $outputFileName = 'sharepointpnp' }
+        $outputPath = Join-Path $setPath "$outputFileName.xml"
         $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $outputPath -PathLabel "SharePoint PnP set '$($set.Name)' output path"
         Connect-AlmSharePointPnpSite -SiteUrl ([Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable))
         Write-Host "Exporting SharePoint PnP template set '$($set.Name)'"
@@ -457,13 +466,19 @@ function Invoke-AlmSharePointPnpDeploy {
         [Parameter(Mandatory)][string]$BaseDirectory
     )
 
+    $setPlans = [System.Collections.Generic.List[object]]::new()
     foreach ($set in @($Sets)) {
-        Connect-AlmSharePointPnpSite -SiteUrl $set.SiteUrl
-        $templates = @(Get-ChildItem -LiteralPath (Join-Path $BaseDirectory $set.Path) -Filter '*.xml' -File | Sort-Object Name)
+        $templates = @(Get-ChildItem -LiteralPath (Join-Path $BaseDirectory $set.Path) -Filter '*.xml' -File -ErrorAction Stop | Sort-Object Name)
         if ($templates.Count -eq 0) {
             throw "SharePoint PnP template set '$($set.Name)' contains no XML template files at '$(Join-Path $BaseDirectory $set.Path)'."
         }
-        foreach ($template in $templates) {
+        $setPlans.Add([pscustomobject]@{ Set = $set; Templates = $templates })
+    }
+
+    foreach ($plan in $setPlans) {
+        $set = $plan.Set
+        Connect-AlmSharePointPnpSite -SiteUrl $set.SiteUrl
+        foreach ($template in $plan.Templates) {
             Write-Host "Applying SharePoint PnP template '$($template.Name)' from set '$($set.Name)'"
             Invoke-PnPSiteTemplate -Path $template.FullName
         }

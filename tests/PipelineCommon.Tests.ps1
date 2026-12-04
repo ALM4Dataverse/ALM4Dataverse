@@ -148,6 +148,43 @@ Describe 'SharePoint PnP federation' {
 }
 
 Describe 'SharePoint PnP export path safety' {
+    It 'requires each configured template set to contain a top-level XML file' {
+        $sourceDirectory = Join-Path $TestDrive 'missing-template-repository'
+        $setPath = Join-Path $sourceDirectory 'sharepoint/core'
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        $config = @{
+            sharepointpnp = @{
+                sets = @(@{ name = 'renamed-core'; path = 'sharepoint/core' })
+            }
+        }
+
+        {
+            Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $sourceDirectory -RequirePaths -RequireTemplates
+        } | Should -Throw "*SharePoint PnP set 'renamed-core' contains no top-level XML template files*"
+
+        Set-Content -LiteralPath (Join-Path $setPath 'core.xml') -Value '<pnp:ProvisioningTemplate />'
+        $sets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $sourceDirectory -RequirePaths -RequireTemplates)
+        $sets | Should -HaveCount 1
+    }
+
+    It 'validates every PnP set before connecting to any target site' {
+        $artifactDirectory = Join-Path $TestDrive 'deploy-pnp-artifacts'
+        $firstSetPath = Join-Path $artifactDirectory 'sharepoint/first'
+        $emptySetPath = Join-Path $artifactDirectory 'sharepoint/empty'
+        New-Item -ItemType Directory -Path $firstSetPath, $emptySetPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'first.xml') -Value '<pnp:ProvisioningTemplate />'
+        Mock Connect-AlmSharePointPnpSite {}
+
+        $sets = @(
+            [pscustomobject]@{ Name = 'first'; Path = 'sharepoint/first'; SiteUrl = 'https://contoso.sharepoint.com/sites/first' }
+            [pscustomobject]@{ Name = 'empty'; Path = 'sharepoint/empty'; SiteUrl = 'https://contoso.sharepoint.com/sites/empty' }
+        )
+
+        { Invoke-AlmSharePointPnpDeploy -Sets $sets -BaseDirectory $artifactDirectory } |
+            Should -Throw "*SharePoint PnP template set 'empty' contains no XML template files*"
+        Should -Invoke Connect-AlmSharePointPnpSite -Times 0 -Exactly
+    }
+
     It 'rejects linked template paths before connecting or exporting' {
         $sourceDirectory = Join-Path $TestDrive 'repository'
         New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
@@ -183,7 +220,7 @@ Describe 'SharePoint PnP export path safety' {
         Mock Get-PnPSiteTemplate {}
 
         $sets = @([pscustomobject]@{
-            Name = 'core'
+            Name = 'renamed-core'
             Path = 'sharepoint/core'
             SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
             Export = $true
@@ -199,7 +236,7 @@ Describe 'SharePoint PnP export path safety' {
         Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 3 -Exactly
         Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 1 -Exactly -ParameterFilter {
             $Path -eq $expectedOutputPath -and
-                $PathLabel -eq "SharePoint PnP set 'core' output path"
+                $PathLabel -eq "SharePoint PnP set 'renamed-core' output path"
         }
         Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly -ParameterFilter {
             $Out -eq $expectedOutputPath -and $Force

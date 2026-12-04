@@ -7652,6 +7652,15 @@ Describe 'Configuration ownership reporting' {
             data                = @(
                 @{ tableName = 'contact'; filterValues = @(@{ 'name:Like' = 'A%' }); unknownDataKey = 'keep' }
             )
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                customPnpOption = 'keep'
+                sets = @(@{
+                    name = 'Core'
+                    path = 'sharepoint/core'
+                    customSetOption = 'keep'
+                })
+            }
             hooks               = @{ preDeploy = @(); notAStage = @() }
             mysteryKey          = 42
         }
@@ -7665,6 +7674,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'data[contact].unknownDataKey').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'sharepointpnp.customPnpOption').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'sharepointpnp.siteUrlEnvironmentVariable').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'buildValidation.handEdited').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'hooks.notAStage').Status | Should -Be 'Unsupported'
         ($ownership | Where-Object Path -eq 'mysteryKey').Status | Should -Be 'Unsupported'
@@ -7956,6 +7968,38 @@ Describe 'SharePoint PnP setup configuration' {
 
         $result.Configuration.Sets[0].name | Should -Be 'new-site'
         $result.Configuration.Sets[0].export | Should -BeTrue
+    }
+
+    It 'exits with Done and keeps editor changes' {
+        Mock Write-Section {}
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            if ($Prompt -eq 'Default SharePoint site URL environment variable') { return 'CUSTOM_SHAREPOINT_SITE_URL' }
+            return $DefaultValue
+        }
+        Mock Select-FromMenu {
+            param($Title, $Items, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$PreserveExistingContent)
+            $null = @($Title, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $PreserveExistingContent)
+            [array]::IndexOf($Items, 'Done')
+        }
+
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @()
+        }
+        $subitems = @(Get-SetupSharePointPnpMenuItems -Configuration $configuration)
+        $subitems.Label | Should -Not -Contain 'Done'
+
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration $configuration `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'DefaultVariable' }) `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $result.Changed | Should -BeTrue
+        $result.Configuration.SiteUrlEnvironmentVariable | Should -Be 'CUSTOM_SHAREPOINT_SITE_URL'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
     }
 
     It 'renames invalid and duplicate sets by their menu index' {

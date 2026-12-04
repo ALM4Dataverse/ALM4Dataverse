@@ -282,9 +282,18 @@ function Invoke-SetupSharePointPnpEditor {
             }
         }
 
-        $selection = Select-FromMenu -Title 'SharePoint PnP templates' -Items (Get-SetupSharePointPnpMenuItems -Configuration $current | ForEach-Object Label) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -PreserveExistingContent
+        $editorMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $current) + @(
+            [pscustomobject]@{
+                Label = 'Done'
+                Depth = 1
+                Icon = 'check'
+                Target = [pscustomobject]@{ Kind = 'Done' }
+            }
+        )
+        $selection = Select-FromMenu -Title 'SharePoint PnP templates' -Items ($editorMenuItems | ForEach-Object Label) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -PreserveExistingContent
         if ($null -eq $selection) { break }
-        $menu = @(Get-SetupSharePointPnpMenuItems -Configuration $current)[$selection]
+        $menu = $editorMenuItems[$selection]
+        if ($menu.Target.Kind -eq 'Done') { break }
         if ($menu.Target.Kind -eq 'DefaultVariable') { $target = $menu.Target; continue }
         if ($menu.Target.Kind -eq 'Add') { $target = $menu.Target; continue }
         if ($menu.Target.Kind -eq 'Set') { $target = $menu.Target; continue }

@@ -14,7 +14,12 @@ EXPORT and DEPLOY time. The default site URL variable is
 Select a numbered template set to rename it or change its path, URL variable
 override, or EXPORT setting. The number distinguishes sets if their names are
 already duplicated, so setup can repair an invalid configuration. Add a set
-when the repository contains templates for another site.
+when the repository contains templates for another site. Select **Done** to
+return to setup and keep the changes.
+
+EXPORT writes one XML file named after the set folder inside that folder. The
+file name stays the same if you rename the set. BUILD and DEPLOY require every
+configured set folder to contain at least one top-level XML file.
 
 ![SharePoint PnP template set menu](./screenshots/sharepoint-pnp-editor.png)
 

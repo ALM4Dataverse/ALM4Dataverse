@@ -109,6 +109,25 @@ Describe 'Deployment options' {
         $env:CUSTOMUPN = $script:savedCustomUpn
     }
 
+    It 'rejects SharePoint PnP sets without templates before deployment side effects' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'sharepoint/pnp-empty') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    sharepointpnp = @{
+        sets = @(@{ name = 'empty'; path = 'sharepoint/pnp-empty' })
+    }
+}
+'@
+        Mock Invoke-Hook {}
+
+        { & $script:deployScript -ArtifactsPath $TestDrive } |
+            Should -Throw "*SharePoint PnP set 'empty' contains no top-level XML template files*"
+
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Invoke-Hook -Times 0 -Exactly
+    }
+
     It 'applies static and dynamic organization settings in pre- and post-deployment order' {
         $eventLogPath = Join-Path $TestDrive 'deployment-events.jsonl'
         $savedEventLogPath = $env:ALM4DATAVERSE_TEST_EVENT_LOG
