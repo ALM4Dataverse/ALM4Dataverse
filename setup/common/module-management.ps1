@@ -2,14 +2,66 @@ function Get-ModulePathDelimiter {
     return [System.IO.Path]::PathSeparator
 }
 
+function Install-SetupGalleryModule {
+    <#
+    .SYNOPSIS
+        Downloads one PowerShell Gallery module without PackageManagement.
+    .DESCRIPTION
+        This is the bootstrap path for Windows PowerShell installations that do
+        not include PackageManagement. The extracted version directory is placed
+        on PSModulePath so normal module discovery and import can take over.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Version,
+        [Parameter(Mandatory)][string]$Destination
+    )
+
+    $modulePath = Join-Path (Join-Path $Destination $Name) $Version
+    $archivePath = Join-Path $Destination "$Name.$Version.nupkg"
+    New-Item -ItemType Directory -Path $modulePath -Force | Out-Null
+
+    try {
+        if ($PSVersionTable.PSVersion.Major -lt 6) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        }
+        Invoke-WebRequest `
+            -Uri "https://www.powershellgallery.com/api/v2/package/$Name/$Version" `
+            -OutFile $archivePath `
+            -UseBasicParsing
+        Expand-Archive -LiteralPath $archivePath -DestinationPath $modulePath -Force
+    }
+    catch {
+        throw "Failed to bootstrap PowerShell Gallery module ${Name} ${Version}: $($_.Exception.Message)"
+    }
+    finally {
+        Remove-Item -LiteralPath $archivePath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Install-NuGetProviderIfMissing {
     # Installs for the current user only when provider discovery returns nothing;
     # installation errors follow the caller's error preference.
     if (-not (Get-Command Get-PackageProvider -ErrorAction SilentlyContinue)) {
-        Import-Module PackageManagement -ErrorAction Stop
+        if (Get-Module -Name PackageManagement -ListAvailable -ErrorAction SilentlyContinue) {
+            Import-Module PackageManagement -ErrorAction Stop
+        }
+        else {
+            $moduleDestination = ($env:PSModulePath -split [Regex]::Escape((Get-ModulePathDelimiter)) | Select-Object -First 1)
+            Install-SetupGalleryModule -Name 'PackageManagement' -Version '1.4.8.1' -Destination $moduleDestination
+            Import-Module PackageManagement -ErrorAction Stop
+        }
     }
     if (-not (Get-Command Save-Module -ErrorAction SilentlyContinue)) {
-        Import-Module PowerShellGet -ErrorAction Stop
+        if (Get-Module -Name PowerShellGet -ListAvailable -ErrorAction SilentlyContinue) {
+            Import-Module PowerShellGet -ErrorAction Stop
+        }
+        else {
+            $moduleDestination = ($env:PSModulePath -split [Regex]::Escape((Get-ModulePathDelimiter)) | Select-Object -First 1)
+            Install-SetupGalleryModule -Name 'PowerShellGet' -Version '2.2.5' -Destination $moduleDestination
+            Import-Module PowerShellGet -ErrorAction Stop
+        }
     }
 
     $nuget = Get-PackageProvider -Name NuGet -ErrorAction SilentlyContinue

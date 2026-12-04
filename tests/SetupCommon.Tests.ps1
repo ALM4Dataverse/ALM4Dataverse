@@ -418,6 +418,7 @@ Describe 'Common module version management' {
             $Name -in @('Get-PackageProvider', 'Save-Module')
         }
         Mock Import-Module {}
+        Mock Install-SetupGalleryModule {}
         Mock Get-PackageProvider { [pscustomobject]@{ Name = 'NuGet' } }
         Mock Save-Module {}
 
@@ -428,6 +429,46 @@ Describe 'Common module version management' {
         }
         Should -Invoke Import-Module -Times 1 -Exactly -ParameterFilter {
             $Name -eq 'PowerShellGet' -and $ErrorAction -eq 'Stop'
+        }
+    }
+
+    It 'bootstraps missing PowerShell 5 package modules from the Gallery' {
+        Mock Get-Command {
+            if ($Name -in @('Get-PackageProvider', 'Save-Module')) {
+                return $null
+            }
+
+            Microsoft.PowerShell.Management\Get-Command @PSBoundParameters
+        } -ParameterFilter {
+            $Name -in @('Get-PackageProvider', 'Save-Module')
+        }
+        Mock Get-Module { $null } -ParameterFilter {
+            $Name -in @('PackageManagement', 'PowerShellGet')
+        }
+        $script:packageModuleImportAttempts = @{}
+        Mock Import-Module {
+            $attempts = if ($script:packageModuleImportAttempts.ContainsKey($Name)) {
+                $script:packageModuleImportAttempts[$Name] + 1
+            }
+            else {
+                1
+            }
+            $script:packageModuleImportAttempts[$Name] = $attempts
+            if ($script:packageModuleImportAttempts[$Name] -eq 1) {
+                throw [System.Management.Automation.CommandNotFoundException]::new('Package module missing.')
+            }
+        }
+        Mock Install-SetupGalleryModule {}
+        Mock Get-PackageProvider { [pscustomobject]@{ Name = 'NuGet' } }
+        Mock Save-Module {}
+
+        Save-ModuleExact -Name 'SetupTestModule' -RequiredVersion '1.2.3' -Destination $TestDrive
+
+        Should -Invoke Install-SetupGalleryModule -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'PackageManagement' -and $Version -eq '1.4.8.1'
+        }
+        Should -Invoke Install-SetupGalleryModule -Times 1 -Exactly -ParameterFilter {
+            $Name -eq 'PowerShellGet' -and $Version -eq '2.2.5'
         }
     }
 }
