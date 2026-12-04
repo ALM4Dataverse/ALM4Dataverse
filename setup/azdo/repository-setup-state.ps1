@@ -170,7 +170,8 @@ function Update-AlmConfigInWorkingTree {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()]$DataJobSettings,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -211,6 +212,9 @@ function Update-AlmConfigInWorkingTree {
     $tuningChanged = $false
     if ($null -ne $BuildExportTuning) {
         $tuningChanged = Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $BuildExportTuning -CreateIfMissing -TemplatePath $templatePath
+    }
+    if ($null -ne $Modules) {
+        [void](Set-AlmConfigModulesInFile -ConfigPath $configPath -Configuration $Modules -CreateIfMissing -TemplatePath $templatePath)
     }
     # Apply the BUILD-validation default first, then let an explicitly reviewed
     # checker configuration replace the whole global block so its enabled value wins.

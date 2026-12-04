@@ -39,12 +39,90 @@ An empty `solutions = @()` is supported for data-only or hook-only projects. The
 template's `data` entries are commented examples; uncomment and edit them for the tables
 you want to version.
 
+### Bicep and Terraform modules
+
+Declare infrastructure modules in the top-level `modules` array. BUILD validates
+them and DEPLOY deploys them automatically. Each entry must contain:
+
+- `type`: `bicep` or `terraform`.
+- `path`, identifying a repository-local file or folder.
+- `scope`, describing the Azure deployment scope.
+- Built-in deployment requires `path` to a repository-local Bicep template or
+  Terraform root configuration.
+- Source or registry references are not supported because deployment uses the
+  module files packaged by BUILD.
+- Optional `parameters`: a map whose keys are the parameter names exposed by the
+  module. Values may be environment-variable names or descriptors with `env` and
+  `optional = $true`.
+
+BUILD and deployment resolve parameters from the process environment. Required
+variables must be present; optional variables may be absent and are omitted so
+the module default applies. An explicitly present empty value is passed through,
+but may not be valid for the module's parameter type.
+This keeps secrets and target-specific values out of `alm-config.psd1`. BUILD
+validates the module declarations before packing and fails early when a type,
+path, parameter map, scope, or environment variable is invalid. Guided setup edits
+the declaration and validates its shape, but does not read environment-variable
+values.
+
+For Bicep, DEPLOY reads parameter types from the compiled template. Environment
+values for `string` and `secureString` are literal, including values such as
+`true` or `123`. Use JSON for other types: for example, `42` for `int`, `true`
+or `false` for `bool`, `[1,2]` for `array`, and `{"name":"example"}` for
+`object` or `secureObject`. Nullable non-string parameters also accept JSON
+`null`. Invalid values, undeclared parameters, and missing template-required
+parameters fail deployment without reporting their values. Secret-bearing
+parameter files are access-restricted and removed after deployment.
+
+Local module paths are packaged automatically, but dependencies outside those
+paths must be listed explicitly in [`assets`](#assets), using their repository
+paths. For example, list `infrastructure/shared.bicep` for a Bicep file that
+references that sibling, or `infrastructure/shared` for a Terraform root at
+`infrastructure/app` using `../shared`. Assets are staged before validation.
+Terraform validation uses a filtered temporary copy of the staged module and
+asset paths, preserving their relative layout; its generated files are removed
+after validation.
+
+For `resourceGroup` and `subscription` scopes, `subscriptionId` and
+`resourceGroup` contain environment-variable names, not Azure values. BUILD and
+DEPLOY resolve them for the target environment at runtime. The variables must be
+present and non-empty because they identify the deployment target.
+
+Terraform modules receive the resolved scope through the reserved
+`TF_VAR_alm_scope_type`, `TF_VAR_alm_subscription_id`,
+`TF_VAR_alm_resource_group`, `TF_VAR_alm_location`, and
+`TF_VAR_alm_management_group_id` inputs. Use the corresponding Terraform
+variables when the module needs the declared target; `ARM_SUBSCRIPTION_ID` and
+the authenticated `ARM_TENANT_ID` are also set for the Azure provider.
+The names `alm_scope_type`, `alm_subscription_id`, `alm_resource_group`,
+`alm_location`, and `alm_management_group_id` are reserved and cannot be used
+as module parameter names.
+
+```powershell
+modules = @(
+    @{
+        type = 'bicep'
+        path = 'infrastructure/main.bicep'
+        scope = @{
+            type = 'resourceGroup'
+            subscriptionId = 'AZURE_SUBSCRIPTION_ID'
+            resourceGroup = 'AZURE_RESOURCE_GROUP'
+        }
+        parameters = @{
+            location = @{ env = 'AZURE_LOCATION'; optional = $true }
+            environmentName = 'TARGET_ENVIRONMENT'
+        }
+    }
+)
+```
+
 ## Settings At A Glance
 
 | Setting | Type | Default or template value |
 | --- | --- | --- |
 | `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `deployUnmanaged` and other per-solution options. |
 | `classicPowerPagesSites` | Array of hashtables | Absent in the template; Power Pages sites exchanged with `pac pages`. See [Classic Power Pages sites](#classic-power-pages-sites). |
+| `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
@@ -60,6 +138,13 @@ you want to version.
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
+| `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
+| `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
+| `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
+
+When infrastructure modules are configured, Bicep and Terraform archives are downloaded
+only after their vendor-published SHA-256 digests have been checked. The verified tools
+are cached under the runner user's `.alm4dataverse/tools` directory.
 | `importTimeoutSeconds` | Number of seconds | `10800` per import. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated callers. |
@@ -982,7 +1067,11 @@ moves that configuration data cannot express, see
 
 ### Assets
 
-Extra folders or files to include in build artifacts, copied verbatim to the artifacts directory.
+Extra folders or files to include in build artifacts. Without Terraform modules,
+assets are copied verbatim. With Terraform modules configured, BUILD excludes
+Terraform state and `.terraform` directories. Assets overlapping a Terraform
+module path also retain that module copy's filtering of common variable, plan,
+and credential filenames. Other asset contents are copied as-is.
 
 ```powershell
 assets = @(
@@ -999,7 +1088,12 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 > [!IMPORTANT]
 > Include every application-owned deployment hook and its supporting files in `assets`.
 > Listing a hook does not automatically package its script. Do not include credentials
-> or environment-specific secrets in assets.
+> or environment-specific secrets in assets. Also exclude Terraform variable
+> files and saved plans. When Terraform modules are configured, BUILD omits files named
+> `*.tfstate` and their backups, and `.terraform` directories, even if explicitly
+> listed as assets or found in automatically packaged data folders. Without
+> Terraform modules, assets and data folders are not filtered. This filename filtering is
+> not secret-content detection; keep sensitive files out of all packaged paths.
 
 Guided setup can edit assets and hooks with the
 [assets and hooks step](../setup/assets-and-hooks.md).

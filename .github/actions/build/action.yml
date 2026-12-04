@@ -179,6 +179,7 @@ runs:
     # Metadata records checked-out HEAD, while connection-reference JSON becomes
     # per-reference process variables before baseline-then-candidate deployment.
     - name: Build artifacts and validate deployment
+      id: build-and-validation
       shell: pwsh
       working-directory: ${{ github.workspace }}/self
       env:
@@ -192,17 +193,43 @@ runs:
         if (-not [string]::IsNullOrWhiteSpace($env:BUILD_ENVIRONMENT_NAME)) {
           & "${{ github.action_path }}/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         }
-        & "${{ github.action_path }}/../../../pipelines/scripts/build.ps1" `
-          -SourceDirectory "${{ github.workspace }}/self" `
-          -ArtifactStagingDirectory "${{ github.workspace }}/artifacts"
-        . "${{ github.action_path }}/../../../pipelines/scripts/common.ps1"
-        $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
-        $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber '${{ github.run_number }}' -Provider github
-        Write-AlmBuildVersionInfo `
-          -ArtifactsPath (Join-Path $env:GITHUB_WORKSPACE 'artifacts') `
-          -BuildVersion $version `
-          -RunId '${{ github.run_id }}' `
-          -SourceCommit (git rev-parse HEAD).Trim()
+        $artifactsPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
+        if ((Test-Path -LiteralPath $artifactsPath) -and @(Get-ChildItem -LiteralPath $artifactsPath -Force).Count -gt 0) {
+          throw "BUILD staging directory is not empty: '$artifactsPath'. Inspect it before retrying."
+        }
+        $buildError = $null
+        try {
+          & "${{ github.action_path }}/../../../pipelines/scripts/build.ps1" `
+            -SourceDirectory "${{ github.workspace }}/self" `
+            -ArtifactStagingDirectory $artifactsPath
+          . "${{ github.action_path }}/../../../pipelines/scripts/common.ps1"
+          $config = Get-AlmConfig -BaseDirectory "${{ github.workspace }}/self" -LogConfig $false
+          $version = Resolve-AlmBuildVersion -Config $config -BranchName $env:BUILD_BRANCH -RunNumber '${{ github.run_number }}' -Provider github
+          Write-AlmBuildVersionInfo `
+            -ArtifactsPath $artifactsPath `
+            -BuildVersion $version `
+            -RunId '${{ github.run_id }}' `
+            -SourceCommit (git rev-parse HEAD).Trim()
+        }
+        catch {
+          $buildError = $_
+        }
+        try {
+          if (Test-Path -LiteralPath $artifactsPath -PathType Container) {
+            $publishPath = Join-Path $env:RUNNER_TEMP "alm-build-publish-$([guid]::NewGuid().ToString('N'))"
+            & "${{ github.action_path }}/../../../pipelines/scripts/snapshot-build-artifacts.ps1" -SourcePath $artifactsPath -DestinationPath $publishPath
+            "publish_path=$publishPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+        }
+        catch {
+          if ($null -ne $buildError) {
+            Write-Error "BUILD artifact snapshot failed: $_" -ErrorAction Continue
+            throw $buildError
+          }
+          throw
+        }
+        if ($null -ne $buildError) { throw $buildError }
+        if ([string]::IsNullOrWhiteSpace($publishPath)) { throw 'BUILD produced no artifact staging directory.' }
 
         if (-not [string]::IsNullOrWhiteSpace($env:BUILD_ENVIRONMENT_NAME)) {
           if (-not [string]::IsNullOrWhiteSpace($env:DATAVERSE_CONNECTION_REFS)) {
@@ -213,7 +240,6 @@ runs:
           }
 
           Write-Host '##[group]Deploying build artifacts to the BUILD validation environment'
-          $artifactsPath = Join-Path $env:GITHUB_WORKSPACE 'artifacts'
           & "${{ github.action_path }}/../common/deploy-build-validation.ps1" `
             -ArtifactsPath $artifactsPath `
             -EnvironmentName $env:BUILD_ENVIRONMENT_NAME `
@@ -221,26 +247,26 @@ runs:
           Write-Host '##[endgroup]'
         }
 
-    # Preserve partial outputs/checker diagnostics after failures; success-only tag
-    # and Release steps below must not publish a failed build as deployable.
+    # Only a completed pre-deployment snapshot is eligible for publication, even
+    # after failure or cancellation. Partial builds retain their checker diagnostics.
     - name: Upload build artifacts
-      if: always()
+      if: always() && steps.build-and-validation.outputs.publish_path != ''
       id: upload-build-artifacts
       uses: actions/upload-artifact@v4
       with:
         name: artifacts
-        path: ${{ github.workspace }}/artifacts/
+        path: ${{ steps.build-and-validation.outputs.publish_path }}/
         retention-days: 90
         overwrite: true
         if-no-files-found: warn
 
     - name: Upload solution check report
-      if: always()
+      if: always() && steps.build-and-validation.outputs.publish_path != ''
       id: upload-solution-check-report
       uses: actions/upload-artifact@v4
       with:
         name: solution-check-report
-        path: ${{ github.workspace }}/artifacts/solution-check/
+        path: ${{ steps.build-and-validation.outputs.publish_path }}/solution-check/
         retention-days: 90
         overwrite: true
         if-no-files-found: ignore

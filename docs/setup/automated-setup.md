@@ -78,7 +78,7 @@ forwarded address from the VS Code Ports panel, or pass `-Console`. Sign in with
 device code shown in the terminal. The container is not a security boundary.
 
 See [console setup](console-setup.md) for console navigation and
-[alternative launch options](advanced-setup.md#alternative-launch-options) to run a
+[alternative launch options](alternative-launch-options.md) to run a
 trusted release with one command.
 
 </details>
@@ -101,7 +101,7 @@ and revisit them later. The terminal and browser show the activity log.
    use Microsoft tooling only; WIF requires it.
 3. Select or create the shared repository containing the ALM4Dataverse automation.
    If setup asks for an update strategy, choose the offered fast-forward when appropriate
-   or review the [strategy details](advanced-setup.md#shared-repository-updates). An
+   or review the [strategy details](shared-repository-updates.md). An
    existing empty shared repository is seeded from the selected ref when you apply;
    preview shows this update before it runs.
 4. Choose the publication branch and whether to commit directly or open a pull request.
@@ -144,7 +144,7 @@ Open **Choose branches and environments**:
 
 Keep client secrets in the provider's secret store, never in `alm-config.psd1` or source
 control. For existing identities, manual creation, validation and provider-specific
-permissions, see [authentication options](advanced-setup.md#authentication-options).
+permissions, see [authentication options](authentication-options.md).
 
 ### 3. Choose solutions
 
@@ -155,7 +155,7 @@ recommended for a first solution deployment.
 ![Selecting and ordering solutions](./screenshots/solutions-configuration.png)
 
 Per-solution options and Solution Checker are covered in
-[advanced setup](advanced-setup.md#solutions-and-solution-checker).
+[solutions and Solution Checker](solutions-and-solution-checker.md).
 
 ### 4. Review optional configuration
 
@@ -164,12 +164,14 @@ the relevant guide:
 
 | What you want to configure | Guide |
 | --- | --- |
-| Solution Checker or per-solution options | [Solutions and Solution Checker](advanced-setup.md#solutions-and-solution-checker) |
+| Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Organization and Power Platform settings | [Settings](configuration-settings.md) |
-| Plug-ins, Code Apps or web resources | [Component mappings](component-mappings.md) |
+| Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
+| Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |
 | Configuration data | [Data](data-configuration.md) |
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
-| Runtime versions, dependencies and tuning | [Advanced settings](advanced-setup.md#advanced-settings) |
+| Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
+| Runtime versions, dependencies and tuning | [Advanced settings](advanced-settings.md) |
 
 ### 5. Preview and apply
 
@@ -216,4 +218,4 @@ explicitly. See [re-running setup](../usage/updating.md#re-run-setup-carefully).
 > rolled back.
 
 To regenerate workflows or pipelines from a committed configuration without the guided editors, see
-[Apply a committed config](advanced-setup.md#apply-a-committed-config).
+[Apply a committed config](apply-committed-config.md).

@@ -659,45 +659,122 @@ function Invoke-GitHubCliAuthenticationCommand {
         [Parameter()][switch]$ShowDeviceMessages
     )
 
-    $webHost = Get-SetupWebHost
-    if ($null -eq $webHost) {
-        & gh @Arguments
-        return [int]$LASTEXITCODE
-    }
-
-    Publish-SetupWebBusy -Message $Status
-    $deviceLines = [System.Collections.Generic.List[string]]::new()
-    Publish-SetupWebDeviceCode -Message ''
+    $previousErrorActionPreference = $ErrorActionPreference
     try {
-        & gh @Arguments 2>&1 | ForEach-Object {
-            $line = [string]$_
-            Write-Host $line
-            if (-not $ShowDeviceMessages) {
-                return
-            }
-
-            # gh may still emit terminal control sequences when output is redirected.
-            $cleanLine = [regex]::Replace($line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '').Trim()
-            if ([string]::IsNullOrWhiteSpace($cleanLine)) {
-                return
-            }
-            if ($cleanLine -match 'one-time code|verification code|open this url|continue in your web browser|github\.com/login/device|microsoft\.com/devicelogin|aka\.ms/devicelogin') {
-                $deviceLines.Add($cleanLine)
-                if ($deviceLines.Count -gt 6) {
-                    $deviceLines.RemoveAt(0)
-                }
-                Publish-SetupWebDeviceCode -Message ($deviceLines -join [Environment]::NewLine)
-            }
+        $ErrorActionPreference = 'Continue'
+        $webHost = Get-SetupWebHost
+        if ($null -eq $webHost) {
+            & gh @Arguments 2>&1
+            return [int]$LASTEXITCODE
         }
 
-        $exitCode = [int]$LASTEXITCODE
-        return $exitCode
+        Publish-SetupWebBusy -Message $Status
+        $deviceLines = [System.Collections.Generic.List[string]]::new()
+        Publish-SetupWebDeviceCode -Message ''
+        try {
+            & gh @Arguments 2>&1 | ForEach-Object {
+                $line = [string]$_
+                Write-Host $line
+                if (-not $ShowDeviceMessages) {
+                    return
+                }
+
+                # gh may still emit terminal control sequences when output is redirected.
+                $cleanLine = [regex]::Replace($line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '').Trim()
+                if ([string]::IsNullOrWhiteSpace($cleanLine)) {
+                    return
+                }
+                if ($cleanLine -match 'one-time code|verification code|open this url|continue in your web browser|github\.com/login/device|microsoft\.com/devicelogin|aka\.ms/devicelogin') {
+                    $deviceLines.Add($cleanLine)
+                    if ($deviceLines.Count -gt 6) {
+                        $deviceLines.RemoveAt(0)
+                    }
+                    Publish-SetupWebDeviceCode -Message ($deviceLines -join [Environment]::NewLine)
+                }
+            }
+
+            $exitCode = [int]$LASTEXITCODE
+            return $exitCode
+        }
+        finally {
+            Publish-SetupWebDeviceCode -Message ''
+            if ($ShowDeviceMessages) {
+                Publish-SetupWebBusy -Message 'Completing GitHub sign-in...'
+            }
+        }
     }
     finally {
-        Publish-SetupWebDeviceCode -Message ''
-        if ($ShowDeviceMessages) {
-            Publish-SetupWebBusy -Message 'Completing GitHub sign-in...'
-        }
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+}
+
+function Invoke-GitHubCliCapture {
+    <#
+    .SYNOPSIS
+        Captures GitHub CLI output and its native exit code without promoting stderr.
+    .DESCRIPTION
+        GitHub CLI writes expected authentication failures, such as "not logged in",
+        to stderr. Capture those results explicitly so callers can decide whether
+        the exit code is an expected state or a setup failure.
+    .PARAMETER Arguments
+        Arguments passed to gh.
+    .OUTPUTS
+        PSCustomObject with Output and ExitCode properties.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& gh @Arguments 2>&1)
+        $exitCode = [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    return [pscustomobject]@{
+        Output   = $output
+        ExitCode = $exitCode
+    }
+}
+
+function Invoke-GitHubCliCapture {
+    <#
+    .SYNOPSIS
+        Captures GitHub CLI output and its native exit code without promoting stderr.
+    .DESCRIPTION
+        GitHub CLI writes expected authentication failures, such as "not logged in",
+        to stderr. Capture those results explicitly so callers can decide whether
+        the exit code is an expected state or a setup failure.
+    .PARAMETER Arguments
+        Arguments passed to gh.
+    .OUTPUTS
+        PSCustomObject with Output and ExitCode properties.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string[]]$Arguments
+    )
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = @(& gh @Arguments 2>&1)
+        $exitCode = [int]$LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+
+    return [pscustomobject]@{
+        Output   = $output
+        ExitCode = $exitCode
     }
 }
 
@@ -716,15 +793,15 @@ function Get-GitHubCliScopeState {
     [OutputType([pscustomobject])]
     param()
 
-    $statusOutput = @(& gh auth status --hostname github.com 2>&1)
-    if ($LASTEXITCODE -ne 0) {
+    $statusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+    if ($statusProbe.ExitCode -ne 0) {
         return [pscustomobject]@{ Known = $false; Scopes = @() }
     }
 
     $scopeValue = ''
     $firstReportedScopeValue = ''
     $inActiveAccount = $false
-    foreach ($line in $statusOutput) {
+    foreach ($line in $statusProbe.Output) {
         $cleanLine = [regex]::Replace([string]$line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '')
         $activeMatch = [regex]::Match($cleanLine, 'Active account:\s*(true|false)')
         if ($activeMatch.Success) {
@@ -831,11 +908,7 @@ function Initialize-GitHubSetupAuthentication {
     Write-Section -Message 'Authenticating with GitHub'
 
     $ghStatusProbe = Invoke-WithSpectreStatus -Status 'Checking GitHub CLI authentication status...' -ScriptBlock {
-        $output = @(& gh auth status --hostname github.com 2>&1)
-        return [pscustomobject]@{
-            Output   = $output
-            ExitCode = $LASTEXITCODE
-        }
+        Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
     }
     $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
 
@@ -846,7 +919,8 @@ function Initialize-GitHubSetupAuthentication {
         Write-Host 'Using the authenticated GitHub CLI login.' -ForegroundColor Green
     }
     elseif ($hasExistingGitHubLogin) {
-        $existingGhUser = (& gh api user --jq '.login' 2>&1 | Out-String).Trim()
+        $existingGhUserProbe = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
+        $existingGhUser = (@($existingGhUserProbe.Output) -join [Environment]::NewLine).Trim()
 
         $ghMenuItems = @()
         if (-not [string]::IsNullOrWhiteSpace($existingGhUser)) {
@@ -900,8 +974,9 @@ function Initialize-GitHubSetupAuthentication {
 
     Initialize-GitHubCliWorkflowScope -ApplyConfig:$ApplyConfig -Headless:$Headless
 
-    $script:ghUser = (& gh api user --jq '.login' 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0) {
+    $ghUserProbe = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
+    $script:ghUser = (@($ghUserProbe.Output) -join [Environment]::NewLine).Trim()
+    if ($ghUserProbe.ExitCode -ne 0) {
         if (-not $ApplyConfig) {
             throw 'Failed to determine GitHub username.'
         }
@@ -913,8 +988,9 @@ function Initialize-GitHubSetupAuthentication {
     }
 
     $script:ghUserId = $null
-    $ghUserIdRaw = (& gh api user --jq '.id' 2>&1 | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $ghUserIdRaw -match '^\d+$') {
+    $ghUserIdProbe = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.id')
+    $ghUserIdRaw = (@($ghUserIdProbe.Output) -join [Environment]::NewLine).Trim()
+    if ($ghUserIdProbe.ExitCode -eq 0 -and $ghUserIdRaw -match '^\d+$') {
         $script:ghUserId = [int]$ghUserIdRaw
     }
 

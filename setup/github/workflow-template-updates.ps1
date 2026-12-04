@@ -186,7 +186,8 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
-        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
+        [Parameter()][AllowNull()][pscustomobject]$Modules
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update ALM configuration')) { return $false }
@@ -228,6 +229,9 @@ function Update-AlmConfigInRepoClone {
     }
     if ($null -ne $BuildExportTuning) {
         [void](Set-AlmConfigBuildExportTuningInFile -ConfigPath $configPath -Settings $BuildExportTuning -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $Modules) {
+        [void](Set-AlmConfigModulesInFile -ConfigPath $configPath -Configuration $Modules -CreateIfMissing -TemplatePath $templatePath)
     }
     # BUILD validation owns solutionCheck.enabled only until the user reviews the
     # global checker settings; the reviewed block then replaces enabled and the other

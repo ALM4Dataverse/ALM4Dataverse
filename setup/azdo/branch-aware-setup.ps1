@@ -124,6 +124,8 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     $wizardState = [pscustomobject]@{
+        RepositoryRoot       = $MainRepoWorkingRoot
+        RepositoryBranch     = [string]$DefaultBranch
         BranchStates         = @($branchStates)
         SolutionData         = $null
         LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'LegacyConfigurationConversion')
@@ -145,6 +147,8 @@ function Invoke-AzDoBranchAwareSetup {
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
         RuntimeDependenciesChanged = $false
+        Modules = Get-SetupModuleConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        ModulesChanged = $false
         # Checker rows are explicit global overrides read from the same config as the
         # other editors. The configured flag keeps the BUILD-validation default in
         # charge of solutionCheck.enabled until the user deliberately reviews it.
@@ -160,6 +164,9 @@ function Invoke-AzDoBranchAwareSetup {
         foreach ($dependencyItem in @(
                 [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
                 [pscustomobject]@{ Name = 'Node.js version'; Item = 'NodeVersion' }
+                [pscustomobject]@{ Name = 'Azure CLI version'; Item = 'AzureCliVersion' }
+                [pscustomobject]@{ Name = 'Bicep CLI version'; Item = 'BicepCliVersion' }
+                [pscustomobject]@{ Name = 'Terraform CLI version'; Item = 'TerraformCliVersion' }
                 [pscustomobject]@{ Name = 'PowerShell module dependencies'; Item = 'ScriptDependencies' }
                 [pscustomobject]@{ Name = 'NuGet dependencies'; Item = 'NuGetDependencies' }
             )) {
@@ -177,6 +184,7 @@ function Invoke-AzDoBranchAwareSetup {
         New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $wizardState -HelpRef $ALM4DataverseRef
         New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
     )
+    $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef
 
     # Existing repositories do not need to visit this step when the saved mappings
     # already contain every value it would prompt for; new repositories start empty.
@@ -927,12 +935,7 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
-                $dependencySummary = Get-SetupRuntimeDependencySummary `
-                    -Configuration $wizardState.RuntimeDependencies `
-                    -Defaults $wizardState.RuntimeDependencyDefaults `
-                    -Compact
-                $tuningSummary = Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning
-                "$dependencySummary; $tuningSummary"
+                'Configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
             }
             Warning = {
                 $warnings = @(
@@ -960,7 +963,7 @@ function Invoke-AzDoBranchAwareSetup {
                 }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps)) `
+                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
@@ -982,6 +985,11 @@ function Invoke-AzDoBranchAwareSetup {
                         Where-Object { $_.Severity -eq 'Error' })
                 if ($runtimeDependencyErrors.Count -gt 0) {
                     Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
+                    return
+                }
+                $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
+                if ($moduleErrors.Count -gt 0) {
+                    Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
                     return
                 }
                 $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
@@ -1018,6 +1026,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
+                    -Modules $(if ($wizardState.ModulesChanged) { $wizardState.Modules } else { $null }) `
                     -ApplyConfig:$ApplyConfig
 
                 $resourceChanges = @()
@@ -1069,6 +1078,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
                         'Runtime dependencies'      = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
+                        'Infrastructure modules'    = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
                         'Build and export tuning'   = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Extension mode'            = $(if ($UseAlm4DataverseExtension) { 'ALM4Dataverse extension enabled' } else { 'ALM4Dataverse extension disabled' })
                         'Files to add'              = [string]@($fileChanges | Where-Object { $_.Status -eq 'Added' }).Count

@@ -278,7 +278,7 @@ function Get-AlmConfig {
 
     # Load main config and merge
     $configPath = Join-Path $BaseDirectory "alm-config.psd1"
-    if (-not (Test-Path $configPath)) {
+    if (-not [System.IO.File]::Exists($configPath)) {
         Write-Host "##[error]Configuration file not found: $configPath"
         throw "alm-config.psd1 not found at $configPath"
     }
@@ -311,6 +311,420 @@ function Get-AlmConfig {
     }
 
     return $config
+}
+
+function Get-AlmModuleConfiguration {
+    <#
+    .SYNOPSIS
+        Validates module declarations and resolves their parameters from environment variables.
+    .DESCRIPTION
+        Each module declares a Bicep or Terraform type, a source or path, a deployment
+        scope, and an optional parameters hashtable. Parameter values are process
+        environment-variable names. Optional parameter descriptors may set optional = $true;
+        a missing optional variable is omitted so the module default applies.
+    .PARAMETER Config
+        Merged alm-config.psd1 configuration.
+    .OUTPUTS
+        Array of module objects with resolved parameter values.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config
+    )
+
+    if (-not $Config.Contains('modules') -or $null -eq $Config.modules) {
+        return @()
+    }
+    if ($Config.modules -is [System.Collections.IDictionary] -or
+        $Config.modules -isnot [System.Collections.IEnumerable] -or
+        $Config.modules -is [string]) {
+        throw 'The modules setting must be an array of hashtables.'
+    }
+
+    $resolvedModules = [System.Collections.Generic.List[object]]::new()
+    $moduleIndex = 0
+    foreach ($module in @($Config.modules)) {
+        $moduleIndex++
+        if ($module -isnot [System.Collections.IDictionary]) {
+            throw "Module $moduleIndex must be a hashtable."
+        }
+
+        $type = [string]$module['type']
+        if ($type -notin @('bicep', 'terraform')) {
+            throw "Module $moduleIndex type must be 'bicep' or 'terraform'."
+        }
+
+        $sourceKey = if ($module.Contains('source')) { 'source' } elseif ($module.Contains('path')) { 'path' } else { $null }
+        if ($null -eq $sourceKey -or [string]::IsNullOrWhiteSpace([string]$module[$sourceKey])) {
+            throw "Module $moduleIndex must define a non-empty source or path."
+        }
+        if ($module.Contains('source') -and $module.Contains('path')) {
+            throw "Module $moduleIndex must define only one of source or path."
+        }
+        if ($sourceKey -eq 'source') {
+            throw "Module $moduleIndex must use a repository path for built-in deployment; source modules are not deployable."
+        }
+
+        $scope = if ($module.Contains('scope')) { $module['scope'] } else { $null }
+        if ($scope -isnot [System.Collections.IDictionary]) {
+            throw "Module $moduleIndex must define a scope hashtable."
+        }
+        $scopeType = [string]$scope['type']
+        if ($scopeType -notin @('resourceGroup', 'subscription', 'managementGroup', 'tenant')) {
+            throw "Module $moduleIndex scope type must be resourceGroup, subscription, managementGroup, or tenant."
+        }
+        foreach ($scopeKey in @('subscriptionId', 'resourceGroup', 'managementGroupId', 'location')) {
+            if ($scope.Contains($scopeKey) -and [string]::IsNullOrWhiteSpace([string]$scope[$scopeKey])) {
+                throw "Module $moduleIndex scope '$scopeKey' must not be empty."
+            }
+        }
+        if ($scopeType -eq 'resourceGroup' -and (-not $scope.Contains('resourceGroup') -or -not $scope.Contains('subscriptionId'))) {
+            throw "Module $moduleIndex resourceGroup scope requires subscriptionId and resourceGroup."
+        }
+        if ($scopeType -in @('subscription', 'managementGroup', 'tenant') -and -not $scope.Contains('location')) {
+            throw "Module $moduleIndex $scopeType scope requires location."
+        }
+        if ($scopeType -eq 'subscription' -and -not $scope.Contains('subscriptionId')) {
+            throw "Module $moduleIndex subscription scope requires subscriptionId."
+        }
+        if ($scopeType -eq 'managementGroup' -and -not $scope.Contains('managementGroupId')) {
+            throw "Module $moduleIndex managementGroup scope requires managementGroupId."
+        }
+
+        $resolvedScope = [ordered]@{}
+        foreach ($scopeKey in $scope.Keys) {
+            $resolvedScope[[string]$scopeKey] = $scope[$scopeKey]
+        }
+        foreach ($scopeKey in @('subscriptionId', 'resourceGroup')) {
+            if (-not $scope.Contains($scopeKey)) { continue }
+            $scopeDefinition = $scope[$scopeKey]
+            $environmentVariableName = if ($scopeDefinition -is [System.Collections.IDictionary]) {
+                [string]$scopeDefinition['env']
+            } else {
+                [string]$scopeDefinition
+            }
+            if ([string]::IsNullOrWhiteSpace($environmentVariableName)) {
+                throw "Module $moduleIndex scope '$scopeKey' must name an environment variable."
+            }
+            $processEnvironment = [Environment]::GetEnvironmentVariables('Process')
+            if (-not $processEnvironment.Contains($environmentVariableName)) {
+                throw "Module $moduleIndex scope '$scopeKey' requires missing environment variable '$environmentVariableName'."
+            }
+            if ([string]::IsNullOrWhiteSpace([string]$processEnvironment[$environmentVariableName])) {
+                throw "Module $moduleIndex scope '$scopeKey' environment variable '$environmentVariableName' must not be empty."
+            }
+            $resolvedScope[$scopeKey] = [string]$processEnvironment[$environmentVariableName]
+        }
+
+        $parameters = [ordered]@{}
+        if ($module.Contains('parameters') -and $null -ne $module.parameters) {
+            if ($module.parameters -isnot [System.Collections.IDictionary]) {
+                throw "Module $moduleIndex parameters must be a hashtable."
+            }
+            foreach ($parameterName in $module.parameters.Keys) {
+                if ([string]$parameterName -in @(
+                    'alm_scope_type',
+                    'alm_subscription_id',
+                    'alm_resource_group',
+                    'alm_location',
+                    'alm_management_group_id'
+                )) {
+                    throw "Module $moduleIndex parameter '$parameterName' is reserved for the deployment scope."
+                }
+                $parameterDefinition = $module.parameters[$parameterName]
+                $optional = $false
+                if ($parameterDefinition -is [System.Collections.IDictionary]) {
+                    $environmentVariableName = [string]$parameterDefinition['env']
+                    $optional = $parameterDefinition.Contains('optional') -and [bool]$parameterDefinition['optional']
+                }
+                else {
+                    $environmentVariableName = [string]$parameterDefinition
+                }
+                if ([string]::IsNullOrWhiteSpace($environmentVariableName)) {
+                    throw "Module $moduleIndex parameter '$parameterName' must name an environment variable."
+                }
+                $processEnvironment = [Environment]::GetEnvironmentVariables('Process')
+                if (-not $processEnvironment.Contains($environmentVariableName)) {
+                    if ($optional) { continue }
+                    throw "Module $moduleIndex parameter '$parameterName' requires missing environment variable '$environmentVariableName'."
+                }
+                $parameters[[string]$parameterName] = [string]$processEnvironment[$environmentVariableName]
+            }
+        }
+
+        $resolvedModules.Add([pscustomobject]@{
+                Type       = $type
+                Source     = [string]$module[$sourceKey]
+                IsPath     = ($sourceKey -eq 'path')
+                Scope      = $resolvedScope
+                Parameters = $parameters
+            })
+    }
+
+    return @($resolvedModules.ToArray())
+}
+
+function Invoke-AlmInfrastructureModule {
+    <#
+    .SYNOPSIS
+        Deploys configured infrastructure modules.
+    .DESCRIPTION
+        Bicep parameter types come from the compiled ARM template. String and secureString
+        values remain literal; other types must be JSON values of the declared type
+        (or JSON null when nullable). Omitted parameters are left to ARM defaults.
+        Deployment errors are deliberately
+        not echoed because Azure CLI diagnostics can contain parameter values.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Modules,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    $moduleIndex = 0
+    foreach ($module in @($Modules)) {
+        $moduleIndex++
+        if (-not $module.IsPath) {
+            throw "Module $moduleIndex uses source '$($module.Source)'. Built-in deployment requires a repository path to a deployable Bicep template or Terraform root module."
+        }
+        $source = [string]$module.Source
+        if ($module.Type -eq 'bicep') {
+            $modulePath = Join-Path $BaseDirectory $source
+            $template = if (Test-Path -LiteralPath $modulePath -PathType Leaf) {
+                $modulePath
+            } elseif (Test-Path -LiteralPath $modulePath -PathType Container) {
+                $candidates = @(Get-ChildItem -LiteralPath $modulePath -Filter '*.bicep' -File | Where-Object BaseName -eq 'main')
+                if ($candidates.Count -ne 1) { throw "Bicep module $moduleIndex must be a .bicep file or contain exactly one main.bicep file." }
+                $candidates[0].FullName
+            } else { $source }
+            if (-not (Test-Path -LiteralPath $template -PathType Leaf)) {
+                throw "Bicep module $moduleIndex template '$source' was not found in '$BaseDirectory'."
+            }
+            $scope = $module.Scope
+            $deploymentCommand = switch ($scope.type) {
+                'resourceGroup' { 'group' }
+                'subscription' { 'sub' }
+                'managementGroup' { 'mg' }
+                'tenant' { 'tenant' }
+            }
+            # ARM fixes the deployment location for a name at non-resource-group scopes.
+            $deploymentName = "alm4dataverse-$moduleIndex"
+            if ($scope.type -ne 'resourceGroup') {
+                $locationBytes = [System.Text.Encoding]::UTF8.GetBytes(([string]$scope.location).Trim().ToLowerInvariant())
+                $locationHash = [System.Security.Cryptography.SHA256]::HashData($locationBytes)
+                $deploymentName += '-' + [Convert]::ToHexString($locationHash).Substring(0, 16).ToLowerInvariant()
+            }
+            $arguments = @('deployment', $deploymentCommand, 'create', '--name', $deploymentName)
+            switch ($scope.type) {
+                'resourceGroup' { $arguments += @('--subscription', $scope.subscriptionId, '--resource-group', $scope.resourceGroup) }
+                'subscription' { $arguments += @('--subscription', $scope.subscriptionId, '--location', $scope.location) }
+                'managementGroup' { $arguments += @('--management-group-id', $scope.managementGroupId, '--location', $scope.location) }
+                'tenant' { $arguments += @('--location', $scope.location) }
+            }
+            $parameterFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-bicep-$([guid]::NewGuid().ToString('N')).json"
+            $compiledFile = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-arm-$([guid]::NewGuid().ToString('N')).json"
+            $ownsParameterFile = $false
+            $ownsCompiledFile = $false
+            try {
+                $PSNativeCommandUseErrorActionPreference = $false
+                try { $compiledText = & bicep build $template --stdout 2>$null }
+                catch { throw "Bicep module $moduleIndex compilation could not be started." }
+                if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex compilation failed with exit code $LASTEXITCODE." }
+                try {
+                    $compiledJson = $compiledText -join "`n"
+                    $compiled = ConvertFrom-Json -InputObject $compiledJson -AsHashtable -ErrorAction Stop
+                    if ($compiled -isnot [System.Collections.IDictionary]) { throw 'Invalid template.' }
+                    if (-not $compiled.Contains('parameters') -or $null -eq $compiled['parameters']) { $compiled['parameters'] = @{} }
+                    if ($compiled.parameters -isnot [System.Collections.IDictionary]) { throw 'Invalid parameters.' }
+                }
+                catch { throw "Bicep module $moduleIndex produced an invalid ARM template." }
+
+                $parameterTypes = [ordered]@{}
+                foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                    $name = [string]$parameter.Key
+                    $matchingNames = @($compiled.parameters.Keys | Where-Object { $_ -ieq $name })
+                    if ($matchingNames.Count -ne 1) { throw "Bicep module $moduleIndex parameter '$name' is not uniquely declared in the compiled template." }
+                    $definition = $compiled.parameters[$matchingNames[0]]
+                    $nullable = $false
+                    $visited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                    while ($definition -is [System.Collections.IDictionary] -and $definition.Contains('$ref')) {
+                        if ($definition.Contains('nullable') -and $definition['nullable'] -eq $true) { $nullable = $true }
+                        $reference = [string]$definition['$ref']
+                        if (-not $reference.StartsWith('#/definitions/', [StringComparison]::Ordinal) -or -not $visited.Add($reference)) {
+                            throw "Bicep module $moduleIndex parameter '$name' has an unsupported type reference."
+                        }
+                        $definition = $compiled
+                        foreach ($part in $reference.Substring(2).Split('/')) {
+                            $key = $part.Replace('~1', '/').Replace('~0', '~')
+                            if ($definition -isnot [System.Collections.IDictionary] -or -not $definition.Contains($key)) {
+                                throw "Bicep module $moduleIndex parameter '$name' has an unresolved type reference."
+                            }
+                            $definition = $definition[$key]
+                        }
+                    }
+                    if ($definition -isnot [System.Collections.IDictionary] -or -not $definition.Contains('type') -or [string]$definition['type'] -notin @('string', 'secureString', 'int', 'bool', 'array', 'object', 'secureObject')) {
+                        throw "Bicep module $moduleIndex parameter '$name' has an unsupported ARM type."
+                    }
+                    if ($definition.Contains('nullable') -and $definition['nullable'] -eq $true) { $nullable = $true }
+                    $parameterTypes[$name] = @{ Type = [string]$definition['type']; Nullable = $nullable }
+                }
+                foreach ($name in $compiled.parameters.Keys) {
+                    if ($compiled.parameters[$name] -isnot [System.Collections.IDictionary]) {
+                        throw "Bicep module $moduleIndex parameter '$name' has an invalid declaration."
+                    }
+                    if (-not @($module.Parameters.Keys | Where-Object { $_ -ieq $name }).Count -and
+                        -not $compiled.parameters[$name].Contains('defaultValue')) {
+                        throw "Bicep module $moduleIndex required parameter '$name' was not supplied."
+                    }
+                }
+
+                # Create the secret-bearing file atomically with access limited to the current user.
+                $options = [System.IO.FileStreamOptions]::new()
+                $options.Mode = [System.IO.FileMode]::CreateNew
+                $options.Access = [System.IO.FileAccess]::Write
+                $options.Share = [System.IO.FileShare]::None
+                if ($IsWindows) {
+                    $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+                    try {
+                        $security = [System.Security.AccessControl.FileSecurity]::new()
+                        $security.SetAccessRuleProtection($true, $false)
+                        $security.SetOwner($identity.User)
+                        $security.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+                            $identity.User, [System.Security.AccessControl.FileSystemRights]::FullControl,
+                            [System.Security.AccessControl.AccessControlType]::Allow))
+                        $stream = [System.IO.FileSystemAclExtensions]::Create(
+                            [System.IO.FileInfo]::new($parameterFile), [System.IO.FileMode]::CreateNew,
+                            [System.Security.AccessControl.FileSystemRights]::Write, [System.IO.FileShare]::None,
+                            4096, [System.IO.FileOptions]::None, $security)
+                    }
+                    finally { $identity.Dispose() }
+                }
+                else {
+                    $options.UnixCreateMode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
+                    $stream = [System.IO.FileStream]::new($parameterFile, $options)
+                }
+                $ownsParameterFile = $true
+                $writer = $null
+                try {
+                    $writer = [System.Text.Json.Utf8JsonWriter]::new($stream)
+                    $writer.WriteStartObject()
+                    $writer.WriteString('$schema', 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#')
+                    $writer.WriteString('contentVersion', '1.0.0')
+                    $writer.WriteStartObject('parameters')
+                    foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                        $name = [string]$parameter.Key
+                        $type = $parameterTypes[$name].Type
+                        $value = [string]$parameter.Value
+                        $writer.WriteStartObject($name)
+                        $writer.WritePropertyName('value')
+                        if ($type -in @('string', 'secureString')) {
+                            $writer.WriteStringValue($value)
+                        }
+                        else {
+                            try {
+                                $document = [System.Text.Json.JsonDocument]::Parse($value)
+                                try {
+                                    $element = $document.RootElement
+                                    $valid = if ($element.ValueKind -eq [System.Text.Json.JsonValueKind]::Null) {
+                                        $parameterTypes[$name].Nullable
+                                    } else {
+                                        switch ($type) {
+                                            'int' { $number = [long]0; $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Number -and $element.TryGetInt64([ref]$number) }
+                                            'bool' { $element.ValueKind -in @([System.Text.Json.JsonValueKind]::True, [System.Text.Json.JsonValueKind]::False) }
+                                            'array' { $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Array }
+                                            default { $element.ValueKind -eq [System.Text.Json.JsonValueKind]::Object }
+                                        }
+                                    }
+                                    if (-not $valid) { throw 'Invalid type.' }
+                                    $element.WriteTo($writer)
+                                }
+                                finally { $document.Dispose() }
+                            }
+                            catch { throw "Bicep module $moduleIndex parameter '$name' must be a valid JSON $type value." }
+                        }
+                        $writer.WriteEndObject()
+                    }
+                    $writer.WriteEndObject()
+                    $writer.WriteEndObject()
+                    $writer.Flush()
+                }
+                finally { if ($null -ne $writer) { $writer.Dispose() }; $stream.Dispose() }
+                $compiledStream = if ($IsWindows) {
+                    [System.IO.FileSystemAclExtensions]::Create(
+                        [System.IO.FileInfo]::new($compiledFile), [System.IO.FileMode]::CreateNew,
+                        [System.Security.AccessControl.FileSystemRights]::Write, [System.IO.FileShare]::None,
+                        4096, [System.IO.FileOptions]::None, $security)
+                } else {
+                    [System.IO.FileStream]::new($compiledFile, $options)
+                }
+                $ownsCompiledFile = $true
+                try {
+                    $compiledBytes = [System.Text.Encoding]::UTF8.GetBytes($compiledJson)
+                    $compiledStream.Write($compiledBytes, 0, $compiledBytes.Length)
+                }
+                finally { $compiledStream.Dispose() }
+                $arguments += @('--template-file', $compiledFile, '--parameters', "@$parameterFile", '--output', 'none', '--only-show-errors')
+                try { & az @arguments 2>$null | Out-Null }
+                catch { throw "Bicep module $moduleIndex deployment could not be started." }
+                if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
+            }
+            finally {
+                if ($ownsParameterFile -and (Test-Path -LiteralPath $parameterFile)) { Remove-Item -LiteralPath $parameterFile -Force }
+                if ($ownsCompiledFile -and (Test-Path -LiteralPath $compiledFile)) { Remove-Item -LiteralPath $compiledFile -Force }
+            }
+        }
+        else {
+            $workingDirectory = Join-Path $BaseDirectory $source
+            if (-not (Test-Path -LiteralPath $workingDirectory -PathType Container)) {
+                throw "Terraform module $moduleIndex root directory '$source' was not found in '$BaseDirectory'."
+            }
+            Push-Location $workingDirectory
+            $savedAzureVariables = @{
+                ARM_SUBSCRIPTION_ID = $env:ARM_SUBSCRIPTION_ID
+                ARM_RESOURCE_GROUP = $env:ARM_RESOURCE_GROUP
+                ARM_LOCATION = $env:ARM_LOCATION
+                ARM_MANAGEMENT_GROUP_ID = $env:ARM_MANAGEMENT_GROUP_ID
+                ARM_TENANT_ID = $env:ARM_TENANT_ID
+            }
+            $savedTerraformVariables = @{}
+            try {
+                $env:ARM_TENANT_ID = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID', 'Process')
+                $env:ARM_SUBSCRIPTION_ID = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { $null }
+                $terraformScopeValues = @{
+                    TF_VAR_alm_scope_type = [string]$module.Scope.type
+                    TF_VAR_alm_subscription_id = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { '' }
+                    TF_VAR_alm_resource_group = if ($module.Scope.Contains('resourceGroup')) { [string]$module.Scope.resourceGroup } else { '' }
+                    TF_VAR_alm_location = if ($module.Scope.Contains('location')) { [string]$module.Scope.location } else { '' }
+                    TF_VAR_alm_management_group_id = if ($module.Scope.Contains('managementGroupId')) { [string]$module.Scope.managementGroupId } else { '' }
+                }
+                foreach ($scopeVariable in $terraformScopeValues.GetEnumerator()) {
+                    $savedTerraformVariables[$scopeVariable.Key] = [Environment]::GetEnvironmentVariable($scopeVariable.Key, 'Process')
+                    [Environment]::SetEnvironmentVariable($scopeVariable.Key, $scopeVariable.Value, 'Process')
+                }
+                foreach ($parameter in $module.Parameters.GetEnumerator()) {
+                    $variableName = "TF_VAR_$($parameter.Key)"
+                    $savedTerraformVariables[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')
+                    [Environment]::SetEnvironmentVariable($variableName, [string]$parameter.Value, 'Process')
+                }
+                & terraform init -input=false -upgrade=false
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
+                & terraform apply -input=false -auto-approve
+                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex apply failed with exit code $LASTEXITCODE." }
+            }
+            finally {
+                foreach ($name in $savedAzureVariables.Keys) {
+                    if ($null -eq $savedAzureVariables[$name]) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "Env:$name" -Value $savedAzureVariables[$name] }
+                }
+                foreach ($name in $savedTerraformVariables.Keys) {
+                    if ($null -eq $savedTerraformVariables[$name]) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+                    else { Set-Item -Path "Env:$name" -Value $savedTerraformVariables[$name] }
+                }
+                Pop-Location
+            }
+        }
+    }
 }
 
 function Get-AlmBuildValidationConfiguration {

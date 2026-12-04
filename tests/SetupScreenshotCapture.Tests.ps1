@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 150
+        $scenes.Count | Should -Be 155
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -182,6 +182,16 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'resolves a scene case-insensitively and rejects an unknown scene' {
         (Resolve-CaptureScene -SceneName 'BRANCH-STRATEGY').Name | Should -Be 'branch-strategy'
         { Resolve-CaptureScene -SceneName 'not-a-scene' } | Should -Throw '*Unknown screenshot scene*'
+    }
+
+    It 'captures the real module location prompt rather than an unsupported source prompt' {
+        $scene = Resolve-CaptureScene -SceneName 'module-location-editor'
+        $scene.Interactions[0].WaitForText | Should -Be 'Module type'
+        $scene.WebActions[0].clickText | Should -Be 'Bicep'
+        $scene.WebWaitText | Should -Be 'Module location'
+        { Resolve-CaptureScene -SceneName 'module-source-editor' } | Should -Throw '*Unknown screenshot scene*'
+        $harness = Get-CaptureHarness -RepositoryRoot '/repo' -Provider 'common' -SceneName 'module-location-editor'
+        $harness | Should -Match "(?s)'module-location-editor' \{\s*Read-SetupModuleEntry"
     }
 
     It 'keeps special input atomic and splits typed text into characters' {
@@ -590,7 +600,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 150
+        $listedScenes.Count | Should -Be 155
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
@@ -637,6 +647,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'solution-checker-solution-menu'
         $listedScenes | Should -Contain 'github-oidc-identity'
         $listedScenes | Should -Contain 'github-advanced-settings'
+        $listedScenes | Should -Contain 'module-advanced-menu'
         $listedScenes | Should -Contain 'azdo-advanced-settings'
         $listedScenes | Should -Contain 'runtime-dependency-pac-cli'
         $listedScenes | Should -Contain 'runtime-dependency-node'

@@ -12,7 +12,7 @@ function Get-SetupRuntimeDependencyVersionError {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependency', 'NuGetDependency')][string]$Kind,
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion', 'ScriptDependency', 'NuGetDependency')][string]$Kind,
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Value
     )
 
@@ -29,6 +29,10 @@ function Get-SetupRuntimeDependencyVersionError {
             $normalized = $trimmed -replace '^[vV]', ''
             if ($normalized -match '^\d+$' -or $normalized -match '^\d+\.\d+\.\d+$') { return $null }
             return "Node.js version '$Value' is invalid. Use a major version such as '26' or an exact version such as '26.0.0'."
+        }
+        { $_ -in @('AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion') } {
+            if ($trimmed -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z\.-]*)?$') { return $null }
+            return "$Kind '$Value' is invalid. Use an exact semantic version such as '1.2.3'."
         }
         'ScriptDependency' {
             if ($trimmed -eq '' -or $trimmed -eq 'prerelease') { return $null }
@@ -125,6 +129,9 @@ function Get-SetupRuntimeDependencyDefaults {
         IsAvailable       = $false
         PacCliVersion     = ''
         NodeVersion       = ''
+        AzureCliVersion   = ''
+        BicepCliVersion   = ''
+        TerraformCliVersion = ''
         ScriptDependencies = [ordered]@{}
         NuGetDependencies = [ordered]@{}
     }
@@ -138,6 +145,16 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     if ($config.ContainsKey('nodeVersion') -and $null -ne $config.nodeVersion) {
         $defaults.NodeVersion = [string]$config.nodeVersion
+    }
+    foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+        if ($config.ContainsKey($toolKey) -and $null -ne $config[$toolKey]) {
+            $propertyName = switch ($toolKey) {
+                'azureCliVersion' { 'AzureCliVersion' }
+                'bicepCliVersion' { 'BicepCliVersion' }
+                'terraformCliVersion' { 'TerraformCliVersion' }
+            }
+            $defaults.$propertyName = [string]$config[$toolKey]
+        }
     }
     if ($config.ContainsKey('scriptDependencies')) {
         $defaults.ScriptDependencies = (ConvertTo-SetupRuntimeDependencyMap -Value $config.scriptDependencies -Name 'scriptDependencies').Entries
@@ -165,12 +182,18 @@ function Get-SetupRuntimeDependencyConfiguration {
 
     $pacCliVersion = $null
     $nodeVersion = $null
+    $toolVersions = @{}
     if ($Config) {
         if ($Config.Contains('pacCliVersion') -and $null -ne $Config['pacCliVersion']) {
             $pacCliVersion = [string]$Config['pacCliVersion']
         }
         if ($Config.Contains('nodeVersion') -and $null -ne $Config['nodeVersion']) {
             $nodeVersion = [string]$Config['nodeVersion']
+        }
+        foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
+            if ($Config.Contains($toolKey) -and $null -ne $Config[$toolKey]) {
+                $toolVersions[$toolKey.Substring(0,1).ToUpperInvariant() + $toolKey.Substring(1)] = [string]$Config[$toolKey]
+            }
         }
     }
 
@@ -194,6 +217,9 @@ function Get-SetupRuntimeDependencyConfiguration {
     return [pscustomobject]@{
         PacCliVersion                 = $pacCliVersion
         NodeVersion                   = $nodeVersion
+        AzureCliVersion               = if ($toolVersions.ContainsKey('AzureCliVersion')) { $toolVersions['AzureCliVersion'] } else { $null }
+        BicepCliVersion               = if ($toolVersions.ContainsKey('BicepCliVersion')) { $toolVersions['BicepCliVersion'] } else { $null }
+        TerraformCliVersion           = if ($toolVersions.ContainsKey('TerraformCliVersion')) { $toolVersions['TerraformCliVersion'] } else { $null }
         ScriptDependencies            = $scriptDependencies
         NuGetDependencies             = $nugetDependencies
         ScriptDependenciesShapeError  = $scriptDependencyShapeError
@@ -224,6 +250,9 @@ function Copy-SetupRuntimeDependencyConfiguration {
     return [pscustomobject]@{
         PacCliVersion                = $Configuration.PacCliVersion
         NodeVersion                  = $Configuration.NodeVersion
+        AzureCliVersion              = $Configuration.AzureCliVersion
+        BicepCliVersion              = $Configuration.BicepCliVersion
+        TerraformCliVersion           = $Configuration.TerraformCliVersion
         ScriptDependencies           = $scriptDependencies
         NuGetDependencies            = $nugetDependencies
         ScriptDependenciesShapeError = [string]$Configuration.ScriptDependenciesShapeError
@@ -302,6 +331,22 @@ function Get-SetupRuntimeDependencyIssue {
     }
     elseif ($defaultsAvailable -and [string]::IsNullOrWhiteSpace([string]$Defaults.NodeVersion)) {
         $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = 'nodeVersion'; Message = 'Neither the application configuration nor the shared defaults set nodeVersion, so BUILD and IMPORT fail when a solution configures codeApps.' })
+    }
+
+    foreach ($tool in @(
+            @{ Property = 'AzureCliVersion'; Key = 'azureCliVersion' }
+            @{ Property = 'BicepCliVersion'; Key = 'bicepCliVersion' }
+            @{ Property = 'TerraformCliVersion'; Key = 'terraformCliVersion' }
+        )) {
+        $value = $Configuration.($tool.Property)
+        if ($null -ne $value) {
+            $versionError = Get-SetupRuntimeDependencyVersionError -Kind $tool.Property -Value $value
+            if ($versionError) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Key = $tool.Key; Message = $versionError })
+            } elseif ($defaultsAvailable -and $value.Trim() -ne ([string]$Defaults.($tool.Property)).Trim()) {
+                $issues.Add([pscustomobject]@{ Severity = 'Warning'; Key = $tool.Key; Message = "$($tool.Key) is overridden to '$value'; BUILD records the resolved version in scriptDependencies.lock.json." })
+            }
+        }
     }
 
     $scriptDependencyNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -447,7 +492,7 @@ function Get-SetupRuntimeDependencyStepSummary {
     [CmdletBinding()]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
         [Parameter(Mandatory)][pscustomobject]$Configuration,
         [Parameter()][AllowNull()][pscustomobject]$Defaults
     )
@@ -467,6 +512,14 @@ function Get-SetupRuntimeDependencyStepSummary {
                 return 'Not set'
             }
             return Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.NodeVersion
+        }
+        { $_ -in @('AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion') } {
+            $value = $Configuration.$Item
+            if ($null -eq $value) {
+                if ($defaultsAvailable) { return "Shared default ($(Get-SetupRuntimeDependencyDisplayValue -Value $Defaults.$Item))" }
+                return 'Not set'
+            }
+            return Get-SetupRuntimeDependencyDisplayValue -Value $value
         }
         'ScriptDependencies' {
             $entries = @($Configuration.ScriptDependencies.Keys)
@@ -520,6 +573,17 @@ function Get-SetupRuntimeDependencySummary {
     elseif ($defaultsAvailable) { 'shared default' }
     else { 'not set' }
     $parts.Add("Node.js: $nodeValue")
+
+    foreach ($tool in @(
+            @{ Property = 'AzureCliVersion'; Label = 'Azure CLI' }
+            @{ Property = 'BicepCliVersion'; Label = 'Bicep CLI' }
+            @{ Property = 'TerraformCliVersion'; Label = 'Terraform CLI' }
+        )) {
+        $value = if ($null -ne $Configuration.($tool.Property)) {
+            Get-SetupRuntimeDependencyDisplayValue -Value $Configuration.($tool.Property)
+        } elseif ($defaultsAvailable) { 'shared default' } else { 'not set' }
+        $parts.Add("$($tool.Label): $value")
+    }
 
     $moduleCount = @($Configuration.ScriptDependencies.Keys).Count
     $moduleText = if ($moduleCount -eq 0) { 'shared defaults' } elseif ($moduleCount -eq 1) { '1 override' } else { "$moduleCount overrides" }
@@ -583,6 +647,10 @@ function Test-SetupRuntimeDependencyEqual {
     if ($null -ne $Original.PacCliVersion -and $Original.PacCliVersion -cne $Proposed.PacCliVersion) { return $false }
     if (($null -eq $Original.NodeVersion) -ne ($null -eq $Proposed.NodeVersion)) { return $false }
     if ($null -ne $Original.NodeVersion -and $Original.NodeVersion -cne $Proposed.NodeVersion) { return $false }
+    foreach ($toolProperty in @('AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion')) {
+        if (($null -eq $Original.$toolProperty) -ne ($null -eq $Proposed.$toolProperty)) { return $false }
+        if ($null -ne $Original.$toolProperty -and $Original.$toolProperty -cne $Proposed.$toolProperty) { return $false }
+    }
     if ([string]$Original.ScriptDependenciesShapeError -cne [string]$Proposed.ScriptDependenciesShapeError) { return $false }
     if ([string]$Original.NuGetDependenciesShapeError -cne [string]$Proposed.NuGetDependenciesShapeError) { return $false }
 
@@ -605,7 +673,7 @@ function Get-SetupRuntimeDependencyGuidance {
     [OutputType([string[]])]
     [OutputType([object[]])]
     param(
-        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item
     )
 
     switch ($Item) {
@@ -758,7 +826,7 @@ function Invoke-SetupRuntimeDependencyEditor {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
         [Parameter(Mandatory)][pscustomobject]$Configuration,
         [Parameter()][AllowNull()][pscustomobject]$Defaults,
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/runtime-dependencies.md',
@@ -870,6 +938,33 @@ function Invoke-SetupRuntimeDependencyEditor {
                 }
             }
         }
+        { $_ -in @('AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion') } {
+            $propertyName = $Item
+            $displayName = switch ($Item) {
+                'AzureCliVersion' { 'Azure CLI version' }
+                'BicepCliVersion' { 'Bicep CLI version' }
+                default { 'Terraform CLI version' }
+            }
+            while ($true) {
+                Write-Section -Message $displayName -GuidanceLines $guidanceLines -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
+                $current = $Configuration.$propertyName
+                $shared = if ($defaultsAvailable) { $Defaults.$propertyName } else { 'unavailable' }
+                $items = @('Set exact version') + $(if ($null -ne $current) { @('Reset to shared default') } else { @() }) + @('Back to advanced settings')
+                $selection = Select-FromMenu -Title "$displayName (current: $(if ($null -eq $current) { 'not set' } else { $current }); shared default: $shared)" -Items $items -ActionItems @('Back to advanced settings') -PromptGuidanceLines $guidanceLines -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -eq $selection) { return $Configuration }
+                switch ($items[$selection]) {
+                    'Set exact version' {
+                        $value = Read-TextWithDefault -Prompt "Exact $displayName" -DefaultValue ([string]$(if ($null -ne $current) { $current } else { $shared })) -PromptGuidanceLines @('Enter an exact semantic version such as 1.2.3.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                        if ($null -ne $value) {
+                            $errorText = Get-SetupRuntimeDependencyVersionError -Kind $Item -Value $value
+                            if ($errorText) { Write-Host $errorText -ForegroundColor Yellow } else { $Configuration.$propertyName = ([string]$value).Trim() }
+                        }
+                    }
+                    'Reset to shared default' { $Configuration.$propertyName = $null }
+                    'Back to advanced settings' { return $Configuration }
+                }
+            }
+        }
         'ScriptDependencies' {
             while ($true) {
                 Write-Section `
@@ -935,6 +1030,9 @@ function Invoke-SetupRuntimeDependencyEditor {
                         $candidateConfiguration = [pscustomobject]@{
                             PacCliVersion                 = $Configuration.PacCliVersion
                             NodeVersion                   = $Configuration.NodeVersion
+                            AzureCliVersion               = $Configuration.AzureCliVersion
+                            BicepCliVersion               = $Configuration.BicepCliVersion
+                            TerraformCliVersion           = $Configuration.TerraformCliVersion
                             ScriptDependencies            = $candidate
                             NuGetDependencies             = $Configuration.NuGetDependencies
                             ScriptDependenciesShapeError  = ''
@@ -1024,6 +1122,9 @@ function Invoke-SetupRuntimeDependencyEditor {
                         $candidateConfiguration = [pscustomobject]@{
                             PacCliVersion                 = $Configuration.PacCliVersion
                             NodeVersion                   = $Configuration.NodeVersion
+                            AzureCliVersion               = $Configuration.AzureCliVersion
+                            BicepCliVersion               = $Configuration.BicepCliVersion
+                            TerraformCliVersion           = $Configuration.TerraformCliVersion
                             ScriptDependencies            = $Configuration.ScriptDependencies
                             NuGetDependencies             = $candidate
                             ScriptDependenciesShapeError  = $Configuration.ScriptDependenciesShapeError
@@ -1073,7 +1174,7 @@ function New-SetupRuntimeDependencyWizardStep {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
-        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
+        [Parameter(Mandatory)][ValidateSet('PacCliVersion', 'NodeVersion', 'AzureCliVersion', 'BicepCliVersion', 'TerraformCliVersion', 'ScriptDependencies', 'NuGetDependencies')][string]$Item,
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][pscustomobject]$WizardState,
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/runtime-dependencies.md',
@@ -1169,6 +1270,21 @@ function Set-AlmConfigRuntimeDependenciesInFile {
     if ($nodeChanged) {
         if ($null -ne $Configuration.NodeVersion) { $settings['nodeVersion'] = [string]$Configuration.NodeVersion }
         else { $removeSettings.Add('nodeVersion') }
+    }
+
+    foreach ($tool in @(
+            @{ Property = 'AzureCliVersion'; Key = 'azureCliVersion' }
+            @{ Property = 'BicepCliVersion'; Key = 'bicepCliVersion' }
+            @{ Property = 'TerraformCliVersion'; Key = 'terraformCliVersion' }
+        )) {
+        $oldValue = $currentConfiguration.($tool.Property)
+        $newValue = $Configuration.($tool.Property)
+        $changed = (($null -eq $oldValue) -ne ($null -eq $newValue)) -or
+            ($null -ne $newValue -and $oldValue -cne $newValue)
+        if ($changed) {
+            if ($null -ne $newValue) { $settings[$tool.Key] = [string]$newValue }
+            else { $removeSettings.Add($tool.Key) }
+        }
     }
 
     $scriptMapChanged = -not (Test-SetupRuntimeDependencyMapEqual -Original $currentConfiguration.ScriptDependencies -Proposed $Configuration.ScriptDependencies)

@@ -90,9 +90,10 @@ For when each approach fits, see
 | GitHub Actions | [Quickstart](docs/getting-started/quickstart-github.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/github-manual-setup.md), [environment checklist](docs/setup/github-variables.md) |
 | Azure DevOps | [Quickstart](docs/getting-started/quickstart-azdo.md), [requirements](docs/setup/azdo-organisation-requirements.md), [automated setup](docs/setup/automated-setup.md), [manual setup](docs/setup/azdo-manual-setup.md) |
 
-For optional wizard settings and other setup modes, see
-[advanced guided setup](docs/setup/advanced-setup.md) and
-[console setup](docs/setup/console-setup.md).
+For optional wizard settings, see the focused [Advanced settings](docs/setup/advanced-settings.md),
+[infrastructure modules](docs/setup/infrastructure-modules.md), and
+[Apply Config](docs/setup/apply-committed-config.md) guides. For terminal-based setup,
+see [console setup](docs/setup/console-setup.md).
 
 ### Use It Day To Day
 
@@ -109,6 +110,7 @@ For optional wizard settings and other setup modes, see
 - [Writing hooks](docs/usage/writing-hooks.md): run your own PowerShell during export, build and deployment.
 - [Advanced data import and export with hooks](docs/config/example-hooks/data-import-export.md): hook-based configuration-data moves when the declarative setting is not enough.
 - [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
+- [Adding Azure resources](docs/usage/adding-azure-resources.md): develop and deploy Bicep or Terraform alongside your application.
 - [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
 - [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared ref.
 
