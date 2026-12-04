@@ -313,6 +313,119 @@ function Get-AlmConfig {
     return $config
 }
 
+function Get-AlmSharePointPnpConfiguration {
+    <#
+    .SYNOPSIS
+        Validates SharePoint PnP template sets and optionally resolves target URLs.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$BaseDirectory,
+        [Parameter()][switch]$RequireSiteUrls,
+        [Parameter()][switch]$RequirePaths
+    )
+
+    if (-not $Config.Contains('sharepointpnp') -or $null -eq $Config.sharepointpnp) {
+        return @()
+    }
+    $definition = $Config.sharepointpnp
+    if ($definition -isnot [System.Collections.IDictionary]) {
+        throw 'sharepointpnp must be a hashtable.'
+    }
+    $defaultVariable = if ($definition.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$definition.siteUrlEnvironmentVariable)) {
+        [string]$definition.siteUrlEnvironmentVariable
+    } else { 'SHAREPOINT_SITE_URL' }
+    if ($defaultVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        throw 'sharepointpnp.siteUrlEnvironmentVariable must be a valid process environment variable name.'
+    }
+    $sets = if ($definition.Contains('sets')) { $definition.sets } else { @() }
+    if ($sets -is [System.Collections.IDictionary] -or $sets -isnot [System.Collections.IEnumerable] -or $sets -is [string]) {
+        throw 'sharepointpnp.sets must be an array of hashtables.'
+    }
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $result = [System.Collections.Generic.List[object]]::new()
+    $index = 0
+    foreach ($set in @($sets)) {
+        $index++
+        if ($set -isnot [System.Collections.IDictionary]) { throw "sharepointpnp.sets[$index] must be a hashtable." }
+        $name = [string]$set['name']
+        $path = [string]$set['path']
+        if ([string]::IsNullOrWhiteSpace($name) -or -not $names.Add($name)) { throw "sharepointpnp.sets[$index] must have a unique non-empty name." }
+        if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) { throw "SharePoint PnP set '$name' path must be a non-empty repository-relative path." }
+        $variable = if ($set.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) { [string]$set.siteUrlEnvironmentVariable } else { $defaultVariable }
+        if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "SharePoint PnP set '$name' has an invalid site URL environment variable name." }
+        $export = if ($set.Contains('export')) { $set.export } else { $true }
+        if ($export -isnot [bool]) { throw "SharePoint PnP set '$name' export must be a Boolean." }
+        $fullPath = [System.IO.Path]::GetFullPath((Join-Path $BaseDirectory $path))
+        if (-not $fullPath.StartsWith(([System.IO.Path]::GetFullPath($BaseDirectory).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
+        if ($RequirePaths -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
+        $siteUrl = $null
+        if ($RequireSiteUrls) {
+            $siteUrl = [Environment]::GetEnvironmentVariable($variable)
+            if ([string]::IsNullOrWhiteSpace($siteUrl)) { throw "SharePoint PnP set '$name' requires non-empty environment variable '$variable'." }
+            $parsedUrl = $null
+            if (-not [Uri]::TryCreate($siteUrl, [UriKind]::Absolute, [ref]$parsedUrl) -or $parsedUrl.Scheme -ne 'https') { throw "SharePoint PnP set '$name' environment variable '$variable' must contain an absolute https URL." }
+        }
+        $result.Add([pscustomobject]@{ Name = $name; Path = $path; SiteUrlEnvironmentVariable = $variable; SiteUrl = $siteUrl; Export = [bool]$export })
+    }
+    return @($result)
+}
+
+function Connect-AlmSharePointPnpSite {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$SiteUrl)
+
+    if ($null -eq (Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue)) {
+        throw "SharePoint PnP requires the PnP.PowerShell module. Add 'PnP.PowerShell' to scriptDependencies in alm-config.psd1."
+    }
+    $clientId = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
+    $tenantId = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
+    $clientSecret = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET')
+    if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId) -or [string]::IsNullOrWhiteSpace($clientSecret)) {
+        throw "SharePoint PnP requires AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET in the process environment."
+    }
+    Connect-PnPOnline -Url $SiteUrl -ClientId $clientId -Tenant $tenantId -ClientSecret $clientSecret
+}
+
+function Invoke-AlmSharePointPnpExport {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Sets,
+        [Parameter(Mandatory)][string]$SourceDirectory
+    )
+
+    foreach ($set in @($Sets | Where-Object Export)) {
+        Connect-AlmSharePointPnpSite -SiteUrl ([Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable))
+        $setPath = Join-Path $SourceDirectory $set.Path
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        $outputPath = Join-Path $setPath "$($set.Name).xml"
+        Write-Host "Exporting SharePoint PnP template set '$($set.Name)'"
+        Get-PnPProvisioningTemplate -Out $outputPath -Handlers All
+    }
+}
+
+function Invoke-AlmSharePointPnpDeploy {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Sets,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    foreach ($set in @($Sets)) {
+        Connect-AlmSharePointPnpSite -SiteUrl $set.SiteUrl
+        $templates = @(Get-ChildItem -LiteralPath (Join-Path $BaseDirectory $set.Path) -Filter '*.xml' -File | Sort-Object Name)
+        if ($templates.Count -eq 0) {
+            throw "SharePoint PnP template set '$($set.Name)' contains no XML template files at '$(Join-Path $BaseDirectory $set.Path)'."
+        }
+        foreach ($template in $templates) {
+            Write-Host "Applying SharePoint PnP template '$($template.Name)' from set '$($set.Name)'"
+            Invoke-PnPProvisioningTemplate -Path $template.FullName
+        }
+    }
+}
+
 function Get-AlmModuleConfiguration {
     <#
     .SYNOPSIS

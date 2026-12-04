@@ -1001,6 +1001,41 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'sharepoint-pnp-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure SharePoint PnP templates'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'sharepoint-pnp-editor'
+            Provider = 'common'
+            ExpectedText = 'SharePoint PnP templates'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'sharepoint-pnp-default-variable'
+            Provider = 'common'
+            ExpectedText = 'Default SharePoint site URL environment variable'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'sharepoint-pnp-add-set'
+            Provider = 'common'
+            ExpectedText = 'Template set name'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'sharepoint-pnp-set'
+            Provider = 'common'
+            ExpectedText = "Repository path for 'core-site'"
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'configuration-settings-menu'
             Provider = 'common'
             ExpectedText = 'Manage organization and Power Platform settings'
@@ -2503,6 +2538,19 @@ IsOptional = $true
             Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1', 'scripts/preDeploy.ps1') }
         }
     }
+    { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set') } {
+        $captureSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
+        sharepointpnp = @{
+            siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            sets = @(
+                @{
+                    name = 'core-site'
+                    path = 'sharepoint/core-site'
+                }
+            )
+        }
+        }
+    }
     'assets-and-hooks-menu' {
         $steps = @(
             [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
@@ -2518,6 +2566,38 @@ IsOptional = $true
             [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
         )
         Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'sharepoint-pnp-menu' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure assets and hooks'; Summary = 'Not configured'; IsOptional = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure SharePoint PnP templates'
+                IsOptional = $true
+                Summary = { Get-SetupSharePointPnpSummary -Configuration $captureSharePointPnpConfiguration }
+                SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $captureSharePointPnpConfiguration }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    { $_ -in @('sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set') } {
+        $initialEditTarget = switch ($scene) {
+            'sharepoint-pnp-default-variable' { [pscustomobject]@{ Kind = 'DefaultVariable' } }
+            'sharepoint-pnp-add-set' { [pscustomobject]@{ Kind = 'Add' } }
+            'sharepoint-pnp-set' { [pscustomobject]@{ Kind = 'Set'; Name = 'core-site' } }
+            default { $null }
+        }
+        $action = {
+            Invoke-SetupSharePointPnpEditor `
+                -Configuration $captureSharePointPnpConfiguration `
+                -InitialEditTarget $initialEditTarget `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') { Invoke-CaptureDataPrompt $action } else { & $action }
     }
     'assets-and-hooks-editor' {
         Invoke-SetupDeploymentAssetAndHookEditor `
@@ -3049,6 +3129,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
+                'Configure SharePoint PnP templates',
                 'Advanced'
             )
         }
@@ -3060,6 +3141,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
+                'Configure SharePoint PnP templates',
                 'Advanced'
             )
         }
@@ -3069,6 +3151,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
+                'Configure SharePoint PnP templates' = '1 template set; default URL variable SHAREPOINT_SITE_URL'
                 'Advanced' = if ($isGitHubSetup) {
                     'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
                 }
@@ -3117,6 +3200,17 @@ IsOptional = $true
         }
         else {
             [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
+        }
+        $sampleSharePointPnpConfiguration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                sets = @(
+                    @{
+                        name = 'core-site'
+                        path = 'sharepoint/core-site'
+                    }
+                )
+            }
         }
         $sampleMappingSolutions = if ($isExistingRepository) {
             @(@{ name = 'Core'; mappings = @(@{ type = 'Folder'; source = 'webresources/core'; destination = 'WebResources/Core' }); codeApps = @() })
@@ -3210,6 +3304,13 @@ IsOptional = $true
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupDeploymentAssetAndHookMenuItems -Configuration $sampleAssetAndHookConfiguration)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure SharePoint PnP templates') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupSharePointPnpMenuItems -Configuration $sampleSharePointPnpConfiguration)
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure solutions') {
@@ -4376,6 +4477,7 @@ function Connect-CaptureTerminal {
 
     $ptyOptionsType = Get-CaptureType -TypeName 'Terminal.Pty.PtyOptions'
     $ptyOptions = [System.Activator]::CreateInstance($ptyOptionsType)
+    $harnessPath = $null
 
     if ($PSCmdlet.ParameterSetName -eq 'Scene') {
         $ptyOptions.Command = Get-CapturePowerShellExecutable
@@ -4384,10 +4486,12 @@ function Connect-CaptureTerminal {
         $sceneArguments = [System.Collections.Generic.List[string]]::new()
         [void]$sceneArguments.Add('-NoLogo')
         [void]$sceneArguments.Add('-NoProfile')
-        [void]$sceneArguments.Add('-Command')
         # Provider variants share the source scene body but render their own header.
         $sceneBodyName = if ($Scene.PSObject.Properties['BodyName']) { [string]$Scene.BodyName } else { $Scene.Name }
-        [void]$sceneArguments.Add((Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $sceneBodyName))
+        $harnessPath = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-capture-$([guid]::NewGuid().ToString('N')).ps1"
+        Set-Content -LiteralPath $harnessPath -Value (Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $sceneBodyName) -Encoding utf8NoBOM
+        [void]$sceneArguments.Add('-File')
+        [void]$sceneArguments.Add($harnessPath)
         $ptyOptions.Arguments = $sceneArguments
         $ptyOptions.WorkingDirectory = $RepositoryRoot
         $ptyOptions.Environment = Get-CaptureTerminalEnvironment
@@ -4416,6 +4520,7 @@ function Connect-CaptureTerminal {
 
     $startMethod = $Terminal.GetType().GetMethod('Start')
     $startMethod.Invoke($Terminal, [object[]]@($ptyOptions, $null)) | Out-Null
+    return $harnessPath
 }
 
 function Wait-ForTerminalText {
@@ -4759,8 +4864,9 @@ function Invoke-CaptureScene {
     )
 
     $capture = Open-CaptureTerminalWindow -Rows $Scene.Rows -FontFamilyName $FontFamilyName -Height $Height
+    $harnessPath = $null
     try {
-        Connect-CaptureTerminal `
+        $harnessPath = Connect-CaptureTerminal `
             -Terminal $capture.Terminal `
             -Scene $Scene `
             -RepositoryRoot $RepositoryRoot `
@@ -4793,6 +4899,9 @@ function Invoke-CaptureScene {
         $capture.Terminal.Dispose()
         $capture.Window.Close()
         Invoke-CaptureDispatcherQueue
+        if (-not [string]::IsNullOrWhiteSpace($harnessPath) -and (Test-Path -LiteralPath $harnessPath -PathType Leaf)) {
+            Remove-Item -LiteralPath $harnessPath -Force
+        }
     }
 }
 

@@ -943,6 +943,7 @@ $buildSettings = Get-AlmBuildSetting -Config $config
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 $config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
+$sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths)
 New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
 $moduleIndex = 0
 foreach ($module in @($config.modules)) {
@@ -1327,6 +1328,14 @@ elseif (-not $SkipVersionCollisionGuard) {
 if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
     Write-Host "##[group]Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
+    Write-Host "##[endgroup]"
+}
+
+if ($sharePointPnpSets.Count -gt 0) {
+    Write-Host "##[group]Copying SharePoint PnP template sets"
+    foreach ($set in $sharePointPnpSets) {
+        Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $set.Path
+    }
     Write-Host "##[endgroup]"
 }
 

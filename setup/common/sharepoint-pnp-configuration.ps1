@@ -1,0 +1,229 @@
+function Get-SetupSharePointPnpConfiguration {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][AllowNull()][System.Collections.IDictionary]$Config)
+
+    $value = if ($null -ne $Config -and $Config.Contains('sharepointpnp')) { $Config['sharepointpnp'] } else { @{} }
+    if ($value -isnot [System.Collections.IDictionary]) {
+        throw 'sharepointpnp must be a hashtable.'
+    }
+
+    $defaultVariable = if ($value.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$value.siteUrlEnvironmentVariable)) {
+        [string]$value.siteUrlEnvironmentVariable
+    } else {
+        'SHAREPOINT_SITE_URL'
+    }
+    $sets = [System.Collections.Generic.List[object]]::new()
+    foreach ($set in @($(if ($value.Contains('sets')) { $value.sets } else { @() }))) {
+        if ($set -isnot [System.Collections.IDictionary]) {
+            throw 'Each sharepointpnp.sets entry must be a hashtable.'
+        }
+        $normalizedSet = [ordered]@{
+                name = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'name')
+                path = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'path')
+                siteUrlEnvironmentVariable = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'siteUrlEnvironmentVariable')
+                export = if ($set.Contains('export')) { $set.export } else { $true }
+        }
+        foreach ($key in $set.Keys) {
+            if ([string]$key -notin @('name', 'path', 'siteUrlEnvironmentVariable', 'export')) {
+                $normalizedSet[[string]$key] = $set[$key]
+            }
+        }
+        $sets.Add($normalizedSet)
+    }
+
+    return [pscustomobject]@{
+        SiteUrlEnvironmentVariable = $defaultVariable
+        Sets = @($sets)
+    }
+}
+
+function Test-SetupSharePointPnpConfiguration {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][string]$RepositoryRoot = ''
+    )
+
+    $issues = [System.Collections.Generic.List[object]]::new()
+    if ([string]::IsNullOrWhiteSpace($Configuration.SiteUrlEnvironmentVariable)) {
+        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = 'The default SharePoint site URL environment variable is required.' })
+    }
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $index = 0
+    foreach ($set in @($Configuration.Sets)) {
+        $index++
+        if ([string]::IsNullOrWhiteSpace($set.name)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set $index must have a name." })
+        } elseif (-not $names.Add([string]$set.name)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set name '$($set.name)' is duplicated." })
+        }
+        if ([string]::IsNullOrWhiteSpace($set.path)) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must have a repository path." })
+        } elseif (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+            $fullPath = [System.IO.Path]::GetFullPath((Join-Path $RepositoryRoot ([string]$set.path)))
+            if (-not $fullPath.StartsWith(([System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must use a repository-relative path." })
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($set.siteUrlEnvironmentVariable) -and
+            [string]$set.siteUrlEnvironmentVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' has an invalid site URL environment variable name." })
+        }
+        if ($set.export -isnot [bool]) {
+            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' export must be `$true or `$false." })
+        }
+    }
+    return @($issues)
+}
+
+function Get-SetupSharePointPnpSummary {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][pscustomobject]$Configuration)
+
+    $count = @($Configuration.Sets).Count
+    if ($count -eq 0) { return 'Not configured' }
+    return "$count template set(s); default URL variable $($Configuration.SiteUrlEnvironmentVariable)"
+}
+
+function ConvertTo-SetupSharePointPnpData {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param([Parameter(Mandatory)][pscustomobject]$Configuration)
+
+    $data = [ordered]@{
+        siteUrlEnvironmentVariable = [string]$Configuration.SiteUrlEnvironmentVariable
+        sets = @(
+            foreach ($set in @($Configuration.Sets)) {
+                $item = [ordered]@{
+                    name = [string]$set.name
+                    path = [string]$set.path
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) {
+                    $item.siteUrlEnvironmentVariable = [string]$set.siteUrlEnvironmentVariable
+                }
+                if ($set.export -eq $false) {
+                    $item.export = $false
+                }
+                foreach ($key in $set.Keys) {
+                    if ([string]$key -notin @('name', 'path', 'siteUrlEnvironmentVariable', 'export')) {
+                        $item[[string]$key] = $set[$key]
+                    }
+                }
+                $item
+            }
+        )
+    }
+    return $data
+}
+
+function Get-SetupSharePointPnpMenuItems {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the selectable menu items for the template sets.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([Parameter(Mandatory)][pscustomobject]$Configuration)
+
+    $items = @(
+        [pscustomobject]@{
+            Label = "Default site URL variable: $($Configuration.SiteUrlEnvironmentVariable)"
+            Depth = 1
+            Icon = 'settings'
+            Target = [pscustomobject]@{ Kind = 'DefaultVariable' }
+        }
+    )
+    foreach ($set in @($Configuration.Sets)) {
+        $variable = if ([string]::IsNullOrWhiteSpace($set.siteUrlEnvironmentVariable)) { $Configuration.SiteUrlEnvironmentVariable } else { $set.siteUrlEnvironmentVariable }
+        $items += [pscustomobject]@{
+            Label = "$($set.name): $($set.path) [$variable; export $($set.export)]"
+            Depth = 1
+            Icon = 'package'
+            Target = [pscustomobject]@{ Kind = 'Set'; Name = [string]$set.name }
+        }
+    }
+    $items += [pscustomobject]@{
+        Label = 'Add template set'
+        Depth = 1
+        Icon = 'plus'
+        Target = [pscustomobject]@{ Kind = 'Add' }
+    }
+    return @($items)
+}
+
+function Invoke-SetupSharePointPnpEditor {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Configuration,
+        [Parameter()][AllowNull()][object]$InitialEditTarget,
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $current = [pscustomobject]@{
+        SiteUrlEnvironmentVariable = [string]$Configuration.SiteUrlEnvironmentVariable
+        Sets = @(
+            foreach ($set in @($Configuration.Sets)) {
+                $copy = [ordered]@{}
+                foreach ($key in $set.Keys) { $copy[[string]$key] = $set[$key] }
+                $copy
+            }
+        )
+    }
+    $original = ConvertTo-Json $current -Depth 20 -Compress
+    $target = $InitialEditTarget
+
+    while ($true) {
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $current)
+        Write-Section -Message 'Configure SharePoint PnP templates' -GuidanceLines @(
+            'Each template set is packaged by BUILD and applied by DEPLOY.',
+            'Site URLs are never stored here; each set names the process environment variable that supplies its target URL.'
+        ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
+        foreach ($issue in $issues) { Write-Host $issue.Message -ForegroundColor Red }
+
+        if ($null -ne $target) {
+            $kind = [string](Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Kind')
+            $name = [string](Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Name')
+            $target = $null
+            if ($kind -eq 'DefaultVariable') {
+                $current.SiteUrlEnvironmentVariable = Read-TextWithDefault -Prompt 'Default SharePoint site URL environment variable' -DefaultValue $current.SiteUrlEnvironmentVariable -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                continue
+            }
+            if ($kind -eq 'Add') {
+                $name = Read-TextWithDefault -Prompt 'Template set name' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $path = Read-TextWithDefault -Prompt 'Repository-relative template set path' -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $variable = Read-TextWithDefault -Prompt 'Site URL environment variable override (leave empty for default)' -DefaultValue '' -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $export = Read-YesNo -Prompt 'Export this set during EXPORT?'
+                $current.Sets += [ordered]@{ name = $name; path = $path; siteUrlEnvironmentVariable = $variable; export = $export }
+                continue
+            }
+            if ($kind -eq 'Set') {
+                $set = @($current.Sets | Where-Object { [string]$_.name -ieq $name })[0]
+                if ($null -ne $set) {
+                    $set.path = Read-TextWithDefault -Prompt "Repository path for '$name'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $set.siteUrlEnvironmentVariable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (empty uses default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $set.export = if ($set.export) {
+                        Read-YesNo -Prompt "Export '$name' during EXPORT?"
+                    } else {
+                        Read-YesNo -Prompt "Export '$name' during EXPORT?" -DefaultNo
+                    }
+                }
+                continue
+            }
+        }
+
+        $selection = Select-FromMenu -Title 'SharePoint PnP templates' -Items (Get-SetupSharePointPnpMenuItems -Configuration $current | ForEach-Object Label) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -PreserveExistingContent
+        if ($null -eq $selection) { break }
+        $menu = @(Get-SetupSharePointPnpMenuItems -Configuration $current)[$selection]
+        if ($menu.Target.Kind -eq 'DefaultVariable') { $target = $menu.Target; continue }
+        if ($menu.Target.Kind -eq 'Add') { $target = $menu.Target; continue }
+        if ($menu.Target.Kind -eq 'Set') { $target = $menu.Target; continue }
+    }
+
+    return [pscustomobject]@{
+        Configuration = $current
+        Changed = ([string]$original -ne [string](ConvertTo-Json $current -Depth 20 -Compress))
+        Issues = @(Test-SetupSharePointPnpConfiguration -Configuration $current)
+    }
+}

@@ -156,6 +156,7 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
+| `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
 
@@ -993,6 +994,45 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 
 Guided setup can edit assets and hooks with the
 [assets and hooks step](../setup/assets-and-hooks.md).
+
+### SharePoint PnP template sets
+
+`sharepointpnp` declares one or more ordered SharePoint PnP template sets. The
+repository configuration contains paths and environment-variable names only;
+it never contains a site URL or other environment-specific value.
+
+```powershell
+sharepointpnp = @{
+    siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+    sets = @(
+        @{
+            name = 'core-site'
+            path = 'sharepoint/core-site'
+        }
+        @{
+            name = 'intranet-site'
+            path = 'sharepoint/intranet-site'
+            siteUrlEnvironmentVariable = 'SHAREPOINT_INTRANET_SITE_URL'
+            export = $false
+        }
+    )
+}
+```
+
+Each set requires a unique `name` and repository-relative `path`. EXPORT and
+DEPLOY resolve the site URL from the set's `siteUrlEnvironmentVariable`, or from
+the top-level `siteUrlEnvironmentVariable` when no per-set override is present.
+The default variable name is `SHAREPOINT_SITE_URL`. Export is enabled unless a
+set explicitly sets `export = $false`. BUILD packages configured PnP paths
+automatically, so they do not need to be repeated in `assets`.
+
+The provider environment must define the selected variable for each EXPORT or
+DEPLOY target. Azure DevOps values belong in the target variable group; GitHub
+values belong in the target environment or repository variable configuration.
+Missing or empty variables fail the operation without logging their values.
+
+Guided setup can edit these settings with the
+[SharePoint PnP templates step](../setup/sharepoint-pnp.md).
 
 ### Hooks
 

@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 140
+        $scenes.Count | Should -Be 145
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -263,11 +263,13 @@ Describe 'Setup screenshot capture infrastructure' {
         Connect-CaptureTerminal -Terminal $terminal -Scene $scene -RepositoryRoot $repositoryRoot
 
         $terminal.Options.Command | Should -Be (Get-CapturePowerShellExecutable)
-        $terminal.Options.Arguments | Should -Contain '-Command'
-        $terminal.Options.Arguments[-1] | Should -Match 'Select-BranchEnvironmentMapping'
+        $terminal.Options.Arguments | Should -Contain '-File'
+        $terminal.Options.Arguments[-1] | Should -Match '\.ps1$'
+        (Get-Content -LiteralPath $terminal.Options.Arguments[-1] -Raw) | Should -Match 'Select-BranchEnvironmentMapping'
         $terminal.Options.WorkingDirectory | Should -Be $repositoryRoot
         $terminal.Options.Environment['TERM'] | Should -Be 'xterm-256color'
         $terminal.StartupInput | Should -BeNullOrEmpty
+        Remove-Item -LiteralPath $terminal.Options.Arguments[-1] -Force
     }
 
     It 'escapes repository paths as PowerShell string literals' {
@@ -592,7 +594,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 140
+        $listedScenes.Count | Should -Be 145
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'

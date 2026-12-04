@@ -90,6 +90,23 @@
     # }
     branches = @{}
 
+    # Optional SharePoint PnP provisioning template sets. BUILD packages each
+    # configured path automatically; EXPORT and DEPLOY resolve the site URL from
+    # the named process environment variable. The default enables EXPORT.
+    # sharepointpnp = @{
+    #     siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+    #     sets = @(
+    #         @{
+    #             name = 'core-site'
+    #             path = 'sharepoint/core-site'
+    #             # Optional override; omitted uses the top-level default.
+    #             # siteUrlEnvironmentVariable = 'SHAREPOINT_CORE_SITE_URL'
+    #             # Set to $false to skip this set during EXPORT.
+    #             # export = $false
+    #         }
+    #     )
+    # }
+
     # Solutions to process, in dependency order. An empty array is supported for
     # data-only or hook-only projects. Example entry:
     # @{

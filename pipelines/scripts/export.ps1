@@ -81,6 +81,15 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+$sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
+$exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
+foreach ($set in $exportableSharePointPnpSets) {
+    $siteUrl = [Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable)
+    if ([string]::IsNullOrWhiteSpace($siteUrl)) {
+        throw "SharePoint PnP set '$($set.Name)' requires non-empty environment variable '$($set.SiteUrlEnvironmentVariable)' for EXPORT."
+    }
+    Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
+}
 $exportSettings = Get-AlmExportSetting -Config $solutionsConfig
 $exportConnection = Get-DataverseConnection -GetDefault
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)

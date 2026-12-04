@@ -48,6 +48,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
+        'sharepointpnp'                    = 'Managed'
         'importTimeoutSeconds'             = 'Managed'
         'buildValidation'                  = 'Managed'
         'solutionCheck'                    = 'Managed'
@@ -82,6 +83,8 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'buildVersion'                = @('default', 'branches')
         'export'                      = @('parallel', 'maxParallel', 'maxConcurrentOperations')
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
+        'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
+        'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'hooks'                       = @()
     }
 }

@@ -14,6 +14,7 @@
         'common/configuration-settings.ps1'
         'common/config-data-configuration.ps1'
         'common/deployment-assets-and-hooks.ps1'
+        'common/sharepoint-pnp-configuration.ps1'
         'common/runtime-dependencies.ps1'
         'common/module-configuration.ps1'
         'common/build-export-tuning.ps1'

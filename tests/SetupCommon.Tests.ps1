@@ -13,6 +13,7 @@
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
     }
+
     function Get-DataverseAttributeMetadata {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Matches the Dataverse module command mocked by these tests.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
@@ -7834,5 +7835,77 @@ Describe 'Configuration setting data values' {
         (ConvertFrom-AlmSetupPowerShellDataValue -Text '$true') | Should -BeTrue
         (ConvertFrom-AlmSetupPowerShellDataValue -Text '@(1, 2)') | Should -Be @(1, 2)
         Format-AlmSetupPowerShellDataValue -Value { param() 1 } | Should -Match '^\{'
+    }
+}
+
+Describe 'SharePoint PnP setup configuration' {
+    It 'uses the default URL variable and enables export for each set' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+            }
+        }
+
+        $configuration.SiteUrlEnvironmentVariable | Should -Be 'SHAREPOINT_SITE_URL'
+        $configuration.Sets[0].export | Should -BeTrue
+        (Get-SetupSharePointPnpMenuItems -Configuration $configuration).Count | Should -Be 3
+    }
+
+    It 'preserves a per-set variable override and explicit export opt-out' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                sets = @(@{
+                        name = 'intranet'
+                        path = 'sharepoint/intranet'
+                        siteUrlEnvironmentVariable = 'INTRANET_SITE_URL'
+                        export = $false
+                    })
+            }
+        }
+
+        $data = ConvertTo-SetupSharePointPnpData -Configuration $configuration
+        $data.sets[0].siteUrlEnvironmentVariable | Should -Be 'INTRANET_SITE_URL'
+        $data.sets[0].export | Should -BeFalse
+    }
+
+    It 'rejects duplicate names and invalid paths' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = 'core'; path = '..\outside'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'CORE'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        $issues.Message | Should -Contain "PnP template set name 'CORE' is duplicated."
+        $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
+    }
+
+    It 'adds a set through the focused setup subitem' {
+        Mock Write-Section {}
+        Mock Read-TextWithDefault {
+            param($Prompt)
+            switch -Wildcard ($Prompt) {
+                '*name' { 'new-site' }
+                '*path' { 'sharepoint/new-site' }
+                default { '' }
+            }
+        }
+        Mock Read-YesNo { $true }
+        Mock Select-FromMenu { $null }
+
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration ([pscustomobject]@{
+                SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                Sets = @()
+            }) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Add' }) `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $result.Configuration.Sets[0].name | Should -Be 'new-site'
+        $result.Configuration.Sets[0].export | Should -BeTrue
     }
 }
