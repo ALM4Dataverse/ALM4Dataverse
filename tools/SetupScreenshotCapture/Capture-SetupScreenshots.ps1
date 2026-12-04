@@ -1132,9 +1132,20 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-advanced-settings'
             Provider = 'github'
-            ExpectedText = 'GitHub OIDC subject format'
+            ExpectedText = 'Configure job runners'
             Rows = 40
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-runner-configuration'
+            Provider = 'github'
+            ExpectedText = 'GitHub runner labels'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure job runners' }
+            )
+            WebWaitText = 'GitHub runner labels'
         },
         [pscustomobject]@{
             Name = 'build-export-tuning-editor'
@@ -1161,9 +1172,20 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-advanced-settings'
             Provider = 'azdo'
-            ExpectedText = 'Advanced Azure DevOps settings'
+            ExpectedText = 'Configure job runners'
             Rows = 40
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-runner-configuration'
+            Provider = 'azdo'
+            ExpectedText = 'Azure DevOps runner type'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure job runners' }
+            )
+            WebWaitText = 'Azure DevOps runner type'
         },
         [pscustomobject]@{
             Name = 'runtime-dependency-pac-cli'
@@ -2643,6 +2665,13 @@ IsOptional = $true
         }
         $advancedSteps = @(
             [pscustomobject]@{
+                Name = 'Configure job runners'
+                Summary = 'Provider defaults'
+                IsComplete = $true
+                IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
                 Name = 'GitHub OIDC subject format'
                 Summary = 'Legacy subjects'
                 IsComplete = $true
@@ -2709,6 +2738,49 @@ IsOptional = $true
             -HelpDocRelativePath 'docs/config/github-secrets.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    { $_ -in @('github-runner-menu', 'github-runner-configuration') } {
+        $runnerPrompt = {
+            Invoke-SetupRunnerConfigurationEditor `
+                -Provider GitHub `
+                -InitialConfiguration ([ordered]@{
+                    GitHub = [ordered]@{
+                        default = [ordered]@{
+                            runsOn = @('self-hosted', 'linux', 'x64')
+                            container = [ordered]@{ image = 'ghcr.io/example/alm-runner:1.0' }
+                        }
+                        jobs = [ordered]@{
+                            deployment = [ordered]@{
+                                runsOn = @('self-hosted', 'linux', 'x64', 'deployment')
+                            }
+                        }
+                    }
+                }) `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $runnerSteps = @(
+                [pscustomobject]@{
+                    Name = 'Configure job runners'
+                    Summary = 'GitHub default; 1 job override'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Action = $runnerPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced GitHub settings' `
+                -Steps $runnerSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $runnerPrompt
+        }
+    }
     'azdo-advanced-settings' {
         $tuningState = [pscustomobject]@{
             BuildExportTuning        = [ordered]@{
@@ -2718,6 +2790,13 @@ IsOptional = $true
             BuildExportTuningChanged = $false
         }
         $advancedSteps = @(
+            [pscustomobject]@{
+                Name = 'Configure job runners'
+                Summary = 'Provider defaults'
+                IsComplete = $true
+                IsOptional = $true
+                Action = {}
+            }
             [pscustomobject]@{
                 Name = 'PAC CLI version'
                 Summary = 'Shared default (2.16.1)'
@@ -2775,6 +2854,52 @@ IsOptional = $true
             -ReturnToCaller `
             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    { $_ -in @('azdo-runner-menu', 'azdo-runner-configuration') } {
+        $runnerPrompt = {
+            Invoke-SetupRunnerConfigurationEditor `
+                -Provider azDO `
+                -InitialConfiguration ([ordered]@{
+                    azDO = [ordered]@{
+                        default = [ordered]@{
+                            pool = [ordered]@{ vmImage = 'ubuntu-latest' }
+                            container = [ordered]@{ image = 'ubuntu:24.04' }
+                        }
+                        jobs = [ordered]@{
+                            deployment = [ordered]@{
+                                pool = [ordered]@{
+                                    name = 'Example-Production'
+                                    demands = @('Agent.OS -equals Linux')
+                                }
+                            }
+                        }
+                    }
+                }) `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') {
+            $runnerSteps = @(
+                [pscustomobject]@{
+                    Name = 'Configure job runners'
+                    Summary = 'Azure DevOps default; 1 job override'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Action = $runnerPrompt
+                }
+            )
+            Invoke-SetupWizard `
+                -Title 'Advanced Azure DevOps settings' `
+                -Steps $runnerSteps `
+                -ApplyAction { return $true } `
+                -ApplyActionName 'Back to setup' `
+                -ReturnToCaller `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        else {
+            & $runnerPrompt
+        }
     }
     { $_ -in @('runtime-dependency-pac-cli', 'runtime-dependency-node', 'runtime-dependency-modules', 'runtime-dependency-nuget') } {
         $captureDependencyDefaults = [pscustomobject]@{

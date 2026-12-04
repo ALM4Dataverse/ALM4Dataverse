@@ -67,12 +67,62 @@ you want to version.
 | `GitHubUseRepositoryVariablePrefix` | Boolean | `$true`; prefix repository-level variables by environment. |
 | `GitHubUseImmutableWifSubject` | Boolean | `$false`; use immutable owner/repository IDs in GitHub OIDC subjects. |
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
+| `runner` | Hashtable | Optional provider defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
 
 ## Configuration Sections
+
+### Job runners
+
+The optional `runner` setting controls where generated build, export, import,
+deployment, setup and release jobs run. It is provider-specific because GitHub
+Actions uses runner labels while Azure DevOps uses agent pools and demands.
+
+Each provider can define a `default`, then override only selected job scopes in
+`jobs`. Supported scopes are `build`, `export`, `import`, `deployment`, `setup`
+and `release`. A missing setting preserves the existing hosted-runner defaults.
+
+```powershell
+runner = @{
+    GitHub = @{
+        default = @{
+            runsOn = @('ubuntu-latest')
+        }
+        jobs = @{
+            deployment = @{
+                runsOn = @('self-hosted', 'linux', 'x64', 'dataverse-deployment')
+            }
+        }
+    }
+    azDO = @{
+        default = @{
+            pool = @{
+                vmImage = 'ubuntu-latest'
+            }
+        }
+        jobs = @{
+            deployment = @{
+                pool = @{
+                    name = 'Contoso-Production'
+                    demands = @('Agent.OS -equals Linux')
+                }
+            }
+        }
+    }
+}
+```
+
+GitHub `runsOn` labels must all match the selected self-hosted runner. Azure
+DevOps uses either `pool.vmImage` for a Microsoft-hosted agent or `pool.name`
+for a self-hosted pool; do not specify both. `pool.demands` restricts which
+agents in a self-hosted pool may run the job.
+
+Both providers also accept an optional `container.image` in a default or job
+override. This selects a job container; it does not replace the host runner or
+agent pool. The image must be available to the selected provider and runner.
 
 ### Setup Metadata and Branch Environments
 

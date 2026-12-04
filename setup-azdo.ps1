@@ -922,6 +922,7 @@ catch {
 # with branch choices intact. Earlier branch publications are not rolled back.
 $providerOptions = [ordered]@{
     azDOUseAlm4DataverseExtension = [bool]$script:useAlm4DataverseExtension
+    runner = Get-SetupRunnerConfiguration -Configuration $existingConfiguration
 }
 try {
     $postApplyAction = $null

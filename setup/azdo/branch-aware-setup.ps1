@@ -903,6 +903,12 @@ function Invoke-AzDoBranchAwareSetup {
                 $warnings -join ' '
             }
             Action = {
+                $runnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) {
+                    $ProviderOptions['runner']
+                }
+                else {
+                    [ordered]@{}
+                }
                 $ownershipStep = [pscustomobject]@{
                     Name = 'Configuration ownership'
                     IsComplete = $true
@@ -916,14 +922,32 @@ function Invoke-AzDoBranchAwareSetup {
                         Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
                     }
                 }
+                $runnerStep = [pscustomobject]@{
+                    Name = 'Configure job runners'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary = {
+                        Get-SetupRunnerConfigurationSummary -Configuration $runnerConfiguration
+                    }.GetNewClosure()
+                    Action = {
+                        $runnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                            -Provider azDO `
+                            -InitialConfiguration $runnerConfiguration `
+                            -HelpDocRelativePath 'docs/config/alm-config.md' `
+                            -HelpRef $ALM4DataverseRef
+                    }.GetNewClosure()
+                }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps)) `
+                    -Steps (@($runnerStep) + @($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                     -HelpRef $ALM4DataverseRef
+                if ($null -ne $ProviderOptions) {
+                    $ProviderOptions['runner'] = $runnerConfiguration
+                }
             }
         },
         [pscustomobject]@{

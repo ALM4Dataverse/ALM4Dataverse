@@ -258,6 +258,9 @@ function Update-BuildWorkflowInRepoClone {
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub BUILD workflow')) { return $false }
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $buildRunsOn = Get-SetupGitHubRunsOnValue -Scope build -Configuration $runnerConfiguration
+    $buildContainer = Get-SetupGitHubContainerYaml -Scope build -Configuration $runnerConfiguration
 
     $buildWorkflowPath = Join-Path $RepoRoot '.github/workflows/BUILD.yml'
     $existingContent = if (Test-Path -LiteralPath $buildWorkflowPath) {
@@ -339,7 +342,8 @@ function Update-BuildWorkflowInRepoClone {
 jobs:
     build-validation:
         if: $branchValidationCondition
-        runs-on: ubuntu-latest
+        $buildRunsOn
+        $buildContainer
         timeout-minutes: 360
         environment:
             name: $branchEnvironmentExpression
@@ -362,7 +366,8 @@ $branchSecretsInput
 
     build:
         if: $branchNoValidationCondition
-        runs-on: ubuntu-latest
+        $buildRunsOn
+        $buildContainer
         timeout-minutes: 360
         permissions:
             contents: write
@@ -384,7 +389,8 @@ $branchSecretsInput
         $buildJobs = @"
 jobs:
     build:
-        runs-on: ubuntu-latest
+        $buildRunsOn
+        $buildContainer
         timeout-minutes: 360
 $environmentBlock        permissions:
             contents: write
@@ -463,6 +469,9 @@ function Update-ExportWorkflowInRepoClone {
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub EXPORT workflow')) { return $false }
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $exportRunsOn = Get-SetupGitHubRunsOnValue -Scope export -Configuration $runnerConfiguration
+    $exportContainer = Get-SetupGitHubContainerYaml -Scope export -Configuration $runnerConfiguration
 
     $exportWorkflowPath = Join-Path $RepoRoot '.github/workflows/EXPORT.yml'
     $existingContent = if (Test-Path -LiteralPath $exportWorkflowPath) {
@@ -502,7 +511,8 @@ permissions:
 
 jobs:
   export:
-    runs-on: ubuntu-latest
+    $exportRunsOn
+    $exportContainer
     timeout-minutes: 360
     environment:
       name: `${{ format('Dev-{0}', github.ref_name) }}
@@ -560,6 +570,9 @@ function Update-ImportWorkflowInRepoClone {
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub IMPORT workflow')) { return $false }
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $importRunsOn = Get-SetupGitHubRunsOnValue -Scope import -Configuration $runnerConfiguration
+    $importContainer = Get-SetupGitHubContainerYaml -Scope import -Configuration $runnerConfiguration
 
     $importWorkflowPath = Join-Path $RepoRoot '.github/workflows/IMPORT.yml'
     $existingContent = if (Test-Path -LiteralPath $importWorkflowPath) {
@@ -589,7 +602,8 @@ on:
 
 jobs:
   import:
-    runs-on: ubuntu-latest
+    $importRunsOn
+    $importContainer
     timeout-minutes: 360
     environment:
       # Read environment-scoped credentials without recording a release deployment.
@@ -648,6 +662,9 @@ function Update-DeployWorkflowInRepoClone {
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub DEPLOY workflow')) { return $false }
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $deploymentRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration
+    $deploymentContainer = Get-SetupGitHubContainerYaml -Scope deployment -Configuration $runnerConfiguration
 
     $deployFilePath = Join-Path $RepoRoot ".github/workflows/DEPLOY-$Branch.yml"
     $existingContent = if (Test-Path -LiteralPath $deployFilePath) {
@@ -823,7 +840,14 @@ function Update-DeployWorkflowInRepoClone {
             }
         }
 
-        $lines.Add('    runs-on: ubuntu-latest')
+        foreach ($runnerLine in $deploymentRunsOn -split "`r?`n") {
+            $lines.Add("    $runnerLine")
+        }
+        if (-not [string]::IsNullOrWhiteSpace($deploymentContainer)) {
+            foreach ($containerLine in $deploymentContainer -split "`r?`n") {
+                $lines.Add("    $containerLine")
+            }
+        }
         $lines.Add('    timeout-minutes: 360')
         $lines.Add("    environment: '$envNameEscaped'")
         $lines.Add('    concurrency:')

@@ -120,6 +120,17 @@ The setup map's **Advanced** step provides:
 - **Configuration ownership**, which reports preserved and unsupported keys. Preview
   includes the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
+- **Configure job runners**, which sets provider defaults and optional per-job
+  overrides for hosted or self-hosted execution and job containers. See
+  [job runners](../config/alm-config.md#job-runners).
+
+![GitHub Advanced settings with runner configuration](./screenshots/github-advanced-settings.png)
+
+![GitHub runner configuration editor](./screenshots/github-runner-configuration.png)
+
+![Azure DevOps Advanced settings with runner configuration](./screenshots/azdo-advanced-settings.png)
+
+![Azure DevOps runner configuration editor](./screenshots/azdo-runner-configuration.png)
 
 GitHub also offers **GitHub OIDC subject format** when WIF is used. Immutable subjects
 are recommended, but changing this repository-wide setting can break other applications
