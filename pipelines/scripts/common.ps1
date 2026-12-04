@@ -2561,6 +2561,7 @@ function Export-ClassicPowerPagesSite {
         [string]$EnvironmentUrl
     )
 
+    $environment = $EnvironmentUrl
     $downloadSite = {
         param([string]$ParentPath)
         $arguments = @(
@@ -2568,7 +2569,7 @@ function Export-ClassicPowerPagesSite {
             '--path', $ParentPath
             '--webSiteId', $Site.WebsiteId
             '--modelVersion', [string]$Site.ModelVersion
-            '--environment', $EnvironmentUrl
+            '--environment', $environment
             '--overwrite'
         )
         Invoke-PacPagesCommand -Arguments $arguments -Description "PAC pages download for Power Pages site '$($Site.Name)'"

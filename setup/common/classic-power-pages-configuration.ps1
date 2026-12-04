@@ -525,7 +525,6 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         site's field menu, and Editor starts at the main menu. After the focused action the
         editor returns so a step subitem is a one-click edit from the setup map.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'These parameters are read by the $fieldArguments script block.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -550,14 +549,17 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         $focusedKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
         $focusedName = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Name')
     }
+    $fieldContext = @{
+        RepositoryRoot = $RepositoryRoot; RepositoryBranch = $RepositoryBranch
+        EnvironmentName = $EnvironmentName; EnvironmentUrl = $EnvironmentUrl; TenantId = $TenantId
+        HelpDocRelativePath = $HelpDocRelativePath; HelpRef = $HelpRef
+    }
     $fieldArguments = {
         param($entry)
-        @{
-            Entry = $entry; RepositoryRoot = $RepositoryRoot; RepositoryBranch = $RepositoryBranch
-            EnvironmentName = $EnvironmentName; EnvironmentUrl = $EnvironmentUrl; TenantId = $TenantId
-            OtherSite = @($current | Where-Object { $_ -ne $entry })
-            HelpDocRelativePath = $HelpDocRelativePath; HelpRef = $HelpRef
-        }
+        $arguments = $fieldContext.Clone()
+        $arguments.Entry = $entry
+        $arguments.OtherSite = @($current | Where-Object { $_ -ne $entry })
+        $arguments
     }
     $result = {
         $issues = @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $RepositoryRoot -Site @($current))
