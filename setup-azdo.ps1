@@ -529,6 +529,11 @@ $azDevOpsAccessToken = $initialization.AzDevOpsAccessToken
 $sharedRepoName = $initialization.SharedRepoName
 $sharedRepositoryRef = $initialization.SharedRepositoryRef
 $isNewRepository = [bool]$initialization.MainRepoIsNew
+$existingConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+if ($ApplyConfig) {
+    [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
+    Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
+}
 
 if ($webMode) {
     $repositoryUrlName = [System.Uri]::EscapeDataString([string]$mainRepo.Name)
