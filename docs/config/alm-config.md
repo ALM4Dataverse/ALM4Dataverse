@@ -1197,7 +1197,10 @@ the final path component; renaming the set does not rename its exported file.
 EXPORT runs the `preExport` hook before retrieving PnP templates, so the hook can
 prepare source-site state or refreshable federation credentials.
 BUILD and DEPLOY require each configured folder to contain at least one
-top-level XML file, and DEPLOY checks every set before it changes the target.
+top-level XML file. Before changing the target or running deployment hooks,
+DEPLOY checks every set, the PnP.PowerShell module and commands, and the selected
+federation context. Configure the required identity variables and refreshable
+token file in the pipeline environment rather than creating them in a deployment hook.
 
 The provider environment must define the selected variable for each EXPORT or
 DEPLOY target. Azure DevOps values belong in the target variable group; GitHub

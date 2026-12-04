@@ -157,6 +157,67 @@ Describe 'Deployment options' {
         Should -Invoke Invoke-Hook -Times 0 -Exactly
     }
 
+    It 'checks PnP federation configuration before deployment side effects' {
+        $setPath = Join-Path $TestDrive 'sharepoint/pnp-auth'
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $setPath 'site.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    sharepointpnp = @{
+        sets = @(@{ name = 'site'; path = 'sharepoint/pnp-auth' })
+    }
+}
+'@
+        $tokenPath = Join-Path $TestDrive 'pnp-token'
+        Set-Content -LiteralPath $tokenPath -Value 'test-token'
+        $pnpEnvironmentNames = @(
+            'SHAREPOINT_SITE_URL'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_AUTHORITY_HOST'
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $previousPnpEnvironment = @{}
+        foreach ($name in $pnpEnvironmentNames) {
+            $previousPnpEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'3.4.0' } } -ParameterFilter {
+            $Name -eq 'PnP.PowerShell'
+        }
+        Mock Get-Command {
+            [pscustomobject]@{ Parameters = @{ FederatedIdentity = $null; AzureADWorkloadIdentity = $null } }
+        } -ParameterFilter {
+            $Name -in @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate')
+        }
+        Mock Invoke-Hook {}
+
+        try {
+            { & $script:deployScript -ArtifactsPath $TestDrive } |
+                Should -Throw '*AZURE_AUTHORITY_HOST*'
+        }
+        finally {
+            foreach ($name in $pnpEnvironmentNames) {
+                [Environment]::SetEnvironmentVariable($name, $previousPnpEnvironment[$name])
+            }
+        }
+
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Invoke-Hook -Times 0 -Exactly
+    }
+
     It 'applies static and dynamic organization settings in pre- and post-deployment order' {
         $eventLogPath = Join-Path $TestDrive 'deployment-events.jsonl'
         $savedEventLogPath = $env:ALM4DATAVERSE_TEST_EVENT_LOG

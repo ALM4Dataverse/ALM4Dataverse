@@ -423,7 +423,28 @@ function Connect-AlmSharePointPnpSite {
     param([Parameter(Mandatory)][string]$SiteUrl)
 
     Assert-AlmSharePointPnpPrerequisite
-    $connectCommand = Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue
+    $authentication = Resolve-AlmSharePointPnpAuthenticationContext
+    switch ($authentication.Mode) {
+        'GitHubFederated' {
+            Connect-PnPOnline -Url $SiteUrl -ClientId $authentication.ClientId -Tenant $authentication.TenantId -FederatedIdentity
+        }
+        'AzureDevOpsFederated' {
+            Connect-PnPOnline -Url $SiteUrl -ClientId $authentication.ClientId -Tenant $authentication.TenantId -FederatedIdentity
+        }
+        'WorkloadIdentity' {
+            Connect-PnPOnline -Url $SiteUrl -AzureADWorkloadIdentity
+        }
+    }
+}
+
+function Resolve-AlmSharePointPnpAuthenticationContext {
+    <#
+    .SYNOPSIS
+        Validates the available federation context before connecting to SharePoint.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
 
     $actionsTokenUrl = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL')
     $actionsToken = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
@@ -431,39 +452,63 @@ function Connect-AlmSharePointPnpSite {
         if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
             throw 'SharePoint PnP GitHub Actions federation requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
         }
-        if (-not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
+        $authentication = [pscustomobject]@{
+            Mode = 'GitHubFederated'
+            ClientId = $env:AZURE_CLIENT_ID
+            TenantId = $env:AZURE_TENANT_ID
+        }
+    } else {
+        $azureDevOpsServiceConnectionId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_SERVICE_CONNECTION_ID')
+        $azureDevOpsClientId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_CLIENT_ID')
+        $azureDevOpsTenantId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_TENANT_ID')
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_OIDCREQUESTURI')) -and
+            -not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_ACCESSTOKEN')) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsServiceConnectionId) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsClientId) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsTenantId)) {
+            $authentication = [pscustomobject]@{
+                Mode = 'AzureDevOpsFederated'
+                ClientId = $azureDevOpsClientId
+                TenantId = $azureDevOpsTenantId
+            }
+        } else {
+            $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+            if ([string]::IsNullOrWhiteSpace($federatedTokenFile) -or -not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
+                throw 'SharePoint PnP requires provider-native federation or a refreshable AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+            }
+            if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+                throw 'SharePoint PnP workload identity requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+            }
+            $authorityHost = [Environment]::GetEnvironmentVariable('AZURE_AUTHORITY_HOST')
+            if ([string]::IsNullOrWhiteSpace($authorityHost)) {
+                throw 'SharePoint PnP workload identity requires AZURE_AUTHORITY_HOST; use https://login.microsoftonline.com/ for Azure public cloud.'
+            }
+            $authentication = [pscustomobject]@{
+                Mode = 'WorkloadIdentity'
+                ClientId = $env:AZURE_CLIENT_ID
+                TenantId = $env:AZURE_TENANT_ID
+                TokenFile = $federatedTokenFile
+                AuthorityHost = $authorityHost
+            }
+        }
+    }
+
+    $connectCommand = Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue
+    if ($null -eq $connectCommand) {
+        throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates; command 'Connect-PnPOnline' is unavailable. Check scriptDependencies and rebuild the artifact."
+    }
+    if ($authentication.Mode -in @('GitHubFederated', 'AzureDevOpsFederated') -and
+        -not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
+        if ($authentication.Mode -eq 'GitHubFederated') {
             throw 'SharePoint PnP GitHub Actions federation requires PnP.PowerShell 3.4.0 or later.'
         }
-        Connect-PnPOnline -Url $SiteUrl -ClientId $env:AZURE_CLIENT_ID -Tenant $env:AZURE_TENANT_ID -FederatedIdentity
-        return
+        throw 'SharePoint PnP Azure DevOps federation requires PnP.PowerShell 3.4.0 or later.'
     }
-
-    $azureDevOpsServiceConnectionId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_SERVICE_CONNECTION_ID')
-    $azureDevOpsClientId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_CLIENT_ID')
-    $azureDevOpsTenantId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_TENANT_ID')
-    if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_OIDCREQUESTURI')) -and
-        -not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_ACCESSTOKEN')) -and
-        -not [string]::IsNullOrWhiteSpace($azureDevOpsServiceConnectionId) -and
-        -not [string]::IsNullOrWhiteSpace($azureDevOpsClientId) -and
-        -not [string]::IsNullOrWhiteSpace($azureDevOpsTenantId)) {
-        if (-not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
-            throw 'SharePoint PnP Azure DevOps federation requires PnP.PowerShell 3.4.0 or later.'
-        }
-        Connect-PnPOnline -Url $SiteUrl -ClientId $azureDevOpsClientId -Tenant $azureDevOpsTenantId -FederatedIdentity
-        return
+    if ($authentication.Mode -eq 'WorkloadIdentity' -and
+        -not $connectCommand.Parameters.ContainsKey('AzureADWorkloadIdentity')) {
+        throw 'SharePoint PnP workload identity requires PnP.PowerShell with AzureADWorkloadIdentity support.'
     }
-
-    $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
-    if ([string]::IsNullOrWhiteSpace($federatedTokenFile) -or -not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
-        throw 'SharePoint PnP requires provider-native federation or a refreshable AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID.'
-    }
-    if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
-        throw 'SharePoint PnP workload identity requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
-    }
-    if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('AZURE_AUTHORITY_HOST'))) {
-        throw 'SharePoint PnP workload identity requires AZURE_AUTHORITY_HOST; use https://login.microsoftonline.com/ for Azure public cloud.'
-    }
-    Connect-PnPOnline -Url $SiteUrl -AzureADWorkloadIdentity
+    return $authentication
 }
 
 function Invoke-AlmSharePointPnpExport {

@@ -70,6 +70,7 @@ $null = @(Get-AlmDataEntry -Config $solutionsConfig)
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequireSiteUrls -RequirePaths -RequireTemplates)
 if ($sharePointPnpSets.Count -gt 0) {
     Assert-AlmSharePointPnpPrerequisite
+    $null = Resolve-AlmSharePointPnpAuthenticationContext
 }
 $solutionsConfig['modules'] = @(Get-AlmModuleConfiguration -Config $solutionsConfig)
 Write-Host "##[debug]Loaded configuration"
