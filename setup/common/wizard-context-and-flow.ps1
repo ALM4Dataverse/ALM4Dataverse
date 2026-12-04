@@ -1136,9 +1136,10 @@ function Get-SetupStepHelpText {
         'Configure solutions'                              = 'Optional. Choose the Dataverse solutions to keep in source control and the order they are deployed in.'
         'Configure Solution Checker'                       = 'Optional. Set up the solution checker, an automated Power Platform quality scan that runs on your solutions during builds.'
         'Configure environment settings'                   = 'Optional. Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.'
-        'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App and web resource source code lives so it is built and added to your solution.'
+        'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App, Power Pages code site and web resource source code lives so it is built and added to your solution.'
         'Configure data'                                   = 'Optional. Choose Dataverse table rows, such as lookup values, to keep in the repository and load into each environment.'
         'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'
+        'Configure classic Power Pages sites'              = 'Optional. Choose classic Power Pages sites to export from development and upload to each environment, with a deployment profile per environment.'
         'Advanced'                                         = 'Tool versions, speed and timeouts. The defaults suit most teams, so change these only if you need to.'
         'Preview changes'                                  = 'See the files and changes setup would make before anything is applied. This is optional and changes nothing.'
     }

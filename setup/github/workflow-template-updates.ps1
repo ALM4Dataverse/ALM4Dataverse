@@ -179,6 +179,7 @@ function Update-AlmConfigInRepoClone {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
@@ -210,6 +211,9 @@ function Update-AlmConfigInRepoClone {
     }
     if ($null -ne $AssetsAndHooks) {
         [void](Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $configPath -Configuration $AssetsAndHooks -CreateIfMissing -TemplatePath $templatePath)
+    }
+    if ($null -ne $ClassicPowerPagesSites) {
+        [void](Set-AlmClassicPowerPagesSitesInFile -ConfigPath $configPath -Site @($ClassicPowerPagesSites) -CreateIfMissing -TemplatePath $templatePath)
     }
     if ($SetupSettings) {
         [void](Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $SetupSettings -CreateIfMissing -TemplatePath $templatePath)

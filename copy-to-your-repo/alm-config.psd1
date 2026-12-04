@@ -157,6 +157,12 @@
     #   # that API.
     #   # https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment
     #   codeAppPublishMethod = 'solution'
+    #   # (optional) Power Pages SPA code site project paths relative to the repository
+    #   # root, built (npm ci, npm run build) and uploaded with pac pages upload-code-site.
+    #   # Each project needs package.json, package-lock.json (or npm-shrinkwrap.json) and
+    #   # powerpages.config.json with siteName and compiledPath. Code sites have no
+    #   # deployment profiles, so keep environment values out of the compiled bundle.
+    #   codeSites = @('code-sites/contoso-spa')
     #   # (optional) Per-solution PAC checker settings merged with the global
     #   # solutionCheck settings below. Arrays concatenate; set enabled = $false to skip
     #   # checking this solution. maxParallel is global only.
@@ -174,6 +180,25 @@
     # }
     solutions = @()
 
+    # Classic Power Pages sites exchanged with pac pages download (EXPORT) and
+    # pac pages upload (DEPLOY). Example entry:
+    # classicPowerPagesSites = @(
+    #   @{
+    #     # (required) Unique label used in logs.
+    #     name = 'ContosoPortal'
+    #     # (required) Repository-relative folder holding the downloaded site.
+    #     path = 'power-pages/contoso-portal'
+    #     # (required) Site GUID in the development environment (see pac pages list).
+    #     websiteId = '00000000-0000-0000-0000-000000000000'
+    #     # (optional) 1 = standard data model (default), 2 = enhanced data model.
+    #     modelVersion = 1
+    #     # (optional) Environment name to deployment profile name. Each profile is the
+    #     # file <path>/deployment-profiles/<name>.deployment.yml. '*' is the fallback;
+    #     # without a match, a profile named after the lower-cased environment is used
+    #     # when it exists, otherwise PAC's 'default'.
+    #     deploymentProfiles = @{ '*' = 'default'; PROD = 'prod' }
+    #   }
+    # )
     # Organization-table columns applied before deployment.
     # Example: @{ IsCustomControlsInCanvasAppsEnabled = $true }
     # Column names: https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/organization
@@ -231,7 +256,7 @@
     # Scriptblocks receive $Context = @{ HookType; BaseDirectory; Config; ArtifactsPath; UseUnmanagedSolutions; EnvironmentId }.
     postDeployPowerPlatformSettings = @{}
 
-    # Node.js version used only when BUILD or IMPORT includes configured codeApps.
+    # Node.js version used only when BUILD or IMPORT includes configured codeApps or codeSites.
     # Omitted uses the shared default in alm-config-defaults.psd1. A major version
     # (for example '22') accepts an installed compatible release or installs the
     # latest stable patch; an exact version (for example '22.14.0') pins the release.

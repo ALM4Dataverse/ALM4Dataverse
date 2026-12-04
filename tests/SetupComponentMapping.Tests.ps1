@@ -743,6 +743,7 @@ Describe 'Component mapping editor actions' {
             name      = 'Contoso'
             mappings  = @(@{ type = 'Folder'; source = 'webresources/site'; destination = 'WebResources/site' })
             codeApps  = @('code-apps/portal')
+           codeSites = @('code-sites/portal')
         }
 
         $items = @(Get-SetupComponentMappingMenuItems -SolutionEntries @($solution))
@@ -750,14 +751,17 @@ Describe 'Component mapping editor actions' {
         $items.Label | Should -Be @(
             'Mapping: webresources/site -> WebResources/site (Contoso)'
             'Code App: code-apps/portal (Contoso)'
+            'Code Site: code-sites/portal (Contoso)'
             'Add a mapping'
             'Add a Code App'
+            'Add a Code Site'
         )
-        $items.Icon | Should -Be @('mapping', 'codeapp', 'plus', 'plus')
+        $items.Icon | Should -Be @('mapping', 'codeapp', 'codesite', 'plus', 'plus', 'plus')
         $items[0].Target.Kind | Should -Be 'Mapping'
         $items[1].Target.Kind | Should -Be 'Code App'
-        $items[2].Target.Kind | Should -Be 'AddMapping'
-        $items[3].Target.Kind | Should -Be 'AddCodeApp'
+        $items[2].Target.Kind | Should -Be 'Code Site'
+        $items[3].Target.Kind | Should -Be 'AddMapping'
+        $items[5].Target.Kind | Should -Be 'AddCodeSite'
     }
 
     It 'starts an add mapping flow directly from a subitem' {

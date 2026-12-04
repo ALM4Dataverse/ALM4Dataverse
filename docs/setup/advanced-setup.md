@@ -91,10 +91,11 @@ or [Azure DevOps service connection reference](../config/azdo-environment-servic
 In **Configure solutions**, choose a branch with a DEV environment, add unmanaged
 solutions and order them by dependency. Select a solution to move or remove it, or open
 its **Advanced settings**. The editor supports managed or unmanaged deployment, a
-service-account configuration key, Code App paths and publish method, and per-solution
+service-account configuration key, Code App paths and publish method, Power Pages Code
+Site paths, and per-solution
 Solution Checker overrides. Existing mappings and unrelated checker settings are retained.
-Code App paths are validated; [component mappings](component-mappings.md) can also
-discover and edit them.
+Code App and Code Site paths are validated; [component mappings](component-mappings.md)
+can also discover and edit them.
 
 The optional **Configure Solution Checker** step edits global checker settings: whether
 checking runs, geography, failure threshold, rule set, excluded files, rule overrides and
@@ -107,6 +108,13 @@ values you save. Preview shows the effective checker configuration. See the
 [solutions](../config/alm-config.md#solutions) and
 [Solution Checker](../config/alm-config.md#solution-check-pac-solution-check)
 references for supported values.
+
+## Classic Power Pages sites
+
+The optional **Configure classic Power Pages sites** step edits `classicPowerPagesSites`
+for sites exported and deployed with `pac pages download` and `pac pages upload`. See
+[classic Power Pages sites](classic-power-pages.md) for the prompts and deployment
+profiles.
 
 ## Advanced settings
 

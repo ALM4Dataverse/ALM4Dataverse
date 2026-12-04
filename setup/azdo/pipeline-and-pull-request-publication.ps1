@@ -340,6 +340,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -364,6 +365,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -Data $Data `
         -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
+        -ClassicPowerPagesSites $ClassicPowerPagesSites `
         -BuildValidationEnabled $BuildValidationEnabled `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
@@ -443,6 +445,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -468,7 +471,7 @@ function Publish-AzDoBranchSetupChange {
 
         # Snapshot mapped source folders before resetting so edits to tracked files
         # survive too, not only files added while setup was running.
-        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions) -ClassicPowerPagesSites @($ClassicPowerPagesSites)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
         Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
@@ -581,6 +584,7 @@ function Publish-AzDoBranchSetupChange {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `

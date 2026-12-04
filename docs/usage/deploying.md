@@ -125,6 +125,7 @@ separately with the same build identity.
 - **Solutions that have a pending upgrade then have them applied in reverse dependency order**.
 - **Processes are assigned to the configured service-account user and activated.** Custom per-solution owner keys can select different users.
 - **Code apps are deployed with their solution changes, configured [`data`](versioning-configuration-data.md) records are created or updated, then `postDeploy` hooks run.** By default, built files are patched into existing solution components before import; set `codeAppPublishMethod = 'pac'` to push with PAC after customizations are published. Code apps are configured per solution using the [`codeApps` setting](../config/alm-config.md#solutions).
+- **Power Pages sites are uploaded after customizations are published.** Classic sites use the deployment profile mapped to the environment and apply the deletions recorded in `manifest.yml`; code sites are uploaded with `pac pages upload-code-site`. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
 - **The workflow or pipeline records deployment success only after these steps complete.** Azure DevOps updates the environment pointer; GitHub updates the environment pointer in both promotion modes and writes a per-build success gate only in `manual-gate-tag` mode.
 
 `preDeploy` runs before staging. The default is managed deployment; `deployUnmanaged`

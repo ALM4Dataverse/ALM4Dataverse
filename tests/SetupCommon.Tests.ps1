@@ -1,4 +1,4 @@
-﻿BeforeAll {
+BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
@@ -1382,13 +1382,13 @@ Describe 'Setup selector state transitions' {
             $Object -eq 'Selected solutions (dependency order)'
         }
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
-            $Object -eq '  1. One (one) - managed; service account: default; code apps: 0; publish: solution; check: default'
+            $Object -eq '  1. One (one) - managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
         }
         $blocks = @(Get-SetupWebContentQueue)
         $blocks.Count | Should -Be 1
         $blocks[0].type | Should -Be 'table'
         ($blocks[0].columns -join '|') | Should -Be '#|Solution|Advanced settings'
-        (@($blocks[0].rows[0]) -join '|') | Should -Be '1|One (one)|managed; service account: default; code apps: 0; publish: solution; check: default'
+        (@($blocks[0].rows[0]) -join '|') | Should -Be '1|One (one)|managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
     }
 
     It 'initializes both supported bootstrap branch strategies and calls environment editors' -ForEach @(

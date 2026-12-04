@@ -36,6 +36,13 @@
     Code apps are patched into existing solution components by default before imports.
     Setting codeAppPublishMethod to 'pac' retains the PAC push path and its Power
     Platform API RBAC requirements.
+    Power Pages code sites (solution codeSites) and classicPowerPagesSites are uploaded
+    with PAC after customizations are published. A classic site uses the deployment
+    profile that deploymentProfiles maps to ALM_ENVIRONMENT_NAME (then '*', then a
+    profile named after the lower-cased environment). The artifact holds no
+    environment manifest, so PAC uploads everything and applies manifest.yml
+    deletions to the target. Deployment-time inputs: DATAVERSE_URL (set by connect.ps1)
+    and the optional ALM_ENVIRONMENT_NAME.
 .EXAMPLE
     .\pipelines\scripts\deploy.ps1 -ArtifactsPath .\artifacts
 #>
@@ -113,6 +120,29 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
         CodeApps = @(Get-SolutionCodeAppPath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
         CodeAppPublishMethod = $codeAppPublishMethod
     }
+}
+
+# Resolve Power Pages content and its deployment profile before any import so a
+# missing profile or site fails the deployment before the environment is changed.
+$codeSitePaths = @()
+foreach ($solutionConfig in $solutionsConfig.solutions) {
+    $codeSitePaths += @(Get-SolutionCodeSitePath -Solution $solutionConfig -BaseDirectory $ArtifactsPath)
+}
+$codeSitePaths = @($codeSitePaths | Select-Object -Unique)
+$deployEnvironmentName = [string]$env:ALM_ENVIRONMENT_NAME
+$classicSitePlans = @()
+foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig -BaseDirectory $ArtifactsPath)) {
+    if ($classicSite.DeploymentProfiles.Count -gt 0 -and [string]::IsNullOrWhiteSpace($deployEnvironmentName)) {
+        Write-Warning "ALM_ENVIRONMENT_NAME is not set, so only the '*' deployment profile entry applies to Power Pages site '$($classicSite.Name)'."
+    }
+    $classicSitePlans += [pscustomobject]@{
+        Site        = $classicSite
+        SiteRoot    = $classicSite.Path
+        ProfileName = Resolve-ClassicPowerPagesDeploymentProfile -Site $classicSite -EnvironmentName $deployEnvironmentName -SiteRoot $classicSite.Path
+    }
+}
+if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+    throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
 }
 
 Write-Host "##[section]Preparing Code App solution packages"
@@ -270,6 +300,21 @@ Write-Host "##[endgroup]"
 # Publish all customizations
 Write-Host "##[section]Publishing Customizations"
 Publish-DataverseCustomizations
+
+# Power Pages content is uploaded after the solutions it depends on are imported and
+# published, and before data and postDeploy hooks run.
+foreach ($codeSitePath in $codeSitePaths) {
+    Write-Host "##[group]Uploading Power Pages code site from '$codeSitePath'"
+    Publish-CodeSite -CodeSitePath $codeSitePath
+    Write-Host "##[endgroup]"
+}
+foreach ($plan in $classicSitePlans) {
+    Write-Host "##[group]Uploading classic Power Pages site '$($plan.Site.Name)'"
+    $profileText = if ($plan.ProfileName) { "deployment profile '$($plan.ProfileName)'" } else { 'the PAC default deployment profile' }
+    Write-Host "Using $profileText. Records listed in manifest.yml are deleted from this environment."
+    Publish-ClassicPowerPagesSite -Site $plan.Site -SiteRoot $plan.SiteRoot -EnvironmentUrl $env:DATAVERSE_URL -ProfileName $plan.ProfileName
+    Write-Host "##[endgroup]"
+}
 
 foreach ($solution in $solutions) {
     if ($solution.CodeAppPublishMethod -ne 'pac' -or $solution.CodeApps.Count -eq 0) {

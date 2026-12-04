@@ -14,6 +14,7 @@
         'common/configuration-settings.ps1'
         'common/config-data-configuration.ps1'
         'common/deployment-assets-and-hooks.ps1'
+        'common/classic-power-pages-configuration.ps1'
         'common/runtime-dependencies.ps1'
         'common/build-export-tuning.ps1'
         'common/configuration-ownership.ps1'

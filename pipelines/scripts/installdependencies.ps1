@@ -247,18 +247,20 @@ $config = Get-AlmConfig
 
 if ($ForBuild) {
     $configuredCodeApps = @()
+    $configuredCodeSites = @()
     foreach ($solution in $config.solutions) {
         $configuredCodeApps += @(Get-SolutionCodeAppPath -Solution $solution -BaseDirectory (Get-Location).Path)
+        $configuredCodeSites += @(Get-SolutionCodeSitePath -Solution $solution -BaseDirectory (Get-Location).Path)
     }
 
-    if ($configuredCodeApps.Count -gt 0) {
+    if (($configuredCodeApps.Count + $configuredCodeSites.Count) -gt 0) {
         if (-not $config.ContainsKey('nodeVersion') -or [string]::IsNullOrWhiteSpace([string]$config.nodeVersion)) {
-            throw "nodeVersion must be configured when BUILD or IMPORT includes Power Apps code apps."
+            throw "nodeVersion must be configured when BUILD or IMPORT includes Power Apps code apps or Power Pages code sites."
         }
         Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.nodeVersion)
     }
     else {
-        Write-Host 'No Power Apps code apps are configured; skipping Node.js installation.'
+        Write-Host 'No Power Apps code apps or Power Pages code sites are configured; skipping Node.js installation.'
     }
 }
 

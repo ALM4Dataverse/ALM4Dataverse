@@ -325,6 +325,7 @@ stages:
             condition: and(succeeded(), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Build.ArtifactStagingDirectory)'
             env:
+              ALM_ENVIRONMENT_NAME: $(BuildValidationEnvironmentName)
               ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                 AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
               ${{ if ne(parameters.useAlm4DataverseExtension, true) }}:

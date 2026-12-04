@@ -162,6 +162,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -209,6 +210,7 @@ function Get-AzDoSetupArtifactsPreview {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeploymentEnvironments @() `
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
@@ -289,6 +291,19 @@ function Invoke-AzDoBranchAwareSetupApply {
     }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    $classicPowerPagesSites = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSitesChanged')) {
+        @(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSites')
+    }
+    else {
+        $null
+    }
+    # Apply must not publish a site definition that EXPORT, BUILD or DEPLOY rejects.
+    if ($null -ne $classicPowerPagesSites) {
+        $classicSiteErrors = @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $MainRepoWorkingRoot -Site $classicPowerPagesSites | Where-Object { $_.Severity -eq 'Error' })
+        if ($classicSiteErrors.Count -gt 0) {
+            throw "Classic Power Pages sites have $($classicSiteErrors.Count) error(s); fix them before applying: $($classicSiteErrors[0].Message)"
+        }
+    }
     $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
     $runtimeDependencies = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependenciesChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
@@ -353,6 +368,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -Data $data `
                 -DataJobSettings $dataJobSettings `
                 -AssetsAndHooks $assetsAndHooks `
+                -ClassicPowerPagesSites $classicPowerPagesSites `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Captures the current setup helper screens as PNGs.
 .PARAMETER Scene
@@ -873,6 +873,133 @@ function Get-CaptureScene {
             Name = 'component-mapping-menu'
             Provider = 'common'
             ExpectedText = 'Refresh repository and solution components'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solution-code-site-paths'
+            Provider = 'common'
+            ExpectedText = 'Add or edit code site paths'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Code site paths' }
+            )
+            WebWaitText = "Code site paths for 'Contoso Sales (contoso_sales)'"
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-code-site'
+            Provider = 'common'
+            ExpectedText = 'Refresh repository and solution components'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-sites'
+            Provider = 'common'
+            ExpectedText = 'Add a classic Power Pages site'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-data-model'
+            Provider = 'common'
+            ExpectedText = 'Enhanced data model (2)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-name'
+            Provider = 'common'
+            ExpectedText = 'Name for this Power Pages site'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-folder'
+            Provider = 'common'
+            ExpectedText = 'Refresh folder list from disk'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-list-sites'
+            Provider = 'common'
+            ExpectedText = 'List the Power Pages sites in the DEV environment?'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-site-choice'
+            Provider = 'common'
+            ExpectedText = 'Type a website id'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-website-id'
+            Provider = 'common'
+            ExpectedText = 'Website id (GUID) of the site in the DEV environment'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-profiles-question'
+            Provider = 'common'
+            ExpectedText = 'Set per-environment deployment profiles'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-profile'
+            Provider = 'common'
+            ExpectedText = "Deployment profile for Test ('ContosoPortal')"
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-edit-site'
+            Provider = 'common'
+            ExpectedText = 'Deployment profiles'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'classic-power-pages-remove'
+            Provider = 'common'
+            ExpectedText = 'Removing a site stops exporting and deploying it'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'solution-code-site-path-prompt'
+            Provider = 'common'
+            ExpectedText = 'Paths are relative to the repository root'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Add or edit code site paths'; Input = $enter }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Code site paths' }
+                [ordered]@{ clickText = 'Add or edit code site paths' }
+            )
+            WebWaitText = 'Paths are relative to the repository root'
+        },
+        [pscustomobject]@{
+            Name = 'component-mapping-code-site-folder'
+            Provider = 'common'
+            ExpectedText = 'Refresh folder list from disk'
             Rows = 44
             Interactions = @()
         },
@@ -2298,7 +2425,7 @@ IsOptional = $true
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
         Select-OrderedSolution `
             -AvailableSolutions @($solutionSceneData.Solutions) `
@@ -2315,6 +2442,86 @@ IsOptional = $true
             -SolutionEntries @($solution) `
             -Candidates @($candidate) `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'component-mapping-code-site' {
+        $solution = @{ name = 'ContosoApp'; mappings = @(); codeApps = @(); codeSites = @() }
+        $candidate = [pscustomobject]@{ Kind = 'Code Site'; SolutionName = 'ContosoApp'; DisplayName = 'Contoso Portal'; MatchTokens = @('Contoso Portal') }
+        Invoke-SetupComponentMappingEditor `
+            -SolutionEntries @($solution) `
+            -Candidates @($candidate) `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'classic-power-pages-sites' {
+        $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
+        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'power-pages/contoso-portal') -Force | Out-Null
+        $site = @{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal'; websiteId = '00000000-0000-0000-0000-000000000001'; modelVersion = 1; deploymentProfiles = @{ '*' = 'default'; Test = 'test'; Prod = 'prod' } }
+        Invoke-SetupClassicPowerPagesSiteEditor `
+            -RepositoryRoot $captureRepositoryRoot `
+            -Site @($site) `
+            -EnvironmentName @('Dev', 'Test', 'Prod') `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'classic-power-pages-data-model' {
+        Select-FromMenu -Title 'Data model of this site' -Items @('Standard data model (1) - the classic model', 'Enhanced data model (2)') `
+            -PromptGuidanceLines @('This is passed to pac pages download as --modelVersion. Most classic sites use the standard data model.') `
+            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    { $_ -like 'classic-power-pages-*' -and $_ -notin @('classic-power-pages-sites', 'classic-power-pages-data-model') } {
+        $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
+        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'power-pages/contoso-portal') -Force | Out-Null
+        $fieldArguments = @{
+            RepositoryRoot = $captureRepositoryRoot
+            EnvironmentName = @('Test', 'Prod')
+            HelpDocRelativePath = 'docs/config/alm-config.md'
+            HelpRef = $script:ALM4DataverseRef
+        }
+        $entry = [ordered]@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal' }
+        switch ($scene) {
+            'classic-power-pages-name' { [void](Read-SetupClassicPowerPagesSiteField -Entry ([ordered]@{}) -Field Name @fieldArguments) }
+            'classic-power-pages-folder' { [void](Read-SetupClassicPowerPagesSiteField -Entry ([ordered]@{ name = 'ContosoPortal' }) -Field Path @fieldArguments) }
+            'classic-power-pages-list-sites' {
+                Read-YesNo -Prompt 'List the Power Pages sites in the DEV environment?' | Out-Null
+            }
+            'classic-power-pages-site-choice' {
+                Select-FromMenu -Title 'Choose the site to export' -Items @(
+                    'Contoso Portal (00000000-0000-0000-0000-000000000001) - standard data model'
+                    'Contoso Partners (00000000-0000-0000-0000-000000000002) - enhanced data model'
+                    'Type a website id'
+                ) -PromptGuidanceLines @('Sites are read from the DEV environment. Code sites are excluded because they are configured per solution.') `
+                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+            }
+            'classic-power-pages-website-id' { [void](Read-SetupClassicPowerPagesSiteField -Entry ([ordered]@{ name = 'ContosoPortal' }) -Field WebsiteId @fieldArguments) }
+            'classic-power-pages-profiles-question' {
+                Read-YesNo -Prompt "Set per-environment deployment profiles for 'ContosoPortal'?" -DefaultNo | Out-Null
+            }
+            'classic-power-pages-profile' { [void](Read-SetupClassicPowerPagesSiteField -Entry $entry -Field Profiles @fieldArguments) }
+            'classic-power-pages-edit-site' {
+                Select-FromMenu -Title 'Edit site: ContosoPortal' -Items @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles', 'Done') `
+                    -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance | Out-Null
+            }
+            'classic-power-pages-remove' {
+                Select-FromMenu -Title 'Remove a classic Power Pages site' -Items @('ContosoPortal (power-pages/contoso-portal)') `
+                    -PromptGuidanceLines @('Removing a site stops exporting and deploying it. Its folder is left in the repository.') `
+                    -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+    }
+    'component-mapping-code-site-folder' {
+        $captureRepositoryRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository'
+        New-Item -ItemType Directory -Path (Join-Path $captureRepositoryRoot 'code-sites/contoso-portal') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-sites/contoso-portal/powerpages.config.json') -Value '{"siteName":"Contoso Portal","compiledPath":"dist"}'
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-sites/contoso-portal/package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $captureRepositoryRoot 'code-sites/contoso-portal/package-lock.json') -Value '{}'
+        Select-SetupRepositoryPath `
+            -RepositoryRoot $captureRepositoryRoot `
+            -InitialRelativePath 'code-sites' `
+            -Title "Code Site 'Contoso Portal'" `
+            -RepositoryBranch '' `
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
@@ -2920,6 +3127,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
+                'Configure classic Power Pages sites',
                 'Advanced'
             )
         }
@@ -2931,6 +3139,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
+                'Configure classic Power Pages sites',
                 'Advanced'
             )
         }
@@ -2940,6 +3149,7 @@ IsOptional = $true
                 'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
+                'Configure classic Power Pages sites' = '1 site: ContosoPortal'
                 'Advanced' = if ($isGitHubSetup) {
                     'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
                 }
@@ -2990,7 +3200,7 @@ IsOptional = $true
             [pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} }
         }
         $sampleMappingSolutions = if ($isExistingRepository) {
-            @(@{ name = 'Core'; mappings = @(@{ type = 'Folder'; source = 'webresources/core'; destination = 'WebResources/Core' }); codeApps = @() })
+            @(@{ name = 'Core'; mappings = @(@{ type = 'Folder'; source = 'webresources/core'; destination = 'WebResources/Core' }); codeApps = @(); codeSites = @('code-sites/contoso-portal') })
         }
         else {
             @($sampleSolutionData.Solutions)
@@ -3081,6 +3291,15 @@ IsOptional = $true
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupDeploymentAssetAndHookMenuItems -Configuration $sampleAssetAndHookConfiguration)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
+                }
+                elseif ($stepName -eq 'Configure classic Power Pages sites') {
+                    $sampleClassicSites = if ($isExistingRepository) { @(@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal' }) } else { @() }
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupClassicPowerPagesSiteMenuItems -Site $sampleClassicSites)
+                    Add-Member -InputObject $step -NotePropertyName 'Summary' -NotePropertyValue (Get-SetupClassicPowerPagesSiteSummary -Site $sampleClassicSites) -Force
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure solutions') {
@@ -4255,10 +4474,20 @@ function Connect-CaptureTerminal {
         $sceneArguments = [System.Collections.Generic.List[string]]::new()
         [void]$sceneArguments.Add('-NoLogo')
         [void]$sceneArguments.Add('-NoProfile')
-        [void]$sceneArguments.Add('-Command')
         # Provider variants share the source scene body but render their own header.
         $sceneBodyName = if ($Scene.PSObject.Properties['BodyName']) { [string]$Scene.BodyName } else { $Scene.Name }
-        [void]$sceneArguments.Add((Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $sceneBodyName))
+        $harness = Get-CaptureHarness -RepositoryRoot $RepositoryRoot -Provider $Scene.Provider -SceneName $sceneBodyName
+        if ($harness.Length -gt 8000) {
+            # Windows limits a command line to about 32K characters and the harness embeds every scene body.
+            $harnessPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4dataverse-capture-scene-$([guid]::NewGuid().ToString('N')).ps1")
+            [System.IO.File]::WriteAllText($harnessPath, $harness, [System.Text.UTF8Encoding]::new($true))
+            [void]$sceneArguments.Add('-File')
+            [void]$sceneArguments.Add($harnessPath)
+        }
+        else {
+            [void]$sceneArguments.Add('-Command')
+            [void]$sceneArguments.Add($harness)
+        }
         $ptyOptions.Arguments = $sceneArguments
         $ptyOptions.WorkingDirectory = $RepositoryRoot
         $ptyOptions.Environment = Get-CaptureTerminalEnvironment
