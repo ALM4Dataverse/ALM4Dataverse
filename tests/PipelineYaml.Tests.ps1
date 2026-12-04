@@ -49,13 +49,13 @@ Describe 'Workflow and pipeline YAML validation' {
         $failures | Should -BeNullOrEmpty
     }
 
-    It 'includes the PAC deletion manifest without exposing other hidden BUILD files' {
+    It 'includes portable PAC metadata without exposing other hidden BUILD files' {
         $action = ConvertFrom-Yaml -Yaml (Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw)
         $upload = $action.runs.steps | Where-Object { $_.id -eq 'upload-build-artifacts' }
         $upload.with['include-hidden-files'] | Should -BeTrue
         $root = '${{ steps.build-and-validation.outputs.publish_path }}'
         ($upload.with.path.Trim() -split '\r?\n') -join '|' |
-            Should -BeExactly "$root/|!$root/**/.*|$root/**/.portalconfig/manifest.yml"
+            Should -BeExactly "$root/|!$root/**/.*|$root/**/.portalconfig/manifest.yml|$root/**/.portalconfig/portallanguage.yml"
     }
 
     It 'delimits BUILD tag refspecs and verifies Azure deployment tag commits before moving pointers' {
