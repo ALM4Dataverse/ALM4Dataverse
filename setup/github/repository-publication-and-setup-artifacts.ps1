@@ -210,7 +210,11 @@ function Publish-GitHubRepoChange {
             $replacementSection = (@(
                     '## Replace workflow files'
                     ''
-                    'GitHub does not allow the default token to change files under `.github/workflows`, so the generated workflows are in `replace-github-workflows/` in this pull request. To apply them, delete `.github/workflows`, rename `replace-github-workflows` to `.github/workflows`, and commit. Until this is done, the build fails.'
+                    'The generated workflows are in `replace-github-workflows/`, not yet in `.github/workflows/`. Before merging, check out this pull request branch and compare the two folders. Check for any workflow changes made since setup ran.'
+                    ''
+                    'On this branch, replace `.github/workflows/` with `replace-github-workflows/` by moving the replacement folder into its place. Commit and push with an account allowed to update workflow files, then review the workflow diff and merge. Ask a maintainer if you cannot push to this branch.'
+                    ''
+                    'BUILD fails on a branch that still contains `replace-github-workflows/`. If this pull request has already been merged as-is, make the replacement in a follow-up pull request.'
                 ) -join [Environment]::NewLine)
             $pullRequestDescription = @($PublishPlan.PullRequestDescription, $replacementSection) -join ([Environment]::NewLine * 2)
         }
@@ -256,7 +260,7 @@ function Publish-GitHubRepoChange {
                     throw
                 }
 
-                throw "Branch '$($PublishPlan.BranchName)' was pushed, but the pull request could not be created: $pullRequestError Open a pull request for that branch manually. The workflow files are in replace-github-workflows/ on that branch and in the apply-config-files run artifact; to apply them, replace .github/workflows with that folder and commit."
+                throw "Branch '$($PublishPlan.BranchName)' was pushed, but the pull request could not be created: $pullRequestError Open a pull request for that branch manually. The workflow files are in replace-github-workflows/ on that branch and in the apply-config-files run artifact. Before merging, compare the folders, replace .github/workflows with the replacement folder on the pull request branch, then commit and push using an account allowed to update workflow files."
             }
         }
 
@@ -295,6 +299,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -309,6 +314,13 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
+    $script:SetupRunnerConfiguration = if ($SetupSettings -and $SetupSettings.Contains('runner')) {
+        Get-SetupRunnerConfiguration -Configuration @{ runner = $SetupSettings.runner }
+    }
+    else {
+        @{}
+    }
+
     Copy-WorkflowTemplatesToRepo `
         -SourceRoot $CopyRoot `
         -TargetRoot $RepoRoot `
@@ -320,6 +332,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         -Data $Data `
         -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
+        -ClassicPowerPagesSites $ClassicPowerPagesSites `
         -BuildValidationEnabled $BuildValidationEnabled `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
@@ -407,6 +420,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -433,7 +447,7 @@ function Publish-GitHubBranchSetupChange {
 
         # Snapshot mapped source folders before resetting so edits to tracked files
         # survive too, not only files added while setup was running.
-        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions) -ClassicPowerPagesSites @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $RepoRoot -Site $ClassicPowerPagesSites)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
         Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
@@ -523,6 +537,7 @@ function Publish-GitHubBranchSetupChange {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `
@@ -651,6 +666,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -694,6 +710,7 @@ function Get-GitHubSetupArtifactsPreview {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
@@ -780,6 +797,19 @@ function Invoke-GitHubBranchAwareSetupApply {
     }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    $classicPowerPagesSites = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSitesChanged')) {
+        ,@(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSites')
+    }
+    else {
+        $null
+    }
+    # Apply must not publish a site definition that EXPORT, BUILD or DEPLOY rejects.
+    if ($null -ne $classicPowerPagesSites) {
+        $classicSiteErrors = @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $CloneRoot -Site $classicPowerPagesSites | Where-Object { $_.Severity -eq 'Error' })
+        if ($classicSiteErrors.Count -gt 0) {
+            throw "Classic Power Pages sites have $($classicSiteErrors.Count) error(s); fix them before applying: $($classicSiteErrors[0].Message)"
+        }
+    }
     $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
     $runtimeDependencies = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependenciesChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
@@ -841,6 +871,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -Data $data `
                 -DataJobSettings $dataJobSettings `
                 -AssetsAndHooks $assetsAndHooks `
+                -ClassicPowerPagesSites $classicPowerPagesSites `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

@@ -145,9 +145,9 @@ them. It uses the run's built-in `GITHUB_TOKEN`, so no secret is required:
   branch.
 - GitHub never lets the built-in token create or update files under `.github/workflows/`.
   The pull request therefore puts the regenerated workflow files in
-  `replace-github-workflows/`. Its description explains how to apply them: delete
-  `.github/workflows`, rename `replace-github-workflows` to `.github/workflows`, and commit.
-  Until you do, the BUILD workflow fails.
+  `replace-github-workflows/`. Follow the [replacement steps](../setup/apply-committed-config.md#run-on-github-actions)
+  on the pull request branch before merging. BUILD fails on a branch that still
+  contains the replacement folder.
 - If the pull request cannot be created, the run fails after pushing the branch and uploads
   the workflow files as the `apply-config-files` artifact. The failure message explains what
   to do.

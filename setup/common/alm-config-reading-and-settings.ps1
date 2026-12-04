@@ -17,6 +17,20 @@ function Get-AlmConfigForSetup {
     }
 }
 
+function Assert-AlmConfiguredSetupSource {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
+        [Parameter(Mandatory)][string]$Provider,
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Reference
+    )
+
+    if ($Configuration['provider'] -ne $Provider -or $Configuration['repository'] -ne $Repository -or $Configuration['ref'] -cne $Reference) {
+        throw 'The application default branch no longer specifies the source loaded by edit-alm-config.ps1. Run the launcher again to load its current configuration.'
+    }
+}
+
 function Get-OptionalAlmConfigForSetup {
     <#
     .SYNOPSIS
@@ -320,6 +334,7 @@ function Get-AlmSetupConfiguration {
         [Parameter(Mandatory)][string]$Ref,
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$RunnerConfiguration,
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
         [Parameter()][AllowNull()][System.Collections.IDictionary]$ExistingConfiguration
     )
@@ -331,6 +346,17 @@ function Get-AlmSetupConfiguration {
     }
     foreach ($option in $ProviderOptions.GetEnumerator()) {
         $settings[[string]$option.Key] = $option.Value
+    }
+    if ($PSBoundParameters.ContainsKey('RunnerConfiguration')) {
+        [void](Assert-SetupRunnerConfiguration -Configuration $RunnerConfiguration)
+        $settings.runner = $RunnerConfiguration
+    }
+    elseif ($ProviderOptions.Contains('runner')) {
+        [void](Assert-SetupRunnerConfiguration -Configuration $ProviderOptions.runner)
+        $settings.runner = $ProviderOptions.runner
+    }
+    elseif ($null -ne $ExistingConfiguration -and $ExistingConfiguration.Contains('runner')) {
+        $settings.runner = Get-SetupRunnerConfiguration -Configuration $ExistingConfiguration
     }
     foreach ($settingMap in $ConfigurationSettings.GetEnumerator()) {
         $settings[[string]$settingMap.Key] = $settingMap.Value

@@ -120,7 +120,8 @@ modules = @(
 
 | Setting | Type | Default or template value |
 | --- | --- | --- |
-| `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `deployUnmanaged` and other per-solution options. |
+| `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `deployUnmanaged` and other per-solution options. |
+| `classicPowerPagesSites` | Array of hashtables | Absent in the template; Power Pages sites exchanged with `pac pages`. See [Classic Power Pages sites](#classic-power-pages-sites). |
 | `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
@@ -136,7 +137,7 @@ modules = @(
 | `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.5'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
-| `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps`. |
+| `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
 | `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
@@ -152,6 +153,7 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `GitHubUseRepositoryVariablePrefix` | Boolean | `$true`; prefix repository-level variables by environment. |
 | `GitHubUseImmutableWifSubject` | Boolean | `$false`; use immutable owner/repository IDs in GitHub OIDC subjects. |
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
+| `runner` | Hashtable | Optional provider defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
@@ -159,6 +161,57 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
+
+### Job runners
+
+The optional `runner` setting controls where generated build, export, import,
+deployment jobs run. It is provider-specific because GitHub
+Actions uses runner labels while Azure DevOps uses agent pools and demands.
+
+Each provider can define a `default`, then override only selected job scopes in
+`jobs`. Supported scopes are `build`, `export`, `import`, and `deployment`. A
+missing setting preserves the existing hosted-runner defaults.
+
+```powershell
+runner = @{
+    GitHub = @{
+        default = @{
+            runsOn = @('ubuntu-latest')
+        }
+        jobs = @{
+            deployment = @{
+                runsOn = @('self-hosted', 'linux', 'x64', 'dataverse-deployment')
+            }
+        }
+    }
+    azDO = @{
+        default = @{
+            pool = @{
+                vmImage = 'ubuntu-latest'
+            }
+        }
+        jobs = @{
+            deployment = @{
+                pool = @{
+                    name = 'Contoso-Production'
+                    demands = @('Agent.OS -equals Linux')
+                }
+            }
+        }
+    }
+}
+```
+
+GitHub `runsOn` labels must all match the selected self-hosted runner. Azure
+DevOps uses either `pool.vmImage` for a Microsoft-hosted agent or `pool.name`
+for a self-hosted pool; do not specify both. `pool.demands` restricts which
+agents in a self-hosted pool may run the job.
+
+Both providers also accept an optional `container.image` in a default or job
+override. This selects a job container; it does not replace the host runner or
+agent pool. The image must be available to the selected provider and runner,
+and must include the tools required by the jobs it runs, such as PowerShell,
+Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
 
 ### Setup Metadata and Branch Environments
 
@@ -256,7 +309,8 @@ least one branch unless you review and save the guided Solution Checker step.
 Setup classifies every key present in `alm-config.psd1` before preview and Apply:
 
 - **Setup-managed**: a guided editor writes the value, including the GitHub
-  deployment strategy, branches, solutions, data, assets, hooks, settings maps and
+  deployment strategy, branches, solutions (with `codeApps` and `codeSites`),
+  `classicPowerPagesSites`, data, assets, hooks, settings maps and
   runtime tuning.
 - **Preserved-but-not-editable**: supported runtime configuration that setup does
   not rewrite, such as an extra property beside a managed block or a branch,
@@ -476,6 +530,7 @@ solutions = @(
 - `serviceAccountUpnConfigKey` (optional, default: 'DataverseServiceAccountUpn'): Name of the environment configuration key containing the service account UPN to use when activating processes in this solution
 - `codeApps` (optional): One or more code app project directories, relative to the repository root, to build and publish with this solution. Each project must contain `package.json`, `package-lock.json` (or `npm-shrinkwrap.json`), and `power.config.json`. BUILD and IMPORT run `npm ci` followed by `npm run build`, then include only `power.config.json` and the configured `buildPath` output in the artifacts. Project metadata, dependencies, `.git`, and linked/reparse paths are not deployment inputs and are never copied. Runtime files are rejected, case-insensitively, when their names are `.env` or `.env.*`, `.npmrc`, `credentials.json` or `serviceAccount.json`; start with `id_rsa`, `id_ecdsa` or `id_ed25519` (alone or followed by `.`, `_` or `-`); have a `private-key`, `private_key`, `privatekey`, `client-secret`, `client_secret` or `clientsecret` base name; or use the `.p8`, `.jks`, `.cert`, `.cer`, `.crt`, `.der`, `.pem`, `.key`, `.pfx` or `.p12` extension. This is a filename policy, not arbitrary secret-content detection. The dependency installer ensures the configured `nodeVersion` and npm are available only when BUILD/IMPORT has at least one code app. Do not also list code app directories in `assets`.
 - `codeAppPublishMethod` (optional, default: `'solution'`): `'solution'` patches each built app's files and package URIs into its existing Code App component in the solution ZIP before any solution is imported. The app must already be present as a root component in that solution, with a matching `appDisplayName` in its `power.config.json`; otherwise deployment fails before importing any solution. `'pac'` retains the `pac code push` method after import.
+- `codeSites` (optional): One or more Power Pages single-page-application project directories, relative to the repository root, built and uploaded with `pac pages upload-code-site`. See [Power Pages code sites](#power-pages-code-sites).
 - `solutionCheck` (optional): Per-solution PAC checker settings merged with global `solutionCheck` settings (see below). Set `solutionCheck.enabled = $false` to skip checking a specific solution.
 - `mappings` (optional): Ordered SolutionPackager mapping entries used during BUILD and EXPORT; each entry may include the build command that produces its source during BUILD; see [Build Processing](#build-processing).
 
@@ -573,8 +628,120 @@ and EXPORT, and validates Code App metadata and safe build output during BUILD/I
 Node.js version or downloads the latest stable patch from nodejs.org. Exact versions
 are pinned. Downloads are checksum-verified and cached under the runner user's
 `.alm4dataverse/tools/node` directory. This setup runs only when the dependency installer
-is invoked with its build flag by BUILD or IMPORT and at least one `codeApps` path is
-configured; EXPORT and deployment-only jobs do not install Node.js.
+is invoked with its build flag by BUILD or IMPORT and at least one `codeApps` or
+`codeSites` path is configured; EXPORT and deployment-only jobs do not install Node.js.
+
+### Classic Power Pages sites
+
+`classicPowerPagesSites` lists Power Pages sites that are exchanged with the
+[`pac pages`](https://learn.microsoft.com/en-us/power-platform/developer/cli/reference/pages)
+download and upload commands, using the folder layout described in
+[Power Pages in source control](https://learn.microsoft.com/en-us/power-pages/configure/power-platform-cli).
+"Classic" here means the site's content is managed as a folder of files rather than
+as a solution component or a built code site; it works with the standard (`1`) and
+enhanced (`2`) data models. Sites that are already solution components, such as
+enhanced data model sites you move with solutions, need no entry. Use
+`codeSites` on a solution for single-page-application code sites.
+
+```powershell
+classicPowerPagesSites = @(
+    @{
+        name = 'ContosoPortal'                       # Unique label used in logs
+        path = 'power-pages/contoso-portal'          # Repository-relative site folder
+        websiteId = '00000000-0000-0000-0000-000000000000'  # Site in the development environment
+        modelVersion = 1                              # Optional: 1 (default) or 2
+        deploymentProfiles = @{                       # Optional per-environment profiles
+            '*'  = 'default'
+            PROD = 'prod'
+        }
+    }
+)
+```
+
+- `name` (required): Unique, case-insensitive label.
+- `path` (required): Repository-relative folder for the site. It must not contain `..`,
+  be absolute, or pass through a linked folder, and two sites cannot share a folder.
+- `websiteId` (required): The GUID of the site in the development environment. EXPORT
+  passes it to `pac pages download`. Find it with `pac pages list`.
+- `modelVersion` (optional, default `1`): `1` for the standard data model or `2` for
+  the enhanced data model. It is passed to both download and upload.
+- `deploymentProfiles` (optional): A hashtable of environment name to PAC deployment
+  profile name. See below.
+
+**Export.** EXPORT runs `pac pages download --overwrite` for each site after the
+solutions have been exported and before configuration data and the `postExport` hook.
+PAC downloads into a folder named after the site, so EXPORT downloads into a temporary
+folder and copies the result into `path`. When `path` already has content, EXPORT first
+downloads a copy of it, so PAC sees the previous environment manifest and can record
+deletions. The deployment profile folder is not produced by PAC, so EXPORT keeps it. The
+downloaded files are committed with the other exported changes.
+
+**Build and deploy.** BUILD copies each site folder into the artifact, including
+`deployment-profiles` and `.portalconfig/manifest.yml`, but without the per-environment
+`.portalconfig/*-manifest.yml` file. GitHub BUILD keeps the deletion manifest and PAC's language
+metadata in both its workflow artifact and release archive without including other hidden files. DEPLOY runs
+`pac pages upload` against the target environment
+after solutions are imported and published, and before configuration data and the
+`postDeploy` hook. Deployment does not pass `--forceUploadAll`: without an environment
+manifest PAC already uploads everything.
+
+**Per-environment values.** PAC [deployment profiles](https://learn.microsoft.com/en-us/power-pages/configure/power-platform-cli)
+are files named `<site folder>/deployment-profiles/<name>.deployment.yml` that override
+column values for chosen records. Profiles can read runner environment variables with
+`${OS.VARIABLE_NAME}`, so secrets and URLs stay in the environment's variable group or
+secrets rather than in the repository. DEPLOY selects the profile in this order:
+
+1. the `deploymentProfiles` key that equals the deployment environment name
+   (case-insensitive; this is the environment name from the `branches` configuration,
+   passed to the deploy step as `ALM_ENVIRONMENT_NAME`);
+2. the `'*'` key;
+3. a profile named after the lower-cased environment name, when its file exists;
+4. otherwise no profile is passed and PAC uses `default`.
+
+A mapped profile whose file is missing fails BUILD and DEPLOY before the environment is
+changed (DEPLOY checks it before settings, hooks, infrastructure and imports), so a site is never uploaded with values meant for another environment.
+
+**Deletions.** PAC tracks removed content with two manifest files in the `.portalconfig`
+folder of the site folder:
+
+- `.portalconfig/manifest.yml` records the records and files deleted in the development
+  environment. Commit it. It applies to every upload, so each environment removes the
+  same content.
+- `.portalconfig/<environment-host>-manifest.yml` records what PAC last downloaded from or
+  uploaded to that environment. Microsoft suggests keeping it out of source control. ALM4Dataverse
+  EXPORT runs in a fresh checkout, so it needs the development environment's file from
+  the previous export to detect what you deleted since. Commit that one file, and do not
+  add `*-manifest.yml` to `.gitignore`. BUILD never copies the per-environment manifest
+  into the artifact, so every deployment is a complete upload plus the deletions listed in
+  `.portalconfig/manifest.yml`.
+
+To delete content: run EXPORT first so the repository is current, delete the content in
+the development environment, then run EXPORT again so `.portalconfig/manifest.yml` records the
+deletion. The next BUILD and DEPLOY remove it from the other environments.
+
+> [!NOTE]
+> Deployment uses the PAC profile that `connect.ps1` establishes and the `--environment`
+> URL of the target. The identity needs permission to write website content in the
+> target environment.
+
+### Power Pages code sites
+
+A solution's `codeSites` entry lists one or more repository-relative single-page-application
+projects to build and upload with `pac pages upload-code-site`. Each project needs
+`package.json`, `package-lock.json` (or `npm-shrinkwrap.json`) and `powerpages.config.json`
+with `siteName` and `compiledPath`. BUILD and IMPORT run `npm ci` and `npm run build`,
+then copy only `powerpages.config.json` and the `compiledPath` output into the artifact
+after the same secret-file name checks as code apps. DEPLOY uploads the compiled site after
+the solutions are published. Code sites support no deployment profiles, so keep
+environment-specific values out of the compiled bundle and read them at run time. Code sites
+need PAC CLI 1.44 or later, and the repository's pinned PAC version already satisfies it.
+Do not also list the project in `assets`.
+
+The first upload creates an inactive site in the target environment. Activate it before
+the next upload to that environment: PAC updates the active site by name, but repeated
+uploads before activation can create additional inactive sites. This also applies when
+BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
+[activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
 
 ### Export Processing
 
@@ -1160,7 +1327,7 @@ the shared value, and resets an item by removing its key. See
 | Setting | Resolved by | Notes |
 | --- | --- | --- |
 | `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the installed version in `scriptDependencies.lock.json`. |
-| `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps`. |
+| `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps` or `codeSites`. |
 | `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the exact loaded versions in the lock file. |
 | `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Exact versions; DEPLOY and IMPORT load the assemblies for filtered placeholders. |
 

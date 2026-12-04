@@ -166,7 +166,8 @@ the relevant guide:
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Organization and Power Platform settings | [Settings](configuration-settings.md) |
-| Plug-ins, Code Apps or web resources | [Component mappings](component-mappings.md) |
+| Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
+| Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |
 | Configuration data | [Data](data-configuration.md) |
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
@@ -206,7 +207,32 @@ PR validation separately; setup does not create them.
 
 ## Re-Running Setup
 
-Re-run setup to add environments or change configuration. Review the generated diff:
+To add environments or change configuration, open PowerShell in your application
+repository clone and run:
+
+```powershell
+.\edit-alm-config.ps1
+```
+
+The launcher reads the configuration committed to the default branch on `origin`.
+It opens setup from that exact shared repository and ref, including your fork if you
+use one. It prints the resolved commit and does not download the latest release or
+upgrade the shared repository. Git must be installed and able to read both repositories.
+For Azure DevOps, the shared repository must be in the application repository's project.
+If the shared ref predates launcher support, the wizard will still ask you to select
+the existing application repository. Leave the shared repository unchanged.
+
+Run the launcher only from an application repository whose configured shared source
+you trust. A branch ref can pick up new commits; a pinned commit does not move.
+
+Setup copies the launcher when it uses a shared source that contains it. If your clone
+does not have it yet, you can get the launcher from a reviewed version's
+`copy-to-your-repo` folder and run it with `-RepositoryPath` pointing at your clone.
+You can also use the [released script](#run-setup) for your chosen version and select
+**Configure an existing repository**. To change the shared version intentionally,
+follow [Update an application](../usage/updating.md#update-an-application).
+
+Review **Preview changes** before applying:
 some files and values are preserved, but other workflow or pipeline customizations can be
 overwritten. GitHub cannot reveal existing secret values, so map relocated secrets
 explicitly. See [re-running setup](../usage/updating.md#re-run-setup-carefully).

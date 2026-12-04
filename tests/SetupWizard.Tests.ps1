@@ -1,7 +1,17 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $repoRoot 'setup/common/runner-configuration.ps1')
     . (Join-Path $repoRoot 'tests/helpers/SetupTestHelpers.ps1')
+    $runnerTokens = $null
+    $runnerParseErrors = $null
+    $runnerAst = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Join-Path $repoRoot 'setup/common/runner-configuration.ps1'),
+        [ref]$runnerTokens,
+        [ref]$runnerParseErrors)
+    foreach ($definition in $runnerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+        Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+    }
     # Standalone runs need only these no-op console members; reuse a richer fixture type
     # when SetupCommon has already loaded it because CLR types cannot be replaced in-process.
     if (-not ('Spectre.Console.AnsiConsole' -as [type])) {
@@ -21,6 +31,15 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
     @{ Provider = 'Azure DevOps'; Source = 'setup-azdo.ps1'; Wizard = 'Invoke-AzDoBranchAwareSetup' }
 ) {
     BeforeAll {
+        $runnerTokens = $null
+        $runnerParseErrors = $null
+        $runnerAst = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $repoRoot 'setup/common/runner-configuration.ps1'),
+            [ref]$runnerTokens,
+            [ref]$runnerParseErrors)
+        foreach ($definition in $runnerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint $Source
         # Exercise orchestration functions without running installer startup and authentication.
         foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
@@ -83,6 +102,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         # The setup menu executes every step action; keep the checker editor from
         # waiting for terminal input while still exercising its wizard state updates.
         Mock Invoke-SetupSolutionCheckerSettingsEditor { $InitialSettings }
+        Mock Invoke-SetupClassicPowerPagesSiteEditor {
+            if ($script:classicSitesRemoved) { return [pscustomobject]@{ Site = @(); Changed = $true; Issues = @() } }
+            [pscustomobject]@{ Site = @($Site); Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
@@ -119,6 +142,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
             }
             foreach ($step in $Steps) {
+                if ($step.Name -eq 'Configure job runners') {
+                    continue
+                }
                 try {
                     & $step.Action | Out-Null
                 }
@@ -296,6 +322,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:assetHookEditorTarget = $null
         $script:previewAssetsAndHooks = '<not called>'
         $script:publishedAssetsAndHooks = '<not called>'
+        $script:previewClassicSites = '<not called>'
+        $script:publishedClassicSites = '<not called>'
+        $script:classicSitesRemoved = $false
         $script:previewRuntimeDependencies = '<not called>'
         $script:previewRuntimeDependencyDefaults = '<not called>'
         $script:publishedRuntimeDependencies = '<not called>'
@@ -315,10 +344,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:environmentWizardBaselineCalls = 0
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
+                $script:previewClassicSites = $ClassicPowerPagesSites
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:previewBuildExportTuning = $BuildExportTuning
@@ -334,10 +364,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-GitHubCredentialsForEnvironment { $script:credential }
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Publish-GitHubBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
+                $script:publishedClassicSites = $ClassicPowerPagesSites
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:publishedBuildExportTuning = $BuildExportTuning
@@ -367,10 +398,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         }
         else {
             Mock Get-AzDoSetupArtifactsPreview {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:previewData = $Data
                 $script:previewDataJobSettings = $DataJobSettings
                 $script:previewAssetsAndHooks = $AssetsAndHooks
+                $script:previewClassicSites = $ClassicPowerPagesSites
                 $script:previewRuntimeDependencies = $RuntimeDependencies
                 $script:previewRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:previewBuildExportTuning = $BuildExportTuning
@@ -387,10 +419,11 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-DataverseServiceAccountUPN { 'service@example.com' }
             Mock Get-GitRepoFileContentFromRemoteBranch { '@{ solutions = @() }' }
             Mock Publish-AzDoBranchSetupChange {
-                param($Data, $DataJobSettings, $AssetsAndHooks, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
+                param($Data, $DataJobSettings, $AssetsAndHooks, $ClassicPowerPagesSites, $RuntimeDependencies, $RuntimeDependencyDefaults, $BuildExportTuning)
                 $script:publishedData = $Data
                 $script:publishedDataJobSettings = $DataJobSettings
                 $script:publishedAssetsAndHooks = $AssetsAndHooks
+                $script:publishedClassicSites = $ClassicPowerPagesSites
                 $script:publishedRuntimeDependencies = $RuntimeDependencies
                 $script:publishedRuntimeDependencyDefaults = $RuntimeDependencyDefaults
                 $script:publishedBuildExportTuning = $BuildExportTuning
@@ -533,6 +566,25 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             [System.Array]::IndexOf($script:setupWizardSteps, 'Advanced') |
                 Should -BeLessThan $script:setupWizardSteps.Count
         }
+    }
+
+    It 'passes the removal of every classic Power Pages site through preview and apply' {
+        $script:classicSitesRemoved = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        foreach ($sites in @(,$script:previewClassicSites; ,$script:publishedClassicSites)) {
+            $sites | Should -Not -Be '<not called>'
+            $null -eq $sites | Should -BeFalse
+            @($sites).Count | Should -Be 0
+        }
+    }
+
+    It 'leaves classic Power Pages sites unwritten when they were not edited' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:previewClassicSites | Should -BeNullOrEmpty
+        $script:publishedClassicSites | Should -BeNullOrEmpty
     }
 
     It 'preserves committed data and scheduling when the Configure data step is unchanged' {

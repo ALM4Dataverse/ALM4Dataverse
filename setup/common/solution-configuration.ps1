@@ -106,6 +106,8 @@ function Get-SetupSolutionAdvancedSettingsSummary {
     $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
     $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
             Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeSites') |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
     if ([string]::IsNullOrWhiteSpace($publishMethod)) {
         $publishMethod = 'solution'
@@ -123,6 +125,9 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         if ($codeApps.Count -gt 0) {
             $parts += "code apps: $($codeApps.Count)"
         }
+        if ($codeSites.Count -gt 0) {
+            $parts += "code sites: $($codeSites.Count)"
+        }
         if ($publishMethod -ne 'solution') {
             $parts += "publish: $publishMethod"
         }
@@ -136,6 +141,7 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         $(if ($deployUnmanaged) { 'unmanaged' } else { 'managed' })
         "service account: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
         "code apps: $($codeApps.Count)"
+        "code sites: $($codeSites.Count)"
         "publish: $publishMethod"
         "check: $checkText"
     ) -join '; '
@@ -186,6 +192,8 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
     $codeApps = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeApps') |
             Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeSites') |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
     $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'codeAppPublishMethod')
     if ([string]::IsNullOrWhiteSpace($publishMethod)) {
         $publishMethod = 'solution'
@@ -197,6 +205,7 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
         "Service account config key: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
         "Code app paths: $(if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' })"
         "Code app publish method: $publishMethod"
+        "Code site paths: $(if ($codeSites.Count -eq 0) { 'none' } else { $codeSites -join ', ' })"
         "Solution check override: $checkText"
     )
 }
@@ -538,15 +547,59 @@ function Assert-SetupSolutionCodeApp {
     return $relativePath
 }
 
+function Assert-SetupSolutionCodeSite {
+    <#
+    .SYNOPSIS
+        Validates a repository-relative Power Pages code site project path.
+    .DESCRIPTION
+        Mirrors Assert-SetupSolutionCodeApp: the folder must sit inside the repository and
+        contain package.json, an npm lock file and a parseable powerpages.config.json,
+        which BUILD and DEPLOY read for the build output folder and site name. Returns the
+        normalized forward-slash relative path.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$CodeSitePath,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    $relativePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $CodeSitePath
+    if ([string]::IsNullOrWhiteSpace($relativePath)) {
+        throw 'A Code Site path must point to its project folder, not the repository root.'
+    }
+    $fullPath = Join-Path $RepositoryRoot $relativePath
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+        throw "Code Site folder '$relativePath' does not exist in the repository."
+    }
+    foreach ($requiredFile in @('package.json', 'powerpages.config.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $fullPath $requiredFile) -PathType Leaf)) {
+            throw "Code Site folder '$relativePath' must contain '$requiredFile'."
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $fullPath 'package-lock.json') -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $fullPath 'npm-shrinkwrap.json') -PathType Leaf)) {
+        throw "Code Site folder '$relativePath' must contain package-lock.json or npm-shrinkwrap.json."
+    }
+    try {
+        $null = Get-Content -LiteralPath (Join-Path $fullPath 'powerpages.config.json') -Raw | ConvertFrom-Json
+    }
+    catch {
+        throw "Code Site folder '$relativePath' contains invalid powerpages.config.json. $($_.Exception.Message)"
+    }
+    return $relativePath
+}
+
 function Invoke-SetupSolutionAdvancedSettings {
     <#
     .SYNOPSIS
         Edits the supported advanced alm-config.psd1 settings for one solution.
     .DESCRIPTION
         Edits the deployUnmanaged flag, service-account configuration key, Code App
-        paths and publish method, and the per-solution solutionCheck.enabled override.
-        Other mappings and checker settings are preserved. Code App paths are validated
-        against the repository before they are stored. Changes stay in the supplied
+        paths and publish method, Power Pages Code Site paths, and the per-solution
+        solutionCheck.enabled override.
+        Other mappings and checker settings are preserved. Code App and Code Site paths
+        are validated against the repository before they are stored. Changes stay in the supplied
         settings map; publication writes them with the rest of setup.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Edits the advanced settings of one solution.')]
@@ -588,6 +641,8 @@ function Invoke-SetupSolutionAdvancedSettings {
         $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'serviceAccountUpnConfigKey')
         $codeApps = @(Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeApps' |
                 Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+        $codeSites = @(Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeSites' |
+                Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
         $publishMethod = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'codeAppPublishMethod')
         if ([string]::IsNullOrWhiteSpace($publishMethod)) {
             $publishMethod = 'solution'
@@ -596,7 +651,7 @@ function Invoke-SetupSolutionAdvancedSettings {
 
         # Current values belong on the menu items so each choice is self-describing.
         $advancedMenuItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry) + @('Done')
-        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'Check', 'Done')
+        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'CodeSites', 'Check', 'Done')
         $selection = Select-FromMenu `
             -Title "Advanced settings for '$solutionLabel'" `
             -Items $advancedMenuItems `
@@ -709,6 +764,52 @@ function Invoke-SetupSolutionAdvancedSettings {
                     }
                 }
             }
+            'CodeSites' {
+                $currentPathsText = if ($codeSites.Count -eq 0) { 'none' } else { $codeSites -join ', ' }
+                $pathItems = @("Add or edit code site paths: $currentPathsText")
+                if ($codeSites.Count -gt 0) {
+                    $pathItems += 'Remove all code site paths'
+                }
+                $pathMenuItems = @($pathItems + 'Done')
+                $pathActions = @('Edit') + $(if ($codeSites.Count -gt 0) { @('Remove') } else { @() }) + @('Done')
+                $pathSelection = Select-FromMenu `
+                    -Title "Code site paths for '$solutionLabel'" `
+                    -Items $pathMenuItems `
+                    -ActionItems @('Done') `
+                    -ActionSectionTitle '---' `
+                    -PromptGuidanceLines @(
+                        'Each project must contain package.json, a package lockfile, and powerpages.config.json.'
+                        'Setup does not create a deployment profile for code sites; the site resolves environment values at run time.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $pathSelection -and $pathActions[$pathSelection] -eq 'Remove') {
+                    $entry['codeSites'] = @()
+                }
+                elseif ($null -ne $pathSelection -and $pathActions[$pathSelection] -eq 'Edit') {
+                    $pathsText = Read-TextWithDefault -Prompt "Code site paths for '$solutionLabel' (comma separated)" -DefaultValue ($codeSites -join ', ') -AllowEmpty -PromptGuidanceLines @(
+                        'Paths are relative to the repository root.'
+                        'Use the previous menu action to remove all configured Code Sites.'
+                    ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $parsedPaths = @($pathsText -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                    try {
+                        $validatedPaths = @(
+                            foreach ($parsedPath in $parsedPaths) {
+                                Assert-SetupSolutionCodeSite -CodeSitePath $parsedPath -RepositoryRoot $RepositoryRoot
+                            }
+                        )
+                        if ($validatedPaths.Count -eq 0) {
+                            $entry['codeSites'] = @()
+                        }
+                        else {
+                            $entry['codeSites'] = @($validatedPaths | Select-Object -Unique)
+                        }
+                    }
+                    catch {
+                        Write-Host "$($_.Exception.Message) The Code Site paths were not changed." -ForegroundColor Yellow
+                    }
+                }
+            }
             'Publish' {
                 $methodSelection = Select-FromMenu `
                     -Title "Code app publish method for '$solutionLabel' (current: $publishMethod)" `
@@ -802,7 +903,7 @@ function Set-AlmConfigSolutionsInFile {
         Replaces or inserts the solutions value in a PowerShell data file.
     .PARAMETER Solutions
         Objects or hashtables with name and optional truthy deployUnmanaged. The
-        editable advanced fields (mappings, codeApps, codeAppPublishMethod,
+        editable advanced fields (mappings, codeApps, codeSites, codeAppPublishMethod,
         serviceAccountUpnConfigKey and solutionCheck) are written when present; a
         present null removes a declaration that setup owns and an empty
         mappings/codeApps array drops it. Other incoming fields are ignored; names
@@ -917,7 +1018,7 @@ function Set-AlmConfigSolutionsInFile {
                     break
                 }
             }
-            $ownedPropertyNames = @('mappings', 'codeApps', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck')
+            $ownedPropertyNames = @('mappings', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck')
             $incomingOwnedProperties = @($ownedPropertyNames | Where-Object {
                     $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
                 })
@@ -937,7 +1038,7 @@ function Set-AlmConfigSolutionsInFile {
                             throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
                         }
                         if ($null -eq $ownedValue) { continue }
-                        if ($propertyName -in @('mappings', 'codeApps')) {
+                        if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {
                             $ownedValue = @($ownedValue)
                             if ($ownedValue.Count -eq 0) { continue }
                         }
@@ -955,7 +1056,7 @@ function Set-AlmConfigSolutionsInFile {
                     throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
                 }
                 if ($null -eq $ownedValue) { continue }
-                if ($propertyName -in @('mappings', 'codeApps')) {
+                if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {
                     $ownedValue = @($ownedValue)
                     if ($ownedValue.Count -eq 0) { continue }
                 }

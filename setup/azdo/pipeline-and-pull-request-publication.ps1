@@ -49,6 +49,7 @@ function Update-DeployPipelineInWorkingTree {
     $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
     $escapedBuildPipelineName = ([string]$BuildPipelineName).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
+    $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
     if (-not (Test-Path -LiteralPath $deployYamlPath)) {
         $deployDirectory = Split-Path -Parent $deployYamlPath
         if (-not (Test-Path -LiteralPath $deployDirectory)) {
@@ -136,7 +137,7 @@ stages:
                     elseif ($parameterLine -match '^\s{6}useAlm4DataverseExtension:') {
                         $inExtraParameter = $false
                     }
-                    elseif ($parameterLine -match '^\s{6}sharedTemplateVersion:') {
+                    elseif ($parameterLine -match '^\s{6}(runner|sharedTemplateVersion):') {
                         $inExtraParameter = $false
                     }
                     elseif ($parameterLine -match '^\s{6}\S') {
@@ -165,6 +166,7 @@ stages:
         $newStages += "    parameters:`n"
         $newStages += "      environmentName: $($env.ShortName)`n"
         $newStages += "      useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())`n"
+        $newStages += "      runner: $runnerJson`n"
         $newStages += "      sharedTemplateVersion: '$templateVersion'`n"
         if ($preservedParameterLines.ContainsKey([string]$env.ShortName)) {
             foreach ($preservedLine in $preservedParameterLines[[string]$env.ShortName]) {
@@ -340,6 +342,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -354,6 +357,13 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
+    $script:SetupRunnerConfiguration = if ($SetupSettings -and $SetupSettings.Contains('runner')) {
+        Get-SetupRunnerConfiguration -Configuration @{ runner = $SetupSettings.runner }
+    }
+    else {
+        @{}
+    }
+
     Sync-CopyToYourRepoIntoGitRepo `
         -SourceRoot $CopyRoot `
         -TargetRoot $RepoRoot `
@@ -365,6 +375,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         -Data $Data `
         -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
+        -ClassicPowerPagesSites $ClassicPowerPagesSites `
         -BuildValidationEnabled $BuildValidationEnabled `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
@@ -445,6 +456,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -471,7 +483,7 @@ function Publish-AzDoBranchSetupChange {
 
         # Snapshot mapped source folders before resetting so edits to tracked files
         # survive too, not only files added while setup was running.
-        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions) -ClassicPowerPagesSites @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $RepoRoot -Site $ClassicPowerPagesSites)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
         Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
@@ -584,6 +596,7 @@ function Publish-AzDoBranchSetupChange {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `

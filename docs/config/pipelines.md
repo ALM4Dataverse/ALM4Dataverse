@@ -13,6 +13,11 @@ each job. These are composite actions invoked from `steps`, not reusable workflo
 invoked directly from `jobs`. Only `CLEANUP-RELEASES` is copied as-is from the shared
 repository's `copy-to-your-repo` scaffold.
 
+Job placement is configured in the `runner` section of
+[`alm-config.psd1`](alm-config.md#job-runners). Setup resolves the provider default
+and any job-scope override into the generated caller. The shared action or template
+does not choose a different runner at runtime.
+
 The templates reference `ALM4Dataverse/ALM4Dataverse/.github/actions/<action>@main`.
 Setup substitutes its selected ALM4Dataverse ref.
 
@@ -206,6 +211,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `TenantId` | String | Tenant returned by sign-in | Constrain setup's Microsoft sign-in to a tenant GUID or domain. Ignored by GitHub `-ApplyConfig`, which does not sign in to Azure. |
 | `UseDeviceAuthentication` | Switch | Off | Select device-code sign-in instead of opening a separate sign-in browser when setup needs interactive sign-in. Otherwise setup uses browser sign-in when available and device code on hosts without a usable browser. |
 | `ALM4DataverseRef` | String | Embedded release ref | Choose the shared code ref used during setup. Repository-source scripts resolve the local branch/commit, falling back to `stable`. |
+| `ConfiguredSharedRepository` | String | Empty | Supplied by the application launcher with the repository identity and `ALM4DataverseRef`. Selects the existing application repository and keeps the configured shared source fixed. Not used with `Commit`. |
 | `ApplyConfig` | Switch | Off | Select an existing repository and review then regenerate/publish caller files from its committed `alm-config.psd1`; skips settings editors and provider-resource provisioning. Branch, environment, solution, BUILD validation and OIDC changes are made only by editing and committing `alm-config.psd1`. Its external-resource plan is empty. Requires provider, repository, ref, and a non-empty branches map. |
 | `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG caller's preview option uses this. |
 | `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG caller; it requires the headless parameters below. |

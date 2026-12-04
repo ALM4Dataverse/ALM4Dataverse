@@ -80,22 +80,11 @@ workflows copied from the shared scaffold). Set the setup metadata in `alm-confi
 application branches with their environments under `branches`, and the GitHub options
 such as `GitHubDeploymentPromotionMode` — commit it, and then apply the configuration:
 
-1. Open the repository's **Actions** tab and run the **APPLY-CONFIG** workflow
-   (`workflow_dispatch`). It runs the shared setup source at the ref this workflow
-   references, regenerates every workflow for every configured branch, and opens a
-   pull request into the default branch with the changes. Enable the **preview** input to
-   see the generated file diffs in the run output without opening a pull request. GitHub
-   blocks the built-in Actions token from changing workflow files, so the pull request puts
-   them in `replace-github-workflows/`. Merge it, then replace `.github/workflows` with that
-   folder and commit; BUILD fails until you do. This is how manual setup generates the
-   workflows.
-   Before the first run, enable **Allow GitHub Actions to create and approve pull requests**
-   under **Settings > Actions > General > Workflow permissions**. Guided setup does this for
-   you, but manual setup does not.
-   See [apply configuration](../config/github-secrets.md#apply-configuration).
-2. Alternatively, run `setup-github.ps1 -ApplyConfig` from the application repository
-   root on a workstation. Add `-PreviewOnly` to review the generated file diffs without
-   publishing.
+Before the first hosted run, enable **Allow GitHub Actions to create and approve pull requests**
+under **Settings > Actions > General > Workflow permissions**. Guided setup does this for
+you, but manual setup does not. Then [run APPLY-CONFIG on GitHub Actions](apply-committed-config.md#run-on-github-actions)
+and install any replacement workflows on the pull request branch before merging.
+Alternatively, [apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation).
 
 See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)

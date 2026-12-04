@@ -26,14 +26,20 @@ parameters:
 - name: secretVariables
   type: object
   default: []
+- name: runner
+  type: object
+  default:
+    pool:
+      vmImage: windows-2022
 
 stages:
   - stage: Build
     displayName: 'Build'
     jobs:
       - job: BuildJob
-        pool: 
-          vmImage: windows-2022
+        pool: ${{ parameters.runner.pool }}
+        ${{ if ne(parameters.runner.container.image, '') }}:
+          container: ${{ parameters.runner.container.image }}
         displayName: 'Build'
         timeoutInMinutes: 360  # maximum allowed on Microsoft-hosted agents (free and paid)
         variables:
@@ -385,6 +391,7 @@ stages:
             condition: and(succeeded(), eq(variables['snapshot.Ready'], 'true'), ne(variables['BuildValidationEnvironmentName'], ''))
             workingDirectory: '$(Build.ArtifactStagingDirectory)'
             env:
+              ALM_ENVIRONMENT_NAME: $(BuildValidationEnvironmentName)
               ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                 AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
                 AZURE_TENANT_ID: $(AZURE_TENANT_ID)

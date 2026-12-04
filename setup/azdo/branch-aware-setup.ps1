@@ -141,8 +141,11 @@ function Invoke-AzDoBranchAwareSetup {
         AssetsAndHooksChanged = $false
         SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         SharePointPnpChanged = $false
+        ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')))
+        ClassicPowerPagesSitesChanged = $false
         BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         BuildExportTuningChanged = $false
+        RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
@@ -919,6 +922,46 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure classic Power Pages sites'
+            Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
+            HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
+            IsOptional = $true
+            InputSignature = {
+                ConvertTo-SetupPowerShellDataLiteral -Value @($wizardState.ClassicPowerPagesSites)
+            }
+            Summary = {
+                Get-SetupClassicPowerPagesSiteSummary -Site @($wizardState.ClassicPowerPagesSites)
+            }
+            Warning = {
+                Get-SetupClassicPowerPagesSiteWarning -RepositoryRoot $MainRepoWorkingRoot -Site @($wizardState.ClassicPowerPagesSites)
+            }
+            SubItems = {
+                Get-SetupClassicPowerPagesSiteMenuItems -Site @($wizardState.ClassicPowerPagesSites)
+            }
+            Action = {
+                param($menuTarget)
+                $editResult = Invoke-SetupClassicPowerPagesSiteEditor `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -Site @($wizardState.ClassicPowerPagesSites) `
+                    -EnvironmentName @(Get-SetupClassicPowerPagesEnvironmentName -BranchState @($wizardState.BranchStates)) `
+                    -EnvironmentUrl (Get-SetupClassicPowerPagesSiteDevEnvironmentUrl -SolutionData $wizardState.SolutionData -BranchState @($wizardState.BranchStates)) `
+                    -TenantId $TenantId `
+                    -RepositoryBranch $DefaultBranch `
+                    -HelpDocRelativePath 'docs/setup/classic-power-pages.md' `
+                    -HelpRef $ALM4DataverseRef `
+                    -InitialEditTarget $menuTarget
+                if ($null -eq $editResult) {
+                    & $requestSetupWizardBackCommand
+                    return
+                }
+                $wizardState.ClassicPowerPagesSites = @($editResult.Site)
+                $wizardState.ClassicPowerPagesSitesChanged = [bool]$wizardState.ClassicPowerPagesSitesChanged -or [bool]$editResult.Changed
+                if (@($editResult.Issues).Count -gt 0) {
+                    Write-Host "Fix $(@($editResult.Issues).Count) classic Power Pages site error(s) before applying changes." -ForegroundColor Yellow
+                }
+            }
+        },
+        [pscustomobject]@{
             Name = 'Advanced'
             Help = Get-SetupStepHelpText -Name 'Advanced'
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
@@ -950,14 +993,32 @@ function Invoke-AzDoBranchAwareSetup {
                         Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
                     }
                 }
+                $runnerStep = [pscustomobject]@{
+                    Name = 'Configure job runners'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary = {
+                        Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
+                    }.GetNewClosure()
+                    Action = {
+                        $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
+                            -Provider azDO `
+                            -InitialConfiguration $wizardState.RunnerConfiguration `
+                            -HelpDocRelativePath 'docs/config/alm-config.md' `
+                            -HelpRef $ALM4DataverseRef
+                    }.GetNewClosure()
+                }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
+                    -Steps (@($runnerStep) + @($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                     -HelpRef $ALM4DataverseRef
+                if ($null -ne $ProviderOptions) {
+                    $ProviderOptions['runner'] = $wizardState.RunnerConfiguration
+                }
             }
         },
         [pscustomobject]@{
@@ -1011,6 +1072,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
                     -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
+                    -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
@@ -1064,6 +1126,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                         'Data configuration'        = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
+                        'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
                         'Runtime dependencies'      = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Infrastructure modules'    = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
                         'Build and export tuning'   = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"

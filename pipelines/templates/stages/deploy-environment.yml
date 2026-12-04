@@ -17,6 +17,11 @@ parameters:
   - name: secretVariables
     type: object
     default: []
+  - name: runner
+    type: object
+    default:
+      pool:
+        vmImage: windows-2022
 
 # Stage identifiers cannot contain the same characters as environment display
 # names. Keep the original name for approvals, service connections and variables.
@@ -26,8 +31,9 @@ stages:
     
     jobs:
       - deployment: Deploy
-        pool: 
-          vmImage: windows-2022
+        pool: ${{ parameters.runner.pool }}
+        ${{ if ne(parameters.runner.container.image, '') }}:
+          container: ${{ parameters.runner.container.image }}
         displayName: 'Deploy'
         environment: ${{ parameters.environmentName }}
         timeoutInMinutes: ${{ parameters.timeoutInMinutes }}
@@ -137,6 +143,7 @@ stages:
                   displayName: 'Connect and Run Deployment Script from Artifacts'
                   workingDirectory: '$(Pipeline.Workspace)/build/artifacts'
                   env:
+                    ALM_ENVIRONMENT_NAME: ${{ parameters.environmentName }}
                     ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                       AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
                       AZURE_TENANT_ID: $(AZURE_TENANT_ID)
