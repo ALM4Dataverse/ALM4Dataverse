@@ -1032,6 +1032,9 @@ values belong in the target environment or repository variable configuration.
 The workflow must also provide Azure workload identity federation through
 `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE`.
 Missing or empty variables fail the operation without logging their values.
+The workflow also needs the `PnP.PowerShell` module; add a pinned
+`'PnP.PowerShell'` entry to `scriptDependencies` so BUILD records and later
+EXPORT, DEPLOY, and IMPORT runs install the same version.
 
 Guided setup can edit these settings with the
 [SharePoint PnP templates step](../setup/sharepoint-pnp.md).

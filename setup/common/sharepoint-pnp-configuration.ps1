@@ -228,7 +228,8 @@ function Invoke-SetupSharePointPnpEditor {
                 $set = @($current.Sets | Where-Object { [string]$_.name -ieq $name })[0]
                 if ($null -ne $set) {
                     $set.path = Read-TextWithDefault -Prompt "Repository path for '$name'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                    $set.siteUrlEnvironmentVariable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (empty uses default)" -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $variable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (Enter keeps current; type --clear-- to use default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                    $set.siteUrlEnvironmentVariable = if ($variable -eq '--clear--') { '' } else { $variable }
                     $set.export = if ($set.export) {
                         Read-YesNo -Prompt "Export '$name' during EXPORT?"
                     } else {

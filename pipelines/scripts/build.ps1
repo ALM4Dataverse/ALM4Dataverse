@@ -1333,8 +1333,14 @@ if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count 
 
 if ($sharePointPnpSets.Count -gt 0) {
     Write-Host "##[group]Copying SharePoint PnP template sets"
+    $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
     foreach ($set in $sharePointPnpSets) {
-        Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $set.Path
+        Copy-AlmBuildTree `
+            -SourceRoot $SourceDirectory `
+            -DestinationRoot $ArtifactStagingDirectory `
+            -RelativePath $set.Path `
+            -ExcludeTerraformState:($terraformPaths.Count -gt 0) `
+            -TerraformModulePaths $terraformPaths
     }
     Write-Host "##[endgroup]"
 }
