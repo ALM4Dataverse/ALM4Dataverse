@@ -16,5 +16,10 @@ setting. Add a set when the repository contains templates for another site.
 
 ![SharePoint PnP template set menu](./screenshots/sharepoint-pnp-editor.png)
 
+EXPORT and DEPLOY use the existing Azure workload identity federation
+credentials. The provider environment must expose `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE`; no SharePoint site
+credentials are stored in the repository configuration.
+
 For the configuration reference and CI variable requirements, see
 [SharePoint PnP template sets](../config/alm-config.md#sharepoint-pnp-template-sets).

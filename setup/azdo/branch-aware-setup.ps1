@@ -696,6 +696,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
                     -HelpRef $ALM4DataverseRef `
                     -InitialEditTarget $menuTarget
+                $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
             }
         },
         [pscustomobject]@{

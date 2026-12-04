@@ -340,7 +340,10 @@ function Get-AlmSharePointPnpConfiguration {
     if ($defaultVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
         throw 'sharepointpnp.siteUrlEnvironmentVariable must be a valid process environment variable name.'
     }
-    $sets = if ($definition.Contains('sets')) { $definition.sets } else { @() }
+    $sets = @()
+    if ($definition.Contains('sets')) {
+        $sets = @($definition.sets)
+    }
     if ($sets -is [System.Collections.IDictionary] -or $sets -isnot [System.Collections.IEnumerable] -or $sets -is [string]) {
         throw 'sharepointpnp.sets must be an array of hashtables.'
     }
@@ -358,8 +361,10 @@ function Get-AlmSharePointPnpConfiguration {
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "SharePoint PnP set '$name' has an invalid site URL environment variable name." }
         $export = if ($set.Contains('export')) { $set.export } else { $true }
         if ($export -isnot [bool]) { throw "SharePoint PnP set '$name' export must be a Boolean." }
-        $fullPath = [System.IO.Path]::GetFullPath((Join-Path $BaseDirectory $path))
-        if (-not $fullPath.StartsWith(([System.IO.Path]::GetFullPath($BaseDirectory).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
+        $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
+        $fullPath = [System.IO.Path]::GetFullPath((Join-Path $basePath $path))
+        $relativePath = [System.IO.Path]::GetRelativePath($basePath, $fullPath)
+        if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
         if ($RequirePaths -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
         $siteUrl = $null
         if ($RequireSiteUrls) {
@@ -380,13 +385,11 @@ function Connect-AlmSharePointPnpSite {
     if ($null -eq (Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue)) {
         throw "SharePoint PnP requires the PnP.PowerShell module. Add 'PnP.PowerShell' to scriptDependencies in alm-config.psd1."
     }
-    $clientId = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
-    $tenantId = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
-    $clientSecret = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET')
-    if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId) -or [string]::IsNullOrWhiteSpace($clientSecret)) {
-        throw "SharePoint PnP requires AZURE_CLIENT_ID, AZURE_TENANT_ID and AZURE_CLIENT_SECRET in the process environment."
+    $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+    if ([string]::IsNullOrWhiteSpace($federatedTokenFile) -or -not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
+        throw 'SharePoint PnP requires Azure workload identity federation. Set AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID before EXPORT or DEPLOY.'
     }
-    Connect-PnPOnline -Url $SiteUrl -ClientId $clientId -Tenant $tenantId -ClientSecret $clientSecret
+    Connect-PnPOnline -Url $SiteUrl -AzureADWorkloadIdentity
 }
 
 function Invoke-AlmSharePointPnpExport {
@@ -402,7 +405,7 @@ function Invoke-AlmSharePointPnpExport {
         New-Item -ItemType Directory -Path $setPath -Force | Out-Null
         $outputPath = Join-Path $setPath "$($set.Name).xml"
         Write-Host "Exporting SharePoint PnP template set '$($set.Name)'"
-        Get-PnPProvisioningTemplate -Out $outputPath -Handlers All
+        Get-PnPSiteTemplate -Out $outputPath -Handlers All -Force
     }
 }
 
@@ -421,7 +424,7 @@ function Invoke-AlmSharePointPnpDeploy {
         }
         foreach ($template in $templates) {
             Write-Host "Applying SharePoint PnP template '$($template.Name)' from set '$($set.Name)'"
-            Invoke-PnPProvisioningTemplate -Path $template.FullName
+            Invoke-PnPSiteTemplate -Path $template.FullName
         }
     }
 }

@@ -63,7 +63,9 @@ function Test-SetupSharePointPnpConfiguration {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must have a repository path." })
         } elseif (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
             $fullPath = [System.IO.Path]::GetFullPath((Join-Path $RepositoryRoot ([string]$set.path)))
-            if (-not $fullPath.StartsWith(([System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) {
+            $repositoryPath = [System.IO.Path]::GetFullPath($RepositoryRoot)
+            $relativePath = [System.IO.Path]::GetRelativePath($repositoryPath, $fullPath)
+            if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
                 $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "PnP template set '$($set.name)' must use a repository-relative path." })
             }
         }

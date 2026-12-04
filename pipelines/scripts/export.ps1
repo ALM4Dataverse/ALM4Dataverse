@@ -88,6 +88,8 @@ foreach ($set in $exportableSharePointPnpSets) {
     if ([string]::IsNullOrWhiteSpace($siteUrl)) {
         throw "SharePoint PnP set '$($set.Name)' requires non-empty environment variable '$($set.SiteUrlEnvironmentVariable)' for EXPORT."
     }
+}
+if ($exportableSharePointPnpSets.Count -gt 0) {
     Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
 }
 $exportSettings = Get-AlmExportSetting -Config $solutionsConfig

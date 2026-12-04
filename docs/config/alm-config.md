@@ -1029,6 +1029,8 @@ automatically, so they do not need to be repeated in `assets`.
 The provider environment must define the selected variable for each EXPORT or
 DEPLOY target. Azure DevOps values belong in the target variable group; GitHub
 values belong in the target environment or repository variable configuration.
+The workflow must also provide Azure workload identity federation through
+`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, and `AZURE_FEDERATED_TOKEN_FILE`.
 Missing or empty variables fail the operation without logging their values.
 
 Guided setup can edit these settings with the
