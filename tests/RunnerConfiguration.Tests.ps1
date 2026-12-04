@@ -2,7 +2,6 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
 }
-
 Describe 'Runner configuration' {
     It 'inherits provider defaults and replaces them with a job override' {
         $configuration = @{
