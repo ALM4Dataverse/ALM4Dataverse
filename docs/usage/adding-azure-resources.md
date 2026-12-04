@@ -83,9 +83,13 @@ resources changed before a later failure remain changed. Review access, state,
 locking and approval policy before enabling production deployments.
 
 The same artifact is promoted through environments. The deployment identity
-needs the Azure permissions required by the configured scope in addition to its
-Dataverse permissions. Environment variables must be available to BUILD and
-each deployment target; hooks cannot provide missing values after validation.
+needs the Azure Resource Manager permissions required by the configured scope
+in addition to its Dataverse permissions. For GitHub Actions, the federated
+application used by OIDC must be able to see the target subscription in its
+Azure CLI context and have a suitable role, such as Contributor, at the
+subscription or resource-group scope. Environment variables must be available
+to BUILD and each deployment target; hooks cannot provide missing values after
+validation.
 
 Custom hooks remain available for other application-specific work, but a hook is
 not required to deploy configured infrastructure modules. See the [module setup
