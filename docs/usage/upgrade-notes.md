@@ -41,10 +41,9 @@ of committing to the default branch. On GitHub the built-in token cannot write
 
 **Do this:** on GitHub, enable **Allow GitHub Actions to create and approve pull requests**
 under **Settings > Actions > General > Workflow permissions** (guided setup enables it),
-merge the pull request, delete `.github/workflows`, then rename `replace-github-workflows` to
-`.github/workflows`. On Azure DevOps, run guided setup once without `-ApplyConfig` so the
-Build Service can create branches and pull requests. See
-[apply configuration](../config/github-secrets.md#apply-configuration).
+then [apply the replacement workflow files on the pull request branch before merging](../setup/apply-committed-config.md#run-on-github-actions).
+On Azure DevOps, run guided setup once without `-ApplyConfig` so the Build Service can
+create branches and pull requests.
 
 ### Azure DevOps Pipelines Are Named After The Repository
 

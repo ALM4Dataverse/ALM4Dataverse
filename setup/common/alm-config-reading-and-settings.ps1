@@ -17,6 +17,20 @@ function Get-AlmConfigForSetup {
     }
 }
 
+function Assert-AlmConfiguredSetupSource {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration,
+        [Parameter(Mandatory)][string]$Provider,
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Reference
+    )
+
+    if ($Configuration['provider'] -ne $Provider -or $Configuration['repository'] -ne $Repository -or $Configuration['ref'] -cne $Reference) {
+        throw 'The application default branch no longer specifies the source loaded by edit-alm-config.ps1. Run the launcher again to load its current configuration.'
+    }
+}
+
 function Get-OptionalAlmConfigForSetup {
     <#
     .SYNOPSIS

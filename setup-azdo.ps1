@@ -46,6 +46,9 @@ With ApplyConfig, display the generated change summary and select individual fil
 diffs to view without publishing. Selected diffs are written without paging.
 Supplying AccessToken, OrganizationName, ProjectName and RepositoryName makes the
 run unattended (used by the APPLY-CONFIG caller's preview option).
+.PARAMETER ConfiguredSharedRepository
+Used by the application launcher with OrganizationName, ProjectName, RepositoryName
+and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
 .EXAMPLE
 .\setup-azdo.ps1 -TenantId contoso.onmicrosoft.com -ALM4DataverseRef stable
 .EXAMPLE
@@ -92,10 +95,17 @@ param(
     [string]$ProjectName,
 
     [Parameter()]
-    [string]$RepositoryName
+    [string]$RepositoryName,
+
+    [Parameter()]
+    [string]$ConfiguredSharedRepository
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
+$useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
+if ($useConfiguredSource -and (-not $OrganizationName -or -not $ProjectName -or -not $RepositoryName -or -not $ALM4DataverseRef -or $Commit)) {
+    throw 'ConfiguredSharedRepository requires OrganizationName, ProjectName, RepositoryName and ALM4DataverseRef and cannot be used with Commit.'
+}
 
 $resolveDevRefAfterGitIsAvailable = $false
 
@@ -146,7 +156,7 @@ if ($Commit -and $missingResourceParameters.Count -gt 0) {
 
 # Fully supplied resource parameters make ApplyConfig run unattended for Commit
 # and PreviewOnly (the apply-config caller uses this); without them, setup stays interactive.
-$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
+$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
 
 # Release preparation embeds the ordered helper source into this installer.
 # Version numbers and the ALM4Dataverse ref are injected during release.
@@ -219,7 +229,7 @@ Write-Host "Using temp module root: $TempModuleRoot"
 # The product version is distinct from the upstream template ref.
 $script:ALM4DataverseVersion = '__ALM4DATAVERSE_VERSION__'
 if ($script:ALM4DataverseVersion -like '__*') {
-    $script:ALM4DataverseVersion = 'Development'
+    $script:ALM4DataverseVersion = if ($useConfiguredSource) { 'Configured source' } else { 'Development' }
 }
 
 if ($webMode) {
@@ -299,7 +309,7 @@ if ($webMode) {
     Publish-SetupWebIdentity -Reference $ALM4DataverseRef
 }
 
-if ($ApplyConfig) {
+if ($ApplyConfig -or $useConfiguredSource) {
     $script:existingSetupMode = $true
 }
 else {
@@ -440,7 +450,7 @@ $startupSteps = @(
         HelpDocRelativePath = 'docs/setup/azdo-organisation-requirements.md'
         LockAfterCompletion = $true
         Action = {
-            $organization = Initialize-AzDoOrganization
+            $organization = Initialize-AzDoOrganization -OrganizationName $(if ($useConfiguredSource) { $OrganizationName })
             if (-not $organization) {
                 Request-SetupWizardBack
             }
@@ -457,6 +467,8 @@ $startupSteps = @(
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$existingSetupMode `
                 -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig) `
+                -ProjectName $(if ($useConfiguredSource) { $ProjectName }) `
+                -RepositoryName $(if ($useConfiguredSource) { $RepositoryName }) `
                 -SkipSharedRepositoryVersionUpdate
             if (-not $script:initialization) {
                 Request-SetupWizardBack
@@ -530,6 +542,12 @@ $sharedRepoName = $initialization.SharedRepoName
 $sharedRepositoryRef = $initialization.SharedRepositoryRef
 $isNewRepository = [bool]$initialization.MainRepoIsNew
 $existingConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+if ($useConfiguredSource) {
+    Assert-AlmConfiguredSetupSource -Configuration $existingConfiguration -Provider azDO -Repository $ConfiguredSharedRepository -Reference $ALM4DataverseRef
+    if ($initialization.SharedRepositorySelectionError -or $sharedRepoName -ne $ConfiguredSharedRepository -or $sharedRepositoryRef -cne $ALM4DataverseRef) {
+        throw "Could not resolve configured shared repository '$ConfiguredSharedRepository' at '$ALM4DataverseRef': $($initialization.SharedRepositorySelectionError)"
+    }
+}
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
@@ -618,7 +636,7 @@ $sharedRepoClone = [string]$script:sharedRepositoryState.ClonePath
 # The comparison runs automatically on entry for existing repositories and after the
 # shared repository changes. Selecting the strategy step refreshes it again.
 $refreshSharedRepositoryUpdateState = {
-    if ($ApplyConfig) {
+    if ($ApplyConfig -or $useConfiguredSource) {
         return
     }
 
@@ -701,7 +719,7 @@ $initialSetupSteps += [pscustomobject]@{
         & $refreshSharedRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)
-    IsLocked = [bool]$ApplyConfig
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
 }
 $initialSetupSteps += [pscustomobject]@{
     Name = 'Define shared repository update strategy'
@@ -709,6 +727,9 @@ $initialSetupSteps += [pscustomobject]@{
     Summary = {
         if ($ApplyConfig) {
             'Skipped by -ApplyConfig'
+        }
+        elseif ($useConfiguredSource) {
+            'Using the configured shared ref; no shared repository update.'
         }
         else {
             Get-AzDoSharedRepositoryUpdateSummary `
@@ -820,7 +841,7 @@ $initialSetupSteps += [pscustomobject]@{
         Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
     IsComplete = (
-        [bool]$ApplyConfig -or (
+        $ApplyConfig -or $useConfiguredSource -or (
             [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError) -and
             [string]$script:sharedRepositoryState.UpdateKind -notin @('Error', 'Unavailable', 'Unknown') -and (
                 -not [bool]$script:sharedRepositoryState.PendingUpdate -or
@@ -828,7 +849,7 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     )
-    IsLocked = [bool]$ApplyConfig
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
 }
 
 try {

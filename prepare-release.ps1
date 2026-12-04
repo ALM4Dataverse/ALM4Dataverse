@@ -2,19 +2,18 @@
 
 <#
 .SYNOPSIS
-    Prepares setup installers and provider-specific Windows Sandbox launchers for release.
+    Prepares setup installers for release.
     This extracts the release logic from the GitHub workflow for testability.
 
 .DESCRIPTION
-    Processes setup-azdo.ps1 and setup-github.ps1 by replacing placeholders with actual values,
-    and pins each Windows Sandbox launcher to the release tag. This script can be run locally to
-    test the release preparation process.
+    Processes setup-azdo.ps1 and setup-github.ps1 by replacing placeholders with actual values.
+    This script can be run locally to test the release preparation process.
 
 .PARAMETER TagName
     The release tag (e.g., v1.0.0)
 
 .PARAMETER OutputDir
-    Directory where the processed setup scripts and Windows Sandbox launchers will be written
+    Directory where the processed setup scripts will be written
 
 .PARAMETER UpstreamRepo
     (Optional) URL of the upstream repository. Defaults to https://github.com/ALM4Dataverse/ALM4Dataverse.git
@@ -94,7 +93,6 @@ Write-Host ""
 # Define placeholders used during release preparation
 $Alm4DataverseRefPlaceholder       = '__ALM4DATAVERSE_REF__'
 $Alm4DataverseVersionPlaceholder   = '__ALM4DATAVERSE_VERSION__'
-$Alm4DataverseReleaseTagPlaceholder = '__ALM4DATAVERSE_RELEASE_TAG__'
 $RnwoodDataverseVersionPlaceholder = '__RNWOOD_DATAVERSE_VERSION__'
 $UpstreamRepoPlaceholder           = '__UPSTREAM_REPO__'
 $SetupCommonLibPlaceholder         = '__SETUP_COMMON_LIB__'
@@ -291,39 +289,7 @@ Invoke-ProcessSetupScript `
     -BootstrapLibraryPlaceholder $SetupGitHubBootstrapLibPlaceholder `
     -BootstrapLibraryContent $githubBootstrapLibraryContent
 
-# Step 4: Pin the Windows Sandbox launchers to this release
-Write-Host "Step 4: Preparing provider-specific Windows Sandbox launchers ..." -ForegroundColor Yellow
-foreach ($sandboxFile in @('setup-azdo.wsb', 'setup-github.wsb')) {
-    $sourceFile = Join-Path $ScriptDir $sandboxFile
-    $outputFile = Join-Path $OutputDir $sandboxFile
-    if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) {
-        Write-Host "ERROR: Sandbox configuration not found: $sourceFile" -ForegroundColor Red
-        exit 1
-    }
-
-    try {
-        $content = Get-Content -LiteralPath $sourceFile -Raw
-        if (-not $content.Contains($Alm4DataverseReleaseTagPlaceholder)) {
-            throw "Required release-tag placeholder is missing."
-        }
-
-        $content = $content.Replace($Alm4DataverseReleaseTagPlaceholder, $TagName)
-        if ($content.Contains($Alm4DataverseReleaseTagPlaceholder)) {
-            throw "Release-tag placeholder was not fully replaced."
-        }
-
-        $null = [xml]$content
-        Set-Content -LiteralPath $outputFile -Value $content -NoNewline
-    }
-    catch {
-        Write-Host "ERROR: Could not prepare $sandboxFile`: $($_.Exception.Message)" -ForegroundColor Red
-        exit 1
-    }
-
-    Write-Host "  Prepared $sandboxFile for release $TagName" -ForegroundColor Green
-}
-
-# Step 5: Display summary
+# Step 4: Display summary
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "✓ Release preparation complete" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
@@ -331,8 +297,6 @@ Write-Host ""
 Write-Host "Output files:"
 Write-Host "  $(Join-Path $OutputDir 'setup-azdo.ps1')"
 Write-Host "  $(Join-Path $OutputDir 'setup-github.ps1')"
-Write-Host "  $(Join-Path $OutputDir 'setup-azdo.wsb')"
-Write-Host "  $(Join-Path $OutputDir 'setup-github.wsb')"
 Write-Host ""
 Write-Host "Next steps:"
 Write-Host "  1. Review the processed files"

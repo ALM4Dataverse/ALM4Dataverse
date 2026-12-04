@@ -2059,6 +2059,16 @@ Describe '<Provider> scaffold re-sync' -ForEach @(
         Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'data/system/import.ps1') -Raw | Should -Be 'scaffold data/system/import.ps1'
     }
 
+    It 'installs the application launcher at the repository root' {
+        $launcherPath = Join-Path $repoRoot 'copy-to-your-repo/edit-alm-config.ps1'
+        Copy-Item -LiteralPath $launcherPath -Destination $script:scaffoldSource
+
+        & $script:invokeScaffoldSync
+
+        $installedPath = Join-Path $script:scaffoldTarget 'edit-alm-config.ps1'
+        (Get-FileHash -LiteralPath $installedPath).Hash | Should -Be (Get-FileHash -LiteralPath $launcherPath).Hash
+    }
+
     It 'keeps customized application-owned files and still refreshes other scaffold files' {
         foreach ($relativePath in @('AGENTS.md', 'data/system/import.ps1', 'README-scaffold.md')) {
             $path = Join-Path $script:scaffoldTarget $relativePath
