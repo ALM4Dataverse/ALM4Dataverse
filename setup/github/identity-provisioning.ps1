@@ -659,45 +659,52 @@ function Invoke-GitHubCliAuthenticationCommand {
         [Parameter()][switch]$ShowDeviceMessages
     )
 
-    $webHost = Get-SetupWebHost
-    if ($null -eq $webHost) {
-        & gh @Arguments
-        return [int]$LASTEXITCODE
-    }
-
-    Publish-SetupWebBusy -Message $Status
-    $deviceLines = [System.Collections.Generic.List[string]]::new()
-    Publish-SetupWebDeviceCode -Message ''
+    $previousErrorActionPreference = $ErrorActionPreference
     try {
-        & gh @Arguments 2>&1 | ForEach-Object {
-            $line = [string]$_
-            Write-Host $line
-            if (-not $ShowDeviceMessages) {
-                return
-            }
-
-            # gh may still emit terminal control sequences when output is redirected.
-            $cleanLine = [regex]::Replace($line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '').Trim()
-            if ([string]::IsNullOrWhiteSpace($cleanLine)) {
-                return
-            }
-            if ($cleanLine -match 'one-time code|verification code|open this url|continue in your web browser|github\.com/login/device|microsoft\.com/devicelogin|aka\.ms/devicelogin') {
-                $deviceLines.Add($cleanLine)
-                if ($deviceLines.Count -gt 6) {
-                    $deviceLines.RemoveAt(0)
-                }
-                Publish-SetupWebDeviceCode -Message ($deviceLines -join [Environment]::NewLine)
-            }
+        $ErrorActionPreference = 'Continue'
+        $webHost = Get-SetupWebHost
+        if ($null -eq $webHost) {
+            & gh @Arguments 2>&1
+            return [int]$LASTEXITCODE
         }
 
-        $exitCode = [int]$LASTEXITCODE
-        return $exitCode
+        Publish-SetupWebBusy -Message $Status
+        $deviceLines = [System.Collections.Generic.List[string]]::new()
+        Publish-SetupWebDeviceCode -Message ''
+        try {
+            & gh @Arguments 2>&1 | ForEach-Object {
+                $line = [string]$_
+                Write-Host $line
+                if (-not $ShowDeviceMessages) {
+                    return
+                }
+
+                # gh may still emit terminal control sequences when output is redirected.
+                $cleanLine = [regex]::Replace($line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '').Trim()
+                if ([string]::IsNullOrWhiteSpace($cleanLine)) {
+                    return
+                }
+                if ($cleanLine -match 'one-time code|verification code|open this url|continue in your web browser|github\.com/login/device|microsoft\.com/devicelogin|aka\.ms/devicelogin') {
+                    $deviceLines.Add($cleanLine)
+                    if ($deviceLines.Count -gt 6) {
+                        $deviceLines.RemoveAt(0)
+                    }
+                    Publish-SetupWebDeviceCode -Message ($deviceLines -join [Environment]::NewLine)
+                }
+            }
+
+            $exitCode = [int]$LASTEXITCODE
+            return $exitCode
+        }
+        finally {
+            Publish-SetupWebDeviceCode -Message ''
+            if ($ShowDeviceMessages) {
+                Publish-SetupWebBusy -Message 'Completing GitHub sign-in...'
+            }
+        }
     }
     finally {
-        Publish-SetupWebDeviceCode -Message ''
-        if ($ShowDeviceMessages) {
-            Publish-SetupWebBusy -Message 'Completing GitHub sign-in...'
-        }
+        $ErrorActionPreference = $previousErrorActionPreference
     }
 }
 
