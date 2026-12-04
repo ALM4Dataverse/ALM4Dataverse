@@ -492,12 +492,15 @@ if (Test-Path $lockFile) {
     Write-Host "Using pinned versions from lock file"
 }
 
-# Load Az modules first so Dataverse dependencies cannot pre-load conflicting Azure assemblies.
+# Load PnP.PowerShell first so its authentication dependencies cannot be pre-loaded
+# with incompatible versions by other dependency modules. Keep Az modules ahead of
+# Dataverse dependencies to preserve their existing Azure assembly ordering.
 $dependencyModuleNames = @($config.scriptDependencies.Keys)
 $dependencyModules = @(
+    $dependencyModuleNames | Where-Object { $_ -eq 'PnP.PowerShell' }
     $dependencyModuleNames | Where-Object { $_ -eq 'Az.Accounts' }
-    $dependencyModuleNames | Where-Object { $_ -like 'Az.*' -and $_ -ne 'Az.Accounts' }
-    $dependencyModuleNames | Where-Object { $_ -notlike 'Az.*' }
+    $dependencyModuleNames | Where-Object { $_ -like 'Az.*' -and $_ -ne 'Az.Accounts' -and $_ -ne 'PnP.PowerShell' }
+    $dependencyModuleNames | Where-Object { $_ -notlike 'Az.*' -and $_ -ne 'PnP.PowerShell' }
 )
 
 foreach ($module in $dependencyModules) {
