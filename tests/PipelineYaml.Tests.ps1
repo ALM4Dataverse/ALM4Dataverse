@@ -51,7 +51,7 @@ Describe 'Workflow and pipeline YAML validation' {
 
     It 'includes portable PAC metadata without exposing other hidden BUILD files' {
         $action = ConvertFrom-Yaml -Yaml (Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw)
-        $upload = $action.runs.steps | Where-Object { $_.id -eq 'upload-build-artifacts' }
+        $upload = $action.runs.steps | Where-Object { $_['id'] -eq 'upload-build-artifacts' }
         $upload.with['include-hidden-files'] | Should -BeTrue
         $root = '${{ steps.build-and-validation.outputs.publish_path }}'
         ($upload.with.path.Trim() -split '\r?\n') -join '|' |
