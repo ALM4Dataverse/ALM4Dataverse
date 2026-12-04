@@ -213,21 +213,6 @@ function Invoke-SetupRunnerConfigurationEditor {
         [Parameter()][string]$HelpRef = 'main'
     )
 
-    $configuration = [ordered]@{}
-    foreach ($initialProvider in @('GitHub', 'azDO')) {
-        if ($InitialConfiguration.Contains($initialProvider)) {
-            $configuration[$initialProvider] = [ordered]@{}
-            foreach ($key in $InitialConfiguration[$initialProvider].Keys) {
-                $configuration[$initialProvider][$key] = Copy-RunnerValue -Value $InitialConfiguration[$initialProvider][$key]
-            }
-        }
-    }
-
-    function ConvertTo-RunnerList {
-        param([string]$Value)
-        return @($Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-    }
-
     function Copy-RunnerValue {
         param($Value)
         if ($Value -is [System.Collections.IDictionary]) {
@@ -241,6 +226,21 @@ function Invoke-SetupRunnerConfigurationEditor {
             return @($Value | ForEach-Object { Copy-RunnerValue -Value $_ })
         }
         return $Value
+    }
+
+    function ConvertTo-RunnerList {
+        param([string]$Value)
+        return @($Value -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    }
+
+    $configuration = [ordered]@{}
+    foreach ($initialProvider in @('GitHub', 'azDO')) {
+        if ($InitialConfiguration.Contains($initialProvider)) {
+            $configuration[$initialProvider] = [ordered]@{}
+            foreach ($key in $InitialConfiguration[$initialProvider].Keys) {
+                $configuration[$initialProvider][$key] = Copy-RunnerValue -Value $InitialConfiguration[$initialProvider][$key]
+            }
+        }
     }
 
     function Get-RunnerContainerImage {
@@ -264,6 +264,7 @@ function Invoke-SetupRunnerConfigurationEditor {
                 return
             }
             if ($imageAction -eq 2) {
+                $Runner['container'] = [ordered]@{ image = '' }
                 return
             }
         }
@@ -274,7 +275,12 @@ function Invoke-SetupRunnerConfigurationEditor {
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ([string]::IsNullOrWhiteSpace($image)) {
-            $Runner.Remove('container')
+            if ([string]::IsNullOrWhiteSpace($ExistingImage)) {
+                $Runner.Remove('container')
+            }
+            else {
+                $Runner['container'] = [ordered]@{ image = '' }
+            }
         }
         else {
             $Runner['container'] = [ordered]@{ image = $image }
@@ -294,7 +300,7 @@ function Invoke-SetupRunnerConfigurationEditor {
                 ) `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
-            $labels = ConvertTo-RunnerList -Value $labelsText
+            $labels = @(ConvertTo-RunnerList -Value $labelsText)
             if ($labels.Count -gt 0) {
                 $runner['runsOn'] = $labels
                 break
