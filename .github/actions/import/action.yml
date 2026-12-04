@@ -33,7 +33,7 @@ runs:
       env:
         ALM_SHARED_TEMPLATE_VERSION: ${{ inputs.shared-template-version }}
       run: |
-        & "${{ github.action_path }}/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
+        & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
 
     # self is the source/configuration tree; implementation is taken from this action.
     - name: Checkout source code
@@ -48,9 +48,9 @@ runs:
       shell: pwsh
       working-directory: ${{ github.workspace }}/self
       run: |
-        & "${{ github.action_path }}/../../../pipelines/scripts/resolvedependencycache.ps1" `
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/resolvedependencycache.ps1" `
           -BaseDirectory "${{ github.workspace }}/self" `
-          -AlmScriptsRoot "${{ github.action_path }}/../../../pipelines/scripts"
+          -AlmScriptsRoot "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts"
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
@@ -76,13 +76,13 @@ runs:
         SELECTED_SECRETS_JSON: ${{ inputs.secrets-json }}
         RESOLVED_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
       run: |
-        & "${{ github.action_path }}/../common/resolve-prefixed-env.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-prefixed-env.ps1"
 
     # Unlike export, import runs deployment/process activation and needs a service UPN.
     - name: Validate authentication inputs
       shell: pwsh
       run: |
-        & "${{ github.action_path }}/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
 
     # Empty client secret selects OIDC; otherwise consume the mapper's credentials.
     - name: Log in to Azure
@@ -109,8 +109,8 @@ runs:
           }
         }
 
-        & "${{ github.action_path }}/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
-        & "${{ github.action_path }}/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
-        & "${{ github.action_path }}/../../../pipelines/scripts/import.ps1" `
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/import.ps1" `
           -SourceDirectory "${{ github.workspace }}/self" `
           -ArtifactStagingDirectory "${{ runner.temp }}/import-staging"
