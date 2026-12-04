@@ -299,6 +299,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowEmptyCollection()][array]$DeploymentEnvironments = @(),
         [Parameter()][AllowEmptyCollection()][array]$DeployWorkflowBranchDefinitions = @(),
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -331,6 +332,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         -Data $Data `
         -DataJobSettings $DataJobSettings `
         -AssetsAndHooks $AssetsAndHooks `
+        -ClassicPowerPagesSites $ClassicPowerPagesSites `
         -BuildValidationEnabled $BuildValidationEnabled `
         -RepoRoot $RepoRoot `
         -SetupSettings $SetupSettings `
@@ -418,6 +420,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][array]$DeploymentEnvironments,
         [Parameter()][array]$DeployWorkflowBranchDefinitions,
         [Parameter()][bool]$BuildValidationEnabled = $false,
@@ -444,7 +447,7 @@ function Publish-GitHubBranchSetupChange {
 
         # Snapshot mapped source folders before resetting so edits to tracked files
         # survive too, not only files added while setup was running.
-        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions)
+        $sourcePreservationRoot = Save-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -Solutions @($Solutions) -ClassicPowerPagesSites @(Get-SetupClassicPowerPagesSiteForPreservation -RepositoryRoot $RepoRoot -Site $ClassicPowerPagesSites)
         & git reset --hard HEAD 2>&1 | Out-Null
         & git clean -fd 2>&1 | Out-Null
         Restore-SetupConfiguredSourcePath -RepositoryRoot $RepoRoot -PreservationRoot $sourcePreservationRoot
@@ -534,6 +537,7 @@ function Publish-GitHubBranchSetupChange {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeploymentEnvironments $DeploymentEnvironments `
             -DeployWorkflowBranchDefinitions $DeployWorkflowBranchDefinitions `
             -BuildValidationEnabled $BuildValidationEnabled `
@@ -662,6 +666,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()]$DataJobSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -705,6 +710,7 @@ function Get-GitHubSetupArtifactsPreview {
             -Data $Data `
             -DataJobSettings $DataJobSettings `
             -AssetsAndHooks $AssetsAndHooks `
+            -ClassicPowerPagesSites $ClassicPowerPagesSites `
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
@@ -791,6 +797,19 @@ function Invoke-GitHubBranchAwareSetupApply {
     }
     $solutionCheckerSettings = if ($WizardState.SolutionCheckerSettingsConfigured) { $WizardState.SolutionCheckerSettings } else { $null }
     $assetsAndHooks = if ($WizardState.AssetsAndHooksChanged) { $WizardState.AssetsAndHooks } else { $null }
+    $classicPowerPagesSites = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSitesChanged')) {
+        ,@(Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'ClassicPowerPagesSites')
+    }
+    else {
+        $null
+    }
+    # Apply must not publish a site definition that EXPORT, BUILD or DEPLOY rejects.
+    if ($null -ne $classicPowerPagesSites) {
+        $classicSiteErrors = @(Get-SetupClassicPowerPagesSiteIssue -RepositoryRoot $CloneRoot -Site $classicPowerPagesSites | Where-Object { $_.Severity -eq 'Error' })
+        if ($classicSiteErrors.Count -gt 0) {
+            throw "Classic Power Pages sites have $($classicSiteErrors.Count) error(s); fix them before applying: $($classicSiteErrors[0].Message)"
+        }
+    }
     $runtimeDependencyDefaults = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencyDefaults'
     $runtimeDependencies = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependenciesChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'RuntimeDependencies'
@@ -852,6 +871,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -Data $data `
                 -DataJobSettings $dataJobSettings `
                 -AssetsAndHooks $assetsAndHooks `
+                -ClassicPowerPagesSites $classicPowerPagesSites `
                 -DeploymentEnvironments @() `
                 -DeployWorkflowBranchDefinitions $deployDefinitions `
                 -BuildValidationEnabled $buildValidationEnabled `

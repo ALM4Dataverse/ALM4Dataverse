@@ -143,6 +143,7 @@ stages:
                   displayName: 'Connect and Run Deployment Script from Artifacts'
                   workingDirectory: '$(Pipeline.Workspace)/build/artifacts'
                   env:
+                    ALM_ENVIRONMENT_NAME: ${{ parameters.environmentName }}
                     ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
                       AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
                       AZURE_TENANT_ID: $(AZURE_TENANT_ID)

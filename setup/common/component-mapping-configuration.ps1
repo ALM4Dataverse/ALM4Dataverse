@@ -37,7 +37,7 @@ function ConvertTo-SetupSolutionConfigEntry {
     .SYNOPSIS
         Converts selected Dataverse solution records into editable config entries.
     .DESCRIPTION
-        Keeps existing mappings, Code App paths and custom solution settings when a
+        Keeps existing mappings, Code App and Code Site paths and custom solution settings when a
         solution selection is refreshed. Dataverse discovery metadata is retained in
         the returned object only and is ignored by the config writer.
     #>
@@ -86,16 +86,53 @@ function ConvertTo-SetupSolutionConfigEntry {
     return @($entries.ToArray())
 }
 
+function Get-SetupCodeSiteRecord {
+    <#
+    .SYNOPSIS
+        Lists the Power Pages code sites (single-page-application sites) in an environment.
+    .DESCRIPTION
+        Code sites exist only in the enhanced data model, so they are rows of the
+        powerpagesite table whose powerpagesitetype is 2 (0 is a default template
+        site). Querying the table once and matching solution components by id avoids
+        hard-coding the solutioncomponent type number, which Microsoft does not publish
+        for this table. An environment without the table returns an empty result.
+    .OUTPUTS
+        A hashtable keyed by lower-case site id whose values hold Id and Name.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)]$Connection)
+
+    $sites = @{}
+    try {
+        $rows = @(Get-DataverseRecord -Connection $Connection -TableName 'powerpagesite' -Columns @('powerpagesiteid', 'name', 'powerpagesitetype'))
+    }
+    catch {
+        Write-Verbose "Power Pages sites are unavailable in this environment: $($_.Exception.Message)"
+        return $sites
+    }
+    foreach ($row in $rows) {
+        if ([int](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'powerpagesitetype') -ne 2) { continue }
+        $siteId = ([string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'powerpagesiteid')).ToLowerInvariant()
+        $siteName = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'name')
+        if ([string]::IsNullOrWhiteSpace($siteId) -or [string]::IsNullOrWhiteSpace($siteName)) { continue }
+        $sites[$siteId] = [pscustomobject]@{ Id = $siteId; Name = $siteName }
+    }
+    return $sites
+}
+
 function Get-SetupSolutionComponentCandidate {
     <#
     .SYNOPSIS
-        Discovers plug-in assemblies, Code Apps and complex web resources.
+        Discovers plug-in assemblies, Code Apps, Power Pages code sites and complex web resources.
     .DESCRIPTION
         Uses solutioncomponent root records and resolves only the component tables
         needed by the setup editor. Web resources are grouped by their repository-like
-        path prefix so a bundle can be mapped with one Folder directive. Components
-        that are not represented by the current Dataverse version are ignored rather
-        than guessed from unrelated metadata.
+        path prefix so a bundle can be mapped with one Folder directive. Power Pages
+        code sites are the solution components whose id is a powerpagesite row with
+        powerpagesitetype 2 (see Get-SetupCodeSiteRecord). Components that are not
+        represented by the current Dataverse version are ignored rather than guessed
+        from unrelated metadata.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -106,6 +143,7 @@ function Get-SetupSolutionComponentCandidate {
 
     $candidates = [System.Collections.Generic.List[object]]::new()
     $webResourceDetails = [System.Collections.Generic.List[object]]::new()
+    $codeSiteRecords = $null
 
     foreach ($solution in @($SolutionRecords)) {
         $solutionId = Get-SetupComponentSolutionId -Solution $solution
@@ -226,6 +264,25 @@ function Get-SetupSolutionComponentCandidate {
                             ResourceType = $resourceType
                         })
                 }
+                default {
+                    # Any other component may be a Power Pages site; the site table is read lazily once.
+                    if ($null -eq $codeSiteRecords) { $codeSiteRecords = Get-SetupCodeSiteRecord -Connection $Connection }
+                    $codeSite = $codeSiteRecords[$objectId.ToLowerInvariant()]
+                    if ($null -eq $codeSite) { continue }
+                    $candidates.Add([pscustomobject]@{
+                            Id                 = $objectId
+                            SolutionId         = $solutionId
+                            SolutionName       = $solutionName
+                            Kind               = 'Code Site'
+                            Name               = $codeSite.Name
+                            DisplayName        = $codeSite.Name
+                            Destination        = ''
+                            MatchTokens        = @($codeSite.Name)
+                            ComponentType      = $componentType
+                            IsMapped           = $false
+                            Mapping            = $null
+                        })
+                }
             }
         }
 
@@ -301,7 +358,7 @@ function Get-SetupSolutionComponentCandidateFromEnvironment {
     }
 
     try {
-        return @(Invoke-WithSpectreStatus -Status 'Discovering plug-ins, Code Apps and web resources...' -ScriptBlock {
+        return @(Invoke-WithSpectreStatus -Status 'Discovering plug-ins, Code Apps, Code Sites and web resources...' -ScriptBlock {
                 Get-SetupSolutionComponentCandidate -Connection $connection -SolutionRecords $SolutionRecords
             })
     }
@@ -346,7 +403,10 @@ function Get-SetupComponentRelativePath {
 function Get-SetupConfiguredSourcePath {
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter()][AllowEmptyCollection()][object[]]$Solutions = @())
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$ClassicPowerPagesSites = @()
+    )
 
     $paths = [System.Collections.Generic.List[string]]::new()
     foreach ($solution in @($Solutions)) {
@@ -362,6 +422,18 @@ function Get-SetupConfiguredSourcePath {
                 $paths.Add($path.Replace('\', '/'))
             }
         }
+        foreach ($codeSite in @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeSites'))) {
+            $path = [string]$codeSite
+            if (-not [string]::IsNullOrWhiteSpace($path) -and -not [System.IO.Path]::IsPathRooted($path)) {
+                $paths.Add($path.Replace('\', '/'))
+            }
+        }
+    }
+    foreach ($classicSite in @($ClassicPowerPagesSites)) {
+        $path = [string](Get-OptionalObjectPropertyValue -InputObject $classicSite -PropertyName 'path')
+        if (-not [string]::IsNullOrWhiteSpace($path) -and -not [System.IO.Path]::IsPathRooted($path)) {
+            $paths.Add($path.Replace('\', '/'))
+        }
     }
     return @($paths.ToArray() | Sort-Object -Unique)
 }
@@ -371,10 +443,11 @@ function Save-SetupConfiguredSourcePath {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
-        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @()
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$ClassicPowerPagesSites = @()
     )
 
-    $sourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions)
+    $sourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
     if ($sourcePaths.Count -eq 0) { return $null }
     $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $preservationRoot -Force | Out-Null
@@ -461,6 +534,7 @@ function Get-SetupRepositoryPathEntry {
         if ($item.PSIsContainer) {
             if (@(Get-ChildItem -LiteralPath $item.FullName -Filter '*.csproj' -File -ErrorAction SilentlyContinue).Count -gt 0) { $markers.Add('project') }
             if (Test-Path -LiteralPath (Join-Path $item.FullName 'power.config.json')) { $markers.Add('Code App') }
+            if (Test-Path -LiteralPath (Join-Path $item.FullName 'powerpages.config.json')) { $markers.Add('Code Site') }
             if (Test-Path -LiteralPath (Join-Path $item.FullName 'package.json')) { $markers.Add('npm') }
         }
         $entries.Add([pscustomobject]@{
@@ -581,7 +655,7 @@ function Select-SetupRepositoryPath {
 
         Write-Section -Message "$Title - $pathLabel" -GuidanceLines @(
             'Choose a folder to open it, or use the current folder.'
-            'Markers identify projects, Code Apps and npm packages.'
+            'Markers identify projects, Code Apps, Code Sites and npm packages.'
             'Refresh rescans the working tree; remote refresh is fast-forward only and never overwrites local changes.'
         ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
 
@@ -710,6 +784,10 @@ function Get-SetupComponentMappingItem {
         for ($codeAppIndex = 0; $codeAppIndex -lt $codeApps.Count; $codeAppIndex++) {
             $items.Add([pscustomobject]@{ Kind = 'Code App'; SolutionIndex = $solutionIndex; ItemIndex = $codeAppIndex; SolutionName = $solutionName; Value = [string]$codeApps[$codeAppIndex] })
         }
+        $codeSites = @((Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'codeSites') | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_) })
+        for ($codeSiteIndex = 0; $codeSiteIndex -lt $codeSites.Count; $codeSiteIndex++) {
+            $items.Add([pscustomobject]@{ Kind = 'Code Site'; SolutionIndex = $solutionIndex; ItemIndex = $codeSiteIndex; SolutionName = $solutionName; Value = [string]$codeSites[$codeSiteIndex] })
+        }
     }
     return @($items.ToArray())
 }
@@ -719,8 +797,8 @@ function Get-SetupComponentMappingMenuItems {
     .SYNOPSIS
         Creates selectable entries for configured component mappings and add actions.
     .DESCRIPTION
-        Lists each configured mapping or Code App with a type icon, then appends the
-        custom mapping and Code App add actions. Selecting an entry opens its focused
+        Lists each configured mapping, Code App or Code Site with a type icon, then appends the
+        custom mapping, Code App and Code Site add actions. Selecting an entry opens its focused
         editor; each add entry starts the matching add flow directly.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured component mappings collection.')]
@@ -733,8 +811,8 @@ function Get-SetupComponentMappingMenuItems {
     $SolutionEntries = @($SolutionEntries | Where-Object { $null -ne $_ })
     $menuItems = @()
     foreach ($item in @(Get-SetupComponentMappingItem -SolutionEntries $SolutionEntries)) {
-        $label = if ($item.Kind -eq 'Code App') {
-            "Code App: $($item.Value) ($($item.SolutionName))"
+        $label = if ($item.Kind -in @('Code App', 'Code Site')) {
+            "$($item.Kind): $($item.Value) ($($item.SolutionName))"
         }
         else {
             "Mapping: $($item.Value.source) -> $($item.Value.destination) ($($item.SolutionName))"
@@ -742,7 +820,7 @@ function Get-SetupComponentMappingMenuItems {
         $menuItems += [pscustomobject]@{
             Label  = $label
             Depth  = 1
-            Icon   = if ($item.Kind -eq 'Code App') { 'codeapp' } else { 'mapping' }
+            Icon   = switch ($item.Kind) { 'Code App' { 'codeapp' } 'Code Site' { 'codesite' } default { 'mapping' } }
             Target = [pscustomobject]@{
                 Kind         = $item.Kind
                 SolutionName = $item.SolutionName
@@ -762,6 +840,12 @@ function Get-SetupComponentMappingMenuItems {
         Depth  = 1
         Icon   = 'plus'
         Target = [pscustomobject]@{ Kind = 'AddCodeApp' }
+    }
+    $menuItems += [pscustomobject]@{
+        Label  = 'Add a Code Site'
+        Depth  = 1
+        Icon   = 'plus'
+        Target = [pscustomobject]@{ Kind = 'AddCodeSite' }
     }
     return @($menuItems)
 }
@@ -789,6 +873,26 @@ function Test-SetupComponentCandidateMapping {
                 continue
             }
             if ([string]$powerConfig.appDisplayName -ieq [string]$Candidate.DisplayName) {
+                return [pscustomobject]@{ IsMapped = $true; Value = $path }
+            }
+        }
+        return [pscustomobject]@{ IsMapped = $false; Value = $null }
+    }
+
+    if ($Candidate.Kind -eq 'Code Site') {
+        # A project belongs to the site when its powerpages.config.json siteName is the site's name.
+        foreach ($configuredPath in @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeSites')) {
+            $path = [string]$configuredPath
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            $siteConfigPath = Join-Path (Join-Path $RepositoryRoot $path) 'powerpages.config.json'
+            if (-not (Test-Path -LiteralPath $siteConfigPath -PathType Leaf)) { continue }
+            try {
+                $siteConfig = Get-Content -LiteralPath $siteConfigPath -Raw | ConvertFrom-Json
+            }
+            catch {
+                continue
+            }
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $siteConfig -PropertyName 'siteName') -ieq [string]$Candidate.DisplayName) {
                 return [pscustomobject]@{ IsMapped = $true; Value = $path }
             }
         }
@@ -965,7 +1069,7 @@ function Show-SetupComponentMappingTable {
     }
 
     if (@($Statuses).Count -eq 0) {
-        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No plug-ins, Code Apps or complex web resources were discovered.[/]')
+        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No plug-ins, Code Apps, Code Sites or complex web resources were discovered.[/]')
         return
     }
     $table = New-SpectreTable -Columns @('Solution', 'Component', 'Kind', 'Status', 'Source', 'Destination')
@@ -1222,12 +1326,55 @@ function Read-SetupCodeAppPath {
     return $path
 }
 
+function Read-SetupCodeSitePath {
+    <#
+    .SYNOPSIS
+        Chooses and validates a Power Pages code site project folder.
+    .DESCRIPTION
+        A code site project holds powerpages.config.json (siteName and compiledPath), a
+        package.json and an npm lock file, because BUILD runs npm ci and npm run build.
+        Throws when a required file is missing so the editor can keep the existing value.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RepositoryBranch,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    $path = Read-SetupComponentSourcePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title $Title -InitialRelativePath $InitialRelativePath -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+    if ($null -eq $path) { return $null }
+    $fullPath = Join-Path $RepositoryRoot $path
+    foreach ($requiredFile in @('powerpages.config.json', 'package.json')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $fullPath $requiredFile) -PathType Leaf)) {
+            throw "Code Site folder '$path' must contain '$requiredFile'."
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $fullPath 'package-lock.json') -PathType Leaf) -and
+        -not (Test-Path -LiteralPath (Join-Path $fullPath 'npm-shrinkwrap.json') -PathType Leaf)) {
+        throw "Code Site folder '$path' must contain package-lock.json or npm-shrinkwrap.json."
+    }
+    return $path
+}
+
 function Add-SetupComponentMappingToSolution {
     param([Parameter(Mandatory)]$Solution, [Parameter(Mandatory)]$Mapping)
     # A missing property yields $null, and @($null) has one element, which would write a
     # $null entry into alm-config.psd1 that later build stages reject.
     $mappings = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'mappings' | Where-Object { $null -ne $_ })
     $Solution['mappings'] = @($mappings) + @($Mapping)
+}
+
+function Add-SetupCodeSiteToSolution {
+    param([Parameter(Mandatory)]$Solution, [Parameter(Mandatory)][string]$Path)
+    $codeSites = @(Get-OptionalObjectPropertyValue -InputObject $Solution -PropertyName 'codeSites' | Where-Object { $null -ne $_ })
+    if (@($codeSites | Where-Object { [string]$_ -ieq $Path }).Count -eq 0) {
+        $Solution['codeSites'] = @($codeSites) + @($Path)
+    }
 }
 
 function Add-SetupCodeAppToSolution {
@@ -1241,7 +1388,7 @@ function Add-SetupCodeAppToSolution {
 function Invoke-SetupComponentMappingEditor {
     <#
     .SYNOPSIS
-        Edits optional mappings and Code App paths for selected solutions.
+        Edits optional mappings, Code App paths and Code Site paths for selected solutions.
     .DESCRIPTION
         Returns a component mapping result with editable solution entries and the
         latest discovery candidates. InitialEditTarget opens one configured item or
@@ -1279,6 +1426,16 @@ function Invoke-SetupComponentMappingEditor {
             return $null
         }
     }
+    $readCodeSitePath = {
+        param([string]$Title, [string]$InitialRelativePath)
+        try {
+            return Read-SetupCodeSitePath -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -Title $Title -InitialRelativePath $InitialRelativePath -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+        }
+        catch {
+            Write-Host "$($_.Exception.Message) The Code Site stays unchanged; choose the folder again when it is ready." -ForegroundColor Yellow
+            return $null
+        }
+    }
     $readCodeAppPublishMethod = {
         param([string]$Title, [string]$CurrentMethod)
         $methodArguments = @{
@@ -1299,10 +1456,10 @@ function Invoke-SetupComponentMappingEditor {
         $focusedEditItem = $null
         if ($null -ne $pendingTarget) {
             $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
-            if ($targetKind -in @('AddMapping', 'AddCodeApp')) {
+            if ($targetKind -in @('AddMapping', 'AddCodeApp', 'AddCodeSite')) {
                 $focusedAction = [pscustomobject]@{ Kind = $targetKind }
             }
-            elseif ($targetKind -in @('Mapping', 'Code App')) {
+            elseif ($targetKind -in @('Mapping', 'Code App', 'Code Site')) {
                 $targetSolutionName = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'SolutionName')
                 $targetItemIndex = [int](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'ItemIndex')
                 $focusedEditItem = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions) |
@@ -1319,7 +1476,7 @@ function Invoke-SetupComponentMappingEditor {
             $pendingTarget = $null
         }
 
-        Write-Section -Message 'Configure plug-ins, Code Apps and web resources' -GuidanceLines @(
+        Write-Section -Message 'Configure plug-ins, Code Apps, Code Sites and web resources' -GuidanceLines @(
             'This optional step maps source-controlled files into the selected solutions.',
             'A warning remains on the main menu when a suitable discovered component is not mapped.',
             'Use Refresh when files or solution components are added while setup is running.'
@@ -1338,6 +1495,8 @@ function Invoke-SetupComponentMappingEditor {
         $actions.Add([pscustomobject]@{ Kind = 'AddMapping' })
         $items.Add('Add a Code App')
         $actions.Add([pscustomobject]@{ Kind = 'AddCodeApp' })
+        $items.Add('Add a Code Site')
+        $actions.Add([pscustomobject]@{ Kind = 'AddCodeSite' })
         $configuredItems = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions)
         if ($configuredItems.Count -gt 0) {
             $items.Add('Edit a configured mapping')
@@ -1377,6 +1536,13 @@ function Invoke-SetupComponentMappingEditor {
                         $changed = $true
                     }
                 }
+                elseif ($candidate.Kind -eq 'Code Site') {
+                    $path = & $readCodeSitePath -Title "Code Site '$($candidate.DisplayName)'" -InitialRelativePath ''
+                    if ($null -ne $path) {
+                        Add-SetupCodeSiteToSolution -Solution $solution[0] -Path $path
+                        $changed = $true
+                    }
+                }
                 else {
                     $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName $candidate.SolutionName -Candidate $candidate -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                     if ($null -ne $mapping) { Add-SetupComponentMappingToSolution -Solution $solution[0] -Mapping $mapping; $changed = $true }
@@ -1402,13 +1568,23 @@ function Invoke-SetupComponentMappingEditor {
                     $changed = $true
                 }
             }
+            'AddCodeSite' {
+                if (@($currentSolutions).Count -eq 0) { Write-Host 'Select at least one solution before adding a Code Site.' -ForegroundColor Yellow; continue }
+                $solutionIndex = Select-FromMenu -Title 'Solution for the Code Site' -Items @($currentSolutions | ForEach-Object { Get-SetupComponentSolutionName -Solution $_ })
+                if ($null -eq $solutionIndex) { continue }
+                $path = & $readCodeSitePath -Title 'Code Site' -InitialRelativePath ''
+                if ($null -ne $path) {
+                    Add-SetupCodeSiteToSolution -Solution $currentSolutions[$solutionIndex] -Path $path
+                    $changed = $true
+                }
+            }
             'Edit' {
                 if ($null -ne $focusedEditItem) {
                     $item = $focusedEditItem
                 }
                 else {
                     $labels = @($configuredItems | ForEach-Object {
-                            if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" }
+                            if ($_.Kind -in @('Code App', 'Code Site')) { "$($_.Kind): $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" }
                         })
                     $editIndex = Select-FromMenu -Title 'Select a configured component' -Items $labels
                     if ($null -eq $editIndex) { continue }
@@ -1424,20 +1600,28 @@ function Invoke-SetupComponentMappingEditor {
                         if ($null -ne $publishMethod) { $solution['codeAppPublishMethod'] = @('solution', 'pac')[$publishMethod]; $changed = $true }
                     }
                 }
+                elseif ($item.Kind -eq 'Code Site') {
+                    $path = & $readCodeSitePath -Title "Code Site '$($item.Value)'" -InitialRelativePath ([string]$item.Value)
+                    if ($null -ne $path) {
+                        $codeSites = @($solution.codeSites); $codeSites[$item.ItemIndex] = $path; $solution['codeSites'] = $codeSites; $changed = $true
+                    }
+                }
                 else {
                     $mapping = Read-SetupComponentMapping -RepositoryRoot $RepositoryRoot -RepositoryBranch $RepositoryBranch -SolutionName $item.SolutionName -ExistingMapping $item.Value -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                     if ($null -ne $mapping) { $mappings = @($solution.mappings); $mappings[$item.ItemIndex] = $mapping; $solution['mappings'] = $mappings; $changed = $true }
                 }
             }
             'Remove' {
-                $labels = @($configuredItems | ForEach-Object { if ($_.Kind -eq 'Code App') { "Code App: $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" } })
+                $labels = @($configuredItems | ForEach-Object { if ($_.Kind -in @('Code App', 'Code Site')) { "$($_.Kind): $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" } })
                 $removeIndex = Select-FromMenu -Title 'Select a configured component to remove' -Items $labels
                 if ($null -eq $removeIndex) { continue }
                 $item = $configuredItems[$removeIndex]
                 $solution = $currentSolutions[$item.SolutionIndex]
                 $confirm = Read-YesNo -Prompt "Remove this $($item.Kind) from the setup configuration?" -DefaultNo
                 if (-not $confirm) { continue }
-                if ($item.Kind -eq 'Code App') { $solution['codeApps'] = @($solution.codeApps | Where-Object { $_ -ne $item.Value }) } else { $solution['mappings'] = @($solution.mappings | Where-Object { $_ -ne $item.Value }) }
+                if ($item.Kind -eq 'Code App') { $solution['codeApps'] = @($solution.codeApps | Where-Object { $_ -ne $item.Value }) }
+                elseif ($item.Kind -eq 'Code Site') { $solution['codeSites'] = @($solution.codeSites | Where-Object { $_ -ne $item.Value }) }
+                else { $solution['mappings'] = @($solution.mappings | Where-Object { $_ -ne $item.Value }) }
                 $changed = $true
             }
             'Refresh' {

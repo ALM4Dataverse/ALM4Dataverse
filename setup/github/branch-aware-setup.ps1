@@ -157,6 +157,8 @@ function Invoke-GitHubBranchAwareSetup {
             DataJobSettingsChanged = $false
             AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             AssetsAndHooksChanged = $false
+            ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
+            ClassicPowerPagesSitesChanged = $false
             BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             BuildExportTuningChanged = $false
             RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
@@ -1129,6 +1131,46 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             },
             [pscustomobject]@{
+                Name = 'Configure classic Power Pages sites'
+                Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
+                HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
+                IsOptional = $true
+                InputSignature = {
+                    ConvertTo-SetupPowerShellDataLiteral -Value @($wizardState.ClassicPowerPagesSites)
+                }
+                Summary = {
+                    Get-SetupClassicPowerPagesSiteSummary -Site @($wizardState.ClassicPowerPagesSites)
+                }
+                Warning = {
+                    Get-SetupClassicPowerPagesSiteWarning -RepositoryRoot $CloneRoot -Site @($wizardState.ClassicPowerPagesSites)
+                }
+                SubItems = {
+                    Get-SetupClassicPowerPagesSiteMenuItems -Site @($wizardState.ClassicPowerPagesSites)
+                }
+                Action = {
+                    param($menuTarget)
+                    $editResult = Invoke-SetupClassicPowerPagesSiteEditor `
+                        -RepositoryRoot $CloneRoot `
+                        -Site @($wizardState.ClassicPowerPagesSites) `
+                        -EnvironmentName @(Get-SetupClassicPowerPagesEnvironmentName -BranchState @($wizardState.BranchStates)) `
+                        -EnvironmentUrl (Get-SetupClassicPowerPagesSiteDevEnvironmentUrl -SolutionData $wizardState.SolutionResult -BranchState @($wizardState.BranchStates)) `
+                        -TenantId $TenantId `
+                        -RepositoryBranch $DefaultBranch `
+                        -HelpDocRelativePath 'docs/setup/classic-power-pages.md' `
+                        -HelpRef $ALM4DataverseRef `
+                        -InitialEditTarget $menuTarget
+                    if ($null -eq $editResult) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.ClassicPowerPagesSites = @($editResult.Site)
+                    $wizardState.ClassicPowerPagesSitesChanged = [bool]$wizardState.ClassicPowerPagesSitesChanged -or [bool]$editResult.Changed
+                    if (@($editResult.Issues).Count -gt 0) {
+                        Write-Host "Fix $(@($editResult.Issues).Count) classic Power Pages site error(s) before applying changes." -ForegroundColor Yellow
+                    }
+                }
+            },
+            [pscustomobject]@{
                 Name = 'Advanced'
                 Help = Get-SetupStepHelpText -Name 'Advanced'
                 HelpDocRelativePath = 'docs/config/github-secrets.md'
@@ -1302,6 +1344,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
                         -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                         -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
+                        -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
                         -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                         -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                         -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
@@ -1368,6 +1411,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
+                            'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
                             'Runtime dependencies'    = "$(Get-SetupRuntimeDependencySummary -Configuration $wizardState.RuntimeDependencies -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.RuntimeDependenciesChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Infrastructure modules'  = "$(@($wizardState.Modules.Modules).Count) module(s)$(if ($wizardState.ModulesChanged) { ' (changed)' } else { '' })"
                             'Build and export tuning' = "$(Get-SetupBuildExportTuningSummary -Settings $wizardState.BuildExportTuning)$(if ($wizardState.BuildExportTuningChanged) { ' (changed)' } else { ' (unchanged)' })"

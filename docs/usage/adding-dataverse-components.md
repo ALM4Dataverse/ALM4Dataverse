@@ -289,3 +289,22 @@ The solution-package default avoids this broader permission requirement. See
 [solution settings](../config/alm-config.md#solutions) for details and
 [Node.js for Code Apps](../config/alm-config.md#nodejs-for-code-apps) for version
 selection and conditional installation.
+
+## Power Pages sites
+
+Two kinds of Power Pages content are supported besides what travels in solutions.
+
+- **Classic sites** (content stored as a folder of files, with the standard or enhanced
+  data model) are listed in `classicPowerPagesSites`. EXPORT downloads each site with
+  `pac pages download`, BUILD packs the folder, and DEPLOY runs `pac pages upload` using
+  a deployment profile chosen for the target environment. Commit the site folder,
+  including `.portalconfig/manifest.yml` and the development environment's `.portalconfig/*-manifest.yml`, so
+  deletions you make in development reach the other environments. See
+  [Classic Power Pages sites](../config/alm-config.md#classic-power-pages-sites) for the
+  format, per-environment profiles and the delete-and-export workflow.
+- **Code sites** (single-page applications) are listed in a solution's `codeSites`
+  setting and are built with npm and uploaded with `pac pages upload-code-site`. See
+  [Power Pages code sites](../config/alm-config.md#power-pages-code-sites).
+
+Interactive setup can discover both from the development environment in the optional
+component-mappings step.

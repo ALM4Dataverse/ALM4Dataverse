@@ -1052,6 +1052,52 @@ foreach ($solution in $config.solutions) {
     }
 }
 
+$builtCodeSites = @{}
+foreach ($solution in $config.solutions) {
+    foreach ($codeSitePath in (Get-SolutionCodeSitePath -Solution $solution -BaseDirectory $SourceDirectory)) {
+        if ($builtCodeSites.ContainsKey($codeSitePath)) {
+            continue
+        }
+        $builtCodeSites[$codeSitePath] = $true
+
+        if (-not (Test-Path -LiteralPath (Join-Path $codeSitePath 'package.json') -PathType Leaf)) {
+            throw "Code site '$codeSitePath' must contain package.json to run its build."
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $codeSitePath 'package-lock.json') -PathType Leaf) -and
+            -not (Test-Path -LiteralPath (Join-Path $codeSitePath 'npm-shrinkwrap.json') -PathType Leaf)) {
+            throw "Code site '$codeSitePath' must contain package-lock.json or npm-shrinkwrap.json so its dependencies can be installed reproducibly."
+        }
+        $null = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath -AllowMissingOutput
+
+        $npm = Get-Command npm -ErrorAction SilentlyContinue
+        if (-not $npm) {
+            throw "npm is required to build code site '$codeSitePath'. Run installdependencies.ps1 -ForBuild to install the configured Node.js version."
+        }
+
+        Write-Host "##[group]Building Power Pages code site: $codeSitePath"
+        Push-Location -LiteralPath $codeSitePath
+        try {
+            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('ci')
+            Invoke-CheckedNativeCommand -Command $npm.Source -Arguments @('run', 'build')
+            $null = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath
+        }
+        finally {
+            Pop-Location
+            Write-Host "##[endgroup]"
+        }
+    }
+}
+
+# Fail before packing when a classic site folder or deployment profile mapping is invalid.
+foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDirectory $SourceDirectory)) {
+    foreach ($mappedProfile in $classicSite.DeploymentProfiles.Values) {
+        $profileFile = Join-Path (Join-Path $classicSite.Path 'deployment-profiles') "$mappedProfile.deployment.yml"
+        if (-not (Test-Path -LiteralPath $profileFile -PathType Leaf)) {
+            throw "classicPowerPagesSites '$($classicSite.Name)' maps to deployment profile '$mappedProfile', but $($classicSite.RelativePath)/deployment-profiles/$mappedProfile.deployment.yml was not found."
+        }
+    }
+}
+
 if (@($config.modules).Count -gt 0) {
     Write-Host "##[section]Validating infrastructure modules"
     Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
@@ -1393,6 +1439,34 @@ foreach ($solution in $config.solutions) {
             Copy-Item -LiteralPath $file.FilePath -Destination $artifactFilePath -Force
         }
     }
+}
+Write-Host "##[endgroup]"
+
+Write-Host "##[group]Copying Power Pages code sites"
+foreach ($solution in $config.solutions) {
+    foreach ($codeSitePath in (Get-SolutionCodeSitePath -Solution $solution -BaseDirectory $SourceDirectory)) {
+        $relativePath = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceDirectory), $codeSitePath)
+        $destinationPath = Join-Path $ArtifactStagingDirectory $relativePath
+        $siteManifest = Get-CodeSiteRuntimeManifest -CodeSitePath $codeSitePath
+        Write-Host "Copying code site '$($siteManifest.SiteName)' for solution '$($solution.name)': $relativePath"
+        if (Test-Path -LiteralPath $destinationPath) {
+            Remove-Item -LiteralPath $destinationPath -Recurse -Force
+        }
+        New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
+        Copy-Item -LiteralPath $siteManifest.ConfigPath -Destination (Join-Path $destinationPath 'powerpages.config.json') -Force
+        foreach ($file in $siteManifest.CompiledFiles) {
+            $artifactFilePath = Join-Path (Join-Path $destinationPath $siteManifest.CompiledPath) $file.RelativePath
+            New-Item -ItemType Directory -Path (Split-Path -Parent $artifactFilePath) -Force | Out-Null
+            Copy-Item -LiteralPath $file.FilePath -Destination $artifactFilePath -Force
+        }
+    }
+}
+Write-Host "##[endgroup]"
+
+Write-Host "##[group]Copying classic Power Pages sites"
+foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDirectory $SourceDirectory)) {
+    Write-Host "Copying classic Power Pages site '$($classicSite.Name)': $($classicSite.RelativePath)"
+    Copy-ClassicPowerPagesSiteContent -SourcePath $classicSite.Path -DestinationPath (Join-Path $ArtifactStagingDirectory $classicSite.RelativePath)
 }
 Write-Host "##[endgroup]"
 

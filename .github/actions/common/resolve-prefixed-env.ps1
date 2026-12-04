@@ -63,7 +63,10 @@ $aliasTargets = @{
 }
 
 $derivedPrefix = Get-PrefixFromEnvironment $env:RESOLVED_ENVIRONMENT_NAME
-$prefixCandidates = @()
+# deploy.ps1 selects per-environment Power Pages deployment profiles by this name.
+if (-not [string]::IsNullOrWhiteSpace($env:RESOLVED_ENVIRONMENT_NAME)) {
+    Write-GitHubEnv -name 'ALM_ENVIRONMENT_NAME' -value $env:RESOLVED_ENVIRONMENT_NAME.Trim()
+}$prefixCandidates = @()
 if (-not [string]::IsNullOrWhiteSpace($derivedPrefix)) {
     $prefixCandidates = @($derivedPrefix)
 }

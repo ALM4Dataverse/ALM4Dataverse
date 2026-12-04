@@ -166,7 +166,8 @@ the relevant guide:
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Organization and Power Platform settings | [Settings](configuration-settings.md) |
-| Plug-ins, Code Apps or web resources | [Component mappings](component-mappings.md) |
+| Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
+| Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |
 | Configuration data | [Data](data-configuration.md) |
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |

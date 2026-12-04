@@ -32,6 +32,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
         'assets'                           = 'Managed'
+        'classicPowerPagesSites'           = 'Managed'
         'hooks'                            = 'Managed'
         'organizationSettings'             = 'Managed'
         'postDeployOrganizationSettings'   = 'Managed'
@@ -65,7 +66,8 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
     return [ordered]@{
         'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
-        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
+        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
+        'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
         'modules'                     = @('type', 'source', 'path', 'parameters')
@@ -236,6 +238,23 @@ function Get-SetupConfigurationOwnership {
                             -Path "data[$entryName].$property" `
                             -Status 'Preserved' `
                             -Description 'Unknown data entry property. Setup reports it and preserves it.'))
+            }
+        }
+    }
+
+    if ($Configuration.Contains('classicPowerPagesSites') -and $Configuration.classicPowerPagesSites -is [System.Collections.IEnumerable] -and $Configuration.classicPowerPagesSites -isnot [System.Collections.IDictionary]) {
+        $siteIndex = 0
+        foreach ($site in @($Configuration.classicPowerPagesSites)) {
+            $siteIndex++
+            if ($site -isnot [System.Collections.IDictionary]) { continue }
+            $siteName = [string](Get-OptionalObjectPropertyValue -InputObject $site -PropertyName 'name')
+            if ([string]::IsNullOrWhiteSpace($siteName)) { $siteName = "#$siteIndex" }
+            foreach ($property in @($site.Keys | Sort-Object)) {
+                if ([string]$property -in $nested['classicPowerPagesSites']) { continue }
+                $records.Add((Get-SetupConfigurationOwnershipMember `
+                            -Path "classicPowerPagesSites[$siteName].$property" `
+                            -Status 'Preserved' `
+                            -Description 'Unknown classic Power Pages site property. Setup reports it and preserves it.'))
             }
         }
     }
