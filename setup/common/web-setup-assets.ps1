@@ -353,6 +353,15 @@ body {
   padding: 20px clamp(16px, 3vw, 32px) 32px;
 }
 
+/* The launcher supplies the product header when the wizard is embedded. */
+:root.embedded .shell-header {
+  display: none;
+}
+
+:root.embedded .shell {
+  padding-top: 16px;
+}
+
 .shell-header {
   display: flex;
   align-items: center;
@@ -2533,6 +2542,126 @@ $script:SetupWebUiJavaScript = @'
   var toastTimer = null;
   var completionAcknowledged = false;
 
+  var embedded = window.parent !== window;
+  if (embedded) {
+    document.documentElement.classList.add('embedded');
+  }
+  var embeddedSource = 'alm4dataverse-setup';
+  var embeddedVersion = 1;
+  var embeddedCompletionPosted = false;
+
+  function postToLauncher(type, payload) {
+    if (!embedded) {
+      return;
+    }
+    var message = { source: embeddedSource, version: embeddedVersion, type: type };
+    if (payload) {
+      Object.keys(payload).forEach(function (key) {
+        message[key] = payload[key];
+      });
+    }
+    window.parent.postMessage(message, '*');
+  }
+
+  function openExternal(url) {
+    if (!url) {
+      return;
+    }
+    var parsed;
+    try {
+      parsed = new URL(url, window.location.href);
+    } catch (error) {
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return;
+    }
+    if (embedded) {
+      postToLauncher('open-url', { url: parsed.toString() });
+    } else {
+      window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+    }
+  }
+
+  function embeddedProvider(state) {
+    return String(state && state.app ? state.app : '').toLowerCase().indexOf('azure') === 0 ? 'azdo' : 'github';
+  }
+
+  function embeddedSummary(prompt) {
+    if (!prompt) {
+      return null;
+    }
+    var values = [];
+    asArray(prompt.summary).forEach(function (item) {
+      if (!item) {
+        return;
+      }
+      var label = item.label || '';
+      var value = item.value || '';
+      if (label) {
+        values.push(label + ': ' + value);
+      } else if (value) {
+        values.push(String(value));
+      }
+    });
+    var summary = values.join('; ') || prompt.heading || null;
+    if (summary && summary.length > 2000) {
+      summary = summary.slice(0, 2000);
+    }
+    return summary;
+  }
+
+  function publishEmbeddedState(state, prompt) {
+    if (!embedded) {
+      return;
+    }
+    postToLauncher('state', {
+      state: {
+        finished: !!state.finished,
+        provider: embeddedProvider(state),
+        section: state.section || '',
+        title: state.title || '',
+        repository: state.repository || ''
+      }
+    });
+    if (state.finished && !embeddedCompletionPosted && prompt && prompt.kind === 'complete') {
+      embeddedCompletionPosted = true;
+      postToLauncher('finished', {
+        result: {
+          repositoryUrl: state.repositoryUrl || null,
+          provider: embeddedProvider(state),
+          applied: true,
+          summary: embeddedSummary(prompt)
+        }
+      });
+    }
+  }
+
+  if (embedded) {
+    document.addEventListener('click', function (event) {
+      var element = event.target instanceof Element ? event.target.closest('a[target="_blank"]') : null;
+      if (!element) {
+        return;
+      }
+      event.preventDefault();
+      openExternal(element.href);
+    }, true);
+
+    window.addEventListener('message', function (event) {
+      var data = event.data;
+      if (!data || data.source !== 'pptb-alm4dataverse-setup' || data.version !== 1 || data.type !== 'theme') {
+        return;
+      }
+      if (data.theme === 'light' || data.theme === 'dark') {
+        applyTheme(data.theme);
+      }
+    });
+
+    window.setInterval(function () {
+      postToLauncher('heartbeat', { at: new Date().toISOString() });
+    }, 10000);
+  }
+
   function applyTheme(theme) {
     if (theme === 'dark') {
       document.documentElement.setAttribute('data-theme', 'dark');
@@ -2791,6 +2920,8 @@ $script:SetupWebUiJavaScript = @'
     if (state.finished) {
       stopPolling();
     }
+
+    publishEmbeddedState(state, prompt);
   }
 
   function renderActivity(entries) {

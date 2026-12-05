@@ -35,6 +35,9 @@ page cannot be reached or the terminal is preferred.
 .PARAMETER NoBrowser
 Starts browser setup without launching a browser, for example when controlling the
 local setup page through automation.
+.PARAMETER Port
+Optional fixed loopback port for the browser setup. Zero chooses an available port.
+Use a fixed port when a launcher or firewall needs a predictable address.
 .PARAMETER Web
 Deprecated. Setup opens the browser setup by default, so this switch changes
 nothing; use Console to force the console menu.
@@ -75,6 +78,10 @@ param(
 
     [Parameter()]
     [switch]$NoBrowser,
+
+    [Parameter()]
+    [ValidateRange(0, 65535)]
+    [int]$Port = 0,
 
     [Parameter()]
     [switch]$Web,
@@ -200,6 +207,7 @@ if ($webMode) {
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
+            -Port $Port `
             -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {

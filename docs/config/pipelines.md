@@ -208,6 +208,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | --- | --- | --- | --- |
 | `Console` | Switch | Off | Use the console menu instead of the browser setup. A remote shell without a local browser and unattended `-Commit`/`-PreviewOnly` runs already use the console. In Azure Cloud Shell, setup keeps the browser wizard and prints the port to expose through the **Web preview** menu; development containers forward the setup port and print the address to open. Pass `Console` to use the terminal in either environment. |
 | `Web` | Switch | Deprecated | Accepted so existing invocations keep working. Setup opens the browser setup by default; use `Console` to force the console menu. |
+| `Port` | Integer | `0` (automatic) | Optional fixed loopback port for the browser setup. Zero chooses a free port. Supply one when a launcher or firewall needs a predictable address. |
 | `TenantId` | String | Tenant returned by sign-in | Constrain setup's Microsoft sign-in to a tenant GUID or domain. Ignored by GitHub `-ApplyConfig`, which does not sign in to Azure. |
 | `UseDeviceAuthentication` | Switch | Off | Select device-code sign-in instead of opening a separate sign-in browser when setup needs interactive sign-in. Otherwise setup uses browser sign-in when available and device code on hosts without a usable browser. |
 | `ALM4DataverseRef` | String | Embedded release ref | Choose the shared code ref used during setup. Repository-source scripts resolve the local branch/commit, falling back to `stable`. |
@@ -220,6 +221,10 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `OrganizationName` | String | Empty | Azure DevOps only: organization used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline derives it from `System.CollectionUri`. |
 | `ProjectName` | String | Empty | Azure DevOps only: project used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `System.TeamProject`. |
 | `RepositoryName` | String | Empty | Azure DevOps only: application repository used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `Build.Repository.Name`. |
+
+Launchers can start setup and attach to the wizard without copying its tokenized URL. See
+[Launcher integration](../setup/launcher-integration.md) for the handshake, the fixed `Port`
+option and the embedded-wizard messages.
 
 Interactive setup opens a guided wizard in a local browser window. Pass `Console` to
 use the console menu instead. Azure Cloud Shell keeps the wizard and prints the port to
