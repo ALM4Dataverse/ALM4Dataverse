@@ -1102,8 +1102,9 @@ function Get-SetupLauncherStopState {
     }
 }
 
-function Set-SetupPrivateFilePermissions {
+function Set-SetupPrivateFilePermission {
     # Restricts a file to the current user on Windows and Unix-like hosts.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory internal step in an atomic private-file write; confirmation would break the security guarantee.')]
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path)
 
@@ -1137,6 +1138,7 @@ function New-SetupPrivateFile {
     .SYNOPSIS
         Creates an empty file with user-only permissions before anything is written.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory internal step in an atomic private-file write; confirmation would break the security guarantee.')]
     [CmdletBinding()]
     [OutputType([System.IO.FileStream])]
     param([Parameter(Mandatory)][string]$Path)
@@ -1152,7 +1154,7 @@ function New-SetupPrivateFile {
         [System.IO.FileAccess]::Write,
         [System.IO.FileShare]::None)
     try {
-        Set-SetupPrivateFilePermissions -Path $Path
+        Set-SetupPrivateFilePermission -Path $Path
     }
     catch {
         $stream.Dispose()
