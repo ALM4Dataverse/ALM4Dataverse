@@ -347,6 +347,34 @@ function Get-AnalysisRecordField {
     return [pscustomobject]@{ Found = $false; Value = $null }
 }
 
+function Get-AnalysisDataverseRecordUrl {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$EnvironmentUrl = '',
+        [Parameter()][AllowEmptyString()][string]$TableName = '',
+        [Parameter()][AllowNull()][object]$RecordId
+    )
+
+    $recordGuid = [guid]::Empty
+    if ([string]::IsNullOrWhiteSpace($EnvironmentUrl) -or
+        $TableName -notmatch '^[A-Za-z][A-Za-z0-9_]*$' -or
+        -not [guid]::TryParse([string]$RecordId, [ref]$recordGuid)) {
+        return ''
+    }
+
+    $environmentUri = $null
+    if (-not [uri]::TryCreate($EnvironmentUrl, [System.UriKind]::Absolute, [ref]$environmentUri) -or
+        $environmentUri.Scheme -ne 'https') {
+        throw 'A valid HTTPS Dataverse URL is required to create record links.'
+    }
+
+    $uriBuilder = [System.UriBuilder]::new($environmentUri)
+    $uriBuilder.Path = '/main.aspx'
+    $uriBuilder.Query = "pagetype=entityrecord&etn=$([uri]::EscapeDataString($TableName))&id=$($recordGuid.ToString('D'))"
+    return $uriBuilder.Uri.AbsoluteUri
+}
+
 function Get-AnalysisRecordFieldName {
     [OutputType([object[]])]
     [CmdletBinding()]
@@ -690,6 +718,10 @@ function Get-AnalysisDataImpact {
                             Operation      = 'Update'
                             Table          = $entry.TableName
                             Record          = $targetIdentity
+                            RecordUrl       = Get-AnalysisDataverseRecordUrl `
+                                -EnvironmentUrl $env:DATAVERSE_URL `
+                                -TableName $entry.TableName `
+                                -RecordId (Get-AnalysisRecordField -Record $targetMatches[0] -Name 'Id').Value
                             Source          = $entry.Path
                             ChangedColumns  = $changedColumns
                             Reason          = ''
@@ -755,6 +787,10 @@ function Get-AnalysisDataImpact {
                     Operation      = $operation
                     Table          = $entry.TableName
                     Record          = $targetIdentity
+                    RecordUrl       = Get-AnalysisDataverseRecordUrl `
+                        -EnvironmentUrl $env:DATAVERSE_URL `
+                        -TableName $entry.TableName `
+                        -RecordId (Get-AnalysisRecordField -Record $targetMatches[0] -Name 'Id').Value
                     Source          = "$($entry.Path)/deletions"
                     ChangedColumns  = $changedColumns
                     Reason          = ''
@@ -1397,6 +1433,8 @@ function Get-AnalysisComponentLayer {
             $unmanagedLayers.Add([pscustomobject]@{
                     ComponentName = [string]$layer.msdyn_solutioncomponentname
                     LayerName     = $solutionName
+                    TypeId        = [string]$component.componenttype
+                    ComponentId   = $componentId
                 })
         }
     }
@@ -1413,7 +1451,9 @@ function ConvertTo-AnalysisComponentFinding {
     return [pscustomobject]@{
         Kind = $Kind
         Type = [string]$Component.Type
+        TypeId = [string]$Component.Type
         Name = [string]$Component.Name
+        ComponentId = [string]$Component.ObjectId
     }
 }
 
@@ -1784,6 +1824,16 @@ function Get-AnalysisComponentMapping {
         DataverseTable        = $tableName
         PrimaryNameAttribute  = $primaryNameAttribute
         PrimaryIdAttribute    = $primaryIdAttribute
+        ComponentId           = $objectId
+        RecordUrl             = if ($Source -eq 'Live') {
+            Get-AnalysisDataverseRecordUrl `
+                -EnvironmentUrl $env:DATAVERSE_URL `
+                -TableName $tableName `
+                -RecordId $objectId
+        }
+        else {
+            ''
+        }
         MappingSource         = $mappingSource
         MappingStatus         = if (-not [string]::IsNullOrWhiteSpace($tableName) -and -not [string]::IsNullOrWhiteSpace($primaryNameAttribute)) {
             'Mapped'
@@ -1802,6 +1852,18 @@ function ConvertTo-AnalysisMarkdownCell {
     param([Parameter()][AllowEmptyString()][string]$Text = '')
 
     return $Text.Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;').Replace('|', '\|').Replace("`r", ' ').Replace("`n", ' ')
+}
+
+function Get-AnalysisMarkdownRecordLink {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Item)
+
+    $recordUrlProperty = $Item.PSObject.Properties['RecordUrl']
+    if ($null -eq $recordUrlProperty -or [string]::IsNullOrWhiteSpace([string]$recordUrlProperty.Value)) {
+        return '-'
+    }
+    return "[Open in Dataverse]($($recordUrlProperty.Value))"
 }
 
 function Get-AnalysisFindingDescription {
@@ -1891,10 +1953,11 @@ function Get-AnalysisMarkdownSummary {
                 $lines.Add('No differences or advisory drift risks were reported.')
             }
             else {
-                $lines.Add('| Finding | Brief explanation |')
-                $lines.Add('|---|---|')
+                $lines.Add('| Finding | Brief explanation | Target record |')
+                $lines.Add('|---|---|---|')
                 foreach ($finding in $findings) {
-                    $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$finding.Kind)) | $(ConvertTo-AnalysisMarkdownCell (Get-AnalysisFindingDescription -Finding $finding)) |")
+                    $recordLink = Get-AnalysisMarkdownRecordLink -Item $finding
+                    $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$finding.Kind)) | $(ConvertTo-AnalysisMarkdownCell (Get-AnalysisFindingDescription -Finding $finding)) | $recordLink |")
                 }
             }
             $lines.Add('')
@@ -1943,11 +2006,12 @@ function Get-AnalysisMarkdownSummary {
             $lines.Add('No declarative record changes were identified.')
         }
         else {
-            $lines.Add('| Operation | Table | Record | Changed columns | Source | Explanation |')
-            $lines.Add('|---|---|---|---|---|---|')
+            $lines.Add('| Operation | Table | Record | Changed columns | Source | Explanation | Target record |')
+            $lines.Add('|---|---|---|---|---|---|---|')
             foreach ($operation in $dataOperations) {
                 $changedColumns = @($operation.ChangedColumns) -join ', '
-                $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Operation)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Table)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Record)) | $(ConvertTo-AnalysisMarkdownCell $changedColumns) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Source)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Reason)) |")
+                $recordLink = Get-AnalysisMarkdownRecordLink -Item $operation
+                $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Operation)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Table)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Record)) | $(ConvertTo-AnalysisMarkdownCell $changedColumns) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Source)) | $(ConvertTo-AnalysisMarkdownCell ([string]$operation.Reason)) | $recordLink |")
             }
         }
     }
@@ -2060,13 +2124,14 @@ function Get-AnalysisMarkdownSummary {
         $lines.Add('No root components were listed in the available solution manifests.')
     }
     else {
-        $lines.Add('| Solution | Source | Component type | Component | Dataverse table | Record name column | Identity / mapping | Target comparison |')
-        $lines.Add('|---|---|---|---|---|---|---|---|')
+        $lines.Add('| Solution | Source | Component type | Component | Dataverse table | Record name column | Identity / mapping | Target comparison | Target record |')
+        $lines.Add('|---|---|---|---|---|---|---|---|---|')
         foreach ($mapping in $componentMappings) {
             $tableName = if ([string]::IsNullOrWhiteSpace([string]$mapping.DataverseTable)) { 'Not resolved' } else { [string]$mapping.DataverseTable }
             $nameAttribute = if ([string]::IsNullOrWhiteSpace([string]$mapping.PrimaryNameAttribute)) { 'Not resolved' } else { [string]$mapping.PrimaryNameAttribute }
             $coverage = "$($mapping.IdentityStatus); $($mapping.MappingStatus)"
-            $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.Solution)) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.Source)) | $(ConvertTo-AnalysisMarkdownCell ("$($mapping.TypeName) ($($mapping.TypeId))")) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.ComponentName)) | $(ConvertTo-AnalysisMarkdownCell $tableName) | $(ConvertTo-AnalysisMarkdownCell $nameAttribute) | $(ConvertTo-AnalysisMarkdownCell $coverage) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.TargetComparisonStatus)) |")
+            $recordLink = Get-AnalysisMarkdownRecordLink -Item $mapping
+            $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.Solution)) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.Source)) | $(ConvertTo-AnalysisMarkdownCell ("$($mapping.TypeName) ($($mapping.TypeId))")) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.ComponentName)) | $(ConvertTo-AnalysisMarkdownCell $tableName) | $(ConvertTo-AnalysisMarkdownCell $nameAttribute) | $(ConvertTo-AnalysisMarkdownCell $coverage) | $(ConvertTo-AnalysisMarkdownCell ([string]$mapping.TargetComparisonStatus)) | $recordLink |")
         }
     }
     $lines.Add('## Unsupported component types')
@@ -2318,6 +2383,8 @@ try {
                         Kind          = 'UnmanagedLayer'
                         ComponentName = $layer.ComponentName
                         LayerName     = $layer.LayerName
+                        TypeId        = $layer.TypeId
+                        ComponentId   = $layer.ComponentId
                     })
             }
 
@@ -2402,6 +2469,24 @@ try {
             }
             else {
                 $mapping.TargetComparisonStatus = 'Compared'
+            }
+        }
+        $liveRecordUrls = @{}
+        foreach ($mapping in $componentMappings | Where-Object Source -eq 'Live') {
+            if ([string]::IsNullOrWhiteSpace([string]$mapping.ComponentId) -or
+                [string]::IsNullOrWhiteSpace([string]$mapping.RecordUrl)) {
+                continue
+            }
+            $componentKey = "$($mapping.TypeId)|$($mapping.ComponentId.Trim('{}').ToLowerInvariant())"
+            $liveRecordUrls[$componentKey] = [string]$mapping.RecordUrl
+        }
+        foreach ($mapping in $componentMappings | Where-Object Source -ne 'Live') {
+            if ([string]::IsNullOrWhiteSpace([string]$mapping.ComponentId)) {
+                continue
+            }
+            $componentKey = "$($mapping.TypeId)|$($mapping.ComponentId.Trim('{}').ToLowerInvariant())"
+            if ($liveRecordUrls.ContainsKey($componentKey)) {
+                $mapping.RecordUrl = $liveRecordUrls[$componentKey]
             }
         }
         $manifestComponentMappings = @(
@@ -2658,6 +2743,25 @@ try {
         $codeAppImpacts.AddRange([object[]]$codeAppImpact.Operations)
         $unsupportedConfiguredComponents.AddRange([object[]]$codeAppImpact.UnsupportedItems)
 
+        foreach ($finding in (@($confirmedFindings.ToArray()) + @($possibleRisks.ToArray()))) {
+            $componentIdProperty = $finding.PSObject.Properties['ComponentId']
+            $typeIdProperty = $finding.PSObject.Properties['TypeId']
+            if ($null -eq $componentIdProperty -or $null -eq $typeIdProperty -or
+                [string]::IsNullOrWhiteSpace([string]$componentIdProperty.Value)) {
+                continue
+            }
+            $componentKey = "$($typeIdProperty.Value)|$(([string]$componentIdProperty.Value).Trim('{}').ToLowerInvariant())"
+            if ($liveRecordUrls.ContainsKey($componentKey)) {
+                $finding | Add-Member -NotePropertyName RecordUrl -NotePropertyValue $liveRecordUrls[$componentKey]
+            }
+        }
+        foreach ($mapping in $componentMappings) {
+            [void]$mapping.PSObject.Properties.Remove('ComponentId')
+        }
+        foreach ($finding in (@($confirmedFindings.ToArray()) + @($possibleRisks.ToArray()))) {
+            [void]$finding.PSObject.Properties.Remove('ComponentId')
+        }
+
         $solutionReports.Add([pscustomobject]@{
                 Name                    = $solutionName
                 Installed               = ($null -ne $liveSolution)
@@ -2872,6 +2976,7 @@ try {
                         TypeId               = $mapping.TypeId
                         TypeName             = $mapping.TypeName
                         ComponentName        = $mapping.ComponentName
+                        RecordUrl             = $mapping.RecordUrl
                         DataverseTable       = $mapping.DataverseTable
                         PrimaryNameAttribute = $mapping.PrimaryNameAttribute
                         PrimaryIdAttribute   = $mapping.PrimaryIdAttribute

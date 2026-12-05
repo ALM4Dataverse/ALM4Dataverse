@@ -32,11 +32,55 @@ selected pipeline resource artifact.
 ## Before You Deploy
 
 For a read-only comparison of an environment with a prior BUILD and a candidate,
-use the generated `ANALYZE-ENVIRONMENTS` caller. It runs daily across configured
-branch/environment pairs and can be manually run for one pair. Its report includes
-drift against the last successful deployment when available and candidate deployment
-impact; it is advisory and never blocks deployment. See the [environment analysis
-reference](../config/pipelines.md#environment-analysis).
+run `ANALYZE-ENVIRONMENTS` in GitHub Actions or Azure Pipelines. It runs daily and can
+also be started manually for a branch and environment. The report shows differences
+from the last deployment, when available, and changes in the latest successful BUILD.
+It does not change the environment or block deployment. See the
+[environment analysis reference](../config/pipelines.md#environment-analysis).
+
+### Review the Environment Analysis Report
+
+Open the `ANALYZE-ENVIRONMENTS` run in GitHub Actions or Azure Pipelines. To check a
+specific environment before deployment, start a manual run and select its branch and
+environment. The report compares the latest successful BUILD with the BUILD last
+deployed there, if one is recorded.
+
+Read the report in the run summary. Download the `environment-analysis-report` artifact
+for the full JSON report. The report has two main sections:
+
+- **Drift** shows differences between the environment and its last deployed BUILD,
+  such as solution versions, components, and customizations. Without a recorded
+  deployment, the report cannot check drift.
+- **Deployment impact** shows changes the BUILD may make, including solution
+  components, configured data records, settings, environment variables, connection
+  references, Power Pages sites, and Code App files. Data changes show the record
+  identity and changed columns, not the record's other values. Setting values and
+  connection IDs are not shown. Where the target record can be identified, the report
+  links to it in Dataverse. New records do not have a target record to link to.
+
+Check the status and the **Unsupported component types** and **Other configured items
+not fully compared** lists. **Partially assessed** means some items could not be
+compared. **Not assessed** means the report could not compare that area. Neither means
+there were no changes. The report is not a deployment preview: it cannot always link
+changed package files to a specific component, and it does not run hooks or scripts.
+Analysis only reads Dataverse; it does not import solutions or change records.
+
+Some comparisons need extra setup or permissions:
+
+- To compare environment variables and connection references, provide their values
+  for the selected environment. The report does not use solution-package defaults to
+  guess them. Store sensitive values as secrets; see the provider guides below.
+- Comparing Power Platform settings requires the
+  `EnvironmentManagement.Settings.Read` permission.
+- Power Pages comparisons need exactly one matching site and a successful PAC download.
+- Code App files may be compared with the last deployed BUILD instead of the live
+  environment. Check the report to see which was used.
+
+For details, see the
+[environment analysis reference](../config/pipelines.md#environment-analysis),
+[Azure DevOps variable-group guidance](../config/azdo-environment-variable-group.md),
+and [GitHub secrets guidance](../config/github-secrets.md) for permissions and
+runtime-value configuration.
 
 1. Select a successful build from the intended source branch and record its exact identity.
 2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.

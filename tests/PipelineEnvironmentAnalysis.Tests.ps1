@@ -364,8 +364,6 @@ Describe 'Read-only Dataverse environment analysis' {
         $attributeId = '77777777-7777-7777-7777-777777777777'
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @(
             [pscustomobject]@{ Type = '1'; Name = 'contoso_widget'; Id = $entityId }
-            [pscustomobject]@{ Type = '29'; Name = 'contoso_workflow'; Id = $workflowId }
-            [pscustomobject]@{ Type = '2'; Name = 'contoso_name'; Id = $attributeId }
         )
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
             [pscustomobject]@{ Type = '1'; Name = 'contoso_widget'; Id = $entityId }
@@ -452,6 +450,18 @@ Describe 'Read-only Dataverse environment analysis' {
         $mapping.PrimaryIdAttribute | Should -Be 'contoso_widgetid'
         $mapping.MappingSource | Should -Be 'EntityMetadata'
         $mapping.MappingStatus | Should -Be 'Mapped'
+        $mapping.RecordUrl | Should -Be "https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_widget&id=$entityId"
+        $candidateWorkflow = $report.ComponentMappings |
+            Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '29' } |
+            Select-Object -First 1
+        $candidateWorkflow.RecordUrl | Should -Be "https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=workflow&id=$workflowId"
+        $workflowRisk = $report.Solutions[0].PossibleRisks |
+            Where-Object { $_.Kind -eq 'ComponentAddedInCandidate' -and $_.Name -eq 'contoso_workflow' } |
+            Select-Object -First 1
+        $workflowRisk.RecordUrl | Should -Be $candidateWorkflow.RecordUrl
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match "\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=contoso_widget&id=$entityId\)"
+        $summary | Should -Match "\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=workflow&id=$workflowId\)"
         $attributeMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '2' } | Select-Object -First 1
         $attributeMapping.DataverseTable | Should -Be 'contoso_widget'
         $attributeMapping.PrimaryNameAttribute | Should -Be 'contoso_name'
@@ -574,10 +584,10 @@ Describe 'Read-only Dataverse environment analysis' {
                 }
                 'contoso_setting' {
                     if ($InputObject.contoso_name -eq 'existing') {
-                        return [pscustomobject]@{ Id = 'target-existing'; contoso_name = 'existing'; contoso_value = 'old' }
+                        return [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'old' }
                     }
                     if ($InputObject.contoso_name -eq 'removed') {
-                        return [pscustomobject]@{ Id = 'target-removed'; contoso_name = 'removed'; contoso_value = 'old' }
+                        return [pscustomobject]@{ Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; contoso_name = 'removed'; contoso_value = 'old' }
                     }
                     return @()
                 }
@@ -597,11 +607,14 @@ Describe 'Read-only Dataverse environment analysis' {
         $data.Operations.Operation | Should -Contain 'Update'
         $data.Operations.Operation | Should -Contain 'Delete'
         ($data.Operations | Where-Object Operation -eq 'Update').ChangedColumns | Should -Contain 'contoso_value'
-        ($data.Operations | Where-Object Operation -eq 'Update').Record | Should -Be 'Id=target-existing'
-        ($data.Operations | Where-Object Operation -eq 'Delete').Record | Should -Be 'Id=target-removed'
+        ($data.Operations | Where-Object Operation -eq 'Update').Record | Should -Be 'Id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        ($data.Operations | Where-Object Operation -eq 'Update').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        ($data.Operations | Where-Object Operation -eq 'Delete').Record | Should -Be 'Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        ($data.Operations | Where-Object Operation -eq 'Delete').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        ($data.Operations | Where-Object Operation -eq 'Create').RecordUrl | Should -BeNullOrEmpty
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match 'Configuration data'
-        $summary | Should -Match 'target-existing'
+        $summary | Should -Match '\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\)'
         $summary | Should -Match 'contoso_value'
         Should -Invoke Set-DataverseRecord -Times 0 -Exactly
         Should -Invoke Remove-DataverseRecord -Times 0 -Exactly

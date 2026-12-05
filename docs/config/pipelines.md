@@ -166,7 +166,9 @@ primary name and ID columns. These mappings improve the report's component
 details; a missing summary row does not block generic identity comparison.
 The Markdown and JSON reports include the component type catalog and a
 source-by-source mapping/identity status for every root component found in the
-baseline, candidate, or live package.
+baseline, candidate, or live package. When a component maps to a Dataverse table and
+its target record is present, the report links to that record. Links are omitted when
+the table or target record cannot be identified.
 
 ### Caller Settings And Permissions
 
@@ -410,7 +412,8 @@ root-component differences, and active unmanaged layers). Deployment impact list
 exact comparable root-component additions/removals and declarative data record
 creates, updates, deletes, and deactivations. Data matching follows configured
 `matchOn` rules; the report lists record identity keys and changed column names,
-not other record values. It does not execute hooks or write records.
+not other record values. Where the target row has a Dataverse ID, the report links to
+that record. It does not execute hooks or write records.
 
 The report builds its component-type catalog from Dataverse metadata and includes
 types found in solution manifests even when Dataverse has no catalog entry for
