@@ -258,6 +258,98 @@ function Get-AzDoLauncherRepositories {
         -ErrorMessage ($errors -join '; ')
 }
 
+function Get-AzDoLauncherRepositoryRefs {
+    <#
+    .SYNOPSIS
+        Lists branch and tag refs for one Azure DevOps repository using cached sign-in.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The operation returns a collection of refs for one repository.')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()][string]$TenantId,
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$SharedRepository
+    )
+
+    $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+    if (-not $authentication -or [string]::IsNullOrWhiteSpace([string]$authentication.AccessToken)) {
+        return [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $false
+            account       = $null
+            refs          = @()
+            error         = $null
+        }
+    }
+
+    $secureToken = [System.Net.NetworkCredential]::new('', $authentication.AccessToken).SecurePassword
+    Set-VSTeamAccount -Account $OrganizationName -SecurePersonalAccessToken $secureToken -UseBearerToken -Force | Out-Null
+    $repository = @(Get-VSTeamGitRepository -ProjectName $ProjectName) |
+        Where-Object { $_.Name -ieq $SharedRepository } |
+        Select-Object -First 1
+    if (-not $repository -or [string]::IsNullOrWhiteSpace([string]$repository.Id)) {
+        throw "Shared repository '$SharedRepository' was not found or accessible in project '$ProjectName'."
+    }
+
+    $organizationSegment = [Uri]::EscapeDataString($OrganizationName)
+    $projectSegment = [Uri]::EscapeDataString($ProjectName)
+    $repositorySegment = [Uri]::EscapeDataString([string]$repository.Id)
+    $url = "https://dev.azure.com/$organizationSegment/$projectSegment/_apis/git/repositories/$repositorySegment/refs?api-version=7.1"
+    $response = Invoke-RestMethod -Method Get -Uri $url -Headers @{
+        Authorization = "Bearer $($authentication.AccessToken)"
+    }
+
+    $refs = @(
+        foreach ($reference in @($response.value)) {
+            $fullName = [string]$reference.name
+            if ($fullName.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) {
+                $kind = 'branch'
+                $name = $fullName.Substring('refs/heads/'.Length)
+            }
+            elseif ($fullName.StartsWith('refs/tags/', [StringComparison]::OrdinalIgnoreCase)) {
+                $kind = 'tag'
+                $name = $fullName.Substring('refs/tags/'.Length)
+            }
+            else {
+                continue
+            }
+
+            if ([string]::IsNullOrWhiteSpace($name)) {
+                continue
+            }
+            $isPrerelease = $name -match '(?i)(^|/)[v]?\d+\.\d+\.\d+-[0-9a-z]'
+            $version = if ($kind -eq 'tag' -and $name -match '^v\d') { $name.Substring(1) } else { $name }
+            [ordered]@{
+                version      = $version
+                tag          = $name
+                kind         = $kind
+                isPrerelease = $isPrerelease
+                publishedAt  = $null
+            }
+        }
+    )
+
+    return [ordered]@{
+        schemaVersion = 1
+        product       = 'ALM4Dataverse'
+        operation     = 'ListSharedRefs'
+        provider      = 'azdo'
+        signedIn      = $true
+        account       = if ($authentication.Account -and -not [string]::IsNullOrWhiteSpace([string]$authentication.Account.Username)) {
+            [string]$authentication.Account.Username
+        } else {
+            $null
+        }
+        refs          = $refs
+        error         = $null
+    }
+}
+
 function Connect-AzDoLauncherAccount {
     # Runs the normal Azure DevOps browser or device-code sign-in without setup changes.
     [CmdletBinding()]

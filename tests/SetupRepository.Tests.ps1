@@ -961,6 +961,31 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Get-AzDoSharedRepositorySyncState -Times 1 -Exactly
     }
 
+    It 'preselects an explicit Azure shared repository and ref ahead of the application config' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoSharedRepositoryNameFromWorkingTree { 'configured-shared' }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Name = $PreferredRepositoryName
+                Id = 'selected-shared-id'
+                remoteUrl = 'https://example.invalid/selected-shared'
+                defaultBranch = 'refs/heads/main'
+            }
+        }
+
+        $result = Initialize-AzDoProjectAndRepository `
+            -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName 'selected-shared' `
+            -PreferredSharedRepositoryRef 'release/2026.1'
+
+        $result.SharedRepoName | Should -Be 'selected-shared'
+        $result.SharedRepositoryRef | Should -Be 'release/2026.1'
+        Should -Invoke Select-AzDoSharedRepository -Times 1 -Exactly -ParameterFilter {
+            $PreferredRepositoryName -eq 'selected-shared' -and
+            $UsePreferredIfAvailable -and
+            -not $RequirePreferred
+        }
+    }
+
     It 'uses the configured Azure shared repository without checking its version at startup' -Skip:($Provider -ne 'Azure DevOps') {
         $result = Initialize-AzDoProjectAndRepository -SkipSharedRepositoryVersionUpdate
 

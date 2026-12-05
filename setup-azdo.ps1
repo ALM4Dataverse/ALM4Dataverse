@@ -52,6 +52,10 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .PARAMETER ConfiguredSharedRepository
 Used by the application launcher with OrganizationName, ProjectName, RepositoryName
 and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
+.PARAMETER SharedRepository
+Optional Azure DevOps repository name to preselect as the shared workflow source.
+.PARAMETER SharedRepositoryRef
+Optional branch, tag or commit to preselect for SharedRepository.
 .PARAMETER OrganizationName
 Azure DevOps organization for the target project. Supplying it with ProjectName
 and RepositoryName without an apply/commit mode targets an existing repository in
@@ -66,6 +70,8 @@ targets an existing repository in guided setup.
 Full runs the normal setup wizard. SignIn starts the browser host, signs in to
 Azure, writes LauncherResultPath and exits. ListRepositories reports cached sign-in
 state and accessible repositories without prompting or starting a wizard.
+ListSharedRefs lists branches and tags for SharedRepository in the supplied
+organization and project using cached sign-in.
 .PARAMETER LauncherResultPath
 Required with LauncherMode SignIn or ListRepositories. Receives the operation result
 JSON; the file is separate from the browser setup handshake.
@@ -125,7 +131,13 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
-    [ValidateSet('Full', 'SignIn', 'ListRepositories')]
+    [string]$SharedRepository,
+
+    [Parameter()]
+    [string]$SharedRepositoryRef,
+
+    [Parameter()]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories', 'ListSharedRefs')]
     [string]$LauncherMode = 'Full',
 
     [Parameter()]
@@ -134,8 +146,35 @@ param(
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
+$usePreferredSharedSource = -not [string]::IsNullOrWhiteSpace($SharedRepository)
 if ($useConfiguredSource -and (-not $OrganizationName -or -not $ProjectName -or -not $RepositoryName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires OrganizationName, ProjectName, RepositoryName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if ($usePreferredSharedSource -and $useConfiguredSource) {
+    throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
+}
+if ($usePreferredSharedSource -and ($ApplyConfig -or $Commit)) {
+    throw 'SharedRepository cannot be combined with ApplyConfig or Commit.'
+}
+if (-not $usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef)) {
+    throw 'SharedRepositoryRef requires SharedRepository.'
+}
+if ($usePreferredSharedSource -and (
+    $SharedRepository.Length -gt 200 -or
+    $SharedRepository -match '[\x00-\x1f/\\]' -or
+    $SharedRepository.Contains('..')
+)) {
+    throw 'SharedRepository must be a valid Azure DevOps repository name.'
+}
+if ($usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef) -and (
+    $SharedRepositoryRef.Length -gt 200 -or
+    $SharedRepositoryRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or
+    $SharedRepositoryRef.Contains('..') -or
+    $SharedRepositoryRef.Contains('@{') -or
+    $SharedRepositoryRef.EndsWith('/') -or
+    $SharedRepositoryRef.EndsWith('.')
+)) {
+    throw 'SharedRepositoryRef must be a valid branch, tag or commit.'
 }
 
 $resolveDevRefAfterGitIsAvailable = $false
@@ -187,10 +226,15 @@ if ($Commit -and $missingResourceParameters.Count -gt 0) {
 
 $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
-    throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
+    throw 'Launcher operations require LauncherResultPath.'
 }
-if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource)) {
-    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
+if ($LauncherMode -in @('SignIn', 'ListRepositories') -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
+    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
+}
+if ($LauncherMode -eq 'ListSharedRefs' -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or
+    [string]::IsNullOrWhiteSpace($OrganizationName) -or [string]::IsNullOrWhiteSpace($ProjectName) -or
+    [string]::IsNullOrWhiteSpace($SharedRepository))) {
+    throw 'LauncherMode ListSharedRefs requires OrganizationName, ProjectName and SharedRepository and cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
 }
 
 # Supplying all three target parameters without an apply/commit mode targets that
@@ -238,7 +282,7 @@ else {
 
 $interfaceSelection = Resolve-SetupInterfaceMode -Console:$Console -Web:$Web -Unattended:$headlessMode
 $webMode = $interfaceSelection.Mode -eq 'Web'
-if ($LauncherMode -eq 'ListRepositories') {
+if ($LauncherMode -in @('ListRepositories', 'ListSharedRefs')) {
     # Repository listing is a headless request. It must not leave a wizard host alive.
     $webMode = $false
 }
@@ -388,6 +432,30 @@ if ($LauncherMode -eq 'ListRepositories') {
             -Provider azdo `
             -SignedIn:$false `
             -ErrorMessage $_.Exception.Message
+    }
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
+}
+
+if ($LauncherMode -eq 'ListSharedRefs') {
+    try {
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -TenantId $TenantId `
+            -OrganizationName $OrganizationName `
+            -ProjectName $ProjectName `
+            -SharedRepository $SharedRepository
+    }
+    catch {
+        $result = [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $true
+            account       = $null
+            refs          = @()
+            error         = $_.Exception.Message
+        }
     }
     Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
     return
@@ -576,7 +644,9 @@ $startupSteps = @(
             $script:initialization = Initialize-AzDoProjectAndRepository `
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$existingSetupMode `
-                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig) `
+                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource) `
+                -PreferredSharedRepositoryName $SharedRepository `
+                -PreferredSharedRepositoryRef $SharedRepositoryRef `
                 -ProjectName $(if ($useConfiguredSource -or $guidedExistingRepository) { $ProjectName }) `
                 -RepositoryName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryName }) `
                 -SkipSharedRepositoryVersionUpdate
@@ -605,6 +675,8 @@ try {
             -ApplyConfig:$ApplyConfig `
             -ExistingSetupMode:$existingSetupMode `
             -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName $SharedRepository `
+            -PreferredSharedRepositoryRef $SharedRepositoryRef `
             -ProjectName $ProjectName `
             -RepositoryName $RepositoryName
         if (-not $script:initialization) {

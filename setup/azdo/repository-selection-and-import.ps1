@@ -1060,6 +1060,9 @@ function Initialize-AzDoProjectAndRepository {
     elseif ($ApplyConfig) {
         [string]$applyConfiguration.repository
     }
+    elseif (-not [string]::IsNullOrWhiteSpace($PreferredSharedRepositoryName)) {
+        $PreferredSharedRepositoryName
+    }
     else {
         Get-AzDoSharedRepositoryNameFromWorkingTree -RepoRoot $mainRepoWorkingRoot -Branch $script:mainRepoBranch
     }
@@ -1137,6 +1140,12 @@ function Initialize-AzDoProjectAndRepository {
     }
     else {
         if (
+            -not [string]::IsNullOrWhiteSpace($PreferredSharedRepositoryRef) -and
+            $sharedRepoName -ieq $PreferredSharedRepositoryName
+        ) {
+            $PreferredSharedRepositoryRef
+        }
+        elseif (
             -not [string]::IsNullOrWhiteSpace($existingSharedRepoName) -and
             $sharedRepoName -ieq $existingSharedRepoName
         ) {
