@@ -901,3 +901,155 @@ function Update-DeployWorkflowInRepoClone {
     $envList = ($DeploymentEnvironments | ForEach-Object { $_.ShortName }) -join ', '
     Write-Host "Updated DEPLOY workflow '$deployFilePath' with environments: $envList (promotion mode: $PromotionMode)" -ForegroundColor Green
 }
+
+function Update-EnvironmentAnalysisWorkflowInRepoClone {
+    <#
+    .SYNOPSIS
+        Generates a read-only scheduled and manually triggered analysis workflow.
+    .DESCRIPTION
+        The workflow evaluates every configured branch/environment pair on the
+        default branch's daily schedule. Manual runs select one pair. Empty
+        deployment configuration removes the caller. The analysis action has
+        read-only repository/artifact permissions and receives no deployment token.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$BranchDefinitions,
+        [Parameter(Mandatory)][string]$SharedWorkflowRepository,
+        [Parameter(Mandatory)][string]$SharedWorkflowRef
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub environment analysis workflow')) { return $false }
+
+    $workflowPath = Join-Path $RepoRoot '.github/workflows/ANALYZE-ENVIRONMENTS.yml'
+    $targets = [System.Collections.Generic.List[object]]::new()
+    foreach ($definition in @($BranchDefinitions)) {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
+        if ([string]::IsNullOrWhiteSpace($branchName)) { continue }
+        foreach ($environment in @(Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'DeploymentEnvironments')) {
+            $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+            if ([string]::IsNullOrWhiteSpace($environmentName)) { continue }
+            if ($environmentName -notmatch '^[A-Za-z0-9._-]+$') {
+                throw "Environment '$environmentName' contains characters that cannot be used for a deployment-pointer tag."
+            }
+            if (@($targets | Where-Object {
+                        [string]$_.BranchName -ieq $branchName -and
+                        [string]$_.EnvironmentName -ieq $environmentName
+                    }).Count -gt 0) { continue }
+            $targets.Add([pscustomobject]@{
+                    BranchName     = $branchName
+                    EnvironmentName = $environmentName
+                    TargetLabel    = "$branchName / $environmentName"
+                    ArtifactName   = "environment-analysis-$($targets.Count + 1)"
+                })
+        }
+    }
+
+    if ($targets.Count -eq 0) {
+        if (Test-Path -LiteralPath $workflowPath) {
+            Remove-Item -LiteralPath $workflowPath -Force
+            Write-Host 'Removed ANALYZE-ENVIRONMENTS workflow because no deployment environments are configured.' -ForegroundColor Yellow
+            return $true
+        }
+        return $false
+    }
+
+    $workflowDirectory = Split-Path -Parent $workflowPath
+    if (-not (Test-Path -LiteralPath $workflowDirectory)) {
+        New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
+    }
+    $existingContent = if (Test-Path -LiteralPath $workflowPath -PathType Leaf) {
+        [System.IO.File]::ReadAllText($workflowPath)
+    }
+    else {
+        ''
+    }
+
+    $escapedTargetLabels = @($targets | ForEach-Object { ([string]$_.TargetLabel).Replace("'", "''") })
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('# Setup generates this file from alm-config.psd1: direct edits are not supported.')
+    $lines.Add('# Change deploymentEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
+    $lines.Add('')
+    $lines.Add('name: ANALYZE-ENVIRONMENTS')
+    $lines.Add('')
+    $lines.Add('on:')
+    $lines.Add('  schedule:')
+    $lines.Add("    - cron: '17 3 * * *'")
+    $lines.Add('  workflow_dispatch:')
+    $lines.Add('    inputs:')
+    $lines.Add('      target:')
+    $lines.Add("        description: 'Select the source branch and target environment to inspect.'")
+    $lines.Add('        required: true')
+    $lines.Add('        type: choice')
+    $lines.Add('        options:')
+    foreach ($targetLabel in $escapedTargetLabels) {
+        $lines.Add("          - '$targetLabel'")
+    }
+    $lines.Add('')
+    $lines.Add('permissions:')
+    $lines.Add('  actions: read')
+    $lines.Add('  contents: read')
+    $lines.Add('  id-token: write')
+    $lines.Add('')
+    $lines.Add('jobs:')
+    $lines.Add('  analyze:')
+    $lines.Add('    if: github.event_name == ''schedule'' || inputs.target == matrix.targetLabel')
+    $runnerConfiguration = Get-SetupActiveRunnerConfiguration
+    $analysisRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration
+    $analysisContainer = Get-SetupGitHubContainerYaml -Scope deployment -Configuration $runnerConfiguration
+    foreach ($runnerLine in $analysisRunsOn -split "`r?`n") {
+        $lines.Add("    $runnerLine")
+    }
+    if (-not [string]::IsNullOrWhiteSpace($analysisContainer)) {
+        foreach ($containerLine in $analysisContainer -split "`r?`n") {
+            $lines.Add("    $containerLine")
+        }
+    }
+    $lines.Add('    timeout-minutes: 360')
+    $lines.Add('    strategy:')
+    $lines.Add('      fail-fast: false')
+    $lines.Add('      matrix:')
+    $lines.Add('        include:')
+    foreach ($target in $targets) {
+        $branch = ([string]$target.BranchName).Replace("'", "''")
+        $environment = ([string]$target.EnvironmentName).Replace("'", "''")
+        $label = ([string]$target.TargetLabel).Replace("'", "''")
+        $lines.Add("          - branchName: '$branch'")
+        $lines.Add("            environmentName: '$environment'")
+        $lines.Add("            targetLabel: '$label'")
+        $lines.Add("            artifactName: '$($target.ArtifactName)'")
+    }
+    $lines.Add('    environment: ${{ matrix.environmentName }}')
+    $lines.Add('    concurrency:')
+    $lines.Add('      group: alm4dataverse-analysis-${{ matrix.environmentName }}')
+    $lines.Add('      cancel-in-progress: false')
+    $lines.Add('    steps:')
+    $lines.Add('      - name: Analyze ${{ matrix.targetLabel }}')
+    $lines.Add("        uses: $SharedWorkflowRepository/.github/actions/analyze-environment@$SharedWorkflowRef")
+    $lines.Add('        with:')
+    $lines.Add("          shared-template-version: '$(Get-AlmSharedTemplateVersion)'")
+    $lines.Add('          environment-name: ${{ matrix.environmentName }}')
+    $lines.Add('          branch-name: ${{ matrix.branchName }}')
+    $lines.Add('          vars-json: ${{ toJSON(vars) }}')
+    $lines.Add('          # Add selected authentication and Dataverse runtime-value secrets explicitly to this JSON object.')
+    $lines.Add('          secrets-json: >-')
+    $lines.Add('            {')
+    $lines.Add('              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}')
+    $lines.Add('            }')
+    $lines.Add('')
+    $lines.Add('      - name: Upload environment analysis report')
+    $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
+    $lines.Add('        uses: actions/upload-artifact@v4')
+    $lines.Add('        with:')
+    $lines.Add('          name: ${{ matrix.artifactName }}')
+    $lines.Add('          path: environment-analysis-report.json')
+    $lines.Add('          retention-days: 90')
+    $lines.Add('          if-no-files-found: error')
+
+    $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
+    $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
+    Set-Content -LiteralPath $workflowPath -Value $output -NoNewline
+    Write-Host "Updated environment analysis workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
+    return $true
+}

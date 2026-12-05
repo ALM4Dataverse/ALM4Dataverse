@@ -31,6 +31,13 @@ selected pipeline resource artifact.
 
 ## Before You Deploy
 
+For a read-only comparison of an environment with a prior BUILD and a candidate,
+use the generated `ANALYZE-ENVIRONMENTS` caller. It runs daily across configured
+branch/environment pairs and can be manually run for one pair. Its report includes
+drift against the last successful deployment when available and candidate deployment
+impact; it is advisory and never blocks deployment. See the [environment analysis
+reference](../config/pipelines.md#environment-analysis).
+
 1. Select a successful build from the intended source branch and record its exact identity.
 2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.
 3. Review solution removals, data migrations, organization settings, and other hooks in that build. Managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.

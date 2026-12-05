@@ -34,6 +34,16 @@ Describe 'Workflow and pipeline YAML validation' {
         $github | Should -Match 'catch \{\s*\$buildError = \$_'
     }
 
+    It 'publishes the Markdown environment analysis in both provider job summaries' {
+        $githubAction = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/analyze-environment/action.yml') -Raw
+        $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+
+        $githubAction | Should -Match 'GITHUB_STEP_SUMMARY'
+        $githubAction | Should -Match 'ChangeExtension\(\$env:REPORT_PATH, ''\.md''\)'
+        $azureTemplate | Should -Match 'task\.uploadsummary\]\$summaryPath'
+        $azureTemplate | Should -Match 'environment-analysis-report\.json'
+    }
+
     It 'parses every repository workflow, action, and Azure DevOps pipeline YAML file' {
         $failures = [System.Collections.Generic.List[string]]::new()
         foreach ($file in $script:yamlFiles) {
@@ -169,6 +179,7 @@ Describe 'Workflow and pipeline YAML validation' {
         @{ Template = 'export.yml'; ConnectedSteps = 1 }
         @{ Template = 'import.yml'; ConnectedSteps = 1 }
         @{ Template = 'stages/deploy-environment.yml'; ConnectedSteps = 1 }
+        @{ Template = 'stages/analyze-environment.yml'; ConnectedSteps = 1 }
     ) {
         $path = Join-Path $repoRoot "pipelines/templates/$Template"
         $pipeline = Get-Content -LiteralPath $path -Raw | ConvertFrom-Yaml
@@ -203,13 +214,13 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'guards every shared template and action entry point against stale caller versions' {
-        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'stages/analyze-environment.yml')) {
             $templatePath = Join-Path $repoRoot "pipelines/templates/$templateName"
             $template = Get-Content -LiteralPath $templatePath -Raw
             $template | Should -Match ([regex]::Escape('validate-shared-template-version.yml'))
             $template | Should -Match 'sharedTemplateVersion'
         }
-        foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
+        foreach ($actionName in @('build', 'export', 'import', 'deploy', 'analyze-environment')) {
             $actionPath = Join-Path $repoRoot ".github/actions/$actionName/action.yml"
             $action = Get-Content -LiteralPath $actionPath -Raw
             $action | Should -Match 'shared-template-version'
