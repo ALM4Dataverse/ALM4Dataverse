@@ -1252,6 +1252,11 @@ Describe 'Azure DevOps organization selection' {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-AzDoOrganization'
         }, $false)
         Set-Item -Path 'Function:Initialize-AzDoOrganization' -Value $definition.Body.GetScriptBlock()
+        $organizationListDefinition = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AzDoOrganizationList'
+        }, $false)
+        Set-Item -Path 'Function:Get-AzDoOrganizationList' -Value $organizationListDefinition.Body.GetScriptBlock()
         function Set-VSTeamAccount {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty test command stub; it performs no account or service mutation.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]

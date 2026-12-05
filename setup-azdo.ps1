@@ -52,6 +52,23 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .PARAMETER ConfiguredSharedRepository
 Used by the application launcher with OrganizationName, ProjectName, RepositoryName
 and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
+.PARAMETER OrganizationName
+Azure DevOps organization for the target project. Supplying it with ProjectName
+and RepositoryName without an apply/commit mode targets an existing repository in
+guided setup and clones it into a temporary working tree.
+.PARAMETER ProjectName
+Azure DevOps project for the target repository. Supplying all three target
+parameters targets an existing repository in guided setup.
+.PARAMETER RepositoryName
+Azure DevOps application repository. Supplying all three target parameters
+targets an existing repository in guided setup.
+.PARAMETER LauncherMode
+Full runs the normal setup wizard. SignIn starts the browser host, signs in to
+Azure, writes LauncherResultPath and exits. ListRepositories reports cached sign-in
+state and accessible repositories without prompting or starting a wizard.
+.PARAMETER LauncherResultPath
+Required with LauncherMode SignIn or ListRepositories. Receives the operation result
+JSON; the file is separate from the browser setup handshake.
 .EXAMPLE
 .\setup-azdo.ps1 -TenantId contoso.onmicrosoft.com -ALM4DataverseRef stable
 .EXAMPLE
@@ -105,7 +122,14 @@ param(
     [string]$RepositoryName,
 
     [Parameter()]
-    [string]$ConfiguredSharedRepository
+    [string]$ConfiguredSharedRepository,
+
+    [Parameter()]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories')]
+    [string]$LauncherMode = 'Full',
+
+    [Parameter()]
+    [string]$LauncherResultPath
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
@@ -161,6 +185,29 @@ if ($Commit -and $missingResourceParameters.Count -gt 0) {
     throw 'Commit requires AccessToken, OrganizationName, ProjectName and RepositoryName so setup can resolve resources without prompts.'
 }
 
+$launcherOperation = $LauncherMode -ne 'Full'
+if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
+    throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
+}
+if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource)) {
+    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
+}
+
+# Supplying all three target parameters without an apply/commit mode targets that
+# existing project repository in guided setup. Setup clones it into a temporary
+# working tree, so the caller does not need a local checkout.
+$providedTargetParameters = @(@($OrganizationName, $ProjectName, $RepositoryName) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+$guidedExistingRepository = (
+    $providedTargetParameters.Count -gt 0 -and
+    -not $ApplyConfig -and
+    -not $Commit -and
+    -not $PreviewOnly -and
+    -not $useConfiguredSource
+)
+if ($guidedExistingRepository -and $providedTargetParameters.Count -ne 3) {
+    throw 'Remote repository setup requires OrganizationName, ProjectName and RepositoryName together.'
+}
+
 # Fully supplied resource parameters make ApplyConfig run unattended for Commit
 # and PreviewOnly (the apply-config caller uses this); without them, setup stays interactive.
 $headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
@@ -191,6 +238,10 @@ else {
 
 $interfaceSelection = Resolve-SetupInterfaceMode -Console:$Console -Web:$Web -Unattended:$headlessMode
 $webMode = $interfaceSelection.Mode -eq 'Web'
+if ($LauncherMode -eq 'ListRepositories') {
+    # Repository listing is a headless request. It must not leave a wizard host alive.
+    $webMode = $false
+}
 if ($Web) {
     Write-Host 'The -Web switch is deprecated. Setup opens the browser by default; use -Console to force the console menu.' -ForegroundColor Yellow
 }
@@ -317,7 +368,64 @@ if ($webMode) {
     Publish-SetupWebIdentity -Reference $ALM4DataverseRef
 }
 
-if ($ApplyConfig -or $useConfiguredSource) {
+$setupAzDoSourcePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot "setup/setup-azdo.ps1" } else { $null }
+if ($setupAzDoSourcePath -and (Test-Path -LiteralPath $setupAzDoSourcePath -PathType Leaf)) {
+    . $setupAzDoSourcePath
+}
+else {
+    __SETUP_AZDO_LIB__
+}
+
+if ($LauncherMode -eq 'ListRepositories') {
+    try {
+        $result = Get-AzDoLauncherRepositories -TenantId $TenantId
+    }
+    catch {
+        $result = New-SetupLauncherOperationResult `
+            -Operation ListRepositories `
+            -Provider azdo `
+            -SignedIn:$false `
+            -ErrorMessage $_.Exception.Message
+    }
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
+}
+
+if ($LauncherMode -eq 'SignIn') {
+    $result = $null
+    try {
+        Write-Section -Message 'Sign in to Azure DevOps'
+        $account = Connect-AzDoLauncherAccount -TenantId $TenantId
+        $result = New-SetupLauncherOperationResult -Operation SignIn -Provider azdo -SignedIn:$true -Account $account
+        Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+        Register-SetupLauncherTerminalState -Finished -Result ([ordered]@{
+                repositoryUrl = $null
+                provider      = 'azdo'
+                applied       = $false
+                summary       = if ([string]::IsNullOrWhiteSpace($account)) { 'Signed in to Azure DevOps.' } else { "Signed in to Azure DevOps as $account." }
+            })
+    }
+    catch {
+        $message = $_.Exception.Message
+        $result = New-SetupLauncherOperationResult -Operation SignIn -Provider azdo -SignedIn:$false -ErrorMessage $message
+        Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+        Register-SetupLauncherTerminalState -ErrorMessage $message
+        if ($webMode) {
+            Show-SetupWebFailure -Title 'Azure DevOps sign-in failed' -ErrorRecord $_
+        }
+    }
+    finally {
+        if ($webMode) {
+            Close-SetupWebHost
+        }
+    }
+    return
+}
+
+if ($guidedExistingRepository) {
+    $script:existingSetupMode = $true
+}
+elseif ($ApplyConfig -or $useConfiguredSource) {
     $script:existingSetupMode = $true
 }
 else {
@@ -333,14 +441,6 @@ else {
     }
 
     $script:existingSetupMode = $setupModeChoice -eq 1
-}
-
-$setupAzDoSourcePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot "setup/setup-azdo.ps1" } else { $null }
-if ($setupAzDoSourcePath -and (Test-Path -LiteralPath $setupAzDoSourcePath -PathType Leaf)) {
-    . $setupAzDoSourcePath
-}
-else {
-    __SETUP_AZDO_LIB__
 }
 
 #region Azure DevOps Setup
@@ -458,7 +558,7 @@ $startupSteps = @(
         HelpDocRelativePath = 'docs/setup/azdo-organisation-requirements.md'
         LockAfterCompletion = $true
         Action = {
-            $organization = Initialize-AzDoOrganization -OrganizationName $(if ($useConfiguredSource) { $OrganizationName })
+            $organization = Initialize-AzDoOrganization -OrganizationName $(if ($useConfiguredSource -or $guidedExistingRepository) { $OrganizationName })
             if (-not $organization) {
                 Request-SetupWizardBack
             }
@@ -475,8 +575,8 @@ $startupSteps = @(
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$existingSetupMode `
                 -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig) `
-                -ProjectName $(if ($useConfiguredSource) { $ProjectName }) `
-                -RepositoryName $(if ($useConfiguredSource) { $RepositoryName }) `
+                -ProjectName $(if ($useConfiguredSource -or $guidedExistingRepository) { $ProjectName }) `
+                -RepositoryName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryName }) `
                 -SkipSharedRepositoryVersionUpdate
             if (-not $script:initialization) {
                 Request-SetupWizardBack

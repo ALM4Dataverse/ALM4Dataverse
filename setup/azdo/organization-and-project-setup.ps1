@@ -105,38 +105,28 @@ function New-AzDoProject {
     }
 }
 
-function Initialize-AzDoOrganization {
+function Get-AzDoOrganizationList {
     <#
     .SYNOPSIS
-        Selects or resolves the Azure DevOps organization and connects VSTeam.
+        Returns the organizations visible to an Azure DevOps bearer token.
     .DESCRIPTION
-        OrganizationName skips the discovery menu and connects VSTeam directly.
+        Uses the profile and accounts REST APIs directly because VSTeam needs an
+        organization before it can connect. Accounts are de-duplicated by stable id,
+        URI or name and returned in display order.
+    .OUTPUTS
+        PSCustomObject with Orgs, OrgNames and OrgLabels collections.
     #>
     [CmdletBinding()]
-    param([Parameter()][string]$OrganizationName)
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$AccessToken
+    )
 
-    Write-Section -Message "Select Azure DevOps organization"
-
-    if (-not [string]::IsNullOrWhiteSpace($OrganizationName)) {
-        $orgName = $OrganizationName
-        $orgUri = "https://dev.azure.com/$orgName"
-        $secureToken = ConvertTo-SecureString -String $adoAccessToken.Token -AsPlainText -Force
-        Set-VSTeamAccount -Account $orgName -SecurePersonalAccessToken $secureToken -UseBearerToken -Force
-        Write-Host "VSTeam configured for organization '$orgName' using a bearer token."
-        return [pscustomobject]@{
-            Name = $orgName
-            Uri  = $orgUri
-        }
-    }
-
-# Use direct REST API to get organizations (VSTeam requires an org to connect to first)
-$orgData = Invoke-WithErrorHandling -OperationName "Discovering Azure DevOps Organizations" -ScriptBlock {
     $headers = @{
-        Authorization = "Bearer $($adoAccessToken.Token)"
+        Authorization = "Bearer $AccessToken"
     }
 
-    # Get current user profile to obtain member ID
-    $profileUrl = "https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=6.0"
+    $profileUrl = 'https://app.vssps.visualstudio.com/_apis/profile/profiles/me?api-version=6.0'
     $profileResponse = Invoke-RestMethod -Uri $profileUrl -Method Get -Headers $headers
 
     $memberId = $profileResponse.publicAlias
@@ -144,7 +134,7 @@ $orgData = Invoke-WithErrorHandling -OperationName "Discovering Azure DevOps Org
         $memberId = $profileResponse.id
     }
     if (-not $memberId) {
-        throw "Unable to determine memberId from profile response."
+        throw 'Unable to determine memberId from profile response.'
     }
 
     $accountsUrl = "https://app.vssps.visualstudio.com/_apis/accounts?memberId=$memberId&api-version=6.0"
@@ -163,7 +153,7 @@ $orgData = Invoke-WithErrorHandling -OperationName "Discovering Azure DevOps Org
     }
 
     if ($orgs.Count -eq 0) {
-        throw "No Azure DevOps organizations were returned for this user."
+        throw 'No Azure DevOps organizations were returned for this user.'
     }
 
     # The accounts API can occasionally return duplicate rows for the same organization.
@@ -224,13 +214,40 @@ $orgData = Invoke-WithErrorHandling -OperationName "Discovering Azure DevOps Org
     )
     $orgNames = @($orgsSorted | ForEach-Object { [string]$_.accountName })
 
-    return @{
+    return [pscustomobject]@{
         Orgs      = $orgsSorted
         OrgNames  = $orgNames
         OrgLabels = $orgLabels
     }
 }
 
+function Initialize-AzDoOrganization {
+    <#
+    .SYNOPSIS
+        Selects or resolves the Azure DevOps organization and connects VSTeam.
+    .DESCRIPTION
+        OrganizationName skips the discovery menu and connects VSTeam directly.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][string]$OrganizationName)
+
+    Write-Section -Message "Select Azure DevOps organization"
+
+    if (-not [string]::IsNullOrWhiteSpace($OrganizationName)) {
+        $orgName = $OrganizationName
+        $orgUri = "https://dev.azure.com/$orgName"
+        $secureToken = ConvertTo-SecureString -String $adoAccessToken.Token -AsPlainText -Force
+        Set-VSTeamAccount -Account $orgName -SecurePersonalAccessToken $secureToken -UseBearerToken -Force
+        Write-Host "VSTeam configured for organization '$orgName' using a bearer token."
+        return [pscustomobject]@{
+            Name = $orgName
+            Uri  = $orgUri
+        }
+    }
+
+$orgData = Invoke-WithErrorHandling -OperationName "Discovering Azure DevOps Organizations" -ScriptBlock {
+    Get-AzDoOrganizationList -AccessToken $adoAccessToken.Token
+}
 $orgsSorted = $orgData.Orgs
 $orgNames = $orgData.OrgNames
 $orgLabels = $orgData.OrgLabels

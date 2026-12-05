@@ -337,6 +337,9 @@ function Get-AuthToken {
     .PARAMETER ListAccountsOnly
         Returns distinct nonblank cached usernames instead of an authentication result;
         still loads MSAL, constructs/reuses the client and reads the disk cache.
+    .PARAMETER SilentOnly
+        Attempts cached silent authentication only. Returns null when no cached account
+        can acquire a token; never opens a browser or device-code prompt.
     .DESCRIPTION
         Loads matching MSAL Core and optional Broker assemblies into the PowerShell
         default load context from the loaded Dataverse module. Script-scoped MsalApp
@@ -353,7 +356,8 @@ function Get-AuthToken {
         [Parameter()][string]$ClientId = '1950a258-227b-4e31-a9cf-717495945fc2',
         [Parameter()][switch]$ForceInteractive,
         [Parameter()][string]$PreferredUsername,
-        [Parameter()][switch]$ListAccountsOnly
+        [Parameter()][switch]$ListAccountsOnly,
+        [Parameter()][switch]$SilentOnly
     )
 
     $module = Get-Module -Name 'Rnwood.Dataverse.Data.PowerShell' | Select-Object -First 1
@@ -437,6 +441,10 @@ function Get-AuthToken {
     }
     catch {
         Write-Verbose 'Silent token acquisition failed; retrying interactively.'
+    }
+
+    if ($SilentOnly) {
+        return $authResult
     }
 
     if (-not $authResult) {

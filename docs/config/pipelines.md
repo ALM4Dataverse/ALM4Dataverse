@@ -213,14 +213,16 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `UseDeviceAuthentication` | Switch | Off | Select device-code sign-in instead of opening a separate sign-in browser when setup needs interactive sign-in. Otherwise setup uses browser sign-in when available and device code on hosts without a usable browser. |
 | `ALM4DataverseRef` | String | Embedded release ref | Choose the shared code ref used during setup. Repository-source scripts resolve the local branch/commit, falling back to `stable`. |
 | `ConfiguredSharedRepository` | String | Empty | Supplied by the application launcher with the repository identity and `ALM4DataverseRef`. Selects the existing application repository and keeps the configured shared source fixed. Not used with `Commit`. |
+| `LauncherMode` | String | `Full` | `Full` runs the normal setup wizard. `SignIn` starts the browser host, connects the provider account and exits. `ListRepositories` reports cached sign-in state and accessible repositories without prompting. Launcher modes require `LauncherResultPath` and cannot be combined with apply/commit options. |
+| `LauncherResultPath` | String | Empty | File that receives the JSON result for `SignIn` or `ListRepositories`. It is separate from the browser setup handshake and contains no access tokens. |
 | `ApplyConfig` | Switch | Off | Select an existing repository and review then regenerate/publish caller files from its committed `alm-config.psd1`; skips settings editors and provider-resource provisioning. Branch, environment, solution, BUILD validation and OIDC changes are made only by editing and committing `alm-config.psd1`. Its external-resource plan is empty. Requires provider, repository, ref, and a non-empty branches map. |
 | `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG caller's preview option uses this. |
 | `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG caller; it requires the headless parameters below. |
-| `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository for unattended `-Commit` and `-PreviewOnly` runs, resolved from the running workflow's repository by the APPLY-CONFIG action. |
+| `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository. Supplying it without an apply/commit mode targets that existing repository in guided setup and clones it into a temporary working tree. For unattended `-Commit` and `-PreviewOnly` runs it is resolved from the running workflow's repository by the APPLY-CONFIG action. |
 | `AccessToken` | String | Empty | Azure DevOps only: bearer token for unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `System.AccessToken`. |
-| `OrganizationName` | String | Empty | Azure DevOps only: organization used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline derives it from `System.CollectionUri`. |
-| `ProjectName` | String | Empty | Azure DevOps only: project used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `System.TeamProject`. |
-| `RepositoryName` | String | Empty | Azure DevOps only: application repository used by unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `Build.Repository.Name`. |
+| `OrganizationName` | String | Empty | Azure DevOps only: organization for the target project. Supply it with `ProjectName` and `RepositoryName` to target an existing repository in guided setup (no local checkout is required); unattended apply runs derive it from `System.CollectionUri`. |
+| `ProjectName` | String | Empty | Azure DevOps only: project for the target repository. Supply it with the other target parameters to target an existing repository in guided setup; unattended apply runs receive `System.TeamProject`. |
+| `RepositoryName` | String | Empty | Azure DevOps only: application repository. Supply it with the other target parameters to target an existing repository in guided setup; unattended apply runs receive `Build.Repository.Name`. |
 
 Launchers can start setup and attach to the wizard without copying its tokenized URL. See
 [Launcher integration](../setup/launcher-integration.md) for the handshake, the fixed `Port`
@@ -244,6 +246,22 @@ Download a released script to review it and pass parameters. For example, after 
 
 ```powershell
 .\setup-github.ps1 -TenantId '00000000-0000-0000-0000-000000000001' -ALM4DataverseRef 'stable'
+```
+
+Target an existing remote repository without a local checkout:
+
+```powershell
+.\setup-github.ps1 -RepositoryFullName 'contoso/app' -NoBrowser
+.\setup-azdo.ps1 -OrganizationName 'contoso' -ProjectName 'Platform' -RepositoryName 'App' -NoBrowser
+```
+
+Setup still clones the repository into a temporary working tree for review and publication; the
+caller only supplies a working folder for the setup script, log and handshake. The launcher modes
+return machine-readable results:
+
+```powershell
+.\setup-github.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
+.\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 ```
 
 To regenerate files from configuration that has already been committed to the

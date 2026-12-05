@@ -43,6 +43,38 @@ Because setup can sit on one prompt for a long time, the loopback server also to
 `setup-host.heartbeat` file every few seconds. A launcher treats an old `updatedAt` and an old
 heartbeat as a dead host. Both files live only while setup is running.
 
+## Launcher operations
+
+A launcher can ask setup to check sign-in state, return accessible repositories, or open only the
+sign-in flow. These modes return JSON to `LauncherResultPath` and are separate from the wizard
+handshake:
+
+```powershell
+# Check cached sign-in and list accessible repositories. Never prompts.
+.\setup-github.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
+.\setup-azdo.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
+
+# Open only the provider sign-in flow, then exit.
+.\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
+.\setup-azdo.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
+```
+
+The result has `schemaVersion`, `product`, `operation`, `provider`, `signedIn`, `account`,
+`repositories` and `error`. GitHub repositories contain `id`, `name` and `defaultBranch`; Azure
+DevOps repositories also contain `organization`, `project` and `repository`. The result never
+contains access tokens. A launcher can run `ListRepositories`, show a sign-in action when
+`signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
+
+Guided setup can target an existing remote repository without a checkout folder:
+
+```powershell
+.\setup-github.ps1 -RepositoryFullName 'contoso/app' -NoBrowser
+.\setup-azdo.ps1 -OrganizationName 'contoso' -ProjectName 'Platform' -RepositoryName 'App' -NoBrowser
+```
+
+Setup clones the selected repository into a temporary working tree for the wizard. The caller only
+needs a working folder for the setup script, handshake and logs.
+
 ## Embedded wizard messages
 
 When the wizard is embedded (`window.parent !== window`), it posts messages to its launcher:

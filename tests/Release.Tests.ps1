@@ -22,15 +22,18 @@ Describe 'Release packaging' {
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst]
             }, $false).Name)
+            $functionNames | Should -Contain 'Write-SetupLauncherOperationResult'
             if ($name -eq 'setup-azdo.ps1') {
                 $functionNames | Should -Contain 'Install-PortableGit'
                 $functionNames | Should -Contain 'Initialize-AzDoAuthentication'
                 $functionNames | Should -Contain 'Get-AzDoCallerSecretVariableBlock'
+                $functionNames | Should -Contain 'Get-AzDoLauncherRepositories'
             }
             else {
                 $functionNames | Should -Contain 'Install-PortableGitHubCli'
                 $functionNames | Should -Contain 'Invoke-GhApi'
                 $functionNames | Should -Contain 'Get-GitHubAccessibleRepository'
+                $functionNames | Should -Contain 'Get-GitHubLauncherRepositories'
             }
         }
 
