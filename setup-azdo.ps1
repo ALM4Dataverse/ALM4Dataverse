@@ -52,6 +52,10 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 .PARAMETER ConfiguredSharedRepository
 Used by the application launcher with OrganizationName, ProjectName, RepositoryName
 and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
+.PARAMETER SharedRepository
+Optional Azure DevOps repository name to preselect as the shared workflow source.
+.PARAMETER SharedRepositoryRef
+Optional branch, tag or commit to preselect for SharedRepository.
 .PARAMETER OrganizationName
 Azure DevOps organization for the target project. Supplying it with ProjectName
 and RepositoryName without an apply/commit mode targets an existing repository in
@@ -125,6 +129,12 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
+    [string]$SharedRepository,
+
+    [Parameter()]
+    [string]$SharedRepositoryRef,
+
+    [Parameter()]
     [ValidateSet('Full', 'SignIn', 'ListRepositories')]
     [string]$LauncherMode = 'Full',
 
@@ -134,8 +144,35 @@ param(
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
+$usePreferredSharedSource = -not [string]::IsNullOrWhiteSpace($SharedRepository)
 if ($useConfiguredSource -and (-not $OrganizationName -or -not $ProjectName -or -not $RepositoryName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires OrganizationName, ProjectName, RepositoryName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if ($usePreferredSharedSource -and $useConfiguredSource) {
+    throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
+}
+if ($usePreferredSharedSource -and ($ApplyConfig -or $Commit)) {
+    throw 'SharedRepository cannot be combined with ApplyConfig or Commit.'
+}
+if (-not $usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef)) {
+    throw 'SharedRepositoryRef requires SharedRepository.'
+}
+if ($usePreferredSharedSource -and (
+    $SharedRepository.Length -gt 200 -or
+    $SharedRepository -match '[\x00-\x1f/\\]' -or
+    $SharedRepository.Contains('..')
+)) {
+    throw 'SharedRepository must be a valid Azure DevOps repository name.'
+}
+if ($usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef) -and (
+    $SharedRepositoryRef.Length -gt 200 -or
+    $SharedRepositoryRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or
+    $SharedRepositoryRef.Contains('..') -or
+    $SharedRepositoryRef.Contains('@{') -or
+    $SharedRepositoryRef.EndsWith('/') -or
+    $SharedRepositoryRef.EndsWith('.')
+)) {
+    throw 'SharedRepositoryRef must be a valid branch, tag or commit.'
 }
 
 $resolveDevRefAfterGitIsAvailable = $false
@@ -189,8 +226,8 @@ $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
     throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
 }
-if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource)) {
-    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
+if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
+    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
 }
 
 # Supplying all three target parameters without an apply/commit mode targets that
@@ -576,7 +613,9 @@ $startupSteps = @(
             $script:initialization = Initialize-AzDoProjectAndRepository `
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$existingSetupMode `
-                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig) `
+                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource) `
+                -PreferredSharedRepositoryName $SharedRepository `
+                -PreferredSharedRepositoryRef $SharedRepositoryRef `
                 -ProjectName $(if ($useConfiguredSource -or $guidedExistingRepository) { $ProjectName }) `
                 -RepositoryName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryName }) `
                 -SkipSharedRepositoryVersionUpdate
@@ -605,6 +644,8 @@ try {
             -ApplyConfig:$ApplyConfig `
             -ExistingSetupMode:$existingSetupMode `
             -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName $SharedRepository `
+            -PreferredSharedRepositoryRef $SharedRepositoryRef `
             -ProjectName $ProjectName `
             -RepositoryName $RepositoryName
         if (-not $script:initialization) {

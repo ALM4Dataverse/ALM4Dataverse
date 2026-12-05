@@ -268,6 +268,8 @@ Describe 'Remote repository setup parameters' {
             $parameters = (Get-Command (Join-Path $repoRoot $name)).Parameters.Keys
             $parameters | Should -Contain 'LauncherMode'
             $parameters | Should -Contain 'LauncherResultPath'
+            $parameters | Should -Contain 'SharedRepository'
+            $parameters | Should -Contain 'SharedRepositoryRef'
             if ($name -eq 'setup-github.ps1') {
                 $parameters | Should -Contain 'RepositoryFullName'
             }

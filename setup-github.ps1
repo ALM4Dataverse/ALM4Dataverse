@@ -53,6 +53,10 @@
 .PARAMETER ConfiguredSharedRepository
     Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
     Keeps the shared source fixed during guided setup and checks it against committed configuration.
+.PARAMETER SharedRepository
+    Optional owner/repository to preselect as the shared workflow source in guided setup.
+.PARAMETER SharedRepositoryRef
+    Optional branch, tag or commit to preselect for SharedRepository.
 .PARAMETER RepositoryFullName
     GitHub owner/name of an existing application repository. Supplying it without an
     apply/commit mode targets that repository in guided setup and clones it into a
@@ -118,6 +122,13 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
+    [ValidatePattern('^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$')]
+    [string]$SharedRepository,
+
+    [Parameter()]
+    [string]$SharedRepositoryRef,
+
+    [Parameter()]
     [ValidateSet('Full', 'SignIn', 'ListRepositories')]
     [string]$LauncherMode = 'Full',
 
@@ -127,8 +138,28 @@ param(
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
+$usePreferredSharedSource = -not [string]::IsNullOrWhiteSpace($SharedRepository)
 if ($useConfiguredSource -and (-not $RepositoryFullName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires RepositoryFullName and ALM4DataverseRef and cannot be used with Commit.'
+}
+if ($usePreferredSharedSource -and $useConfiguredSource) {
+    throw 'SharedRepository cannot be combined with ConfiguredSharedRepository.'
+}
+if ($usePreferredSharedSource -and ($ApplyConfig -or $Commit)) {
+    throw 'SharedRepository cannot be combined with ApplyConfig or Commit.'
+}
+if (-not $usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef)) {
+    throw 'SharedRepositoryRef requires SharedRepository.'
+}
+if ($usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef) -and (
+    $SharedRepositoryRef.Length -gt 200 -or
+    $SharedRepositoryRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or
+    $SharedRepositoryRef.Contains('..') -or
+    $SharedRepositoryRef.Contains('@{') -or
+    $SharedRepositoryRef.EndsWith('/') -or
+    $SharedRepositoryRef.EndsWith('.')
+)) {
+    throw 'SharedRepositoryRef must be a valid branch, tag or commit.'
 }
 
 $resolveDevRefAfterGitIsAvailable = $false
@@ -182,8 +213,8 @@ $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
     throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
 }
-if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource)) {
-    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
+if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
+    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
 }
 
 # A repository supplied without an apply/commit mode targets that existing repository
@@ -730,6 +761,21 @@ $sharedWorkflowRepositoryValidationError = ''
 if ($ApplyConfig -or $useConfiguredSource) {
     $sharedWorkflowRepository = [string]$existingConfiguration.repository
     $sharedWorkflowReference = [string]$existingConfiguration.ref
+}
+elseif ($usePreferredSharedSource) {
+    $repositoryValidationState = Get-GitHubSharedWorkflowRepositoryValidationState `
+        -Repository $SharedRepository `
+        -Reference $SharedRepositoryRef `
+        -UpstreamFullName $upstreamWorkflowRepoFullName `
+        -DefaultOwner $repoOwner `
+        -UpstreamGitSource $upstreamGitSource `
+        -ALM4DataverseRef $ALM4DataverseRef
+    $sharedWorkflowRepository = [string]$repositoryValidationState.Repository
+    $sharedWorkflowReference = [string]$repositoryValidationState.Reference
+    $sharedWorkflowRepositoryValidationError = [string]$repositoryValidationState.ValidationError
+    if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowRepositoryValidationError)) {
+        Write-Warning "$sharedWorkflowRepositoryValidationError Select the shared workflow repository menu step to choose an accessible repository."
+    }
 }
 elseif ($existingSetupMode) {
     $repositoryValidationState = Get-GitHubSharedWorkflowRepositoryValidationState `
