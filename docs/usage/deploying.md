@@ -31,39 +31,182 @@ selected pipeline resource artifact.
 
 ## Before You Deploy
 
-For a read-only comparison of an environment with a prior BUILD and a candidate,
-run `ANALYZE-ENVIRONMENTS` in GitHub Actions or Azure Pipelines. It runs daily and can
-also be started manually for a branch and environment. The report shows differences
-from the last deployment, when available, and changes in the latest successful BUILD.
-It does not change the environment or block deployment. See the
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
+> or incorrect. Verify important findings in the target environment before making
+> deployment decisions.
+
+For a read-only comparison of an environment with the last deployed build and a
+proposed build, run `COMPARE` in GitHub Actions or Azure Pipelines. It runs daily
+and can also be started manually for a branch and environment. The proposed build
+is the latest successful build for the selected branch. The report shows differences
+from the last deployment, when available, and possible changes in the proposed build.
+The COMPARE run fails when confirmed drift is found, but it does not change the
+environment or gate separate DEPLOY runs. See the
 [environment analysis reference](../config/pipelines.md#environment-analysis).
 
 ### Review the Environment Analysis Report
 
-Open the `ANALYZE-ENVIRONMENTS` run in GitHub Actions or Azure Pipelines. To check a
+Open the `COMPARE` run in GitHub Actions or Azure Pipelines. To check a
 specific environment before deployment, start a manual run and select its branch and
-environment. The report compares the latest successful BUILD with the BUILD last
-deployed there, if one is recorded.
+environment. The report compares the proposed build with the build last deployed
+there, if one is recorded.
 
 Read the report in the run summary. Download the `environment-analysis-report` artifact
 for the full JSON report. The report has two main sections:
 
-- **Drift** shows differences between the environment and its last deployed BUILD,
+- **Environment drift** shows differences between the environment and its last deployed build,
   such as solution versions, components, and customizations. Without a recorded
   deployment, the report cannot check drift.
-- **Deployment impact** shows changes the BUILD may make, including solution
+- **Deployment impact** shows changes the proposed build may make, including solution
   components, configured data records, settings, environment variables, connection
-  references, Power Pages sites, and Code App files. Data changes show the record
-  identity and changed columns, not the record's other values. Setting values and
-  connection IDs are not shown. Where the target record can be identified, the report
-  links to it in Dataverse. New records do not have a target record to link to.
+  references, Power Pages sites, Code App files, and infrastructure plans. Data
+  changes show the record identity and changed columns, not the record's other values.
+  Setting values, connection IDs, infrastructure parameter values and raw plan output
+  are not shown. Where the target record can be identified, the report links to it in
+  Dataverse. New records do not have a target record to link to.
 
-Check the status and the **Unsupported component types** and **Other configured items
-not fully compared** lists. **Partially assessed** means some items could not be
+Check the status and the **Unsupported component types** and **Other configured items**
+sections. **Partially assessed** means some items could not be
 compared. **Not assessed** means the report could not compare that area. Neither means
-there were no changes. The report is not a deployment preview: it cannot always link
+there were no changes. The report does not simulate a deployment: it cannot always link
 changed package files to a specific component, and it does not run hooks or scripts.
-Analysis only reads Dataverse; it does not import solutions or change records.
+Analysis does not import solutions, change Dataverse records or apply infrastructure
+plans. Terraform planning can read remote state and run configured providers and data
+sources, and may briefly acquire its normal state lock. Only use it with trusted
+Terraform code. SharePoint PnP template files are listed but are not compared with a
+live SharePoint site.
+
+Scheduled COMPARE runs are off by default. During setup, opt in each deployment
+environment that should be checked daily. A scheduled or manual run fails when it
+finds confirmed environment drift, while deployment-impact risks alone do not fail
+the run. Manual runs can select one configured environment even when it is not
+included in the schedule. The report remains available when a confirmed difference
+fails the run.
+
+<details>
+<summary>Example environment comparison report (sample values)</summary>
+
+```markdown
+# PREVIEW: Environment comparison: TEST
+
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete or incorrect. Verify important findings in the target environment before deployment.
+
+> Read-only comparison generated 2026-12-05T10:00:00Z. It does not import solutions or change Dataverse records.
+
+| Last deployed build | Proposed build | Environment drift | Deployment impact |
+|---|---|---|---|
+| Build 100 | Build 200 | **Partially assessed** - 1 confirmed difference; some items could not be checked | **Partially assessed** - 1 possible solution change or issue; 1 configured data change; 0 infrastructure changes |
+
+**How to read this:** the proposed build is the latest successful build for the selected branch. Environment drift shows differences from the last deployed build. Deployment impact estimates what the proposed build may change; it does not simulate a solution import. Review items marked **Partially assessed** or **Not assessed** before deployment.
+
+## Environment drift
+
+Differences between the current environment and the last deployed build:
+
+### Example
+
+| Finding | What this means | Dataverse record |
+|---|---|---|
+| Solution version differs from last deployment | The installed version 1.0.1.0 differs from the version 1.0.0.0 in the last deployed build. | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=solution&id=00000000-0000-0000-0000-000000000001) |
+
+## Deployment impact
+
+Possible effects of deploying the proposed build to this environment:
+
+### Example
+
+| Potential change | What this means |
+|---|---|
+| Component may be added by proposed build | The proposed build may add component 'contoso_widget' (type 1) to this environment. |
+
+### Configuration data
+
+Assessment: **Assessed**. The report shows record identifiers and changed column names, but not other record values.
+
+| Create | Update | Delete | Deactivate | Not assessed |
+|---:|---:|---:|---:|---:|
+| 1 | 0 | 0 | 0 | 0 |
+
+| Change | Table | Record | Changed columns | Found in | Details | Target record |
+|---|---|---|---|---|---|---|
+| Create | contoso_setting | contoso_name=example | contoso_value | Proposed build | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=00000000-0000-0000-0000-000000000002) |
+
+### Environment settings
+
+Assessment: **Not configured**. Setting values are never included in the report. When both pre- and post-deployment settings are available, the post-deployment settings are used.
+
+No configured setting changes were identified.
+
+### Environment variables and connection references
+
+Assessment: **Not configured**. Environment variable values, connection IDs and secrets are compared privately and are never included in this report.
+
+No environment variable or connection reference values were provided for comparison.
+
+### Power Pages sites
+
+Assessment: **Not configured**. Site files are downloaded and compared without making changes. The report lists file paths, but not file contents or site IDs. Deletions listed by a classic site are marked not assessed because the affected records cannot yet be identified.
+
+No configured Power Pages site changes were identified.
+
+### Code Apps
+
+Assessment: **Assessed**. Code App files are compared with the current environment when an export is available; otherwise, they are compared with the last deployed build. The report says which comparison was used.
+
+| Change | Package file | Compared with | Details |
+|---|---|---|---|
+| Update | CanvasApps/contoso_widget_CodeAppPackages/app.js | Current environment | This Code App file differs from the comparison package. |
+
+### Package file changes not linked to specific components
+
+The report can identify components added or removed between builds, but it cannot reliably link changed package files to updates of individual components yet.
+
+No changed package files need to be linked to an existing component update.
+
+### Solution component coverage
+
+The report found 3 component types in Dataverse and 3 component types in solution packages, including types not listed by Dataverse. It matched 2 of 2 components between packages (100%) and compared 1 of them with the current environment (50%). It could not compare 1 of these components with the environment. Matches use the component type and package ID, or the schema name when no ID is available. Components without enough information to match are listed as not compared.
+
+When Dataverse can identify a component's table and record name, the report includes a link to that record. If it cannot identify the table, package comparison can still be performed.
+
+| Solution | Found in | Component type | Component | Dataverse table | Record name column | How matched | Comparison with environment | Target record |
+|---|---|---|---|---|---|---|---|---|
+| Example | Proposed build | Canvas App (300) | contoso_widget | canvasapp | name | Matched; Dataverse table identified | Compared with the environment | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=canvasapp&id=00000000-0000-0000-0000-000000000003) |
+
+### Unsupported component types
+
+These component types were found in the solution packages but could not be fully compared with the environment. The reason is shown for each type.
+
+| Solution | Component type | Count | Found in | Why it was not compared |
+|---|---|---:|---|---|
+| Example | Attribute (2) | 1 | Proposed build | Some components do not have IDs that can be matched to the current environment. |
+
+### Infrastructure modules
+
+Assessment: **Not configured**. Bicep checks what would change in Azure; Terraform creates a plan. Neither applies changes. Resource values and command output are not included.
+
+No infrastructure modules are configured.
+
+### SharePoint templates
+
+Assessment: **Not configured**. Template files are listed, but this report does not connect to SharePoint or compare site contents.
+
+No SharePoint template folders are configured.
+
+## Other configured items
+
+These configured items could not be fully compared. The reason is shown for each one.
+
+| Type | Configuration path | Configured item | Why it could not be compared |
+|---|---|---|---|
+| Deployment hook | hooks.preDeploy[0] | hooks/pre.ps1 | Hooks can run custom actions. The report does not run or simulate them. |
+
+For more detail, download the JSON report: `environment-analysis-report.json`.
+```
+
+</details>
 
 Some comparisons need extra setup or permissions:
 
@@ -75,6 +218,9 @@ Some comparisons need extra setup or permissions:
 - Power Pages comparisons need exactly one matching site and a successful PAC download.
 - Code App files may be compared with the last deployed BUILD instead of the live
   environment. Check the report to see which was used.
+- Infrastructure plans need suitable Azure and Terraform backend access for each
+  configured scope. A failed plan is marked as not assessed; it does not run a
+  deployment command.
 
 For details, see the
 [environment analysis reference](../config/pipelines.md#environment-analysis),

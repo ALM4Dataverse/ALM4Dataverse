@@ -4,10 +4,10 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         Generates the scheduled and manually selectable read-only analysis pipeline.
     .DESCRIPTION
         Generates one stage per configured branch/environment pair. Scheduled
-        runs include every stage on the repository default branch; manual runs
-        include only the selected pair. Selected secretVariables lists are
-        preserved by branch and environment when setup regenerates the caller.
-        No configured targets removes the caller.
+        runs include only environments opted in through
+        scheduledAnalysisEnvironments; manual runs include only the selected pair.
+        Selected secretVariables lists are preserved by branch and environment
+        when setup regenerates the caller. No configured targets removes the caller.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -23,7 +23,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps environment analysis pipeline')) { return $false }
 
-    $analysisPath = Join-Path $RepoRoot 'pipelines\ANALYZE-ENVIRONMENTS.yml'
+    $analysisPath = Join-Path $RepoRoot 'pipelines\COMPARE.yml'
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($definition in @($BranchDefinitions)) {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
@@ -41,6 +41,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
                     EnvironmentName = $environmentName
                     Key             = $key
                     TargetId        = [string]($targets.Count + 1)
+                    ScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ScheduledAnalysisEnabled')
                 })
         }
     }
@@ -48,7 +49,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     if ($targets.Count -eq 0) {
         if (Test-Path -LiteralPath $analysisPath) {
             Remove-Item -LiteralPath $analysisPath -Force
-            Write-Host 'Removed ANALYZE-ENVIRONMENTS.yml because no deployment environments are configured.' -ForegroundColor Yellow
+            Write-Host 'Removed COMPARE.yml because no deployment environments are configured.' -ForegroundColor Yellow
             return $true
         }
         return $false
@@ -112,14 +113,14 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     }
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('# Setup generates this file from alm-config.psd1: direct edits are not supported, except that per-target secretVariables lists are preserved.')
-    $lines.Add('# Change deploymentEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
+    $lines.Add('# Change deploymentEnvironments or scheduledAnalysisEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
     $lines.Add('')
     $lines.Add('trigger: none')
     $lines.Add('pr: none')
     $lines.Add('')
     $lines.Add('schedules:')
     $lines.Add("  - cron: '17 3 * * *'")
-    $lines.Add("    displayName: 'Daily environment analysis'")
+    $lines.Add("    displayName: 'Daily environment comparison'")
     $lines.Add('    branches:')
     $lines.Add('      include:')
     $lines.Add("        - '$defaultBranchYaml'")
@@ -148,7 +149,8 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         $branchYaml = ([string]$target.BranchName).Replace("'", "''")
         $environmentYaml = ([string]$target.EnvironmentName).Replace("'", "''")
         $keyYaml = ([string]$target.Key).Replace("'", "''")
-        $lines.Add("  - `${{ if or(eq(variables['Build.Reason'], 'Schedule'), eq(parameters.analysisTarget, '$keyYaml')) }}:")
+        $scheduledAnalysisEnabled = $target.ScheduledAnalysisEnabled.ToString().ToLowerInvariant()
+        $lines.Add("  - `${{ if or(and(eq(variables['Build.Reason'], 'Schedule'), eq($scheduledAnalysisEnabled, true)), eq(parameters.analysisTarget, '$keyYaml')) }}:")
         $lines.Add('    - template: pipelines/templates/stages/analyze-environment.yml@ALM4Dataverse')
         $lines.Add('      parameters:')
         $lines.Add("        targetId: '$($target.TargetId)'")
@@ -168,11 +170,11 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     $content = ($lines -join [Environment]::NewLine) + [Environment]::NewLine
     $oldContent = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Content -LiteralPath $analysisPath -Raw } else { '' }
     if ($oldContent -ceq $content) {
-        Write-Host 'ANALYZE-ENVIRONMENTS.yml already matches the configured deployment environments.' -ForegroundColor Green
+        Write-Host 'COMPARE.yml already matches the configured deployment environments.' -ForegroundColor Green
         return $false
     }
     Set-Content -LiteralPath $analysisPath -Value $content -NoNewline
-    Write-Host 'ANALYZE-ENVIRONMENTS.yml updated in the working tree.' -ForegroundColor Green
+    Write-Host 'COMPARE.yml updated in the working tree.' -ForegroundColor Green
     return $true
 }
 

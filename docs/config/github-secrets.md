@@ -12,7 +12,7 @@ authentication or grant approval capabilities.
 
 > [!IMPORTANT]
 > The composite actions receive repository variables as JSON and one `secrets-json` input
-> containing only the named secret values selected by the caller. The resolver
+> containing only the named secret values selected by the workflow. The resolver
 > never enumerates the GitHub `secrets` context.
 
 ---
@@ -61,7 +61,7 @@ GitHub environment approvals and configures credentials accordingly:
 
 Change either mode with the guided **Configure GitHub deployment strategy** step, or by
 setting `GitHubDeploymentPromotionMode` and `GitHubUseEnvironments` in `alm-config.psd1`,
-committing them, and re-running setup; the caller workflows are generated from the
+committing them, and re-running setup; the workflows are generated from the
 configuration, not edited by hand. Confirm
 that the resulting environments and protection rules really exist and are supported by
 your plan before treating a target as protected.
@@ -137,7 +137,7 @@ This token is separate from the Dataverse/Azure credentials shown below.
 
 ## Apply configuration
 
-The `APPLY-CONFIG` workflow regenerates the caller workflows and opens a pull request for
+The `APPLY-CONFIG` workflow regenerates the workflows and opens a pull request for
 them. It uses the run's built-in `GITHUB_TOKEN`, so no secret is required:
 
 - If the regenerated files are already up to date, the run succeeds and changes nothing.
@@ -161,11 +161,11 @@ Preview runs never push, so they need neither the setting nor a token.
 
 ## Release and cleanup permissions
 
-The supplied BUILD and EXPORT callers declare `contents: write`, `actions: write`,
+The supplied BUILD and EXPORT workflows declare `contents: write`, `actions: write`,
 and `id-token: write`. DEPLOY declares `actions: read`, `contents: write`, and
 `id-token: write`; IMPORT declares `contents: read` and `id-token: write`.
 `CLEANUP-RELEASES` declares `contents: write`. See the
-[caller permissions reference](pipelines.md#caller-settings-and-permissions).
+[workflow permissions reference](pipelines.md#workflow-settings-and-permissions).
 
 ---
 
@@ -200,7 +200,7 @@ in variables; genuine secrets belong in Secrets.
 
 Store each sensitive Dataverse environment-variable value as an individual secret and
 map it to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`. The
-environment-analysis action uses the same mapping to compare the candidate runtime
+environment-analysis action uses the same mapping to compare the proposed runtime
 value with Dataverse; values are never included in the report.
 
 ### Entra ID federated credential setup
@@ -252,7 +252,7 @@ change the setting.
 
 **Approach 3 (repository variables with optional prefixes) — WIF subject:**
 
-The copied caller jobs still run in a GitHub environment context when using
+The copied workflows still run in a GitHub environment context when using
 repository variables:
 
 - `EXPORT.yml` / `IMPORT.yml`: default environment is `Dev-{branch}`
@@ -304,8 +304,14 @@ For each sensitive value, add its target name such as `DataverseEnvVar_contoso_A
 to the `secrets-json` object with the corresponding individual GitHub secret reference.
 Only entries explicitly listed there are passed. The generated analysis workflow
 already includes the authentication secret; add other secrets there when the
-environment analysis needs them. Non-sensitive candidate values are supplied through
+environment analysis needs them. Non-sensitive proposed values are supplied through
 the selected GitHub environment's variables.
+
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
+> or incorrect. Verify
+> important findings in the target environment; see the
+> [deployment guide](../usage/deploying.md#review-the-environment-analysis-report).
 
 To select an individual secret, add it to the action's `secrets-json` input. This is
 a field inside the existing action `with` mapping:
@@ -325,7 +331,7 @@ general way to clear an existing Dataverse value with an empty string.
 
 > [!NOTE]
 > **Advanced: custom process owners.** For `serviceAccountUpnConfigKey = 'ContosoFlowOwner'`,
-> supply `CONTOSOFLOWOWNER` in the caller's `env` mapping or as a repository variable.
+> supply `CONTOSOFLOWOWNER` in the workflow's `env` mapping or as a repository variable.
 > Prefix the variable with the active environment name (for example,
 > `TEST_MAIN_CONTOSOFLOWOWNER`) to override an unprefixed repository value.
 
@@ -520,7 +526,7 @@ For prefixed variables, `DATAVERSE_SERVICE_ACCOUNT_UPN` also populates
 > does not create Power Platform connections or grant sharing permissions.
 
 The environment-analysis action compares any supplied `DataverseEnvVar_*`,
-`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS` candidate values with the current
+`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS` proposed values with the current
 environment. It omits the values from the report. Solution-package defaults are not
 used as substitutes for target-specific runtime values.
 

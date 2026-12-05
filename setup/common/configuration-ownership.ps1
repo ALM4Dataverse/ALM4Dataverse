@@ -65,7 +65,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
     param()
 
     return [ordered]@{
-        'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'buildValidation')
+        'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
         'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')

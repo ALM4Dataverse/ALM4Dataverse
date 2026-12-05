@@ -25,6 +25,7 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
 3. Use and extend the solution list and mappings in `alm-config.psd1`. Dataverse components must be part of a solution; the `assets` setting only copies extra files into the build artifact.
 4. Use the `data` setting in `alm-config.psd1` to version configuration records. Prefer it to a custom export/import hook for simple table-to-folder copies.
 5. Prefer guided setup for `alm-config.psd1` edits. When a supported setting has no guided editor, check the configuration reference for the manual contract and the setup **Configuration ownership** report before editing the file by hand. Do not assume a value is unsupported because guided setup does not edit it.
+6. Whenever deployment behavior is added or changed—including scripts, hooks, configured data, or infrastructure—check whether the read-only Environment Analysis (`COMPARE`) report covers its effects. This feature is PREVIEW and results could be incomplete or incorrect; keep that warning clear in user guidance. Do not treat missing findings as proof that there are no changes. If a surface cannot be assessed, make sure the report identifies that limitation as unsupported or unassessed with a reason; raise shared analyzer gaps with ALM4Dataverse maintainers.
 
 ## Who Owns Which Files
 

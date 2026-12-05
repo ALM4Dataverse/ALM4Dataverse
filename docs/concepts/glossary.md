@@ -87,5 +87,5 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
 - **Shared repository**: ALM4Dataverse itself, or your fork, holding the reusable scripts,
   templates and actions. Azure DevOps imports a copy into your project; GitHub workflows
   reference it directly.
-- **Caller**: the small workflow or pipeline file in your application repository that
-  triggers an operation and passes its settings to the shared implementation.
+- **Generated workflow or pipeline**: a small file in your application repository that
+  starts an operation and passes its settings to the shared implementation.

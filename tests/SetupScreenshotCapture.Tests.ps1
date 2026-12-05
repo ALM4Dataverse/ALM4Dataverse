@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 163
+        $scenes.Count | Should -Be 164
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -93,6 +93,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'branch-strategy'
         $scenes.Name | Should -Contain 'branch-mapping'
         $scenes.Name | Should -Contain 'azdo-deployment-environment-plan'
+        $scenes.Name | Should -Contain 'scheduled-analysis-opt-in'
         $scenes.Name | Should -Contain 'environment-detail-menu'
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
@@ -600,7 +601,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 163
+        $listedScenes.Count | Should -Be 164
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'

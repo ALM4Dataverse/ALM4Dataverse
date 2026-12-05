@@ -155,6 +155,83 @@ function Select-BuildValidationBaselineEnvironment {
     return [string]$selectedEntry.Value
 }
 
+function Copy-DeploymentEnvironmentWithScheduledAnalysis {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][object]$Environment,
+        [Parameter()][bool]$ScheduledAnalysisEnabled = $false
+    )
+
+    $properties = [ordered]@{}
+    if ($Environment -is [System.Collections.IDictionary]) {
+        foreach ($propertyName in $Environment.Keys) {
+            $properties[[string]$propertyName] = $Environment[$propertyName]
+        }
+    }
+    else {
+        foreach ($property in $Environment.PSObject.Properties) {
+            $properties[[string]$property.Name] = $property.Value
+        }
+    }
+    $properties['ScheduledAnalysisEnabled'] = $ScheduledAnalysisEnabled
+    return [pscustomobject]$properties
+}
+
+function Set-DeploymentEnvironmentScheduledAnalysis {
+    <#
+    .SYNOPSIS
+        Prompts whether each deployment environment joins scheduled COMPARE runs.
+    .DESCRIPTION
+        Defaults to No for new environments and the saved value for existing ones.
+        Manual COMPARE runs remain available regardless of this schedule setting.
+        Supports -WhatIf to skip the prompt and leave environment settings unchanged.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentConfigurations = @(),
+        [Parameter()][string]$DocRelativePath = 'docs/config/pipelines.md',
+        [Parameter()][string]$Ref
+    )
+
+    if (-not $PSCmdlet.ShouldProcess('deployment environments', 'Configure scheduled COMPARE participation')) {
+        return @($EnvironmentConfigurations)
+    }
+
+    $configuredEnvironments = [System.Collections.Generic.List[object]]::new()
+    foreach ($environment in @($EnvironmentConfigurations | Where-Object { $null -ne $_ })) {
+        $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+        if ([string]::IsNullOrWhiteSpace($shortName)) {
+            throw 'A deployment environment must have a short name before scheduled analysis can be configured.'
+        }
+
+        $promptParameters = @{
+            Prompt = "Include '$shortName' in scheduled COMPARE runs?"
+            PromptGuidanceLines = @(
+                'Scheduled runs check this environment and fail when confirmed drift is found.'
+                'Choose No to keep it out of the daily schedule; manual COMPARE runs remain available.'
+                'Environment Analysis is a preview, so results could be incomplete or incorrect.'
+            )
+            PromptGuidanceDocRelativePath = $DocRelativePath
+            PromptGuidanceRef = $Ref
+        }
+        if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ScheduledAnalysisEnabled')) {
+            $promptParameters.DefaultNo = $true
+        }
+        $enabled = Read-YesNo @promptParameters
+        if ($environment -is [System.Collections.IDictionary]) {
+            $environment['ScheduledAnalysisEnabled'] = [bool]$enabled
+        }
+        else {
+            $environment | Add-Member -NotePropertyName ScheduledAnalysisEnabled -NotePropertyValue ([bool]$enabled) -Force
+        }
+        $configuredEnvironments.Add($environment)
+    }
+
+    return @($configuredEnvironments.ToArray())
+}
+
 function Select-ConfiguredDeploymentEnvironment {
     <#
     .SYNOPSIS
@@ -211,7 +288,7 @@ function Select-ConfiguredDeploymentEnvironment {
         if ($null -ne $newEnvironment) {
             $selectedEnvironments += $newEnvironment
         }
-        return @($selectedEnvironments)
+        return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
     }
 
     while ($true) {
@@ -264,7 +341,7 @@ function Select-ConfiguredDeploymentEnvironment {
             if ($null -ne $updatedEnvironment) {
                 $selectedEnvironments[$editIndex] = $updatedEnvironment
             }
-            return @($selectedEnvironments)
+            return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
         }
 
         $menuItems = @('Add an environment')
@@ -356,7 +433,7 @@ function Select-ConfiguredDeploymentEnvironment {
                 }
             }
             'Done' {
-                return @($selectedEnvironments)
+                return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
             }
         }
     }

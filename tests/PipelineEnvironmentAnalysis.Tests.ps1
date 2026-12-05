@@ -98,8 +98,13 @@ BeforeAll {
                         '<RootComponent type="29" schemaName="{0}" />' -f $_
                     }
                     else {
-                        $componentType = if ($_.PSObject.Properties['Type']) { [string]$_.Type } else { '29' }
-                        '<RootComponent type="{0}" id="{1}" schemaName="{2}" />' -f $componentType, [string]$_.Id, [string]$_.Name
+                        $componentTypeProperty = $_.PSObject.Properties['Type']
+                        $componentIdProperty = $_.PSObject.Properties['Id']
+                        $componentNameProperty = $_.PSObject.Properties['Name']
+                        $componentType = if ($null -ne $componentTypeProperty) { [string]$componentTypeProperty.Value } else { '29' }
+                        $componentId = if ($null -ne $componentIdProperty) { [string]$componentIdProperty.Value } else { '' }
+                        $componentName = if ($null -ne $componentNameProperty) { [string]$componentNameProperty.Value } else { '' }
+                        '<RootComponent type="{0}" id="{1}" schemaName="{2}" />' -f $componentType, $componentId, $componentName
                     }
                 }) -join ''
             $missingDependenciesXml = $MissingDependencies -join ''
@@ -149,9 +154,9 @@ Describe 'Read-only Dataverse environment analysis' {
             ALM_ENVIRONMENT_NAME = $env:ALM_ENVIRONMENT_NAME
         }
         $script:savedAnalysisRuntimeEnvironment = @{}
-        foreach ($item in @(Get-ChildItem Env: | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
             $script:savedAnalysisRuntimeEnvironment[$item.Name] = $item.Value
-            [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process')
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
         }
         $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
         $env:ALM_ENVIRONMENT_NAME = 'TEST'
@@ -220,11 +225,11 @@ Describe 'Read-only Dataverse environment analysis' {
         foreach ($name in $script:savedAnalysisEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($name, $script:savedAnalysisEnvironment[$name])
         }
-        foreach ($item in @(Get-ChildItem Env: | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
-            [Environment]::SetEnvironmentVariable($item.Name, $null, 'Process')
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
         }
         foreach ($name in $script:savedAnalysisRuntimeEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $script:savedAnalysisRuntimeEnvironment[$name], 'Process')
+            Set-Item -Path "Env:$name" -Value $script:savedAnalysisRuntimeEnvironment[$name]
         }
     }
 
@@ -235,13 +240,17 @@ Describe 'Read-only Dataverse environment analysis' {
         $summaryPath = [System.IO.Path]::ChangeExtension($script:reportPath, '.md')
         $summary = Get-Content -LiteralPath $summaryPath -Raw
         $report.ReadOnly | Should -BeTrue
-        $summary | Should -Match '# Environment analysis: TEST'
-        $summary | Should -Match '\| Baseline \(last deployed\) \| Candidate \(latest successful\) \| Drift \| Deployment impact \|'
-        $summary | Should -Match 'No Dataverse changes were made'
-        $summary | Should -Match 'InstalledVersionDiffersFromBaseline'
-        $summary | Should -Match 'ComponentAddedByCandidate'
+        $summary | Should -Match '# PREVIEW: Environment comparison: TEST'
+        $summary | Should -Match '\[!WARNING\]'
+        $summary | Should -Match 'Results could be incomplete or incorrect'
+        $summary | Should -Match '\| Last deployed build \| Proposed build \| Environment drift \| Deployment impact \|'
+        $summary | Should -Match 'It does not import solutions or change Dataverse records'
+        $summary | Should -Match 'Solution version differs from last deployment'
+        $summary | Should -Match 'Component added to proposed build'
+        $summary | Should -Match '2 confirmed differences'
         $summary | Should -Match 'Attribute \(2\)'
-        $summary | Should -Match 'Not compared by identity'
+        $summary | Should -Match 'These components could not be identified well enough to match them to the current environment'
+        $summary | Should -Not -Match '(?i)\b(candidate|baseline)\b|InstalledVersionDiffersFromBaseline|ComponentAddedByCandidate|PartiallyAssessed|NotComparedByIdentity'
         $report.Builds.Baseline.Id | Should -Be '100'
         $report.Builds.Baseline.State | Should -Be 'Available'
         $report.Builds.Candidate.Id | Should -Be '200'
@@ -611,7 +620,10 @@ Describe 'Read-only Dataverse environment analysis' {
         ($data.Operations | Where-Object Operation -eq 'Update').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
         ($data.Operations | Where-Object Operation -eq 'Delete').Record | Should -Be 'Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
         ($data.Operations | Where-Object Operation -eq 'Delete').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
-        ($data.Operations | Where-Object Operation -eq 'Create').RecordUrl | Should -BeNullOrEmpty
+        $createOperation = $data.Operations | Where-Object Operation -eq 'Create'
+        $createRecordUrlProperty = $createOperation.PSObject.Properties['RecordUrl']
+        $createRecordUrl = if ($null -ne $createRecordUrlProperty) { $createRecordUrlProperty.Value } else { $null }
+        $createRecordUrl | Should -BeNullOrEmpty
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match 'Configuration data'
         $summary | Should -Match '\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\)'
@@ -732,8 +744,29 @@ Describe 'Read-only Dataverse environment analysis' {
         $reportText | Should -Not -Match 'candidate-sensitive-setting-value|running-sensitive-setting-value'
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match 'Environment settings'
-        $summary | Should -Match 'Other configured items not fully compared'
+        $summary | Should -Match 'Other configured items'
+        $summary | Should -Match '\| Organization setting \|'
+        $summary | Should -Not -Match '\| (OrganizationSetting|SolutionPackageMapping|InfrastructureModule) \|'
         $summary | Should -Match 'hooks.preDeploy'
+    }
+
+    It 'lists SharePoint PnP templates without connecting to a SharePoint site' {
+        $templateDirectory = Join-Path $script:candidatePath 'sharepoint/templates'
+        New-Item -ItemType Directory -Path $templateDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $templateDirectory 'site.xml') -Value '<ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(); sharepointpnp = @{ sets = @(@{ name = 'portal'; path = 'sharepoint/templates' }) } }"
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.SharePointPnP.Status | Should -Be 'NotCompared'
+        $report.DeploymentImpact.SharePointPnP.Sets[0].Templates[0].Path | Should -Be 'sharepoint/templates/site.xml'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'SharePointPnPTemplate'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'SharePoint templates'
+        $summary | Should -Match 'sharepoint/templates/site.xml'
+        $summary | Should -Match 'does not connect to SharePoint'
     }
 
     It 'compares Power Platform settings when the API is readable without exposing values' {
@@ -1022,7 +1055,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.Drift.Status | Should -Be 'NotAssessed'
         $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
-        $summary | Should -Match '\*\*Not assessed\*\* - no deployed baseline'
-        $summary | Should -Match 'Possible effects of deploying the candidate'
+        $summary | Should -Match '\*\*Not assessed\*\* - no last deployed build is recorded'
+        $summary | Should -Match 'Possible effects of deploying the proposed build'
     }
 }

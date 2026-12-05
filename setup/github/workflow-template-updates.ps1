@@ -907,7 +907,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     .SYNOPSIS
         Generates a read-only scheduled and manually triggered analysis workflow.
     .DESCRIPTION
-        The workflow evaluates every configured branch/environment pair on the
+        The workflow evaluates only opted-in branch/environment pairs on the
         default branch's daily schedule. Manual runs select one pair. Empty
         deployment configuration removes the caller. The analysis action has
         read-only repository/artifact permissions and receives no deployment token.
@@ -922,7 +922,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub environment analysis workflow')) { return $false }
 
-    $workflowPath = Join-Path $RepoRoot '.github/workflows/ANALYZE-ENVIRONMENTS.yml'
+    $workflowPath = Join-Path $RepoRoot '.github/workflows/COMPARE.yml'
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($definition in @($BranchDefinitions)) {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
@@ -942,6 +942,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
                     EnvironmentName = $environmentName
                     TargetLabel    = "$branchName / $environmentName"
                     ArtifactName   = "environment-analysis-$($targets.Count + 1)"
+                    ScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ScheduledAnalysisEnabled')
                 })
         }
     }
@@ -949,7 +950,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     if ($targets.Count -eq 0) {
         if (Test-Path -LiteralPath $workflowPath) {
             Remove-Item -LiteralPath $workflowPath -Force
-            Write-Host 'Removed ANALYZE-ENVIRONMENTS workflow because no deployment environments are configured.' -ForegroundColor Yellow
+            Write-Host 'Removed COMPARE workflow because no deployment environments are configured.' -ForegroundColor Yellow
             return $true
         }
         return $false
@@ -969,9 +970,9 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     $escapedTargetLabels = @($targets | ForEach-Object { ([string]$_.TargetLabel).Replace("'", "''") })
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('# Setup generates this file from alm-config.psd1: direct edits are not supported.')
-    $lines.Add('# Change deploymentEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
+    $lines.Add('# Change deploymentEnvironments or scheduledAnalysisEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
     $lines.Add('')
-    $lines.Add('name: ANALYZE-ENVIRONMENTS')
+    $lines.Add('name: COMPARE')
     $lines.Add('')
     $lines.Add('on:')
     $lines.Add('  schedule:')
@@ -994,7 +995,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     $lines.Add('')
     $lines.Add('jobs:')
     $lines.Add('  analyze:')
-    $lines.Add('    if: github.event_name == ''schedule'' || inputs.target == matrix.targetLabel')
+    $lines.Add('    if: github.event_name == ''schedule'' && matrix.scheduledAnalysisEnabled || github.event_name == ''workflow_dispatch'' && inputs.target == matrix.targetLabel')
     $runnerConfiguration = Get-SetupActiveRunnerConfiguration
     $analysisRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration
     $analysisContainer = Get-SetupGitHubContainerYaml -Scope deployment -Configuration $runnerConfiguration
@@ -1019,13 +1020,14 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         $lines.Add("            environmentName: '$environment'")
         $lines.Add("            targetLabel: '$label'")
         $lines.Add("            artifactName: '$($target.ArtifactName)'")
+        $lines.Add("            scheduledAnalysisEnabled: $($target.ScheduledAnalysisEnabled.ToString().ToLowerInvariant())")
     }
     $lines.Add('    environment: ${{ matrix.environmentName }}')
     $lines.Add('    concurrency:')
     $lines.Add('      group: alm4dataverse-analysis-${{ matrix.environmentName }}')
     $lines.Add('      cancel-in-progress: false')
     $lines.Add('    steps:')
-    $lines.Add('      - name: Analyze ${{ matrix.targetLabel }}')
+    $lines.Add('      - name: Compare ${{ matrix.targetLabel }}')
     $lines.Add("        uses: $SharedWorkflowRepository/.github/actions/analyze-environment@$SharedWorkflowRef")
     $lines.Add('        with:')
     $lines.Add("          shared-template-version: '$(Get-AlmSharedTemplateVersion)'")
@@ -1050,6 +1052,6 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
     Set-Content -LiteralPath $workflowPath -Value $output -NoNewline
-    Write-Host "Updated environment analysis workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
+    Write-Host "Updated COMPARE workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
     return $true
 }

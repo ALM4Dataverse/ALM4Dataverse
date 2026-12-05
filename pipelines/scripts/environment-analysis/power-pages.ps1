@@ -1,0 +1,143 @@
+function Get-AnalysisConfiguredSiteImpact {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$ArtifactsPath,
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$TemporaryDirectory
+    )
+
+    $operations = [System.Collections.Generic.List[object]]::new()
+    $unsupported = [System.Collections.Generic.List[object]]::new()
+    $codeSites = [System.Collections.Generic.List[object]]::new()
+    $classicSites = [System.Collections.Generic.List[object]]::new()
+    foreach ($solution in @($Config['solutions'])) {
+        if ($solution -isnot [System.Collections.IDictionary]) { continue }
+        $solutionName = [string]$solution['name']
+        foreach ($relativePath in @($solution['codeSites'])) {
+            try {
+                $manifest = Get-CodeSiteRuntimeManifest -CodeSitePath (Join-Path $ArtifactsPath ([string]$relativePath))
+                $codeSites.Add([pscustomobject]@{
+                        Solution = $solutionName
+                        ConfigPath = "solutions.$solutionName.codeSites"
+                        SiteName = [string]$manifest.SiteName
+                        CandidatePath = [string]$manifest.CompiledRoot
+                    })
+            }
+            catch {
+                $unsupported.Add([pscustomobject]@{
+                        Type = 'CodeSite'
+                        ConfigPath = "solutions.$solutionName.codeSites"
+                        Name = [string]$relativePath
+                        Reason = 'The proposed code site files could not be inspected. Check the pipeline logs for details.'
+                    })
+            }
+        }
+    }
+    if ($Config.Contains('classicPowerPagesSites')) {
+        try {
+            foreach ($site in @(Get-AlmClassicPowerPagesSite -Config $Config -BaseDirectory $ArtifactsPath)) {
+                $classicSites.Add([pscustomobject]@{
+                        ConfigPath = "classicPowerPagesSites.$($site.Name)"
+                        SiteName = [string]$site.Name
+                        CandidatePath = [string]$site.Path
+                        ModelVersion = [int]$site.ModelVersion
+                    })
+            }
+        }
+        catch {
+            $unsupported.Add([pscustomobject]@{
+                    Type = 'ClassicPowerPagesSite'
+                    ConfigPath = 'classicPowerPagesSites'
+                    Name = 'Configured site content'
+                    Reason = 'The proposed classic Power Pages site files could not be inspected. Check the pipeline logs for details.'
+                })
+        }
+    }
+
+    $codeTargets = if ($codeSites.Count -gt 0) {
+        @(Get-DataverseRecord -Connection $Connection -TableName 'powerpagesite' -Columns @('powerpagesiteid', 'name'))
+    }
+    else { @() }
+    $classicTargets = if ($classicSites.Count -gt 0) {
+        @(Get-DataverseRecord -Connection $Connection -TableName 'mspp_website' -Columns @('mspp_websiteid', 'mspp_name'))
+    }
+    else { @() }
+
+    $siteIndex = 0
+    foreach ($site in (@($codeSites.ToArray()) + @($classicSites.ToArray()))) {
+        $siteIndex++
+        $isCodeSite = $null -eq $site.PSObject.Properties['ModelVersion']
+        $type = if ($isCodeSite) { 'CodeSite' } else { 'ClassicPowerPagesSite' }
+        $targets = if ($isCodeSite) { $codeTargets } else { $classicTargets }
+        $nameColumn = if ($isCodeSite) { 'name' } else { 'mspp_name' }
+        $idColumn = if ($isCodeSite) { 'powerpagesiteid' } else { 'mspp_websiteid' }
+        $matchingSites = @($targets | Where-Object { [string]$_.$nameColumn -ieq [string]$site.SiteName })
+        if ($matchingSites.Count -ne 1) {
+            $reason = "Could not find exactly one site named '$($site.SiteName)' in the current environment (found $($matchingSites.Count)). The development environment's site ID is not used to identify the target site."
+            $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
+            $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+            continue
+        }
+
+        $livePath = Join-Path $TemporaryDirectory "site-$siteIndex"
+        try {
+            if ($isCodeSite) {
+                New-Item -ItemType Directory -Path $livePath -Force | Out-Null
+                Invoke-PacPagesCommand -Arguments @(
+                    'download-code-site', '--path', $livePath, '--webSiteId', [string]$matchingSites[0].$idColumn,
+                    '--environment', $env:DATAVERSE_URL
+                ) -Description "Read-only PAC download for Power Pages code site '$($site.SiteName)'"
+                $candidateHashes = Get-AnalysisDirectoryHashMap -Path $site.CandidatePath
+                $contentRoot = $livePath
+                if (@(Get-ChildItem -LiteralPath $livePath -File -Force).Count -eq 0) {
+                    $childDirectories = @(Get-ChildItem -LiteralPath $livePath -Directory -Force)
+                    if ($childDirectories.Count -eq 1) { $contentRoot = $childDirectories[0].FullName }
+                }
+                $liveHashes = Get-AnalysisDirectoryHashMap -Path $contentRoot
+            }
+            else {
+                $targetSite = [pscustomobject]@{
+                    Name = [string]$site.SiteName
+                    Path = $livePath
+                    WebsiteId = [string]$matchingSites[0].$idColumn
+                    ModelVersion = [int]$site.ModelVersion
+                }
+                $deleteManifestPath = Join-Path $site.CandidatePath '.portalconfig/manifest.yml'
+                if ((Test-Path -LiteralPath $deleteManifestPath -PathType Leaf) -and
+                    -not [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $deleteManifestPath -Raw))) {
+                    $reason = 'The classic site lists files to delete, but the report cannot yet identify the affected records.'
+                    $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path='.portalconfig/manifest.yml'; Reason=$reason })
+                    $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+                }
+                Export-ClassicPowerPagesSite -Site $targetSite -EnvironmentUrl $env:DATAVERSE_URL
+                $candidateHashes = Get-AnalysisDirectoryHashMap -Path $site.CandidatePath -ClassicPowerPagesContent
+                $liveHashes = Get-AnalysisDirectoryHashMap -Path $livePath -ClassicPowerPagesContent
+            }
+            foreach ($change in @(Compare-AnalysisPackageEntry -Expected $liveHashes -Actual $candidateHashes)) {
+                $operation = switch ($change.Change) { 'Added' { 'Create' } 'Changed' { 'Update' } 'Removed' { 'Delete' } }
+                $operations.Add([pscustomobject]@{
+                        Type = $type
+                        Name = [string]$site.SiteName
+                        Operation = $operation
+                        Path = [string]$change.Path
+                        Reason = 'The proposed site files differ from those in the current environment.'
+                    })
+            }
+        }
+        catch {
+            $exceptionType = $_.Exception.GetType().Name
+            $reason = 'The site could not be downloaded or compared. Check the pipeline logs for details.'
+            Write-Warning "Unable to compare $type '$($site.SiteName)' ($exceptionType); recording it as unassessed."
+            $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
+            $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+        }
+    }
+
+    $isConfigured = $codeSites.Count -gt 0 -or $classicSites.Count -gt 0 -or $unsupported.Count -gt 0
+    [pscustomobject]@{
+        Status = if (-not $isConfigured) { 'NotConfigured' } elseif (@($operations | Where-Object Operation -eq 'Unassessed').Count -gt 0) { 'PartiallyAssessed' } else { 'Assessed' }
+        Operations = @($operations.ToArray())
+        UnsupportedItems = @($unsupported.ToArray())
+    }
+}

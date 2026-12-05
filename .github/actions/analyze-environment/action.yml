@@ -105,3 +105,16 @@ runs:
           throw "Environment analysis Markdown summary was not created: $summaryPath"
         }
         Get-Content -LiteralPath $summaryPath -Raw | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+    - name: Fail when confirmed environment drift is detected
+      shell: pwsh
+      working-directory: ${{ steps.artifacts.outputs.candidate_path }}
+      env:
+        REPORT_PATH: ${{ github.workspace }}/environment-analysis-report.json
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $gateScript = './alm/pipelines/scripts/assert-environment-analysis-drift.ps1'
+        if (-not (Test-Path -LiteralPath $gateScript -PathType Leaf)) {
+          throw 'The selected BUILD artifact does not include assert-environment-analysis-drift.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+        }
+        & $gateScript -ReportPath $env:REPORT_PATH

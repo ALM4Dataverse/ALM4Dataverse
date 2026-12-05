@@ -9,7 +9,7 @@ safely.
 
 ## v1.20.0
 
-### Caller Pipelines And Workflows Are Generated From `alm-config.psd1`
+### Pipelines And Workflows Are Generated From `alm-config.psd1`
 
 **You'll see:** BUILD, DEPLOY, EXPORT or IMPORT stops with a shared template version error
 naming the setup script and ref, because the workflow or pipeline file is missing the expected version or

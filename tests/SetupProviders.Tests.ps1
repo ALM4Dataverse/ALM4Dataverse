@@ -1503,7 +1503,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '5'"
+        $content | Should -Match "shared-template-version: '6'"
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
         $buildNameLine = @($content -split "`n" | Where-Object { $_ -match '^\s+build-name:' }) | Select-Object -First 1
@@ -1554,11 +1554,14 @@ Describe 'Generated GitHub workflow files' {
         $definitions = @(
             [pscustomobject]@{
                 BranchName = 'main'
-                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST' }, [pscustomobject]@{ ShortName = 'PROD' })
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $true }
+                    [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $false }
+                )
             }
             [pscustomobject]@{
                 BranchName = 'release/1.0'
-                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA' })
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $true })
             }
         )
         Update-EnvironmentAnalysisWorkflowInRepoClone `
@@ -1567,10 +1570,11 @@ Describe 'Generated GitHub workflow files' {
             -SharedWorkflowRepository owner/shared `
             -SharedWorkflowRef stable
 
-        $path = Join-Path $workingRoot '.github/workflows/ANALYZE-ENVIRONMENTS.yml'
+        $path = Join-Path $workingRoot '.github/workflows/COMPARE.yml'
         $content = Get-Content -LiteralPath $path -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedWorkflowActionlint -Content $content
+        $content | Should -Match '(?m)^name: COMPARE\s*$'
         $content | Should -Match "cron: '17 3 \* \* \*'"
         $content | Should -Match 'actions: read'
         $content | Should -Match 'contents: read'
@@ -1580,6 +1584,10 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'main / PROD'
         $content | Should -Match 'release/1.0 / QA'
         $content | Should -Match 'environment-analysis-3'
+        $content | Should -Match 'scheduledAnalysisEnabled: true'
+        $content | Should -Match 'scheduledAnalysisEnabled: false'
+        $content | Should -Match "if: github.event_name == 'schedule' && matrix.scheduledAnalysisEnabled"
+        $content | Should -Match "github.event_name == 'workflow_dispatch' && inputs.target == matrix.targetLabel"
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
         Update-EnvironmentAnalysisWorkflowInRepoClone `
             -RepoRoot $workingRoot `
@@ -1627,10 +1635,10 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $importContent
 
         $exportContent | Should -Match 'uses: owner/shared/.github/actions/export@stable'
-        $exportContent | Should -Match "shared-template-version: '5'"
+        $exportContent | Should -Match "shared-template-version: '6'"
         $exportContent | Should -Match 'WORKFLOW_DISPATCH_TOKEN'
         $importContent | Should -Match 'uses: owner/shared/.github/actions/import@stable'
-        $importContent | Should -Match "shared-template-version: '5'"
+        $importContent | Should -Match "shared-template-version: '6'"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
@@ -1804,7 +1812,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/BUILD.yml')
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '5'"
+        $content | Should -Match "sharedTemplateVersion: '6'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
         $deployContent = Get-Content (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml') -Raw
@@ -1812,7 +1820,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml')
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
-        $deployContent | Should -Match "sharedTemplateVersion: '5'"
+        $deployContent | Should -Match "sharedTemplateVersion: '6'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
     }
@@ -1821,11 +1829,14 @@ Describe 'Generated Azure DevOps pipeline files' {
         $definitions = @(
             [pscustomobject]@{
                 BranchName = 'main'
-                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST' }, [pscustomobject]@{ ShortName = 'PROD' })
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $true }
+                    [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $false }
+                )
             }
             [pscustomobject]@{
                 BranchName = 'release/1.0'
-                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA' })
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $true })
             }
         )
         Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
@@ -1837,7 +1848,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             -BuildPipelineName 'Example - BUILD' `
             -UseAlm4DataverseExtension $true | Should -BeTrue
 
-        $path = Join-Path $workingRoot 'pipelines/ANALYZE-ENVIRONMENTS.yml'
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
         $content = Get-Content -LiteralPath $path -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path $path
@@ -1845,16 +1856,18 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "values:`r?`n\s+- 'main\|TEST'"
         $content | Should -Match "default: 'main\|TEST'"
         $content | Should -Match "eq\(variables\['Build.Reason'\], 'Schedule'\)"
+        $content | Should -Match "eq\(true, true\).*eq\(parameters.analysisTarget, 'main\|TEST'\)"
+        $content | Should -Match "eq\(false, true\).*eq\(parameters.analysisTarget, 'main\|PROD'\)"
         $content | Should -Match "eq\(parameters.analysisTarget, 'release/1.0\|QA'\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
-        $content | Should -Match "sharedTemplateVersion: '5'"
+        $content | Should -Match "sharedTemplateVersion: '6'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
         $testParameters = @(
             "        environmentName: 'TEST'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
-            "        sharedTemplateVersion: '5'"
+            "        sharedTemplateVersion: '6'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
             $testParameters,

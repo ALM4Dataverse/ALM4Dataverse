@@ -147,7 +147,7 @@ only after their vendor-published SHA-256 digests have been checked. The verifie
 are cached under the runner user's `.alm4dataverse/tools` directory.
 | `importTimeoutSeconds` | Number of seconds | `10800` per import. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
-| `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated callers. |
+| `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
 | `GitHubUseEnvironments` | Boolean | `$true`; use GitHub environments for credential scoping. |
 | `GitHubDeploymentPromotionMode` | String | `'manual-gate-tag'`; or `'environment-approval'`. |
 | `GitHubUseRepositoryVariablePrefix` | Boolean | `$true`; prefix repository-level variables by environment. |
@@ -217,7 +217,7 @@ Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
 
 The setup scripts store provider and repository-generation settings in
 `alm-config.psd1`. They use these values to seed future edits and generate the
-provider caller files. GitHub and Azure DevOps share `provider`, `repository`, and
+provider workflow and pipeline files. GitHub and Azure DevOps share `provider`, `repository`, and
 `ref`; provider-specific options remain flat and use the `GitHub` or `azDO` prefix.
 
 `repository` identifies the shared ALM4Dataverse source repository, not the
@@ -232,6 +232,7 @@ Each `branches.<branch>` entry can set:
 | --- | --- | --- |
 | `developmentEnvironment` | String | Provider environment used by DEV/EXPORT for that branch; `''` disables it. |
 | `deploymentEnvironments` | Array of strings | Ordered deployment stages for that branch; `@()` means no DEPLOY workflow/pipeline. |
+| `scheduledAnalysisEnvironments` | Array of strings | Subset of deployment environments checked by scheduled COMPARE runs; omitted or `@()` disables scheduled analysis. Manual COMPARE runs can still select any deployment environment. |
 | `buildValidation.environmentName` | String | BUILD validation environment for that branch; `''` disables validation there. |
 | `buildValidation.baselineRelease` | String | Optional baseline selector used by BUILD for that branch. |
 
@@ -250,6 +251,7 @@ For example:
         main = @{
             developmentEnvironment = 'Dev-main'
             deploymentEnvironments = @('TEST', 'PROD')
+            scheduledAnalysisEnvironments = @('TEST')
             buildValidation = @{
                 environmentName = 'Build-main'
                 baselineRelease = '@TEST'
@@ -280,7 +282,7 @@ with its default branch and empty environment mappings; configure those values i
 guided editor and commit the config before applying it.
 
 Run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` to regenerate and
-publish caller files from the config committed on the repository's default branch. This
+publish workflow and pipeline files from the config committed on the repository's default branch. This
 mode requires `provider`, non-empty `repository` and `ref` strings, and a non-empty
 `branches` map. It skips settings editors and provider-resource provisioning; it still
 previews the config and generated files and asks how to publish each branch. Its
@@ -995,7 +997,13 @@ DEPLOY, IMPORT and BUILD validation create or update the entries after customiza
 published, then process deletion markers, and finally run the `postDeploy` hook. A
 missing folder is skipped at deployment, so an older artifact still deploys.
 
-Read-only environment analysis compares candidate JSON records with the target using
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
+> or incorrect. Verify
+> important findings in the target environment; see the
+> [deployment guide](../usage/deploying.md#review-the-environment-analysis-report).
+
+Read-only environment analysis compares proposed JSON records with the target using
 the configured `matchOn` rules and reports exact create, update, delete and deactivate
 operations by record identity. It shows identity keys and changed column names, but
 not other record values, and honors `noCreate`, `noUpdate`, `createOnly`,
@@ -1472,7 +1480,7 @@ The CI job also has a timeout covering installation, all imports, and hooks. Shi
 | Platform | Job timeout configuration | Capacity considerations |
 | --- | --- | --- |
 | Azure DevOps | `timeoutInMinutes`; exposed as a parameter by the deployment-stage template | Free private Microsoft-hosted jobs allow 60 minutes; paid hosted jobs allow 360. Check your organization's entitlement for other grants. |
-| GitHub Actions | `jobs.<job-id>.timeout-minutes` in the caller workflow | GitHub-hosted jobs allow 6 hours. Self-hosted jobs also have platform limits; they are not unlimited. |
+| GitHub Actions | `jobs.<job-id>.timeout-minutes` in the workflow | GitHub-hosted jobs allow 6 hours. Self-hosted jobs also have platform limits; they are not unlimited. |
 
 For Azure DevOps, set these fields within the existing deployment-stage entry:
 

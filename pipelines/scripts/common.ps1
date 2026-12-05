@@ -716,18 +716,24 @@ function Get-AlmModuleConfiguration {
 function Invoke-AlmInfrastructureModule {
     <#
     .SYNOPSIS
-        Deploys configured infrastructure modules.
+        Deploys configured infrastructure modules or captures a read-only plan.
     .DESCRIPTION
         Bicep parameter types come from the compiled ARM template. String and secureString
         values remain literal; other types must be JSON values of the declared type
         (or JSON null when nullable). Omitted parameters are left to ARM defaults.
-        Deployment errors are deliberately
-        not echoed because Azure CLI diagnostics can contain parameter values.
+        Plan output is captured for analysis and is not written to the pipeline log.
+        Deployment errors are deliberately not echoed because CLI diagnostics can
+        contain parameter values.
+    .PARAMETER PlanOnly
+        Captures a Bicep What-If result or Terraform plan without applying changes.
+        Returned command output may contain sensitive values and must not be logged
+        or written to analysis reports.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object[]]$Modules,
-        [Parameter(Mandatory)][string]$BaseDirectory
+        [Parameter(Mandatory)][string]$BaseDirectory,
+        [Parameter()][switch]$PlanOnly
     )
 
     $moduleIndex = 0
@@ -763,7 +769,8 @@ function Invoke-AlmInfrastructureModule {
                 $locationHash = [System.Security.Cryptography.SHA256]::HashData($locationBytes)
                 $deploymentName += '-' + [Convert]::ToHexString($locationHash).Substring(0, 16).ToLowerInvariant()
             }
-            $arguments = @('deployment', $deploymentCommand, 'create', '--name', $deploymentName)
+            $deploymentAction = if ($PlanOnly) { 'what-if' } else { 'create' }
+            $arguments = @('deployment', $deploymentCommand, $deploymentAction, '--name', $deploymentName)
             switch ($scope.type) {
                 'resourceGroup' { $arguments += @('--subscription', $scope.subscriptionId, '--resource-group', $scope.resourceGroup) }
                 'subscription' { $arguments += @('--subscription', $scope.subscriptionId, '--location', $scope.location) }
@@ -912,10 +919,26 @@ function Invoke-AlmInfrastructureModule {
                     $compiledStream.Write($compiledBytes, 0, $compiledBytes.Length)
                 }
                 finally { $compiledStream.Dispose() }
-                $arguments += @('--template-file', $compiledFile, '--parameters', "@$parameterFile", '--output', 'none', '--only-show-errors')
-                try { & az @arguments 2>$null | Out-Null }
-                catch { throw "Bicep module $moduleIndex deployment could not be started." }
-                if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
+                $outputFormat = if ($PlanOnly) { 'json' } else { 'none' }
+                $arguments += @('--template-file', $compiledFile, '--parameters', "@$parameterFile", '--output', $outputFormat, '--only-show-errors')
+                if ($PlanOnly) {
+                    $arguments += @('--result-format', 'ResourceIdOnly')
+                    try { $commandOutput = @(& az @arguments 2>$null) }
+                    catch { throw "Bicep module $moduleIndex What-If could not be started." }
+                    $exitCode = $LASTEXITCODE
+                    if ($exitCode -ne 0) { throw "Bicep module $moduleIndex What-If failed with exit code $exitCode." }
+                    [pscustomobject]@{
+                        Type       = 'bicep'
+                        ModuleIndex = $moduleIndex
+                        ExitCode   = $exitCode
+                        Output     = $commandOutput
+                    }
+                }
+                else {
+                    try { & az @arguments 2>$null | Out-Null }
+                    catch { throw "Bicep module $moduleIndex deployment could not be started." }
+                    if ($LASTEXITCODE -ne 0) { throw "Bicep module $moduleIndex deployment failed with exit code $LASTEXITCODE." }
+                }
             }
             finally {
                 if ($ownsParameterFile -and (Test-Path -LiteralPath $parameterFile)) { Remove-Item -LiteralPath $parameterFile -Force }
@@ -936,6 +959,8 @@ function Invoke-AlmInfrastructureModule {
                 ARM_TENANT_ID = $env:ARM_TENANT_ID
             }
             $savedTerraformVariables = @{}
+            $savedTerraformDataDirectory = [Environment]::GetEnvironmentVariable('TF_DATA_DIR', 'Process')
+            $temporaryTerraformDataDirectory = $null
             try {
                 $env:ARM_TENANT_ID = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID', 'Process')
                 $env:ARM_SUBSCRIPTION_ID = if ($module.Scope.Contains('subscriptionId')) { [string]$module.Scope.subscriptionId } else { $null }
@@ -955,10 +980,31 @@ function Invoke-AlmInfrastructureModule {
                     $savedTerraformVariables[$variableName] = [Environment]::GetEnvironmentVariable($variableName, 'Process')
                     [Environment]::SetEnvironmentVariable($variableName, [string]$parameter.Value, 'Process')
                 }
-                & terraform init -input=false -upgrade=false
-                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
-                & terraform apply -input=false -auto-approve
-                if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex apply failed with exit code $LASTEXITCODE." }
+                if ($PlanOnly) {
+                    $temporaryTerraformDataDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-terraform-analysis-$([guid]::NewGuid().ToString('N'))"
+                    New-Item -ItemType Directory -Path $temporaryTerraformDataDirectory -Force | Out-Null
+                    [Environment]::SetEnvironmentVariable('TF_DATA_DIR', $temporaryTerraformDataDirectory, 'Process')
+                    $PSNativeCommandUseErrorActionPreference = $false
+                    try { & terraform init -input=false -upgrade=false -lockfile=readonly 2>$null | Out-Null }
+                    catch { throw "Terraform module $moduleIndex initialization could not be started." }
+                    if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
+                    try { $planOutput = @(& terraform plan -input=false -detailed-exitcode -no-color -json -lock-timeout=0s 2>$null) }
+                    catch { throw "Terraform module $moduleIndex plan could not be started." }
+                    $exitCode = $LASTEXITCODE
+                    if ($exitCode -notin @(0, 2)) { throw "Terraform module $moduleIndex plan failed with exit code $exitCode." }
+                    [pscustomobject]@{
+                        Type       = 'terraform'
+                        ModuleIndex = $moduleIndex
+                        ExitCode   = $exitCode
+                        Output     = $planOutput
+                    }
+                }
+                else {
+                    & terraform init -input=false -upgrade=false
+                    if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex initialization failed with exit code $LASTEXITCODE." }
+                    & terraform apply -input=false -auto-approve
+                    if ($LASTEXITCODE -ne 0) { throw "Terraform module $moduleIndex apply failed with exit code $LASTEXITCODE." }
+                }
             }
             finally {
                 foreach ($name in $savedAzureVariables.Keys) {
@@ -968,6 +1014,10 @@ function Invoke-AlmInfrastructureModule {
                 foreach ($name in $savedTerraformVariables.Keys) {
                     if ($null -eq $savedTerraformVariables[$name]) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
                     else { Set-Item -Path "Env:$name" -Value $savedTerraformVariables[$name] }
+                }
+                [Environment]::SetEnvironmentVariable('TF_DATA_DIR', $savedTerraformDataDirectory, 'Process')
+                if ($null -ne $temporaryTerraformDataDirectory -and (Test-Path -LiteralPath $temporaryTerraformDataDirectory -PathType Container)) {
+                    Remove-Item -LiteralPath $temporaryTerraformDataDirectory -Recurse -Force
                 }
                 Pop-Location
             }

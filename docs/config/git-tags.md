@@ -117,7 +117,7 @@ for the retention rules and limitations.
 - Only `deployed/<environment>` is designed to move. Its writers need
   permission to create and force-update Git tags.
 - BUILD and EXPORT identities need permission to publish their respective
-  tags. GitHub BUILD/DEPLOY and cleanup callers need `contents: write` for
+  tags. GitHub BUILD/DEPLOY and cleanup workflows need `contents: write` for
   their GitHub tag and Release operations.
 - Do not retag a BUILD version to point to a different source commit.
 - For current deployment and recovery behavior, see [Deployment tags](../usage/deploying.md#deployment-tags)

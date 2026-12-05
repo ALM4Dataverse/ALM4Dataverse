@@ -191,3 +191,12 @@ stages:
                     targetPath: '$(Build.ArtifactStagingDirectory)/environment-analysis-report.json'
                     artifact: 'environment-analysis-report'
                     publishLocation: 'pipeline'
+
+                - pwsh: |
+                    $ErrorActionPreference = 'Stop'
+                    $scriptPath = Join-Path '$(AnalysisCandidatePath)' 'alm/pipelines/scripts/assert-environment-analysis-drift.ps1'
+                    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+                      throw 'The selected BUILD artifact does not include assert-environment-analysis-drift.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+                    }
+                    & $scriptPath -ReportPath '$(Build.ArtifactStagingDirectory)/environment-analysis-report.json'
+                  displayName: 'Fail when confirmed environment drift is detected'

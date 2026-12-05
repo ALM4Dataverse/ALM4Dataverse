@@ -136,9 +136,14 @@ Open **Choose branches and environments**:
    recommended. Select the licensed service account that will own processes.
 4. Add a non-production deployment environment, give it a short name such as `TEST`, and
    configure its identity and service account. Add further targets in promotion order.
-5. Leave BUILD validation off for the first setup if you do not need it yet; you can
+5. For each deployment environment, choose whether scheduled COMPARE runs should check
+   it. This is off by default; manual runs can still select any deployment environment.
+
+![Choose whether scheduled COMPARE runs check an environment](screenshots/scheduled-analysis-opt-in.png)
+
+6. Leave BUILD validation off for the first setup if you do not need it yet; you can
    [enable it later](../usage/building-releases.md#build-validation).
-6. Review the branch map and choose **Done**.
+7. Review the branch map and choose **Done**.
 
 ![GitHub branch-to-environment mapping table](./screenshots/branch-mapping.png)
 

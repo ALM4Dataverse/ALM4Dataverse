@@ -1476,6 +1476,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'scheduled-analysis-opt-in'
+            Provider = 'common'
+            ExpectedText = 'scheduled COMPARE runs'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'branch-mapping'
             Provider = 'common'
             ExpectedText = 'develop'
@@ -4008,6 +4015,14 @@ IsOptional = $true
             -Title "Manage deployment environments for branch 'main'" `
             -AddEnvironmentScriptBlock { param($currentSelections) return $null } `
             -EditEnvironmentScriptBlock { param($currentSelections, $environment, $index) return $null } `
+            -Ref $script:ALM4DataverseRef
+    }
+    'scheduled-analysis-opt-in' {
+        Set-DeploymentEnvironmentScheduledAnalysis `
+            -EnvironmentConfigurations @([pscustomobject]@{
+                ShortName = 'TEST'
+                ScheduledAnalysisEnabled = $false
+            }) `
             -Ref $script:ALM4DataverseRef
     }
     'azdo-credentials' {

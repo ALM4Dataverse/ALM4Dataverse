@@ -1099,6 +1099,14 @@ function Get-AzDoRepositoryExistingSetupState {
                 }
                 $deploymentEnvironmentNames = @($branchConfiguration.deploymentEnvironments)
             }
+            $scheduledAnalysisNames = @(Get-AlmSetupScheduledAnalysisEnvironmentName `
+                    -BranchConfiguration $branchConfiguration `
+                    -BranchName ([string]$branchName) `
+                    -DeploymentEnvironmentNames @($deploymentEnvironmentNames))
+            $scheduledAnalysisNameSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($scheduledName in $scheduledAnalysisNames) {
+                [void]$scheduledAnalysisNameSet.Add($scheduledName)
+            }
             $deploymentEnvironments = @()
             foreach ($environmentName in $deploymentEnvironmentNames) {
                 if ($environmentName -isnot [string] -or [string]::IsNullOrWhiteSpace($environmentName)) {
@@ -1117,7 +1125,9 @@ function Get-AzDoRepositoryExistingSetupState {
                         ServiceAccountUPN = $null
                     }
                 }
-                $deploymentEnvironments += $environmentState
+                $deploymentEnvironments += (Copy-DeploymentEnvironmentWithScheduledAnalysis `
+                        -Environment $environmentState `
+                        -ScheduledAnalysisEnabled $scheduledAnalysisNameSet.Contains($environmentName))
             }
 
             $buildValidationConfiguration = @{}
