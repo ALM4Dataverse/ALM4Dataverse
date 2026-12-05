@@ -292,8 +292,9 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
             Mock Initialize-AzDoPipelinePermission {}
             Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
-            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -ExportPipeline ([pscustomobject]@{ id = 1 }) -DeployPipeline ([pscustomobject]@{ id = 2 })
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -ExportPipeline ([pscustomobject]@{ id = 1 }) -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 })
             Should -Invoke Initialize-AzDoPipelinePermission -Times 3 -Exactly -ParameterFilter { $PipelineId -eq 2 }
+            Should -Invoke Initialize-AzDoPipelinePermission -Times 3 -Exactly -ParameterFilter { $PipelineId -eq 3 }
             Should -Invoke Initialize-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $RequireDeploymentApproval }
             $environment.IsDevelopmentEnvironment = $true
             Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -ExportPipeline ([pscustomobject]@{ id = 1 }) -DeployPipeline ([pscustomobject]@{ id = 2 })
@@ -548,6 +549,25 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
                 $result[0].ShortName | Should -Be TEST
                 Should -Invoke Invoke-SetupEnvironmentConfigurationWizard -Times 2 -Exactly
             }
+        }
+
+        It 'preserves scheduled analysis when Azure DevOps selection rebuilds a completed target' -Skip:($Provider -ne 'Azure DevOps') {
+            Mock Select-ConfiguredDeploymentEnvironment { $InitialEnvironments }
+            $initialEnvironment = [pscustomobject]@{
+                ShortName = 'TEST'
+                FriendlyName = 'Test'
+                Url = 'https://test.example.com'
+                Credentials = $script:environmentCredential
+                ServiceAccountUPN = 'service@example.com'
+                ScheduledAnalysisEnabled = $true
+            }
+
+            $result = @(Get-DataverseEnvironmentsSelection `
+                -ProjectName project `
+                -InitialEnvironments @($initialEnvironment))
+
+            $result.Count | Should -Be 1
+            $result[0].ScheduledAnalysisEnabled | Should -BeTrue
         }
 
         It 'rejects duplicate target URLs or short names in add and edit callbacks' -Skip:($Provider -eq 'GitHub') {

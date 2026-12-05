@@ -391,6 +391,12 @@ function Invoke-GitHubSetupArtifactGeneration {
                 -SharedWorkflowRef $SharedWorkflowReference `
                 -PromotionMode $PromotionMode | Out-Null
         }
+
+        Update-EnvironmentAnalysisWorkflowInRepoClone `
+            -RepoRoot $RepoRoot `
+            -BranchDefinitions $effectiveDeployWorkflowDefinitions `
+            -SharedWorkflowRepository $SharedWorkflowRepository `
+            -SharedWorkflowRef $SharedWorkflowReference | Out-Null
     }
 }
 

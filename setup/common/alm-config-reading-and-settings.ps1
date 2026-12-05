@@ -310,13 +310,62 @@ function Get-AlmSetupBuildValidationEnvironmentMap {
     return $environments
 }
 
+function Get-AlmSetupScheduledAnalysisEnvironmentName {
+    <#
+    .SYNOPSIS
+        Validates and returns the environments opted in to scheduled COMPARE runs.
+    .DESCRIPTION
+        An omitted or null list disables scheduled analysis. Every name must match a
+        configured deployment environment, ignoring case, and duplicates are rejected.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$BranchConfiguration,
+        [Parameter(Mandatory)][string]$BranchName,
+        [Parameter()][AllowEmptyCollection()][string[]]$DeploymentEnvironmentNames = @()
+    )
+
+    if (-not $BranchConfiguration.Contains('scheduledAnalysisEnvironments') -or
+        $null -eq $BranchConfiguration.scheduledAnalysisEnvironments) {
+        return [string[]]@()
+    }
+
+    $configuredNames = $BranchConfiguration.scheduledAnalysisEnvironments
+    if ($configuredNames -isnot [array]) {
+        throw "The scheduledAnalysisEnvironments setting for branch '$BranchName' must be an array of environment names."
+    }
+
+    $deploymentNameSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($environmentName in $DeploymentEnvironmentNames) {
+        [void]$deploymentNameSet.Add([string]$environmentName)
+    }
+
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $scheduledNames = [System.Collections.Generic.List[string]]::new()
+    foreach ($environmentName in $configuredNames) {
+        if ($environmentName -isnot [string] -or [string]::IsNullOrWhiteSpace($environmentName)) {
+            throw "The scheduledAnalysisEnvironments setting for branch '$BranchName' must contain non-empty environment names."
+        }
+        if (-not $deploymentNameSet.Contains($environmentName)) {
+            throw "Scheduled analysis for branch '$BranchName' names environment '$environmentName', which is not in deploymentEnvironments."
+        }
+        if (-not $seenNames.Add($environmentName)) {
+            throw "The scheduledAnalysisEnvironments setting for branch '$BranchName' contains duplicate environment '$environmentName'."
+        }
+        $scheduledNames.Add($environmentName)
+    }
+
+    return [string[]]@($scheduledNames.ToArray())
+}
+
 function Get-AlmSetupConfiguration {
     <#
     .SYNOPSIS
         Builds the provider-neutral setup portion of alm-config.psd1.
     .DESCRIPTION
         Serializes shared provider/repository/ref keys, flat provider-specific options,
-        and each branch's development, deployment and BUILD validation environments.
+        and each branch's development, deployment, scheduled analysis and BUILD validation settings.
         Only DevEnvironmentConfiguration marks a DEV environment; ExistingDevEnvironment
         is used just when the caller omits that property, so a saved decision to have no
         DEV environment is preserved.
@@ -376,6 +425,12 @@ function Get-AlmSetupConfiguration {
                 ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
                 Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
         )
+        $scheduledAnalysisEnvironmentNames = @(
+            Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'DeploymentEnvironments' |
+                Where-Object { [bool](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ScheduledAnalysisEnabled') } |
+                ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
+                Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+        )
 
         $buildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationEnabled')
         $buildEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationEnvironmentConfiguration'
@@ -388,9 +443,10 @@ function Get-AlmSetupConfiguration {
         }
 
         $branchEntry = [ordered]@{
-            developmentEnvironment = $developmentEnvironmentName
-            deploymentEnvironments = $deploymentEnvironmentNames
-            buildValidation        = [ordered]@{
+            developmentEnvironment        = $developmentEnvironmentName
+            deploymentEnvironments        = $deploymentEnvironmentNames
+            scheduledAnalysisEnvironments = $scheduledAnalysisEnvironmentNames
+            buildValidation               = [ordered]@{
                 environmentName = $(if ($buildValidationEnabled) { $buildEnvironmentName } else { '' })
                 baselineRelease = $(if ($buildValidationEnabled) { [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BuildValidationBaselineRelease') } else { '' })
             }
@@ -409,7 +465,7 @@ function Get-AlmSetupConfiguration {
         }
         if ($existingBranch -is [System.Collections.IDictionary]) {
             foreach ($existingProperty in @($existingBranch.Keys)) {
-                if ([string]$existingProperty -in @('developmentEnvironment', 'deploymentEnvironments', 'buildValidation')) { continue }
+                if ([string]$existingProperty -in @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')) { continue }
                 $branchEntry[[string]$existingProperty] = $existingBranch[$existingProperty]
             }
             if ($existingBranch.Contains('buildValidation') -and $existingBranch.buildValidation -is [System.Collections.IDictionary]) {

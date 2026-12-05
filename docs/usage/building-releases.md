@@ -319,7 +319,7 @@ Cleanup does not delete the source version tag, the gate tags, or Actions artifa
 Legacy lightweight environment pointers do not contain the Release-tag metadata used
 by the retention protection; review older deployments before cleanup.
 
-To change retention, adjust the caller's default or run CLEANUP-RELEASES manually with
+To change retention, adjust the cleanup workflow's default or run CLEANUP-RELEASES manually with
 a positive `max-releases-per-branch`.
 
 > [!CAUTION]

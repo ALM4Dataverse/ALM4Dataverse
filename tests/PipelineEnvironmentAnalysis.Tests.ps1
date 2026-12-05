@@ -1,0 +1,1537 @@
+BeforeAll {
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    $script:analysisScript = Join-Path $repoRoot 'pipelines/scripts/analyze-environment.ps1'
+    Add-Type -AssemblyName System.IO.Compression
+
+    function Get-DataverseConnection {
+        [CmdletBinding()]
+        param([switch]$GetDefault)
+        $null = $GetDefault
+        return [pscustomobject]@{ Id = 'read-only-test-connection' }
+    }
+
+    function Get-DataverseRecord {
+        [CmdletBinding()]
+        param($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
+        $null = @($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
+    }
+
+    function Get-TestAttribute {
+        [CmdletBinding()]
+        param($EntityName, $AttributeName, $Connection)
+        $null = @($EntityName, $AttributeName, $Connection)
+    }
+
+    function Get-TestEntity {
+        [CmdletBinding()]
+        param($EntityName, $Connection, [switch]$ExcludeAttributes, [switch]$ExcludeRelationships, [switch]$ExcludePrivileges)
+        $null = @($EntityName, $Connection, $ExcludeAttributes, $ExcludeRelationships, $ExcludePrivileges)
+    }
+
+    function Get-TestOrganizationSetting {
+        [CmdletBinding()]
+        param($Connection, [switch]$OrgDbOrgSettings)
+        $null = @($Connection, $OrgDbOrgSettings)
+    }
+
+    Set-Item -Path 'Function:Get-DataverseAttributeMetadata' -Value (Get-Command Get-TestAttribute -CommandType Function).ScriptBlock
+    Set-Item -Path 'Function:Get-DataverseEntityMetadata' -Value (Get-Command Get-TestEntity -CommandType Function).ScriptBlock
+    Set-Item -Path 'Function:Get-DataverseOrganizationSettings' -Value (Get-Command Get-TestOrganizationSetting -CommandType Function).ScriptBlock
+
+    function Get-DataverseWhoAmI {
+        [CmdletBinding()]
+        param()
+        return [pscustomobject]@{ OrganizationId = 'analysis-test-organization-id' }
+    }
+
+    function Get-DataverseRecordsFolder {
+        [CmdletBinding()]
+        param($InputPath, [switch]$deletions)
+        $null = @($InputPath, $deletions)
+    }
+
+    function Export-DataverseSolution {
+        [CmdletBinding()]
+        param($Connection, $SolutionName, [switch]$Managed, $OutFile)
+        $null = @($Connection, $SolutionName, $Managed, $OutFile)
+    }
+
+    function Import-DataverseSolution {
+        [CmdletBinding()]
+        param($InFile)
+        $null = $InFile
+    }
+
+    function Set-DataverseRecord {
+        [CmdletBinding(SupportsShouldProcess = $true)]
+        param($TableName, $InputObject)
+        $null = $InputObject
+        $null = $PSCmdlet.ShouldProcess($TableName, 'Set Dataverse record')
+    }
+
+    function Remove-DataverseRecord {
+        [CmdletBinding(SupportsShouldProcess = $true)]
+        param($TableName, $InputObject, $MatchOn, [switch]$IfExists)
+        $null = @($InputObject, $MatchOn, $IfExists)
+        $null = $PSCmdlet.ShouldProcess($TableName, 'Remove Dataverse record')
+    }
+
+    function New-AnalysisTestPackage {
+        [CmdletBinding(SupportsShouldProcess = $true)]
+        param(
+            [Parameter(Mandatory)][string]$Path,
+            [Parameter(Mandatory)][string]$Version,
+            [Parameter()][object[]]$Components = @(),
+            [Parameter()][string]$Content = 'test',
+            [Parameter()][string[]]$MissingDependencies = @(),
+            [Parameter()][System.Collections.IDictionary]$PackageFiles = @{}
+        )
+
+        if (-not $PSCmdlet.ShouldProcess($Path, 'Create test solution package')) {
+            return
+        }
+        $file = [System.IO.File]::Open($Path, [System.IO.FileMode]::Create)
+        $archive = [System.IO.Compression.ZipArchive]::new($file, [System.IO.Compression.ZipArchiveMode]::Create)
+        try {
+            $rootComponents = ($Components | ForEach-Object {
+                    if ($_ -is [string]) {
+                        '<RootComponent type="29" schemaName="{0}" />' -f $_
+                    }
+                    else {
+                        $componentTypeProperty = $_.PSObject.Properties['Type']
+                        $componentIdProperty = $_.PSObject.Properties['Id']
+                        $componentNameProperty = $_.PSObject.Properties['Name']
+                        $componentType = if ($null -ne $componentTypeProperty) { [string]$componentTypeProperty.Value } else { '29' }
+                        $componentId = if ($null -ne $componentIdProperty) { [string]$componentIdProperty.Value } else { '' }
+                        $componentName = if ($null -ne $componentNameProperty) { [string]$componentNameProperty.Value } else { '' }
+                        '<RootComponent type="{0}" id="{1}" schemaName="{2}" />' -f $componentType, $componentId, $componentName
+                    }
+                }) -join ''
+            $missingDependenciesXml = $MissingDependencies -join ''
+            $manifest = '<ImportExportXml><SolutionManifest><Version>{0}</Version><RootComponents>{1}</RootComponents><MissingDependencies>{2}</MissingDependencies></SolutionManifest></ImportExportXml>' -f $Version, $rootComponents, $missingDependenciesXml
+            foreach ($item in @(
+                    [pscustomobject]@{ Name = 'solution.xml'; Content = $manifest }
+                    [pscustomobject]@{ Name = 'customizations.xml'; Content = $Content }
+                ) + @(
+                    foreach ($packagePath in $PackageFiles.Keys) {
+                        [pscustomobject]@{ Name = [string]$packagePath; Content = [string]$PackageFiles[$packagePath] }
+                    }
+                )) {
+                $entry = $archive.CreateEntry($item.Name)
+                $writer = [System.IO.StreamWriter]::new($entry.Open())
+                try { $writer.Write($item.Content) } finally { $writer.Dispose() }
+            }
+        }
+        finally {
+            $archive.Dispose()
+            $file.Dispose()
+        }
+    }
+
+    function New-AnalysisTestArtifact {
+        [CmdletBinding(SupportsShouldProcess = $true)]
+        param(
+            [Parameter(Mandatory)][string]$Path,
+            [Parameter(Mandatory)][string]$Version,
+            [Parameter()][object[]]$Components = @(),
+            [Parameter()][string]$Content = 'test',
+            [Parameter()][string[]]$MissingDependencies = @(),
+            [Parameter()][System.Collections.IDictionary]$PackageFiles = @{}
+        )
+        if (-not $PSCmdlet.ShouldProcess($Path, 'Create test artifact')) {
+            return
+        }
+        New-Item -ItemType Directory -Path (Join-Path $Path 'solutions') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $Path 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }) }"
+        New-AnalysisTestPackage -Path (Join-Path $Path 'solutions/Example.zip') -Version $Version -Components $Components -Content $Content -MissingDependencies $MissingDependencies -PackageFiles $PackageFiles
+    }
+}
+
+Describe 'Read-only Dataverse environment analysis' {
+    BeforeEach {
+        $script:savedAnalysisEnvironment = @{
+            DATAVERSE_URL = $env:DATAVERSE_URL
+            ALM_ENVIRONMENT_NAME = $env:ALM_ENVIRONMENT_NAME
+        }
+        $script:savedAnalysisRuntimeEnvironment = @{}
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+            $script:savedAnalysisRuntimeEnvironment[$item.Name] = $item.Value
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
+        }
+        $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+        $env:ALM_ENVIRONMENT_NAME = 'TEST'
+        $script:baselinePath = Join-Path $TestDrive 'baseline'
+        $script:candidatePath = Join-Path $TestDrive 'candidate'
+        $script:reportPath = Join-Path $TestDrive 'analysis/report.json'
+        foreach ($artifactPath in @($script:baselinePath, $script:candidatePath)) {
+            if (Test-Path -LiteralPath $artifactPath -PathType Container) {
+                Remove-Item -LiteralPath $artifactPath -Recurse -Force
+            }
+        }
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @('example_flow') -Content 'baseline'
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @('example_flow', 'new_flow') -Content 'candidate'
+
+        Mock Get-DataverseConnection { [pscustomobject]@{ Id = 'read-only-test-connection' } }
+        Mock Get-DataverseAttributeMetadata {
+            [pscustomobject]@{
+                OptionSet = [pscustomobject]@{
+                    Options = @(
+                        [pscustomobject]@{
+                            Value = 1
+                            Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Entity' } }
+                        }
+                        [pscustomobject]@{
+                            Value = 2
+                            Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Attribute' } }
+                        }
+                        [pscustomobject]@{
+                            Value = 29
+                            Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Workflow' } }
+                        }
+                    )
+                }
+            }
+        }
+        Mock Get-DataverseEntityMetadata { return @() }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = 'component-id' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' {
+                    return [pscustomobject]@{ msdyn_componentid = 'component-id'; msdyn_solutioncomponentname = 'Example flow'; msdyn_solutionname = 'Active'; msdyn_order = 0 }
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        Mock Export-DataverseSolution {
+            New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components @('example_flow') -Content 'live-export'
+        }
+        Mock Import-DataverseSolution { throw 'Analyzer attempted a solution import.' }
+        Mock Set-DataverseRecord { throw 'Analyzer attempted a Dataverse write.' }
+        Mock Remove-DataverseRecord { throw 'Analyzer attempted a Dataverse delete.' }
+        if (Test-Path -LiteralPath $script:reportPath) {
+            Remove-Item -LiteralPath $script:reportPath -Force
+        }
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedAnalysisEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedAnalysisEnvironment[$name])
+        }
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseEnvVar_|DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
+        }
+        foreach ($name in $script:savedAnalysisRuntimeEnvironment.Keys) {
+            Set-Item -Path "Env:$name" -Value $script:savedAnalysisRuntimeEnvironment[$name]
+        }
+    }
+
+    It 'reports version drift, unmanaged layers and candidate component changes without writes' {
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -BaselineBuildId 100 -CandidateBuildId 200 -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $summaryPath = [System.IO.Path]::ChangeExtension($script:reportPath, '.md')
+        $summary = Get-Content -LiteralPath $summaryPath -Raw
+        $report.ReadOnly | Should -BeTrue
+        $summary | Should -Match '# PREVIEW: Environment comparison: TEST'
+        $summary | Should -Match '\[!WARNING\]'
+        $summary | Should -Match 'Results could be incomplete or incorrect'
+        $summary | Should -Match '\| Last deployed build \| Proposed build \| Environment drift \| Deployment impact \|'
+        $summary | Should -Match 'It does not import solutions or change Dataverse records'
+        $summary | Should -Match 'Solution version differs from last deployment'
+        $summary | Should -Match 'Component added to proposed build'
+        $summary | Should -Match '2 confirmed differences'
+        $summary | Should -Match 'Attribute \(2\)'
+        $summary | Should -Match 'These components could not be identified well enough to match them to the current environment'
+        $summary | Should -Not -Match '(?i)\b(candidate|baseline)\b|InstalledVersionDiffersFromBaseline|ComponentAddedByCandidate|PartiallyAssessed|NotComparedByIdentity'
+        $report.Builds.Baseline.Id | Should -Be '100'
+        $report.Builds.Baseline.State | Should -Be 'Available'
+        $report.Builds.Candidate.Id | Should -Be '200'
+        $report.Drift.Status | Should -Be 'Assessed'
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+        $report.Drift.ConfirmedFindingCount | Should -BeGreaterThan 0
+        $report.DeploymentImpact.PossibleRiskCount | Should -BeGreaterThan 0
+        $report.Solutions[0].ConfirmedFindings.Kind | Should -Contain 'UnmanagedLayer'
+        $report.Solutions[0].ConfirmedFindings.Kind | Should -Contain 'InstalledVersionDiffersFromBaseline'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedInCandidate'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'CandidatePackageContentDiffersFromBaseline'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'LivePackageContentDiffersFromBaseline'
+        $report.UnsupportedComponentTypes.TypeId | Should -Contain '2'
+        ($report.UnsupportedComponentTypes | Where-Object TypeId -eq '2').Name | Should -Be 'Attribute'
+        ($report.UnsupportedComponentTypes | Where-Object TypeId -eq '2').Status | Should -Be 'NotComparedByIdentity'
+        $report.DeploymentImpact.ComponentUpdates | Should -Not -BeNullOrEmpty
+        ($report.DeploymentImpact.ComponentUpdates | Where-Object TypeId -eq '29').Components | Should -Contain 'example_flow'
+        ($report.UnsupportedComponentTypes | Where-Object TypeId -eq '29').Status | Should -Be 'UpdatesNotCompared'
+        Should -Invoke Export-DataverseSolution -Times 1 -Exactly -ParameterFilter { $SolutionName -eq 'Example' -and -not $Managed }
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'compares managed solution root component IDs without exporting or writing' {
+        $existingId = '11111111-1111-1111-1111-111111111111'
+        $addedId = '22222222-2222-2222-2222-222222222222'
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @(
+            [pscustomobject]@{ Name = 'existing_flow'; Id = $existingId }
+        )
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Name = 'existing_flow'; Id = $existingId }
+            [pscustomobject]@{ Name = 'new_flow'; Id = $addedId }
+        )
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = '11111111-1111-1111-1111-111111111111' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $reportText | Should -Match 'new_flow'
+        $report.DeploymentImpact.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedByCandidate'
+        $report.UnsupportedComponentTypes.TypeId | Should -Contain '2'
+        $report.UnsupportedComponentTypes.TypeId | Should -Not -Contain '29'
+        Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'does not report candidate live additions for managed component types without IDs' {
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @('example_flow')
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @('example_flow', 'new_flow')
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @([pscustomobject]@{ componenttype = 29; objectid = '11111111-1111-1111-1111-111111111111' })
+                }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].PossibleRisks.Kind | Should -Not -Contain 'ComponentAddedByCandidate'
+        ($report.Solutions[0].UnsupportedComponentTypes | Where-Object TypeId -eq '29').Status | Should -Be 'NotComparedInLive'
+        $report.ComponentTypeCoverage.TargetComparedCount | Should -Be 0
+        $report.ComponentTypeCoverage.TargetUncomparedCount | Should -Be 3
+        Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'covers manifest component types beyond the Dataverse type catalog by generic identity' {
+        $existingId = '33333333-3333-3333-3333-333333333333'
+        $addedId = '44444444-4444-4444-4444-444444444444'
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @(
+            [pscustomobject]@{ Type = '98765'; Name = 'future_component'; Id = $existingId }
+        )
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Type = '98765'; Name = 'future_component'; Id = $existingId }
+            [pscustomobject]@{ Type = '98765'; Name = 'another_future_component'; Id = $addedId }
+        )
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.ComponentTypeCatalog.TypeId | Should -Contain '98765'
+        ($report.ComponentTypeCatalog | Where-Object TypeId -eq '98765').KnownToDataverse | Should -BeFalse
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedInCandidate'
+        $report.ComponentMappings.TypeId | Should -Contain '98765'
+        ($report.ComponentMappings | Where-Object { $_.TypeId -eq '98765' -and $_.ComponentName -eq 'another_future_component' } | Select-Object -First 1).IdentityStatus | Should -Be 'Comparable'
+        ($report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '98765' } | Select-Object -First 1).TargetComparisonStatus | Should -Be 'Compared'
+        $report.ComponentTypeCoverage.TargetComparisonCoveragePercent | Should -Be 100
+        Should -Invoke Import-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'enriches entity roots from metadata and the msdyn component summaries' {
+        $entityId = '55555555-5555-5555-5555-555555555555'
+        $workflowId = '66666666-6666-6666-6666-666666666666'
+        $attributeId = '77777777-7777-7777-7777-777777777777'
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components @(
+            [pscustomobject]@{ Type = '1'; Name = 'contoso_widget'; Id = $entityId }
+        )
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Type = '1'; Name = 'contoso_widget'; Id = $entityId }
+            [pscustomobject]@{ Type = '29'; Name = 'contoso_workflow'; Id = $workflowId }
+            [pscustomobject]@{ Type = '2'; Name = 'contoso_name'; Id = $attributeId }
+        )
+        Mock Get-DataverseEntityMetadata {
+            return @(
+                [pscustomobject]@{
+                    LogicalName = 'contoso_widget'
+                    MetadataId = $entityId
+                    PrimaryNameAttribute = 'contoso_name'
+                    PrimaryIdAttribute = 'contoso_widgetid'
+                }
+                [pscustomobject]@{
+                    LogicalName = 'workflow'
+                    PrimaryNameAttribute = 'name'
+                    PrimaryIdAttribute = 'workflowid'
+                }
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentcountsummary' }
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentsummary' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            if ($FetchXml -match "entity name='msdyn_solutioncomponentcountsummary'") {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_total = [decimal]1
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]29
+                        msdyn_componentlogicalname = 'workflow'
+                        msdyn_primaryentityname = 'workflow'
+                        msdyn_total = [decimal]1
+                    })
+            }
+            if ($FetchXml -match "entity name='msdyn_solutioncomponentsummary'") {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componenttypename = 'Entity'
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $entityId
+                        msdyn_displayname = 'Widget'
+                        msdyn_name = 'contoso_widget'
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]2
+                        msdyn_componenttypename = 'Attribute'
+                        msdyn_componentlogicalname = 'attribute'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $attributeId
+                        msdyn_displayname = 'Name'
+                        msdyn_name = 'contoso_name'
+                    })
+            }
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 1; objectid = $entityId }
+                        [pscustomobject]@{ componenttype = 29; objectid = $workflowId }
+                        [pscustomobject]@{ componenttype = 2; objectid = $attributeId }
+                    )
+                }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.ComponentTypeCoverage.CountSummaryRows | Should -Be 2
+        $mapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '1' } | Select-Object -First 1
+        $mapping.DataverseTable | Should -Be 'contoso_widget'
+        $mapping.PrimaryNameAttribute | Should -Be 'contoso_name'
+        $mapping.PrimaryIdAttribute | Should -Be 'contoso_widgetid'
+        $mapping.MappingSource | Should -Be 'EntityMetadata'
+        $mapping.MappingStatus | Should -Be 'Mapped'
+        $mapping.RecordUrl | Should -Be "https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_widget&id=$entityId"
+        $candidateWorkflow = $report.ComponentMappings |
+            Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '29' } |
+            Select-Object -First 1
+        $candidateWorkflow.RecordUrl | Should -Be "https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=workflow&id=$workflowId"
+        $workflowRisk = $report.Solutions[0].PossibleRisks |
+            Where-Object { $_.Kind -eq 'ComponentAddedInCandidate' -and $_.Name -eq 'contoso_workflow' } |
+            Select-Object -First 1
+        $workflowRisk.RecordUrl | Should -Be $candidateWorkflow.RecordUrl
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match "\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=contoso_widget&id=$entityId\)"
+        $summary | Should -Match "\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=workflow&id=$workflowId\)"
+        $attributeMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '2' } | Select-Object -First 1
+        $attributeMapping.DataverseTable | Should -Be 'contoso_widget'
+        $attributeMapping.PrimaryNameAttribute | Should -Be 'contoso_name'
+        $attributeMapping.MappingSource | Should -Be 'msdyn_solutioncomponentsummary + EntityMetadata'
+        $workflowMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '29' } | Select-Object -First 1
+        $workflowMapping.DataverseTable | Should -Be 'workflow'
+        $workflowMapping.PrimaryNameAttribute | Should -Be 'name'
+        $workflowMapping.MappingSource | Should -Be 'msdyn_solutioncomponentcountsummary + EntityMetadata'
+    }
+
+    It 'maps canvas apps by ObjectTypeCode and other component types from solution definitions' {
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Type = '29'; Name = 'contoso_workflow'; Id = '77777777-7777-7777-7777-777777777777' }
+            [pscustomobject]@{ Type = '300'; Name = 'contoso_canvasapp'; Id = '88888888-8888-8888-8888-888888888888' }
+            [pscustomobject]@{ Type = '10780'; Name = 'contoso_customthing'; Id = '99999999-9999-9999-9999-999999999999' }
+        )
+        Mock Get-DataverseAttributeMetadata {
+            [pscustomobject]@{
+                OptionSet = [pscustomobject]@{
+                    Options = @(
+                        [pscustomobject]@{ Value = 29; Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Workflow' } } }
+                        [pscustomobject]@{ Value = 300; Label = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Canvas App' } } }
+                    )
+                }
+            }
+        }
+        Mock Get-DataverseEntityMetadata {
+            return @(
+                [pscustomobject]@{
+                    LogicalName = 'canvasapp'
+                    SchemaName = 'CanvasApp'
+                    ObjectTypeCode = 300
+                    PrimaryIdAttribute = 'canvasappid'
+                    PrimaryNameAttribute = 'name'
+                    DisplayName = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Canvas App' } }
+                }
+                [pscustomobject]@{
+                    LogicalName = 'subscription'
+                    SchemaName = 'Subscription'
+                    ObjectTypeCode = 29
+                    PrimaryIdAttribute = 'subscriptionid'
+                    PrimaryNameAttribute = 'name'
+                    DisplayName = [pscustomobject]@{ UserLocalizedLabel = [pscustomobject]@{ Label = 'Subscription' } }
+                }
+                [pscustomobject]@{
+                    LogicalName = 'customthing'
+                    SchemaName = 'CustomThing'
+                    ObjectTypeCode = 10780
+                    PrimaryIdAttribute = 'customthingid'
+                    PrimaryNameAttribute = 'name'
+                }
+                [pscustomobject]@{ LogicalName = 'solutioncomponentdefinition' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            if ($FetchXml -match "entity name='solutioncomponentdefinition'") {
+                return @([pscustomobject]@{
+                        solutioncomponenttype = 10780
+                        objecttypecode = 10780
+                        name = 'Custom Thing'
+                        primaryentityname = 'customthing'
+                        componentxpath = 'customthings/customthing'
+                    })
+            }
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $canvasMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '300' } | Select-Object -First 1
+        $canvasMapping.DataverseTable | Should -Be 'canvasapp'
+        $canvasMapping.PrimaryIdAttribute | Should -Be 'canvasappid'
+        $canvasMapping.PrimaryNameAttribute | Should -Be 'name'
+        $canvasMapping.MappingSource | Should -Be 'componenttype + EntityMetadata.ObjectTypeCode'
+        $unmatchedNumericMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '29' } | Select-Object -First 1
+        $unmatchedNumericMapping.DataverseTable | Should -Be ''
+        $unmatchedNumericMapping.MappingSource | Should -Be 'Manifest identity'
+        $definitionMapping = $report.ComponentMappings | Where-Object { $_.Source -eq 'Candidate' -and $_.TypeId -eq '10780' } | Select-Object -First 1
+        $definitionMapping.DataverseTable | Should -Be 'customthing'
+        $definitionMapping.MappingSource | Should -Be 'solutioncomponentdefinition + EntityMetadata'
+        $report.ComponentTypeCoverage.DefinitionRows | Should -Be 1
+        ($report.ComponentTypeCatalog | Where-Object TypeId -eq '10780').Name | Should -Be 'Custom Thing'
+        ($report.ComponentTypeCatalog | Where-Object TypeId -eq '10780').Sources | Should -Contain 'solutioncomponentdefinition'
+    }
+
+    It 'reports exact declarative data creates, updates and deletes without writing records' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name') }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path (Join-Path $dataPath 'deletions') -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            if ($deletions) {
+                return @([pscustomobject]@{ contoso_name = 'removed' })
+            }
+            return @(
+                [pscustomobject]@{ Id = 'candidate-existing'; contoso_name = 'existing'; contoso_value = 'new' }
+                [pscustomobject]@{ Id = 'candidate-new'; contoso_name = 'new'; contoso_value = 'created' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = 'component-id' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' {
+                    return [pscustomobject]@{ msdyn_componentid = 'component-id'; msdyn_solutioncomponentname = 'Example flow'; msdyn_solutionname = 'Active'; msdyn_order = 0 }
+                }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    if ($InputObject.contoso_name -eq 'removed') {
+                        return [pscustomobject]@{ Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; contoso_name = 'removed'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $data = $report.DeploymentImpact.Data
+        $data.Status | Should -Be 'Assessed'
+        $data.Counts.Create | Should -Be 1
+        $data.Counts.Update | Should -Be 1
+        $data.Counts.Delete | Should -Be 1
+        $data.Operations.Operation | Should -Contain 'Create'
+        $data.Operations.Operation | Should -Contain 'Update'
+        $data.Operations.Operation | Should -Contain 'Delete'
+        ($data.Operations | Where-Object Operation -eq 'Update').ChangedColumns | Should -Contain 'contoso_value'
+        ($data.Operations | Where-Object Operation -eq 'Update').Record | Should -Be 'Id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        ($data.Operations | Where-Object Operation -eq 'Update').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+        ($data.Operations | Where-Object Operation -eq 'Delete').Record | Should -Be 'Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        ($data.Operations | Where-Object Operation -eq 'Delete').RecordUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        $createOperation = $data.Operations | Where-Object Operation -eq 'Create'
+        $createRecordUrlProperty = $createOperation.PSObject.Properties['RecordUrl']
+        $createRecordUrl = if ($null -ne $createRecordUrlProperty) { $createRecordUrlProperty.Value } else { $null }
+        $createRecordUrl | Should -BeNullOrEmpty
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'Configuration data'
+        $summary | Should -Match '\[Open in Dataverse\]\(https://example\.crm\.dynamics\.com/main\.aspx\?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\)'
+        $summary | Should -Match 'contoso_value'
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'honors noCreate and noUpdateColumns when classifying data impact' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); noCreate = `$true; noUpdateColumns = @('contoso_value') }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'new'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = 'component-id' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' {
+                    return [pscustomobject]@{ msdyn_componentid = 'component-id'; msdyn_solutioncomponentname = 'Example flow'; msdyn_solutionname = 'Active'; msdyn_order = 0 }
+                }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'target-existing'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Counts.Create | Should -Be 0
+        $data.Counts.Update | Should -Be 0
+        @($data.Operations).Count | Should -Be 0 -Because (ConvertTo-Json -InputObject $data.Operations -Depth 5 -Compress)
+    }
+
+    It 'treats explicitly false deployment switches as enabled create and update operations' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); noCreate = `$false; noUpdate = `$false; createOnly = `$false }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'new'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = 'component-id' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' {
+                    return [pscustomobject]@{ msdyn_componentid = 'component-id'; msdyn_solutioncomponentname = 'Example flow'; msdyn_solutionname = 'Active'; msdyn_order = 0 }
+                }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'target-existing'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Counts.Create | Should -Be 1
+        $data.Counts.Update | Should -Be 1
+    }
+
+    It 'reports existing CreateOnly matches as unassessed while retaining new creates' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); deployParameters = @{ createOnly = `$true } }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'new'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'PartiallyAssessed'
+        $data.Counts.Create | Should -Be 1
+        $data.Counts.Unassessed | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Unassessed').Reason | Should -Match 'CreateOnly attempts to create'
+    }
+
+    It 'uses record IDs when match rules are absent and marks records without IDs unassessed' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; onDelete = 'delete' }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path (Join-Path $dataPath 'deletions') -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            if ($deletions) {
+                return @([pscustomobject]@{ Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; contoso_name = 'removed' })
+            }
+            return @(
+                [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'missing-id'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($null -eq $Id) { throw 'Expected an ID-based lookup.' }
+                    if ([string]$Id -eq 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa') {
+                        return [pscustomobject]@{ Id = $Id; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    if ([string]$Id -eq 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') {
+                        return [pscustomobject]@{ Id = $Id; contoso_name = 'removed' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'PartiallyAssessed'
+        $data.Counts.Update | Should -Be 1
+        $data.Counts.Delete | Should -Be 1
+        $data.Counts.Unassessed | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Unassessed').Reason | Should -Match 'no Dataverse ID and no match rules'
+        Should -Invoke Get-DataverseRecord -Times 2 -Exactly -ParameterFilter {
+            $TableName -eq 'contoso_setting' -and $Id -is [guid] -and $null -eq $InputObject -and $null -eq $MatchOn
+        }
+    }
+
+    It 'does not execute custom data deletion scripts and reports their records as unassessed' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); onDelete = { throw 'Deletion hook was executed.' } }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path (Join-Path $dataPath 'deletions') -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            if ($deletions) { return @([pscustomobject]@{ contoso_name = 'removed' }) }
+            return @()
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Data.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Data.Counts.Unassessed | Should -Be 1
+        $report.DeploymentImpact.Data.Operations[0].Record | Should -Be 'contoso_name=removed'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'DataDeletionHook'
+        Should -Invoke Set-DataverseRecord -Times 0 -Exactly
+        Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'compares configured deployment surfaces without exposing setting values' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            codeApps = @('apps/client')
+            codeSites = @('sites/portal')
+            mappings = @(@{ type = 'FileToFile'; source = 'app.js'; destination = 'WebResources/app.js' })
+        }
+    )
+    classicPowerPagesSites = @(@{ name = 'classic-portal' })
+    modules = @(@{ name = 'shared-network' })
+    assets = @('scripts/seed.json')
+    hooks = @{ preDeploy = @('hooks/pre.ps1'); dataMigrations = @(); postDeploy = @('hooks/post.ps1') }
+    organizationSettings = @{
+        maxactivebusinessprocessinstances = 'earlier-sensitive-setting-value'
+        dynamicSetting = { throw 'Settings scriptblock was executed.' }
+    }
+    postDeployOrganizationSettings = @{ maxactivebusinessprocessinstances = 'candidate-sensitive-setting-value' }
+}
+'@
+        Mock Get-DataverseOrganizationSettings {
+            [pscustomobject]@{
+                maxactivebusinessprocessinstances = 'running-sensitive-setting-value'
+                dynamicSetting = 'running-value'
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $types = @($report.UnsupportedConfiguredComponents.Type)
+        $types | Should -Contain 'CodeApp'
+        $types | Should -Contain 'CodeSite'
+        $types | Should -Contain 'SolutionPackageMapping'
+        $types | Should -Contain 'ClassicPowerPagesSite'
+        $types | Should -Contain 'InfrastructureModule'
+        $types | Should -Contain 'Asset'
+        $types | Should -Contain 'DeploymentHook'
+        $report.DeploymentImpact.Settings.Operations.Name | Should -Contain 'maxactivebusinessprocessinstances'
+        $changedSetting = $report.DeploymentImpact.Settings.Operations | Where-Object Name -eq 'maxactivebusinessprocessinstances'
+        $changedSetting.Source | Should -Be 'postDeployOrganizationSettings'
+        $dynamicSetting = $report.DeploymentImpact.Settings.Operations | Where-Object Name -eq 'dynamicSetting'
+        $dynamicSetting.Operation | Should -Be 'Unassessed'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'OrganizationSetting'
+        $reportText | Should -Not -Match 'candidate-sensitive-setting-value|running-sensitive-setting-value'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'Environment settings'
+        $summary | Should -Match 'Other configured items'
+        $summary | Should -Match '\| Organization setting \|'
+        $summary | Should -Not -Match '\| (OrganizationSetting|SolutionPackageMapping|InfrastructureModule) \|'
+        $summary | Should -Match 'hooks.preDeploy'
+    }
+
+    It 'compares organization setting values using the target value type' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); organizationSettings = @{ maxuploadfilesize = '5120'; iscustomcontrolsincanvasappsenabled = 'true' } }"
+        Mock Get-DataverseOrganizationSettings {
+            [pscustomobject]@{
+                maxuploadfilesize = 5120
+                iscustomcontrolsincanvasappsenabled = $true
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Settings.Status | Should -Be 'Assessed'
+        $report.DeploymentImpact.Settings.Operations | Should -BeNullOrEmpty
+    }
+
+    It 'marks organization setting values unassessed when they cannot be converted to the target type' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); organizationSettings = @{ maxuploadfilesize = 'not-a-number' } }"
+        Mock Get-DataverseOrganizationSettings { [pscustomobject]@{ maxuploadfilesize = 5120 } }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.Settings.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Settings.Operations.Operation | Should -Be 'Unassessed'
+        $report.DeploymentImpact.Settings.Operations.Reason | Should -Match 'could not be converted'
+        $reportText | Should -Not -Match 'not-a-number|5120'
+    }
+
+    It 'lists SharePoint PnP templates without connecting to a SharePoint site' {
+        $templateDirectory = Join-Path $script:candidatePath 'sharepoint/templates'
+        New-Item -ItemType Directory -Path $templateDirectory -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $templateDirectory 'site.xml') -Value '<ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(); sharepointpnp = @{ sets = @(@{ name = 'portal'; path = 'sharepoint/templates' }) } }"
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.SharePointPnP.Status | Should -Be 'NotCompared'
+        $report.DeploymentImpact.SharePointPnP.Sets[0].Templates[0].Path | Should -Be 'sharepoint/templates/site.xml'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'SharePointPnPTemplate'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'SharePoint templates'
+        $summary | Should -Match 'sharepoint/templates/site.xml'
+        $summary | Should -Match 'does not connect to SharePoint'
+    }
+
+    It 'compares Power Platform settings when the API is readable without exposing values' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); powerPlatformSettings = @{ sampleSetting = 'candidate-private-setting' } }"
+        $savedIdentityEnvironment = @{
+            AZURE_CLIENT_ID = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID', 'Process')
+            AZURE_TENANT_ID = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID', 'Process')
+            AZURE_CLIENT_SECRET = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET', 'Process')
+        }
+        try {
+            $env:AZURE_CLIENT_ID = 'analysis-test-client-id'
+            $env:AZURE_TENANT_ID = 'analysis-test-tenant-id'
+            $env:AZURE_CLIENT_SECRET = 'analysis-test-client-secret'
+            Mock Invoke-RestMethod {
+                if ($Uri -like 'https://login.microsoftonline.com/*') {
+                    return [pscustomobject]@{ access_token = 'analysis-test-token' }
+                }
+                if ($Uri -like '*environmentmanagement/environments[?]*') {
+                    return [pscustomobject]@{
+                        value = @([pscustomobject]@{
+                                id = 'analysis-test-environment-id'
+                                dataverseId = 'analysis-test-organization-id'
+                            })
+                    }
+                }
+                if ($Uri -like '*environmentmanagement/environments/analysis-test-environment-id/settings*') {
+                    return [pscustomobject]@{
+                        settings = [pscustomobject]@{ sampleSetting = 'running-private-setting' }
+                    }
+                }
+                throw "Unexpected Power Platform API request: $Uri"
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.Settings.Status | Should -Be 'Assessed'
+            $report.DeploymentImpact.Settings.Operations.Name | Should -Contain 'sampleSetting'
+            $reportText | Should -Not -Match 'candidate-private-setting|running-private-setting|analysis-test-token'
+        }
+        finally {
+            foreach ($name in $savedIdentityEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $savedIdentityEnvironment[$name], 'Process')
+            }
+        }
+    }
+
+    It 'reports Power Platform settings as unassessed when settings read access is denied' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); powerPlatformSettings = @{ sampleSetting = 'candidate-private-setting' } }"
+        $savedIdentityEnvironment = @{
+            AZURE_CLIENT_ID = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID', 'Process')
+            AZURE_TENANT_ID = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID', 'Process')
+            AZURE_CLIENT_SECRET = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET', 'Process')
+        }
+        try {
+            $env:AZURE_CLIENT_ID = 'analysis-test-client-id'
+            $env:AZURE_TENANT_ID = 'analysis-test-tenant-id'
+            $env:AZURE_CLIENT_SECRET = 'analysis-test-client-secret'
+            Mock Invoke-RestMethod {
+                if ($Uri -like 'https://login.microsoftonline.com/*') {
+                    return [pscustomobject]@{ access_token = 'analysis-test-token' }
+                }
+                if ($Uri -like '*environmentmanagement/environments[?]*') {
+                    return [pscustomobject]@{
+                        value = @([pscustomobject]@{
+                                id = 'analysis-test-environment-id'
+                                dataverseId = 'analysis-test-organization-id'
+                            })
+                    }
+                }
+                if ($Uri -like '*environmentmanagement/environments/analysis-test-environment-id/settings*') {
+                    $exception = [System.Exception]::new('Forbidden')
+                    Add-Member -InputObject $exception -MemberType NoteProperty -Name Response -Value ([pscustomobject]@{ StatusCode = 403 })
+                    throw $exception
+                }
+                throw "Unexpected Power Platform API request: $Uri"
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.Settings.Status | Should -Be 'PartiallyAssessed'
+            $report.DeploymentImpact.Settings.Operations.Operation | Should -Be 'Unassessed'
+            $report.DeploymentImpact.Settings.Operations.Reason | Should -Match 'EnvironmentManagement.Settings.Read'
+            $reportText | Should -Not -Match 'candidate-private-setting|analysis-test-token'
+        }
+        finally {
+            foreach ($name in $savedIdentityEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $savedIdentityEnvironment[$name], 'Process')
+            }
+        }
+    }
+
+    It 'compares environment-variable and connection-reference runtime values without reporting them' {
+        $savedEnvironmentVariable = [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_secret', 'Process')
+        $savedConnectionReference = [Environment]::GetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', 'Process')
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        try {
+            [Environment]::SetEnvironmentVariable('DataverseEnvVar_contoso_secret', 'candidate-secret-value', 'Process')
+            [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', $null, 'Process')
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"candidate-connection-id"}'
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'environmentvariabledefinition' { return [pscustomobject]@{ environmentvariabledefinitionid = 'env-definition-id'; schemaname = 'contoso_secret'; defaultvalue = 'candidate-secret-value'; type = 100000000 } }
+                    'environmentvariablevalue' { return [pscustomobject]@{ environmentvariablevalueid = 'env-value-id'; environmentvariabledefinitionid = [pscustomobject]@{ Id = 'env-definition-id'; LogicalName = 'environmentvariabledefinition' }; schemaname = 'contoso_secret'; value = 'running-secret-value' } }
+                    'connectionreference' { return [pscustomobject]@{ connectionreferenceid = 'connection-ref-id'; connectionreferencelogicalname = 'contoso_sharedconnection'; connectionid = 'running-connection-id'; connectorid = 'connector-id' } }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            @($report.DeploymentImpact.RuntimeValues.Operations | Where-Object Operation -eq 'Update').Count | Should -Be 2
+            $report.DeploymentImpact.RuntimeValues.Operations.Name | Should -Contain 'contoso_secret'
+            $report.DeploymentImpact.RuntimeValues.Operations.Name | Should -Contain 'contoso_sharedconnection'
+            $reportText | Should -Not -Match 'candidate-secret-value|running-secret-value|candidate-connection-id|running-connection-id'
+        }
+        finally {
+            if ($null -eq $savedEnvironmentVariable) { Remove-Item Env:DataverseEnvVar_contoso_secret -ErrorAction SilentlyContinue }
+            else { $env:DataverseEnvVar_contoso_secret = $savedEnvironmentVariable }
+            if ($null -eq $savedConnectionReference) { Remove-Item Env:DataverseConnRef_contoso_sharedconnection -ErrorAction SilentlyContinue }
+            else { $env:DataverseConnRef_contoso_sharedconnection = $savedConnectionReference }
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+        }
+    }
+
+    It 'compares connection-reference lookup wrappers using their IDs' {
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"running-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = [pscustomobject]@{ Id = 'running-connection-id' }
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            @($report.DeploymentImpact.RuntimeValues.Operations).Count | Should -Be 0
+        }
+        finally {
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
+    It 'reports an update when a target connection reference has a null connection ID' {
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"candidate-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = $null
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            $report.DeploymentImpact.RuntimeValues.Operations.Operation | Should -Be 'Update'
+            $reportText | Should -Not -Match 'candidate-connection-id'
+        }
+        finally {
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
+    It 'reports Code App package file updates against the live exported solution' {
+        $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Mock Export-DataverseSolution {
+            New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'Assessed'
+        $report.DeploymentImpact.CodeApps.Operations.Operation | Should -Be 'Update'
+        $report.DeploymentImpact.CodeApps.Operations.Path | Should -Be 'CanvasApps/example_CodeAppPackages/app.js'
+        $report.DeploymentImpact.CodeApps.Operations.ComparisonBasis | Should -Be 'Live target package'
+        $reportText | Should -Not -Match 'baseline app content|candidate app content'
+    }
+
+    It 'marks PAC-published Code App files unassessed instead of comparing solution packages' {
+        $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client'); codeAppPublishMethod = 'pac' }) }"
+        Mock Export-DataverseSolution {
+            New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'NotAssessed'
+        $report.DeploymentImpact.CodeApps.Operations | Should -BeNullOrEmpty
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeApp'
+        $report.UnsupportedConfiguredComponents.Name | Should -Contain 'apps/client'
+        $reportText | Should -Not -Match 'candidate app content|baseline app content'
+    }
+
+    It 'uses the last deployed package when the solution is not installed' {
+        $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Mock Get-DataverseRecord { return @() }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.CodeApps.Operations.Path | Should -Be 'CanvasApps/example_CodeAppPackages/app.js'
+        $report.DeploymentImpact.CodeApps.Operations.ComparisonBasis | Should -Be 'Last deployed BUILD package'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeApp'
+        $report.UnsupportedConfiguredComponents.Name | Should -Contain 'apps/client'
+        Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+    }
+
+    It 'reports configured sites as unassessed when read-only downloads are unavailable' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+            solutions = @(@{ name = 'Example'; codeSites = @('sites/code') })
+            classicPowerPagesSites = @(@{ name = 'classic-portal'; path = 'sites/classic'; websiteId = '12345678-1234-1234-1234-123456789012' })
+}
+'@
+        $codeSitePath = Join-Path $script:candidatePath 'sites/code'
+        $classicSitePath = Join-Path $script:candidatePath 'sites/classic'
+        New-Item -ItemType Directory -Path (Join-Path $codeSitePath 'dist'), $classicSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'powerpages.config.json') -Value '{"siteName":"code-portal","compiledPath":"dist"}'
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'dist/index.html') -Value 'candidate-code-content'
+        Set-Content -LiteralPath (Join-Path $classicSitePath 'index.html') -Value 'candidate-classic-content'
+        New-Item -ItemType Directory -Path (Join-Path $classicSitePath '.portalconfig') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $classicSitePath '.portalconfig/manifest.yml') -Value 'sensitive-deletion-details'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                'powerpagesite' { return [pscustomobject]@{ powerpagesiteid = '11111111-1111-1111-1111-111111111111'; name = 'code-portal' } }
+                'adx_website' { return [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'classic-portal' } }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        $savedPath = [Environment]::GetEnvironmentVariable('PATH', 'Process')
+        $emptyPath = Join-Path $TestDrive 'empty-path'
+        New-Item -ItemType Directory -Path $emptyPath -Force | Out-Null
+        try {
+            [Environment]::SetEnvironmentVariable('PATH', $emptyPath, 'Process')
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('PATH', $savedPath, 'Process')
+        }
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.Sites.Status | Should -Be 'PartiallyAssessed'
+        @($report.DeploymentImpact.Sites.Operations | Where-Object Operation -eq 'Unassessed').Count | Should -Be 3
+        $report.DeploymentImpact.Sites.Operations.Name | Should -Contain 'code-portal'
+        $report.DeploymentImpact.Sites.Operations.Name | Should -Contain 'classic-portal'
+        $report.DeploymentImpact.Sites.Operations.Path | Should -Contain '.portalconfig/manifest.yml'
+        $reportText | Should -Not -Match '11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|candidate-code-content|candidate-classic-content|sensitive-deletion-details'
+    }
+
+    It 'clears a handled PAC site download failure exit code' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{ solutions = @(@{ name = 'Example'; codeSites = @('sites/code') }) }
+        $codeSitePath = Join-Path $TestDrive 'sites/code'
+        New-Item -ItemType Directory -Path (Join-Path $codeSitePath 'dist') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'powerpages.config.json') -Value '{"siteName":"code-portal","compiledPath":"dist"}'
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'dist/index.html') -Value 'candidate-code-content'
+        Mock Get-DataverseRecord { [pscustomobject]@{ powerpagesiteid = 'site-id'; name = 'code-portal' } }
+        Mock Invoke-PacPagesCommand {
+            $global:LASTEXITCODE = 17
+            throw 'PAC download failed'
+        }
+        $global:LASTEXITCODE = 0
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $TestDrive `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'temporary')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        $impact.Operations.Operation | Should -Be 'Unassessed'
+        $global:LASTEXITCODE | Should -Be 0
+        Should -Invoke Invoke-PacPagesCommand -Times 1 -Exactly
+    }
+
+    It 'marks classic Power Pages deployment profiles unassessed while still comparing site files' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{
+            classicPowerPagesSites = @(
+                @{ name = 'profiled-site'; path = 'sites/profiled'; websiteId = '12345678-1234-1234-1234-123456789012'; deploymentProfiles = @{ TEST = 'test'; OTHER = 'other' } }
+                @{ name = 'missing-profile-site'; path = 'sites/missing-profile'; websiteId = '12345678-1234-1234-1234-123456789013'; deploymentProfiles = @{ TEST = 'missing' } }
+            )
+        }
+        $profiledSitePath = Join-Path $script:candidatePath 'sites/profiled'
+        $missingProfileSitePath = Join-Path $script:candidatePath 'sites/missing-profile'
+        New-Item -ItemType Directory -Path (Join-Path $profiledSitePath 'deployment-profiles'), $missingProfileSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $profiledSitePath 'index.html') -Value 'candidate-profiled-site'
+        Set-Content -LiteralPath (Join-Path $profiledSitePath 'deployment-profiles/test.deployment.yml') -Value 'test-profile'
+        Set-Content -LiteralPath (Join-Path $missingProfileSitePath 'index.html') -Value 'candidate-missing-profile-site'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                'adx_website' {
+                    return @(
+                        [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'profiled-site' }
+                        [pscustomobject]@{ adx_websiteid = '33333333-3333-3333-3333-333333333333'; adx_name = 'missing-profile-site' }
+                    )
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        function Export-ClassicPowerPagesSite {
+            param($Site, $EnvironmentUrl)
+            $null = $EnvironmentUrl
+            New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Site.Path 'index.html') -Value 'running-site'
+        }
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $script:candidatePath `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'classic-site-comparison')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        $impact.Operations.Path | Should -Contain 'deployment-profiles/test.deployment.yml'
+        $impact.Operations.Path | Should -Contain 'deployment-profiles'
+        @($impact.Operations | Where-Object Operation -eq 'Update').Count | Should -Be 2
+        @($impact.UnsupportedItems | Where-Object { $_.Type -eq 'ClassicPowerPagesSite' }).Count | Should -Be 2
+    }
+
+    It 'does not report target-only classic Power Pages files as confirmed deletions' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{
+            classicPowerPagesSites = @(
+                @{ name = 'classic-portal'; path = 'sites/classic'; websiteId = '12345678-1234-1234-1234-123456789012' }
+            )
+        }
+        $candidateSitePath = Join-Path $script:candidatePath 'sites/classic'
+        New-Item -ItemType Directory -Path $candidateSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $candidateSitePath 'index.html') -Value 'candidate-content'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'adx_website' { return [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'classic-portal' } }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        function Export-ClassicPowerPagesSite {
+            param($Site, $EnvironmentUrl)
+            $null = $EnvironmentUrl
+            New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Site.Path 'index.html') -Value 'running-content'
+            Set-Content -LiteralPath (Join-Path $Site.Path 'target-only.html') -Value 'target-only-content'
+        }
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $script:candidatePath `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'classic-site-deletion-comparison')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        @($impact.Operations | Where-Object Operation -eq 'Delete').Count | Should -Be 0
+        ($impact.Operations | Where-Object Path -eq 'target-only.html').Operation | Should -Be 'Unassessed'
+        $impact.UnsupportedItems.Type | Should -Contain 'ClassicPowerPagesSite'
+    }
+
+    It 'records an unavailable enhanced Power Pages site-table read as unassessed' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    classicPowerPagesSites = @(@{ name = 'classic-portal'; path = 'sites/classic'; websiteId = '12345678-1234-1234-1234-123456789012'; modelVersion = 2 })
+}
+'@
+        $classicSitePath = Join-Path $script:candidatePath 'sites/classic'
+        New-Item -ItemType Directory -Path $classicSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $classicSitePath 'index.html') -Value 'candidate-classic-content'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                'powerpagesite' { throw 'Enhanced Power Pages table is unavailable.' }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Sites.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Sites.Operations.Operation | Should -Be 'Unassessed'
+        $report.DeploymentImpact.Sites.Operations.Name | Should -Be 'classic-portal'
+        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'powerpagesite' -and $Columns -contains 'powerpagesitetype'
+        }
+    }
+
+    It 'marks configured sites partially assessed when their files cannot be inspected' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeSites = @('sites/missing') }) }"
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Sites.Status | Should -Be 'PartiallyAssessed'
+        @($report.DeploymentImpact.Sites.Operations).Count | Should -Be 0
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeSite'
+    }
+
+    It 'reports an uninstalled solution and does not export or inspect layers' {
+        Mock Get-DataverseRecord { return @() }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].Installed | Should -BeFalse
+        $report.Solutions[0].ConfirmedFindings.Kind | Should -Contain 'SolutionNotInstalled'
+        Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter { $TableName -eq 'solution' }
+    }
+
+    It 'lists root component types without identity and excludes them from identity findings' {
+        New-AnalysisTestArtifact `
+            -Path $script:candidatePath `
+            -Version '1.1.0.0' `
+            -Components @('example_flow', '') `
+            -Content 'candidate with missing root identity'
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].PossibleRisks.Kind | Should -Not -Contain 'ComponentAddedInCandidate'
+        $unsupported = $report.Solutions[0].UnsupportedComponentTypes | Where-Object { $_.TypeId -eq '29' }
+        $unsupported.Sources | Should -Contain 'Candidate'
+        $unsupported.Status | Should -Be 'NotComparedByIdentity'
+        $report.ComponentMappings.TargetComparisonStatus | Should -Contain 'MissingManifestIdentity'
+    }
+
+    It 'propagates export errors instead of producing a success-shaped report' {
+        Mock Export-DataverseSolution { throw 'Read-only export denied.' }
+
+        { & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath } |
+            Should -Throw '*Read-only export denied*'
+        Test-Path -LiteralPath $script:reportPath | Should -BeFalse
+    }
+
+    It 'rejects a missing baseline configuration before querying Dataverse' {
+        Remove-Item -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1')
+
+        { & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath } |
+            Should -Throw '*BUILD artifact configuration was not found*'
+        Should -Invoke Get-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'fails when no default connection is available' {
+        Mock Get-DataverseConnection { return $null }
+
+        { & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath } |
+            Should -Throw '*No default Dataverse connection is available*'
+        Should -Invoke Get-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'reports candidate package dependencies without printing component IDs' {
+        New-AnalysisTestArtifact `
+            -Path $script:candidatePath `
+            -Version '1.1.0.0' `
+            -Components @('example_flow') `
+            -MissingDependencies @('<MissingDependency type="29" schemaName="required_flow" id="placeholder" parent="example_flow" />')
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'MissingDependencyInCandidate'
+        $reportText | Should -Not -Match 'placeholder'
+    }
+
+    It 'requires the target connection URL and rejects a conflicting environment label' {
+        $env:DATAVERSE_URL = ''
+        { & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath } |
+            Should -Throw '*DATAVERSE_URL is not set*'
+        $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+        $env:ALM_ENVIRONMENT_NAME = 'PROD'
+        { & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath } |
+            Should -Throw '*does not match ALM_ENVIRONMENT_NAME*'
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+    }
+
+    It 'reports when no deployment baseline is configured while still comparing the candidate' {
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'NoBaselinePackage'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedByCandidate'
+        $report.Solutions[0].BaselineVersion | Should -Be ''
+        $report.Builds.Baseline.State | Should -Be 'NoDeploymentRecorded'
+        $report.Drift.Status | Should -Be 'NotAssessed'
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match '\*\*Not assessed\*\* - no last deployed build is recorded'
+        $summary | Should -Match 'Possible effects of deploying the proposed build'
+    }
+}
+
+Describe 'Environment analysis report sections' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/configured-items-impact.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/runtime-value-impact.ps1')
+    }
+
+    It 'mutates configured-item report lines without emitting the list' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $report = [pscustomobject]@{ UnsupportedConfiguredComponents = @() }
+
+        $output = @(Add-AnalysisConfiguredItemsReportSection -Lines $lines -Report $report)
+
+        $output.Count | Should -Be 0
+        ($lines -join "`n") | Should -Match 'No additional configured deployment items were found'
+    }
+
+    It 'distinguishes no configured runtime values from matching values' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $report = [pscustomobject]@{
+            DeploymentImpact = [pscustomobject]@{
+                RuntimeValues = [pscustomobject]@{ Status = 'NotConfigured'; Operations = @() }
+            }
+        }
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        ($lines -join "`n") | Should -Match 'No environment variable or connection reference values were provided'
+
+        $lines.Clear()
+        $report.DeploymentImpact.RuntimeValues.Status = 'Assessed'
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        ($lines -join "`n") | Should -Match 'No differences were found for the supplied environment variable and connection reference values'
+        ($lines -join "`n") | Should -Not -Match 'No environment variable or connection reference values were provided'
+
+        $lines.Clear()
+        $report.DeploymentImpact.RuntimeValues.Status = 'PartiallyAssessed'
+        $report.DeploymentImpact.RuntimeValues.Operations = @(
+            [pscustomobject]@{ Type = 'EnvironmentVariable'; Name = 'contoso_missing'; Operation = 'Unassessed'; Reason = '' }
+            [pscustomobject]@{ Type = 'ConnectionReference'; Name = 'contoso_connection'; Operation = 'Update'; Reason = 'The connection differs.' }
+        )
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        $summary = $lines -join "`n"
+        $summary | Should -Match '\| Environment variable \| Not assessed \| contoso_missing \| - \|'
+        $summary | Should -Match '\| Connection reference \| Update \| contoso_connection \| The connection differs\. \|'
+    }
+}

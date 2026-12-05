@@ -1479,7 +1479,7 @@ Describe 'Generated GitHub workflow files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
-        foreach ($name in @('Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
+        foreach ($name in @('Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-EnvironmentAnalysisWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1503,7 +1503,7 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '3'"
+        $content | Should -Match "shared-template-version: '6'"
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
         $buildNameLine = @($content -split "`n" | Where-Object { $_ -match '^\s+build-name:' }) | Select-Object -First 1
@@ -1539,6 +1539,7 @@ Describe 'Generated GitHub workflow files' {
             $content | Should -Match 'alm4dataverse-build-deploy-main'
             $content | Should -Match "needs\['deploy-qa'\].result == 'success'"
         }
+
         else {
             $content | Should -Not -Match 'repository_dispatch:'
             $content | Should -Match 'type: choice'
@@ -1547,6 +1548,75 @@ Describe 'Generated GitHub workflow files' {
         Test-Path (Join-Path $workingRoot '.github/workflows/DEPLOY-main.yml') | Should -BeFalse
         Update-DeployWorkflowInRepoClone -RepoRoot $workingRoot -Branch main -DeploymentEnvironments @() -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
         Test-Path (Join-Path $workingRoot '.github/workflows/DEPLOY-main.yml') | Should -BeFalse
+    }
+
+    It 'generates one read-only scheduled workflow for every configured branch and environment' {
+        $definitions = @(
+            [pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $true }
+                    [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $false }
+                )
+            }
+            [pscustomobject]@{
+                BranchName = 'release/1.0'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $true })
+            }
+        )
+        Update-EnvironmentAnalysisWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -SharedWorkflowRepository owner/shared `
+            -SharedWorkflowRef stable
+
+        $path = Join-Path $workingRoot '.github/workflows/COMPARE.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedWorkflowActionlint -Content $content
+        $content | Should -Match '(?m)^name: COMPARE\s*$'
+        $content | Should -Match "cron: '17 3 \* \* \*'"
+        $content | Should -Match 'actions: read'
+        $content | Should -Match 'contents: read'
+        $content | Should -Not -Match 'contents: write'
+        $content | Should -Match 'id-token: write'
+        $content | Should -Match 'main / TEST'
+        $content | Should -Match 'main / PROD'
+        $content | Should -Match 'release/1.0 / QA'
+        $content | Should -Match 'environment-analysis-3'
+        $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'main / TEST'\)"
+        $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / PROD'"
+        $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
+        $content | Should -Not -Match 'matrix\.'
+        $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
+        $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $workflow.jobs['analyze_1'].environment.name | Should -Be 'TEST'
+        $workflow.jobs['analyze_1'].environment.deployment | Should -BeFalse
+        Update-EnvironmentAnalysisWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions @() `
+            -SharedWorkflowRepository owner/shared `
+            -SharedWorkflowRef stable
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'keeps manual comparisons available without scheduling opted-out targets' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $false })
+            })
+        Update-EnvironmentAnalysisWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -SharedWorkflowRepository owner/shared `
+            -SharedWorkflowRef stable
+
+        $content = Get-Content -LiteralPath (Join-Path $workingRoot '.github/workflows/COMPARE.yml') -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedWorkflowActionlint -Content $content
+        $content | Should -Not -Match '(?m)^\s+schedule:'
+        $content | Should -Match 'workflow_dispatch:'
+        $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / QA'"
     }
 
     It 'preserves status-aware predecessor guards in <Mode> mode' -ForEach @(
@@ -1587,10 +1657,10 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $importContent
 
         $exportContent | Should -Match 'uses: owner/shared/.github/actions/export@stable'
-        $exportContent | Should -Match "shared-template-version: '3'"
+        $exportContent | Should -Match "shared-template-version: '6'"
         $exportContent | Should -Match 'WORKFLOW_DISPATCH_TOKEN'
         $importContent | Should -Match 'uses: owner/shared/.github/actions/import@stable'
-        $importContent | Should -Match "shared-template-version: '3'"
+        $importContent | Should -Match "shared-template-version: '6'"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
@@ -1664,6 +1734,145 @@ jobs:
 
         $second = Merge-SecretJsonInput -ExistingContent $merged -GeneratedContent $generated
         $second | Should -BeExactly $merged
+    }
+
+    It 'preserves COMPARE secrets only for exact branch and environment matches' {
+        $existing = @'
+jobs:
+  compare-quoted-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: 'feature/it''s'
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "FEATURE_HOOK_SECRET": ${{ toJSON(secrets.FEATURE_HOOK_SECRET) }}
+            }
+  compare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: release/1.0
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "RELEASE_HOOK_SECRET": ${{ toJSON(secrets.RELEASE_HOOK_SECRET) }}
+            }
+  compare-removed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: feature/old
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "OLD_HOOK_SECRET": ${{ toJSON(secrets.OLD_HOOK_SECRET) }}
+            }
+'@
+        $generated = @'
+jobs:
+  compare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: release/1.0
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+  compare-quoted-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: 'feature/it''s'
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+  compare-new:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: feature/new
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+'@
+
+        $merged = Merge-SecretJsonInput -ExistingContent $existing -GeneratedContent $generated
+        $mergedLines = [regex]::Split($merged, "`r`n|`n|`r")
+        $mergedBlocks = @(Get-SecretJsonInputBlock -Lines $mergedLines)
+        $secretsByTarget = @{}
+        foreach ($block in $mergedBlocks) {
+            $blockLines = @($mergedLines[$block.StartLine..$block.EndLine])
+            $entries = Get-SecretJsonBlockContent -Lines $blockLines
+            $secretsByTarget["$($block.BranchName)|$($block.EnvironmentName)"] = @($entries.Entries | ForEach-Object Key)
+        }
+
+        $secretsByTarget["feature/it's|TEST"] | Should -Contain 'FEATURE_HOOK_SECRET'
+        $secretsByTarget["feature/it's|TEST"] | Should -Not -Contain 'RELEASE_HOOK_SECRET'
+        $secretsByTarget['release/1.0|TEST'] | Should -Contain 'RELEASE_HOOK_SECRET'
+        $secretsByTarget['release/1.0|TEST'] | Should -Not -Contain 'MAIN_HOOK_SECRET'
+        $secretsByTarget['feature/new|TEST'] | Should -Not -Contain 'OLD_HOOK_SECRET'
+        $merged | Should -Not -Match 'OLD_HOOK_SECRET|feature/old'
+
+        $second = Merge-SecretJsonInput -ExistingContent $merged -GeneratedContent $generated
+        $second | Should -BeExactly $merged
+    }
+
+    It 'does not use legacy secret fallbacks for COMPARE inputs without a source branch' {
+        $existing = @'
+jobs:
+    old-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  branch-name: 'feature/old'
+                  secrets-json: >-
+                      {
+                          "OLD_CUSTOM_SECRET": ${{ toJSON(secrets.OLD_CUSTOM_SECRET) }}
+                      }
+    legacy-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  secrets-json: >-
+                      {
+                          "LEGACY_CUSTOM_SECRET": ${{ toJSON(secrets.LEGACY_CUSTOM_SECRET) }}
+                      }
+'@
+        $generated = @'
+jobs:
+    compare-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  branch-name: ''
+                  secrets-json: >-
+                      {
+                          "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+                      }
+'@
+
+        $merged = Merge-SecretJsonInput -ExistingContent $existing -GeneratedContent $generated
+        $merged | Should -Not -Match 'OLD_CUSTOM_SECRET|LEGACY_CUSTOM_SECRET'
     }
 
     It 'treats unreadable existing JSON as verbatim content outside the split' {
@@ -1740,7 +1949,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
-        foreach ($name in @('Get-AzDoCallerSecretVariableBlock', 'Update-AzDoBuildPipelineInWorkingTree', 'Update-DeployPipelineInWorkingTree')) {
+        foreach ($name in @('Get-AzDoCallerSecretVariableBlock', 'Update-AzDoBuildPipelineInWorkingTree', 'Update-DeployPipelineInWorkingTree', 'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1764,7 +1973,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/BUILD.yml')
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '3'"
+        $content | Should -Match "sharedTemplateVersion: '6'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
         $deployContent = Get-Content (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml') -Raw
@@ -1772,9 +1981,166 @@ Describe 'Generated Azure DevOps pipeline files' {
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml')
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
-        $deployContent | Should -Match "sharedTemplateVersion: '3'"
+        $deployContent | Should -Match "sharedTemplateVersion: '6'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
+    }
+
+    It 'generates scheduled analysis stages for all targets and a manual target selector' {
+        $definitions = @(
+            [pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $true }
+                    [pscustomobject]@{ ShortName = 'PROD'; ScheduledAnalysisEnabled = $false }
+                )
+            }
+            [pscustomobject]@{
+                BranchName = 'release/1.0'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $true })
+            }
+            [pscustomobject]@{
+                BranchName = "feature/o'hare"
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'UAT'; ScheduledAnalysisEnabled = $false })
+            }
+        )
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Match "cron: '17 3 \* \* \*'"
+        $content | Should -Match "values:`r?`n\s+- 'main\|TEST'"
+        $content | Should -Match "default: 'main\|TEST'"
+        $content | Should -Match "eq\(variables\['Build.Reason'\], 'Schedule'\)"
+        $content | Should -Match "eq\(true, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|TEST'\)\)"
+        $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
+        $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
+        $content | Should -Match "buildPipelineName: 'Example - BUILD'"
+        $content | Should -Match "sharedTemplateVersion: '6'"
+
+        $normalizedContent = $content.Replace("`r`n", "`n")
+        $quotedBranchParameters = @(
+            "        targetBranch: 'feature/o''hare'"
+            "        environmentName: 'UAT'"
+            "        buildPipelineName: 'Example - BUILD'"
+            '        useAlm4DataverseExtension: true'
+            "        sharedTemplateVersion: '6'"
+        ) -join "`n"
+        $customizedContent = $normalizedContent.Replace(
+            $quotedBranchParameters,
+            $quotedBranchParameters + "`n        secretVariables:`n          - 'DataverseEnvVar_contoso_OHare'"
+        )
+        $testParameters = @(
+            "        environmentName: 'TEST'"
+            "        buildPipelineName: 'Example - BUILD'"
+            '        useAlm4DataverseExtension: true'
+            "        sharedTemplateVersion: '6'"
+        ) -join "`n"
+        $customizedContent = $customizedContent.Replace(
+            $testParameters,
+            $testParameters + "`n        secretVariables:`n        # Preserve this selected secret`n`n          - 'DataverseEnvVar_contoso_APIKey'"
+        )
+        $customizedContent | Should -Match "secretVariables:[\s\S]*?DataverseEnvVar_contoso_APIKey"
+        $customizedContent | Should -Match "targetBranch: 'feature/o''hare'[\s\S]*?secretVariables:`n\s+- 'DataverseEnvVar_contoso_OHare'"
+        Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
+        $expandedDefinitions = $definitions + @(
+            [pscustomobject]@{
+                BranchName = 'feature/next'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'UAT' })
+            }
+        )
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $expandedDefinitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+        $regeneratedContent = Get-Content -LiteralPath $path -Raw
+        $regeneratedContent | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+        $regeneratedContent | Should -Match "targetBranch: 'feature/o''hare'[\s\S]*?secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_OHare'"
+        $regeneratedContent | Should -Match "targetBranch: 'feature/next'"
+
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions @() `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+        Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'does not carry Azure COMPARE secrets to a branch with different casing' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA' })
+            })
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $customizedContent = (Get-Content -LiteralPath $path -Raw).Replace(
+            "        targetBranch: 'main'",
+            "        targetBranch: 'Main'"
+        ).Replace(
+            "        sharedTemplateVersion: '6'",
+            "        sharedTemplateVersion: '6'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+        )
+        Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
+
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $regeneratedContent = Get-Content -LiteralPath $path -Raw
+        $regeneratedContent | Should -Match "targetBranch: 'main'"
+        $regeneratedContent | Should -Not -Match 'CASE_DISTINCT_SECRET'
+    }
+
+    It 'omits the Azure schedule when every target opts out but keeps manual selection' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $false })
+            })
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Not -Match '(?m)^schedules:'
+        $content | Should -Match "eq\(variables\['Build.Reason'\], 'Manual'\)"
+        $content | Should -Match "eq\(parameters.analysisTarget, 'main\|QA'\)"
     }
 
     It 'preserves per-environment extra deployment parameters when regenerating stages' {

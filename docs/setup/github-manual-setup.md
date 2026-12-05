@@ -212,7 +212,7 @@ credentials to untrusted PR code. See
 ## Permissions And Timeouts
 
 Keep the workflows' explicit job-level permissions, described in the
-[permissions reference](../config/pipelines.md#caller-settings-and-permissions), and
+[permissions reference](../config/pipelines.md#workflow-settings-and-permissions), and
 verify that organization and repository policy permit them. EXPORT pushes source changes;
 BUILD publishes tags and Releases; DEPLOY writes success and pointer tags; cleanup deletes
 managed Releases. Branch and tag rules must permit these intended operations.

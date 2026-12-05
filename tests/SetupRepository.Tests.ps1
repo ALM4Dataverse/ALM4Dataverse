@@ -1822,12 +1822,13 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
 
     It 'uses branch settings only from alm-config.psd1' {
         $providerName = if ($Provider -eq 'GitHub') { 'GitHub' } else { 'azDO' }
-        $script:discoveryAlmConfig = "@{ provider = '$providerName'; repository = 'owner/shared'; ref = 'stable'; branches = @{ main = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('Configured'); buildValidation = @{ environmentName = 'ConfiguredBuild'; baselineRelease = '1.2.3' } } } }"
+        $script:discoveryAlmConfig = "@{ provider = '$providerName'; repository = 'owner/shared'; ref = 'stable'; branches = @{ main = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('Configured'); scheduledAnalysisEnvironments = @('Configured'); buildValidation = @{ environmentName = 'ConfiguredBuild'; baselineRelease = '1.2.3' } } } }"
 
         if ($Provider -eq 'GitHub') {
             $result = Get-GitHubRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -RepoOwner owner -RepoName repo -DefaultBranch main -SkipProviderState
             $result.DeploymentBranchMappings.BranchName | Should -Be @('main')
             $result.DeploymentBranchMappings[0].Environments.ShortName | Should -Be 'Configured'
+            $result.DeploymentBranchMappings[0].Environments[0].ScheduledAnalysisEnabled | Should -BeTrue
             $result.SharedWorkflowRepository | Should -Be 'owner/shared'
             $result.SharedWorkflowReference | Should -Be 'stable'
             $initialMapping = @(Get-GitHubInitialBranchMapping -ExistingSetupState $result -DefaultBranch main)[0]
@@ -1836,6 +1837,7 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
             $result = Get-AzDoRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -ProjectName project -DefaultBranch main -SkipProviderState
             $result.BranchStates.BranchName | Should -Be @('main')
             $result.BranchStates[0].DeploymentEnvironments.ShortName | Should -Be 'Configured'
+            $result.BranchStates[0].DeploymentEnvironments[0].ScheduledAnalysisEnabled | Should -BeTrue
             $initialMapping = @(Get-AzDoInitialBranchMapping -ExistingSetupState $result -DefaultBranch main)[0]
         }
 
@@ -2113,7 +2115,7 @@ stages:
 
         $content = Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/EXPORT.yml') -Raw
         $content | Should -Match '(?m)^\s+name: shared\s*$'
-        $content | Should -Match "sharedTemplateVersion: '3'"
+        $content | Should -Match "sharedTemplateVersion: '6'"
         $content | Should -Match '(?m)^    secretVariables:\r?\n    - DataverseEnvVar_contoso_APIKey\r?\n      # nested comment\r?\n    - DataverseEnvVar_contoso_Other\s*$'
     }
 

@@ -1614,6 +1614,7 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'starts at the add callback when a deployment subitem requests it' {
+        Mock Read-YesNo { $false }
         $script:addCalls = 0
         $result = @(Select-ConfiguredDeploymentEnvironment `
             -InitialEnvironments @() `
@@ -1624,7 +1625,41 @@ Describe 'Setup selector state transitions' {
             })
 
         $result[0].ShortName | Should -Be 'TEST'
+        $result[0].ScheduledAnalysisEnabled | Should -BeFalse
         $script:addCalls | Should -Be 1
+    }
+
+    It 'prompts for scheduled analysis and keeps the selected environment flag' {
+        Mock Read-YesNo { $true }
+        $script:menuAnswers.Enqueue('Done')
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            FriendlyName = 'Test'
+            Url = 'https://test.example.com'
+            Credentials = $null
+        }
+
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @($environment) `
+            -AddEnvironmentScriptBlock { throw 'The environment list should not change.' })
+
+        $result[0].ScheduledAnalysisEnabled | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $Prompt -eq "Include 'TEST' in scheduled COMPARE runs?" -and $DefaultNo
+        }
+    }
+
+    It 'does not prompt or update scheduled analysis settings when WhatIf is requested' {
+        Mock Read-YesNo { throw 'WhatIf must skip the scheduled analysis prompt.' }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        $result = @(Set-DeploymentEnvironmentScheduledAnalysis `
+            -EnvironmentConfigurations @($environment) `
+            -WhatIf)
+
+        [object]::ReferenceEquals($result[0], $environment) | Should -BeTrue
+        $environment.PSObject.Properties.Name | Should -Not -Contain 'ScheduledAnalysisEnabled'
+        Should -Invoke Read-YesNo -Times 0 -Exactly
     }
 
     It 'shows the selected branch setup before opening its edit menu' {
@@ -1789,6 +1824,7 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'adds and edits a deployment target and invokes both callback contracts' {
+        Mock Read-YesNo { $false }
         foreach ($answer in @('Add an environment', 'Edit an environment', 'TEST - Test (https://test.example.com)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $result = @(Select-ConfiguredDeploymentEnvironment -AddEnvironmentScriptBlock {
             param($currentSelections)
@@ -1806,6 +1842,7 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'jumps directly to editing a selected deployment environment' {
+        Mock Read-YesNo { $false }
         Mock Show-EnvironmentConfigurationTable {}
         $initialEnvironment = [pscustomobject]@{
             ShortName = 'TEST'
@@ -1831,7 +1868,41 @@ Describe 'Setup selector state transitions' {
 
         $result.Count | Should -Be 1
         $result[0].ShortName | Should -Be UAT
+        $result[0].ScheduledAnalysisEnabled | Should -BeFalse
         $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'keeps scheduled analysis enabled when an existing deployment target is edited' {
+        Mock Read-YesNo {
+            if ($DefaultNo) { return $false }
+            return $true
+        }
+        Mock Show-EnvironmentConfigurationTable {}
+        foreach ($answer in @('Edit an environment', 'TEST - Test (https://test.example.com)', 'Done')) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+        $initialEnvironment = [pscustomobject]@{
+            ShortName = 'TEST'
+            FriendlyName = 'Test'
+            Url = 'https://test.example.com'
+            ScheduledAnalysisEnabled = $true
+        }
+
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @($initialEnvironment) `
+            -AddEnvironmentScriptBlock { throw 'The edit flow must not add an environment.' } `
+            -EditEnvironmentScriptBlock {
+                param($currentSelections, $environment, $index)
+                $null = @($currentSelections, $environment, $index)
+                [pscustomobject]@{
+                    ShortName = 'TEST'
+                    FriendlyName = 'Updated'
+                    Url = 'https://test.example.com'
+                }
+            })
+
+        $result[0].ScheduledAnalysisEnabled | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { -not $DefaultNo }
     }
 }
 
@@ -3904,7 +3975,7 @@ Describe 'Setup configuration and validation helpers' {
             [pscustomobject]@{
                 BranchName = 'main'
                 DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main' }
-                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST' })
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'TEST'; ScheduledAnalysisEnabled = $true })
                 BuildValidationEnabled = $true
                 BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main' }
                 BuildValidationBaselineRelease = '@TEST'
@@ -3934,12 +4005,34 @@ Describe 'Setup configuration and validation helpers' {
         $settings.GitHubUseEnvironments | Should -BeTrue
         $settings.branches.main.developmentEnvironment | Should -Be Dev-main
         $settings.branches.main.deploymentEnvironments | Should -Be @('TEST')
+        $settings.branches.main.scheduledAnalysisEnvironments | Should -Be @('TEST')
         $settings.branches.main.buildValidation.environmentName | Should -Be Build-main
         $settings.branches.main.buildValidation.baselineRelease | Should -Be '@TEST'
         $settings.branches.feature.developmentEnvironment | Should -Be ''
         $settings.branches.feature.buildValidation.environmentName | Should -Be ''
         $settings.branches.feature.buildValidation.baselineRelease | Should -Be ''
         $settings.branches.legacy.developmentEnvironment | Should -Be Dev-legacy
+    }
+
+    It 'validates scheduled analysis environment names against deployment targets' {
+        $branchConfiguration = @{
+            scheduledAnalysisEnvironments = @('test')
+        }
+        Get-AlmSetupScheduledAnalysisEnvironmentName `
+            -BranchConfiguration $branchConfiguration `
+            -BranchName main `
+            -DeploymentEnvironmentNames @('TEST', 'PROD') | Should -Be @('test')
+
+        { Get-AlmSetupScheduledAnalysisEnvironmentName `
+                -BranchConfiguration @{ scheduledAnalysisEnvironments = @('DEV') } `
+                -BranchName main `
+                -DeploymentEnvironmentNames @('TEST') } |
+            Should -Throw '*not in deploymentEnvironments*'
+        { Get-AlmSetupScheduledAnalysisEnvironmentName `
+                -BranchConfiguration @{ scheduledAnalysisEnvironments = @('TEST', 'test') } `
+                -BranchName main `
+                -DeploymentEnvironmentNames @('TEST') } |
+            Should -Throw '*duplicate environment*'
     }
 
     It 'updates provider and branch setup settings while preserving unrelated configuration' {
@@ -3953,6 +4046,7 @@ Describe 'Setup configuration and validation helpers' {
     branches = @{
         main = @{
             deploymentEnvironments = @('OLD')
+            scheduledAnalysisEnvironments = @('OLD')
         }
     }
 }
@@ -3966,6 +4060,7 @@ Describe 'Setup configuration and validation helpers' {
                 main = [ordered]@{
                     developmentEnvironment = 'Dev-main'
                     deploymentEnvironments = @('TEST', 'PROD')
+                    scheduledAnalysisEnvironments = @('TEST')
                     buildValidation = [ordered]@{
                         environmentName = 'Build-main'
                         baselineRelease = '@TEST'
@@ -3983,6 +4078,7 @@ Describe 'Setup configuration and validation helpers' {
         $config.azDOUseAlm4DataverseExtension | Should -BeTrue
         $config.branches.main.developmentEnvironment | Should -Be Dev-main
         $config.branches.main.deploymentEnvironments | Should -Be @('TEST', 'PROD')
+        $config.branches.main.scheduledAnalysisEnvironments | Should -Be @('TEST')
         $config.branches.main.buildValidation.environmentName | Should -Be Build-main
         $config.branches.main.buildValidation.baselineRelease | Should -Be '@TEST'
         $config.customSetting | Should -Be keep
@@ -7715,6 +7811,19 @@ Describe 'Configuration ownership reporting' {
         $settings.branches.main.customBranchSetting | Should -Be 'keep'
         $settings.branches.main.buildValidation.legacyFlag | Should -Be 'keep'
         $settings.branches.main.buildValidation.baselineRelease | Should -Be ''
+    }
+
+    It 'recognizes scheduled analysis as a managed branch property' {
+        $ownership = @(Get-SetupConfigurationOwnership -Configuration @{
+                branches = @{
+                    main = @{
+                        deploymentEnvironments = @('TEST')
+                        scheduledAnalysisEnvironments = @('TEST')
+                    }
+                }
+            })
+
+        @($ownership | Where-Object Path -eq 'branches[main].scheduledAnalysisEnvironments').Count | Should -Be 0
     }
 
     It 'renders ownership in the console without throwing' {

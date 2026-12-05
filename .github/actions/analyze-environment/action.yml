@@ -1,0 +1,131 @@
+name: Analyze Dataverse environment
+description: Compare a configured environment with its deployed BUILD and the latest successful candidate without changing Dataverse.
+
+inputs:
+  shared-template-version:
+    description: Shared caller version used to reject stale generated workflows.
+    required: false
+    default: ''
+  environment-name:
+    description: Configured target environment and GitHub environment name.
+    required: true
+  branch-name:
+    description: Source branch used to select the candidate BUILD.
+    required: true
+  vars-json:
+    description: JSON representation of repository/environment variables.
+    required: false
+    default: '{}'
+  secrets-json:
+    description: JSON object containing only selected authentication and runtime-value secrets.
+    required: false
+    default: '{}'
+
+runs:
+  using: composite
+  steps:
+    - name: Clear previous analysis reports
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        foreach ($reportName in @('environment-analysis-report.json', 'environment-analysis-report.md')) {
+          $reportPath = Join-Path $env:GITHUB_WORKSPACE $reportName
+          if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+            Remove-Item -LiteralPath $reportPath -Force
+          }
+        }
+
+    - name: Validate shared template version
+      shell: pwsh
+      env:
+        ALM_SHARED_TEMPLATE_VERSION: ${{ inputs.shared-template-version }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
+
+    - name: Resolve and download BUILD artifacts
+      id: artifacts
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        BRANCH_NAME: ${{ inputs.branch-name }}
+        OUTPUT_ROOT: ${{ runner.temp }}/alm4dataverse-environment-analysis
+      run: |
+        & "$env:GITHUB_ACTION_PATH/resolve-artifacts.ps1" `
+          -EnvironmentName $env:ENVIRONMENT_NAME `
+          -BranchName $env:BRANCH_NAME `
+          -OutputRoot $env:OUTPUT_ROOT
+
+    - name: Resolve environment authentication variables
+      shell: pwsh
+      env:
+        VARS_JSON: ${{ inputs.vars-json }}
+        SELECTED_SECRETS_JSON: ${{ inputs.secrets-json }}
+        RESOLVED_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-prefixed-env.ps1"
+
+    - name: Validate authentication inputs
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1"
+
+    - name: Log in to Azure with GitHub OIDC
+      uses: azure/login@v3
+      env:
+        AZURE_CORE_OUTPUT: none
+      with:
+        client-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_CLIENT_ID || '' }}
+        tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
+        creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
+        allow-no-subscriptions: true
+
+    - name: Analyze without changing Dataverse
+      id: analysis
+      shell: pwsh
+      working-directory: ${{ steps.artifacts.outputs.candidate_path }}
+      env:
+        DATAVERSE_URL: ${{ env.DATAVERSE_URL }}
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        BASELINE_ARTIFACTS_PATH: ${{ steps.artifacts.outputs.baseline_path }}
+        CANDIDATE_ARTIFACTS_PATH: ${{ steps.artifacts.outputs.candidate_path }}
+        ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        REPORT_PATH: ${{ github.workspace }}/environment-analysis-report.json
+        BUILD_IDENTITIES: baseline=${{ steps.artifacts.outputs.baseline_run_id }} candidate=${{ steps.artifacts.outputs.candidate_run_id }}
+        BASELINE_BUILD_ID: ${{ steps.artifacts.outputs.baseline_run_id }}
+        CANDIDATE_BUILD_ID: ${{ steps.artifacts.outputs.candidate_run_id }}
+        BASELINE_STATE: ${{ steps.artifacts.outputs.baseline_state }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & "./alm/pipelines/scripts/installdependencies.ps1"
+        & "./alm/pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
+        $arguments = @{
+          CandidateArtifactsPath = $env:CANDIDATE_ARTIFACTS_PATH
+          EnvironmentName = $env:ENVIRONMENT_NAME
+          BaselineBuildId = $env:BASELINE_BUILD_ID
+          CandidateBuildId = $env:CANDIDATE_BUILD_ID
+          BaselineState = $env:BASELINE_STATE
+          ReportPath = $env:REPORT_PATH
+        }
+        if (-not [string]::IsNullOrWhiteSpace($env:BASELINE_ARTIFACTS_PATH)) {
+          $arguments.BaselineArtifactsPath = $env:BASELINE_ARTIFACTS_PATH
+        }
+        & "./alm/pipelines/scripts/analyze-environment.ps1" @arguments
+        $summaryPath = [System.IO.Path]::ChangeExtension($env:REPORT_PATH, '.md')
+        if (-not (Test-Path -LiteralPath $summaryPath -PathType Leaf)) {
+          throw "Environment analysis Markdown summary was not created: $summaryPath"
+        }
+        Get-Content -LiteralPath $summaryPath -Raw | Out-File -LiteralPath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+    - name: Fail when confirmed environment drift is detected
+      shell: pwsh
+      working-directory: ${{ steps.artifacts.outputs.candidate_path }}
+      env:
+        REPORT_PATH: ${{ github.workspace }}/environment-analysis-report.json
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $gateScript = './alm/pipelines/scripts/assert-environment-analysis-drift.ps1'
+        if (-not (Test-Path -LiteralPath $gateScript -PathType Leaf)) {
+          throw 'The selected BUILD artifact does not include assert-environment-analysis-drift.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+        }
+        & $gateScript -ReportPath $env:REPORT_PATH

@@ -14,9 +14,9 @@ These variable groups are used by the pipelines to:
 - Provide settings for custom hooks
 
 > [!NOTE]
-> **Advanced: custom callers.** EXPORT and IMPORT callers attach the development group,
+> **Advanced: custom workflows.** EXPORT and IMPORT pipelines attach the development group,
 > DEPLOY uses each target group, and optional BUILD validation uses its own group.
-> Preserve those declarations when customizing callers; the shared export/import
+> Preserve those declarations when customizing pipelines; the shared export/import
 > templates do not attach the group themselves.
 
 ## Variable Group Naming Convention
@@ -111,8 +111,8 @@ Mark sensitive variables as secret using the lock control in the variable group.
 
 > [!IMPORTANT]
 > Azure DevOps does not automatically expose secret variables to scripts. List each
-> secret's name in the `secretVariables` parameter of every caller or deployment stage
-> that needs it. Declaring a secret only in the group is not enough.
+> secret's name in the `secretVariables` parameter of every pipeline, deployment stage,
+> or analysis stage that needs it. Declaring a secret only in the group is not enough.
 
 For a deployment target, add the names to that stage entry in `DEPLOY-<branch>.yml`:
 
@@ -128,6 +128,25 @@ For the development environment, add the same parameter to the template invocati
 `EXPORT.yml` and `IMPORT.yml`; for BUILD validation, add it in `BUILD.yml`. Each listed
 name is passed to the script and its hooks under the same name. See the
 [template parameter reference](pipelines.md#azure-devops-templates).
+
+> [!WARNING]
+> **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete
+> or incorrect. Verify
+> important findings in the target environment; see the
+> [deployment guide](../usage/deploying.md#review-the-environment-analysis-report).
+
+For read-only environment analysis, add sensitive proposed values to the matching
+branch/environment stage in `COMPARE.yml`:
+
+```yaml
+secretVariables:
+  - DataverseEnvVar_contoso_APIKey
+```
+
+Setup preserves these per-target lists when regenerating the workflow. The analysis
+compares supplied environment-variable values and connection IDs with the current
+Dataverse values, but never includes the values in its report. Non-secret values in
+the selected environment group are available automatically.
 
 Do not echo secrets or include them in a command line. Variable-group approvals protect access to the group; they are not a replacement for restricting who can edit the pipeline and its hooks.
 

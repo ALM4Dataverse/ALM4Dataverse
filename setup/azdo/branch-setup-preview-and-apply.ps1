@@ -4,12 +4,14 @@ function Set-AzDoEnvironmentConfiguration {
     Applies selected credentials, Dataverse roles, variable-group checks and pipeline access.
     .NOTES
     DEV authorizes EXPORT; other roles use DeployPipeline (BUILD is passed there for
-    validation). Existing-connection markers skip endpoint recreation and federation.
+    validation) and AnalysisPipeline for read-only comparisons. Existing-connection
+    markers skip endpoint recreation and federation.
     WIF issuer/subject must come from Azure DevOps before adding the Entra credential;
     missing federation metadata warns for manual completion.
     All groups get locking; only non-DEV/non-BUILD targets request deployment approval.
     Example CR/EV variables are scaffolds, not discovered connection IDs or values.
-    Honors ShouldProcess at entry; provisioning is not transactional.
+    AnalysisPipeline is authorized for the target endpoint, variable group and
+    environment. Honors ShouldProcess at entry; provisioning is not transactional.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -17,7 +19,8 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter(Mandatory)][string]$OrganizationName,
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter()][object]$ExportPipeline,
-        [Parameter()][object]$DeployPipeline
+        [Parameter()][object]$DeployPipeline,
+        [Parameter()][object]$AnalysisPipeline
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
@@ -34,6 +37,14 @@ function Set-AzDoEnvironmentConfiguration {
     }
 
     $pipelineForPermissions = if ($isDevelopmentEnvironment) { $ExportPipeline } else { $DeployPipeline }
+    $authorizedPipelines = [System.Collections.Generic.List[object]]::new()
+    $authorizedPipelineIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pipeline in @($pipelineForPermissions, $AnalysisPipeline)) {
+        $pipelineId = [string](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'id')
+        if ($null -ne $pipeline -and -not [string]::IsNullOrWhiteSpace($pipelineId) -and $authorizedPipelineIds.Add($pipelineId)) {
+            $authorizedPipelines.Add($pipeline)
+        }
+    }
 
     $endpoint = $null
     if (-not $creds.IsExistingServiceConnection) {
@@ -105,14 +116,22 @@ function Set-AzDoEnvironmentConfiguration {
         $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentConfiguration.ShortName } | Select-Object -First 1
     }
 
-    if ($endpoint -and $endpoint.id -and $pipelineForPermissions) {
-        Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'endpoint' -ResourceId $endpoint.id -PipelineId $pipelineForPermissions.id
+    if ($endpoint -and $endpoint.id) {
+        foreach ($pipeline in $authorizedPipelines) {
+            Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'endpoint' -ResourceId $endpoint.id -PipelineId $pipeline.id
+        }
     }
 
     if (-not $isDevelopmentEnvironment) {
         $azDoEnv = Initialize-AzDoEnvironment -Organization $OrganizationName -Project $ProjectName -EnvironmentName $EnvironmentConfiguration.ShortName -Description "Deployment environment for $($EnvironmentConfiguration.ShortName)"
-        if ($azDoEnv -and $DeployPipeline) {
-            Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'environment' -ResourceId $azDoEnv.id -PipelineId $DeployPipeline.id
+        if ($azDoEnv) {
+            $authorizedEnvironmentPipelineIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($pipeline in @($DeployPipeline, $AnalysisPipeline)) {
+                $pipelineId = [string](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'id')
+                if ($null -ne $pipeline -and -not [string]::IsNullOrWhiteSpace($pipelineId) -and $authorizedEnvironmentPipelineIds.Add($pipelineId)) {
+                    Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'environment' -ResourceId $azDoEnv.id -PipelineId $pipeline.id
+                }
+            }
         }
     }
 
@@ -133,8 +152,10 @@ function Set-AzDoEnvironmentConfiguration {
         -Variables $variables `
         -RequireDeploymentApproval (-not $isDevelopmentEnvironment -and -not $isBuildValidationEnvironment)
 
-    if ($varGroup -and $varGroup.id -and $pipelineForPermissions) {
-        Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'variablegroup' -ResourceId $varGroup.id -PipelineId $pipelineForPermissions.id
+    if ($varGroup -and $varGroup.id) {
+        foreach ($pipeline in $authorizedPipelines) {
+            Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'variablegroup' -ResourceId $varGroup.id -PipelineId $pipeline.id
+        }
     }
 }
 
@@ -665,6 +686,10 @@ function Invoke-AzDoSetupPostApply {
         'pipelines/EXPORT.yml',
         'pipelines/IMPORT.yml'
     )
+    $analysisConfigured = @($branchStates | Where-Object { @($_.DeploymentEnvironments).Count -gt 0 }).Count -gt 0
+    if ($analysisConfigured) {
+        $script:yamlFiles += 'pipelines/COMPARE.yml'
+    }
     $script:yamlFiles += @($branchStates | Where-Object { @($_.DeploymentEnvironments).Count -gt 0 } | ForEach-Object { "pipelines/DEPLOY-$($_.BranchName).yml" })
 
     Write-Section -Message 'Ensuring Build Service has Contribute on main repo'
@@ -721,8 +746,10 @@ function Invoke-AzDoSetupPostApply {
     $allPipelines = Get-VSTeamBuildDefinition -ProjectName $SelectedProject.Name
     $buildPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
     $exportPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'EXPORT'
+    $analysisPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'COMPARE'
     $buildPipeline = $allPipelines | Where-Object { $_.name -eq $buildPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
     $exportPipeline = $allPipelines | Where-Object { $_.name -eq $exportPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
+    $analysisPipeline = $allPipelines | Where-Object { $_.name -eq $analysisPipelineName -and $_.path -eq $pipelineFolder } | Select-Object -First 1
     $deployPipelinesByBranch = @{}
     foreach ($branchState in $branchStates) {
         $deployPipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName "DEPLOY-$($branchState.BranchName)"
@@ -737,6 +764,7 @@ function Invoke-AzDoSetupPostApply {
 
     if (-not $exportPipeline) { Write-Warning 'EXPORT pipeline not found. Skipping some DEV authorizations.' }
     if ($buildValidationEnabled -and -not $buildPipeline) { Write-Warning 'BUILD pipeline not found. Skipping some BUILD validation authorizations.' }
+    if ($analysisConfigured -and -not $analysisPipeline) { Write-Warning 'COMPARE pipeline not found. Skipping some analysis authorizations.' }
 
     Write-Section -Message 'Configure DEV environments'
     $devBranchStates = @($branchStates | Where-Object { $_.DevEnvironmentConfiguration })
@@ -822,7 +850,8 @@ function Invoke-AzDoSetupPostApply {
                             -OrganizationName $OrganizationName `
                             -ProjectName $SelectedProject.Name `
                             -ExportPipeline $exportPipeline `
-                            -DeployPipeline $deployPipeline
+                            -DeployPipeline $deployPipeline `
+                            -AnalysisPipeline $analysisPipeline
                     } | Out-Null
             }
         }

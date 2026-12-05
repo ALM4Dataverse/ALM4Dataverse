@@ -34,6 +34,45 @@ Describe 'Workflow and pipeline YAML validation' {
         $github | Should -Match 'catch \{\s*\$buildError = \$_'
     }
 
+    It 'publishes the Markdown environment analysis in both provider job summaries' {
+        $githubAction = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/analyze-environment/action.yml') -Raw
+        $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+
+        $githubAction | Should -Match 'GITHUB_STEP_SUMMARY'
+        $githubAction | Should -Match 'ChangeExtension\(\$env:REPORT_PATH, ''\.md''\)'
+        $githubAction | Should -Match 'assert-environment-analysis-drift\.ps1'
+        $githubAction.IndexOf('Clear previous analysis reports') | Should -BeLessThan $githubAction.IndexOf('Validate shared template version')
+        $azureTemplate | Should -Match 'task\.uploadsummary\]\$summaryPath'
+        $azureTemplate | Should -Match 'environment-analysis-report\.json'
+        $azureTemplate | Should -Match 'assert-environment-analysis-drift\.ps1'
+        $azureTemplate | Should -Match 'dependsOn: \[\]'
+        $azureTemplate | Should -Match "artifact: 'environment-analysis-report-\$\{\{ parameters\.targetId \}\}'"
+        $azureTemplate | Should -Match 'path: s/application'
+        $azureTemplate | Should -Match 'path: s/ALM4Dataverse'
+        $azureTemplate | Should -Match '-RepositoryPath "\$\(Pipeline\.Workspace\)/s/application"'
+        $azureTemplate.IndexOf('Clear previous environment analysis reports') | Should -BeLessThan $azureTemplate.IndexOf('validate-shared-template-version.yml')
+        $azureTemplate.IndexOf('PublishPipelineArtifact@1') | Should -BeLessThan $azureTemplate.IndexOf('Fail when confirmed environment drift is detected')
+    }
+
+    It 'passes BUILD names and target branches through safely serialized environment values' {
+        $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+
+        $azureTemplate | Should -Match '\$buildPipelineName = ConvertFrom-Json -InputObject \$env:ALM4DATAVERSE_BUILD_PIPELINE_NAME'
+        $azureTemplate | Should -Match '\$targetBranch = ConvertFrom-Json -InputObject \$env:ALM4DATAVERSE_TARGET_BRANCH'
+        $azureTemplate | Should -Match 'BuildPipelineName \$buildPipelineName'
+        $azureTemplate | Should -Match 'BranchName \$targetBranch'
+        $azureTemplate | Should -Match 'ALM4DATAVERSE_BUILD_PIPELINE_NAME: \$\{\{ convertToJson\(parameters\.buildPipelineName\) \}\}'
+        $azureTemplate | Should -Match 'ALM4DATAVERSE_TARGET_BRANCH: \$\{\{ convertToJson\(parameters\.targetBranch\) \}\}'
+        $azureTemplate | Should -Not -Match "BuildPipelineName '\$\{\{ parameters\.buildPipelineName \}\}'"
+        $azureTemplate | Should -Not -Match "BranchName '\$\{\{ parameters\.targetBranch \}\}'"
+        $azureTemplate | Should -Match '\$env:POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET'
+        $azureTemplate | Should -Match '\$env:BUILD_TOOLS_CLIENT_SECRET'
+        $azureTemplate | Should -Match 'POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET: \$\(PowerPlatformSetConnectionVariables\.BuildTools\.ClientSecret\)'
+        $azureTemplate | Should -Match 'BUILD_TOOLS_CLIENT_SECRET: \$\(BuildTools\.ClientSecret\)'
+        $azureTemplate | Should -Not -Match "'\$\(PowerPlatformSetConnectionVariables\.BuildTools\.ClientSecret\)'"
+        $azureTemplate | Should -Not -Match "'\$\(BuildTools\.ClientSecret\)'"
+    }
+
     It 'parses every repository workflow, action, and Azure DevOps pipeline YAML file' {
         $failures = [System.Collections.Generic.List[string]]::new()
         foreach ($file in $script:yamlFiles) {
@@ -169,6 +208,7 @@ Describe 'Workflow and pipeline YAML validation' {
         @{ Template = 'export.yml'; ConnectedSteps = 1 }
         @{ Template = 'import.yml'; ConnectedSteps = 1 }
         @{ Template = 'stages/deploy-environment.yml'; ConnectedSteps = 1 }
+        @{ Template = 'stages/analyze-environment.yml'; ConnectedSteps = 1 }
     ) {
         $path = Join-Path $repoRoot "pipelines/templates/$Template"
         $pipeline = Get-Content -LiteralPath $path -Raw | ConvertFrom-Yaml
@@ -203,13 +243,13 @@ Describe 'Workflow and pipeline YAML validation' {
     }
 
     It 'guards every shared template and action entry point against stale caller versions' {
-        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml')) {
+        foreach ($templateName in @('build.yml', 'export.yml', 'import.yml', 'stages/deploy-environment.yml', 'stages/analyze-environment.yml')) {
             $templatePath = Join-Path $repoRoot "pipelines/templates/$templateName"
             $template = Get-Content -LiteralPath $templatePath -Raw
             $template | Should -Match ([regex]::Escape('validate-shared-template-version.yml'))
             $template | Should -Match 'sharedTemplateVersion'
         }
-        foreach ($actionName in @('build', 'export', 'import', 'deploy')) {
+        foreach ($actionName in @('build', 'export', 'import', 'deploy', 'analyze-environment')) {
             $actionPath = Join-Path $repoRoot ".github/actions/$actionName/action.yml"
             $action = Get-Content -LiteralPath $actionPath -Raw
             $action | Should -Match 'shared-template-version'

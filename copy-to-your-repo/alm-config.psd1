@@ -120,6 +120,9 @@
     #     # (optional) Ordered provider environment names, first to last. @() or
     #     # omitted generates no DEPLOY pipeline/workflow.
     #     deploymentEnvironments = @('TEST', 'PROD')
+    #     # (optional) Subset of deploymentEnvironments checked by scheduled COMPARE
+    #     # runs. Omit or use @() to disable scheduled analysis for this branch.
+    #     scheduledAnalysisEnvironments = @('TEST')
     #     # (optional) BUILD validation for the branch.
     #     buildValidation = @{
     #         # Provider environment used for BUILD validation; '' or omitted

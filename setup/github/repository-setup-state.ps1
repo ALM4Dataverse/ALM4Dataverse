@@ -876,6 +876,14 @@ function Get-GitHubRepositoryExistingSetupState {
                 }
                 $deploymentEnvironmentNames = @($branchConfiguration.deploymentEnvironments)
             }
+            $scheduledAnalysisNames = @(Get-AlmSetupScheduledAnalysisEnvironmentName `
+                    -BranchConfiguration $branchConfiguration `
+                    -BranchName ([string]$branchName) `
+                    -DeploymentEnvironmentNames @($deploymentEnvironmentNames))
+            $scheduledAnalysisNameSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($scheduledName in $scheduledAnalysisNames) {
+                [void]$scheduledAnalysisNameSet.Add($scheduledName)
+            }
 
             $mappedDeploymentEnvironments = @()
             foreach ($environmentName in $deploymentEnvironmentNames) {
@@ -903,7 +911,9 @@ function Get-GitHubRepositoryExistingSetupState {
                         $storageScope = $environmentState.StorageScope
                     }
                 }
-                $mappedDeploymentEnvironments += $environmentState
+                $mappedDeploymentEnvironments += (Copy-DeploymentEnvironmentWithScheduledAnalysis `
+                        -Environment $environmentState `
+                        -ScheduledAnalysisEnabled $scheduledAnalysisNameSet.Contains($environmentName))
             }
 
             $buildValidationConfiguration = @{}
