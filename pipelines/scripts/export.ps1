@@ -15,6 +15,8 @@
     Hooks defined in alm-config.psd1 are invoked at various stages of the export process
     to allow for custom pre- and post-export actions. Declarative data entries are
     exported after solutions are unpacked and versioned, before the postExport hook.
+    SharePoint PnP templates are exported after the preExport hook so it can prepare
+    source-site state or refreshable federation credentials.
 
     Each classicPowerPagesSites entry is downloaded with pac pages download after the
     solutions. The download updates .portalconfig/manifest.yml (the record of deleted site
@@ -86,6 +88,17 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+$sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
+$exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
+foreach ($set in $exportableSharePointPnpSets) {
+    $siteUrl = [Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable)
+    if ([string]::IsNullOrWhiteSpace($siteUrl)) {
+        throw "SharePoint PnP set '$($set.Name)' requires non-empty environment variable '$($set.SiteUrlEnvironmentVariable)' for EXPORT."
+    }
+}
+if ($exportableSharePointPnpSets.Count -gt 0) {
+    Assert-AlmSharePointPnpPrerequisite -ForExport
+}
 $exportSettings = Get-AlmExportSetting -Config $solutionsConfig
 $exportConnection = Get-DataverseConnection -GetDefault
 $solutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -123,6 +136,9 @@ $hasPostExportSolutionHooks = $solutionsConfig.ContainsKey('hooks') -and
     $solutionsConfig['hooks'].ContainsKey('postExportSolution') -and
     $solutionsConfig['hooks']['postExportSolution']
 Invoke-Hook -HookType "preExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext $exportHookContext
+if ($exportableSharePointPnpSets.Count -gt 0) {
+    Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
+}
 
 $exportPipeline = $null
 $exportStatus = 'Failed'

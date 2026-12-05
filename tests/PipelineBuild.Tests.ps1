@@ -373,6 +373,28 @@ Describe 'Build artifacts and solution-check helpers' {
         Test-Path -LiteralPath (Join-Path $script:artifactDirectory 'config/records/deletions/old.json') | Should -BeTrue
     }
 
+    It 'rejects SharePoint PnP set folders without XML templates before packing' {
+        $pnpPath = Join-Path $script:sourceDirectory 'sharepoint/core'
+        New-Item -ItemType Directory -Path $pnpPath -Force | Out-Null
+        Mock Test-Path { $true } -ParameterFilter {
+            $candidatePath = if ($null -ne $LiteralPath) { [string]$LiteralPath } else { [string]$Path }
+            $candidatePath -eq $pnpPath
+        }
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
+    sharepointpnp = @{
+        sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+    }
+    hooks = @{}
+}
+'@
+
+        { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } |
+            Should -Throw "*SharePoint PnP set 'core' contains no top-level XML template files*"
+        Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
+    }
+
     It 'skips data folders that an asset covers or that were never exported' {
         New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'data/records') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'data/records/one.json') -Value '{}'

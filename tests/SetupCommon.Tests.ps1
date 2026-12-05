@@ -13,6 +13,7 @@
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
     }
+
     function Get-DataverseAttributeMetadata {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Matches the Dataverse module command mocked by these tests.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
@@ -137,6 +138,15 @@ Describe 'Infrastructure module setup configuration' {
 }
 
 Describe 'Configuration settings menu entries' {
+    It 'handles null settings with an empty summary and add entry' {
+        Get-SetupConfigurationSettingsSummary -Settings $null |
+            Should -Be 'No organization or Power Platform settings configured'
+
+        $items = @(Get-SetupConfigurationSettingMenuItems -Settings $null)
+        $items | Should -HaveCount 1
+        $items[0].Target.Kind | Should -Be 'AddConfigurationSetting'
+    }
+
     It 'lists configured settings as selectable edit targets' {
         $settings = Get-SetupConfigurationSettingMaps -Configuration @{
             organizationSettings = @{ isemailmonitoringallowed = '$ORG_EMAIL_MONITORING' }
@@ -7642,6 +7652,15 @@ Describe 'Configuration ownership reporting' {
             data                = @(
                 @{ tableName = 'contact'; filterValues = @(@{ 'name:Like' = 'A%' }); unknownDataKey = 'keep' }
             )
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                customPnpOption = 'keep'
+                sets = @(@{
+                    name = 'Core'
+                    path = 'sharepoint/core'
+                    customSetOption = 'keep'
+                })
+            }
             hooks               = @{ preDeploy = @(); notAStage = @() }
             mysteryKey          = 42
         }
@@ -7655,6 +7674,9 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'data[contact].unknownDataKey').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'sharepointpnp.customPnpOption').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'sharepointpnp.siteUrlEnvironmentVariable').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'buildValidation.handEdited').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'hooks.notAStage').Status | Should -Be 'Unsupported'
         ($ownership | Where-Object Path -eq 'mysteryKey').Status | Should -Be 'Unsupported'
@@ -7843,5 +7865,202 @@ Describe 'Configuration setting data values' {
         (ConvertFrom-AlmSetupPowerShellDataValue -Text '$true') | Should -BeTrue
         (ConvertFrom-AlmSetupPowerShellDataValue -Text '@(1, 2)') | Should -Be @(1, 2)
         Format-AlmSetupPowerShellDataValue -Value { param() 1 } | Should -Match '^\{'
+    }
+}
+
+Describe 'SharePoint PnP setup configuration' {
+    It 'uses the default URL variable and enables export for each set' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+            }
+        }
+
+        $configuration.SiteUrlEnvironmentVariable | Should -Be 'SHAREPOINT_SITE_URL'
+        $configuration.Sets[0].export | Should -BeTrue
+        (Get-SetupSharePointPnpMenuItems -Configuration $configuration).Count | Should -Be 3
+    }
+
+    It 'preserves a per-set variable override and explicit export opt-out' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                sets = @(@{
+                        name = 'intranet'
+                        path = 'sharepoint/intranet'
+                        siteUrlEnvironmentVariable = 'INTRANET_SITE_URL'
+                        export = $false
+                    })
+            }
+        }
+
+        $data = ConvertTo-SetupSharePointPnpData -Configuration $configuration
+        $data.sets[0].siteUrlEnvironmentVariable | Should -Be 'INTRANET_SITE_URL'
+        $data.sets[0].export | Should -BeFalse
+    }
+
+    It 'preserves unknown root properties and rejects unsafe names and variables' {
+        $configuration = Get-SetupSharePointPnpConfiguration -Config @{
+            sharepointpnp = @{
+                siteUrlEnvironmentVariable = 'SHAREPOINT-SITE-URL'
+                futureOption = 'preserve-me'
+                sets = @(@{ name = '../outside'; path = 'sharepoint/site' })
+            }
+        }
+
+        $data = ConvertTo-SetupSharePointPnpData -Configuration $configuration
+        $data.futureOption | Should -Be 'preserve-me'
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration)
+        $issues.Message | Should -Contain 'The default SharePoint site URL environment variable name is invalid.'
+        $issues.Message | Should -Contain "PnP template set '../outside' must be a safe filename-compatible name."
+    }
+
+    It 'rejects duplicate names and invalid paths' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = 'core'; path = '..\outside'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'CORE'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        $issues.Message | Should -Contain "PnP template set name 'CORE' is duplicated."
+        $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
+    }
+
+    It 'rejects normalized paths shared by multiple export-enabled sets' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = 'first'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'second'; path = 'sharepoint/./core/'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        $issues.Message | Should -Contain "PnP export-enabled sets 'first' and 'second' share the same normalized path."
+
+        $configuration.Sets[1].export = $false
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration -RepositoryRoot $TestDrive)
+        @($issues | ForEach-Object { $_.Message }) |
+            Should -Not -Contain "PnP export-enabled sets 'first' and 'second' share the same normalized path."
+    }
+
+    It 'rejects rooted paths without a repository root' {
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @([ordered]@{
+                name = 'core'
+                path = [System.IO.Path]::GetFullPath('outside')
+                siteUrlEnvironmentVariable = ''
+                export = $true
+            })
+        }
+
+        $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $configuration)
+        $issues.Message | Should -Contain "PnP template set 'core' must use a repository-relative path."
+    }
+
+    It 'adds a set through the focused setup subitem' {
+        Mock Write-Section {}
+        Mock Read-TextWithDefault {
+            param($Prompt)
+            switch -Wildcard ($Prompt) {
+                '*name' { 'new-site' }
+                '*path' { 'sharepoint/new-site' }
+                default { '' }
+            }
+        }
+        Mock Read-YesNo { $true }
+        Mock Select-FromMenu { $null }
+
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration ([pscustomobject]@{
+                SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                Sets = @()
+            }) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Add' }) `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $result.Configuration.Sets[0].name | Should -Be 'new-site'
+        $result.Configuration.Sets[0].export | Should -BeTrue
+    }
+
+    It 'exits with Done and keeps editor changes' {
+        Mock Write-Section {}
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            if ($Prompt -eq 'Default SharePoint site URL environment variable') { return 'CUSTOM_SHAREPOINT_SITE_URL' }
+            return $DefaultValue
+        }
+        Mock Select-FromMenu {
+            param($Title, $Items, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$PreserveExistingContent)
+            $null = @($Title, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $PreserveExistingContent)
+            [array]::IndexOf($Items, 'Done')
+        }
+
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @()
+        }
+        $subitems = @(Get-SetupSharePointPnpMenuItems -Configuration $configuration)
+        $subitems.Label | Should -Not -Contain 'Done'
+
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration $configuration `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'DefaultVariable' }) `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $result.Changed | Should -BeTrue
+        $result.Configuration.SiteUrlEnvironmentVariable | Should -Be 'CUSTOM_SHAREPOINT_SITE_URL'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+    }
+
+    It 'renames invalid and duplicate sets by their menu index' {
+        Mock Write-Section {}
+        $script:requestedSharePointPnpSetName = 'safe-name'
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            if ($Prompt -eq 'Template set name') { return $script:requestedSharePointPnpSetName }
+            return $DefaultValue
+        }
+        Mock Read-YesNo { $true }
+        Mock Select-FromMenu { $null }
+
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @(
+                [ordered]@{ name = '../outside'; path = 'sharepoint/first'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'core'; path = 'sharepoint/core'; siteUrlEnvironmentVariable = ''; export = $true }
+                [ordered]@{ name = 'CORE'; path = 'sharepoint/duplicate'; siteUrlEnvironmentVariable = ''; export = $true }
+            )
+        }
+        $initialMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $configuration)
+        $initialMenuItems[1].Label | Should -Match '^Set 1 - \.\./outside:'
+        $initialMenuItems[3].Target.Index | Should -Be 2
+
+        $firstEdit = Invoke-SetupSharePointPnpEditor `
+            -Configuration $configuration `
+            -InitialEditTarget $initialMenuItems[1].Target `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $script:requestedSharePointPnpSetName = 'renamed-core'
+        $secondMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $firstEdit.Configuration)
+        $secondEdit = Invoke-SetupSharePointPnpEditor `
+            -Configuration $firstEdit.Configuration `
+            -InitialEditTarget $secondMenuItems[3].Target `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $secondEdit.Configuration.Sets[0].name | Should -Be 'safe-name'
+        $secondEdit.Configuration.Sets[1].name | Should -Be 'core'
+        $secondEdit.Configuration.Sets[2].name | Should -Be 'renamed-core'
+        $secondEdit.Issues | Should -HaveCount 0
     }
 }

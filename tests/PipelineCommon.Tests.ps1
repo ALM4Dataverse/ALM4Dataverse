@@ -5,6 +5,31 @@ BeforeAll {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         param($Area, $Operation)
     }
+    function Connect-PnPOnline {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Url,
+            [string]$ClientId,
+            [string]$Tenant,
+            [switch]$FederatedIdentity,
+            [switch]$AzureADWorkloadIdentity
+        )
+    }
+    function Get-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Out,
+            [string[]]$Handlers,
+            [switch]$Force
+        )
+    }
+    function Invoke-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Path, [switch]$ClearSubScopes, [switch]$Handlers)
+    }
 }
 
 Describe 'ALM configuration loading' {
@@ -32,6 +57,273 @@ Describe 'ALM configuration loading' {
     It 'configures the DotLiquid NuGet library for filtered placeholders' {
         $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
         $defaults.nugetDependencies['DotLiquid'] | Should -Be '2.3.260'
+    }
+}
+
+Describe 'SharePoint PnP federation' {
+    BeforeAll {
+        $script:pnpFederationEnvironmentNames = @(
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_AUTHORITY_HOST'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $script:originalPnpFederationEnvironment = @{}
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            $script:originalPnpFederationEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+    }
+
+    BeforeEach {
+        $script:pnpModuleVersion = '3.4.0'
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        Mock Get-Module { [pscustomobject]@{ Version = [version]$script:pnpModuleVersion } } -ParameterFilter {
+            $Name -eq 'PnP.PowerShell'
+        }
+        Mock Connect-PnPOnline {}
+    }
+
+    AfterEach {
+        foreach ($name in $script:pnpFederationEnvironmentNames) {
+            [Environment]::SetEnvironmentVariable($name, $script:originalPnpFederationEnvironment[$name])
+        }
+    }
+
+    It 'uses renewable provider-native federation in GitHub Actions' {
+        [Environment]::SetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL', 'https://token.example.test')
+        [Environment]::SetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN', 'request-token')
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $Url -eq 'https://contoso.sharepoint.com/sites/core' -and
+                $ClientId -eq 'client-id' -and
+                $Tenant -eq 'tenant-id' -and
+                $FederatedIdentity
+        }
+    }
+
+    It 'uses provider-native federation in Azure DevOps service connection tasks' {
+        [Environment]::SetEnvironmentVariable('SYSTEM_OIDCREQUESTURI', 'https://oidc.example.test')
+        [Environment]::SetEnvironmentVariable('SYSTEM_ACCESSTOKEN', 'access-token')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_SERVICE_CONNECTION_ID', 'service-connection-id')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURESUBSCRIPTION_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $ClientId -eq 'client-id' -and $Tenant -eq 'tenant-id' -and $FederatedIdentity
+        }
+    }
+
+    It 'requires an authority host for a workload identity token file' {
+        $tokenPath = Join-Path $TestDrive 'federated-token'
+        Set-Content -LiteralPath $tokenPath -Value 'token'
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        { Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core' } |
+            Should -Throw '*AZURE_AUTHORITY_HOST*'
+        Should -Invoke Connect-PnPOnline -Times 0 -Exactly
+    }
+
+    It 'uses the workload identity token file when no provider-native context is present' {
+        $tokenPath = Join-Path $TestDrive 'federated-token'
+        Set-Content -LiteralPath $tokenPath -Value 'token'
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $tokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com/')
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+
+        Connect-AlmSharePointPnpSite -SiteUrl 'https://contoso.sharepoint.com/sites/core'
+
+        Should -Invoke Connect-PnPOnline -Times 1 -Exactly -ParameterFilter {
+            $Url -eq 'https://contoso.sharepoint.com/sites/core' -and $AzureADWorkloadIdentity
+        }
+    }
+
+    It 'requires PnP.PowerShell 3.4.0 or later' {
+        $script:pnpModuleVersion = '3.3.0'
+
+        { Assert-AlmSharePointPnpPrerequisite } |
+            Should -Throw '*version 3.4.0 or later is required*'
+    }
+
+    It 'requires the PnP commands used by deployment and export' {
+        Mock Get-Command {
+            if ($Name -eq $script:missingPnpCommand) { return $null }
+            return [pscustomobject]@{ Parameters = @{} }
+        } -ParameterFilter {
+            $Name -in @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate', 'Get-PnPSiteTemplate')
+        }
+
+        foreach ($script:missingPnpCommand in @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate', 'Get-PnPSiteTemplate')) {
+            { Assert-AlmSharePointPnpPrerequisite -ForExport } |
+                Should -Throw "*command '$script:missingPnpCommand' is unavailable*"
+        }
+    }
+}
+
+Describe 'SharePoint PnP export path safety' {
+    It 'requires each configured template set to contain a top-level XML file' {
+        $sourceDirectory = Join-Path $TestDrive 'missing-template-repository'
+        $setPath = Join-Path $sourceDirectory 'sharepoint/core'
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        $config = @{
+            sharepointpnp = @{
+                sets = @(@{ name = 'renamed-core'; path = 'sharepoint/core' })
+            }
+        }
+
+        {
+            Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $sourceDirectory -RequirePaths -RequireTemplates
+        } | Should -Throw "*SharePoint PnP set 'renamed-core' contains no top-level XML template files*"
+
+        Set-Content -LiteralPath (Join-Path $setPath 'core.xml') -Value '<pnp:ProvisioningTemplate />'
+        $sets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $sourceDirectory -RequirePaths -RequireTemplates)
+        $sets | Should -HaveCount 1
+    }
+
+    It 'rejects colliding export paths but allows a non-exporting set to share one' {
+        $config = @{
+            sharepointpnp = @{
+                sets = @(
+                    @{ name = 'first'; path = 'sharepoint/core'; export = $true }
+                    @{ name = 'second'; path = 'sharepoint/./core/'; export = $true }
+                )
+            }
+        }
+
+        {
+            Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $TestDrive
+        } | Should -Throw '*export-enabled sets must use unique paths*'
+
+        $config.sharepointpnp.sets[1].export = $false
+        $sets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $TestDrive)
+        $sets | Should -HaveCount 2
+    }
+
+    It 'validates every PnP set before connecting to any target site' {
+        $artifactDirectory = Join-Path $TestDrive 'deploy-pnp-artifacts'
+        $firstSetPath = Join-Path $artifactDirectory 'sharepoint/first'
+        $emptySetPath = Join-Path $artifactDirectory 'sharepoint/empty'
+        New-Item -ItemType Directory -Path $firstSetPath, $emptySetPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'first.xml') -Value '<pnp:ProvisioningTemplate />'
+        Mock Connect-AlmSharePointPnpSite {}
+
+        $sets = @(
+            [pscustomobject]@{ Name = 'first'; Path = 'sharepoint/first'; SiteUrl = 'https://contoso.sharepoint.com/sites/first' }
+            [pscustomobject]@{ Name = 'empty'; Path = 'sharepoint/empty'; SiteUrl = 'https://contoso.sharepoint.com/sites/empty' }
+        )
+
+        { Invoke-AlmSharePointPnpDeploy -Sets $sets -BaseDirectory $artifactDirectory } |
+            Should -Throw "*SharePoint PnP template set 'empty' contains no XML template files*"
+        Should -Invoke Connect-AlmSharePointPnpSite -Times 0 -Exactly
+    }
+
+    It 'switches sites and applies each set in filename order' {
+        $artifactDirectory = Join-Path $TestDrive 'deploy-pnp-order-artifacts'
+        $firstSetPath = Join-Path $artifactDirectory 'sharepoint/first'
+        $secondSetPath = Join-Path $artifactDirectory 'sharepoint/second'
+        New-Item -ItemType Directory -Path $firstSetPath, $secondSetPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'z-last.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $firstSetPath 'a-first.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $secondSetPath 'b-second.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $secondSetPath 'a-first.xml') -Value '<pnp:ProvisioningTemplate />'
+        $script:pnpDeploymentEvents = [System.Collections.Generic.List[string]]::new()
+        Mock Connect-AlmSharePointPnpSite {
+            $script:pnpDeploymentEvents.Add("connect:$SiteUrl")
+        }
+        Mock Invoke-PnPSiteTemplate {
+            $script:pnpDeploymentEvents.Add("template:$([System.IO.Path]::GetFileName($Path))")
+        }
+
+        $sets = @(
+            [pscustomobject]@{ Name = 'first'; Path = 'sharepoint/first'; SiteUrl = 'https://contoso.sharepoint.com/sites/first' }
+            [pscustomobject]@{ Name = 'second'; Path = 'sharepoint/second'; SiteUrl = 'https://contoso.sharepoint.com/sites/second' }
+        )
+
+        Invoke-AlmSharePointPnpDeploy -Sets $sets -BaseDirectory $artifactDirectory
+
+        $script:pnpDeploymentEvents | Should -Be @(
+            'connect:https://contoso.sharepoint.com/sites/first'
+            'template:a-first.xml'
+            'template:z-last.xml'
+            'connect:https://contoso.sharepoint.com/sites/second'
+            'template:a-first.xml'
+            'template:b-second.xml'
+        )
+    }
+
+    It 'rejects linked template paths before connecting or exporting' {
+        $sourceDirectory = Join-Path $TestDrive 'repository'
+        New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
+        Mock Assert-CodeAppPathHasNoReparsePoint { throw 'linked path rejected' }
+        Mock Connect-AlmSharePointPnpSite {}
+
+        $sets = @([pscustomobject]@{
+            Name = 'core'
+            Path = 'sharepoint/core/'
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Export = $true
+        })
+
+        { Invoke-AlmSharePointPnpExport -Sets $sets -SourceDirectory $sourceDirectory } |
+            Should -Throw '*linked path rejected*'
+
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 1 -Exactly -ParameterFilter {
+            $BaseDirectory -eq $sourceDirectory -and
+                $Path -eq [System.IO.Path]::GetFullPath((Join-Path $sourceDirectory 'sharepoint/core')) -and
+                $PathLabel -eq "SharePoint PnP set 'core' path"
+        }
+        Should -Invoke Connect-AlmSharePointPnpSite -Times 0 -Exactly
+    }
+
+    It 'checks the XML output path before exporting' {
+        $sourceDirectory = Join-Path $TestDrive 'output-path-repository'
+        New-Item -ItemType Directory -Path $sourceDirectory | Out-Null
+        $expectedOutputPath = Join-Path $sourceDirectory 'sharepoint/core/core.xml'
+        $previousSiteUrl = [Environment]::GetEnvironmentVariable('SHAREPOINT_SITE_URL')
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        Mock Assert-CodeAppPathHasNoReparsePoint { $Path }
+        Mock Connect-AlmSharePointPnpSite {}
+        Mock Get-PnPSiteTemplate {}
+
+        $sets = @([pscustomobject]@{
+            Name = 'renamed-core'
+            Path = 'sharepoint/core'
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Export = $true
+        })
+
+        try {
+            Invoke-AlmSharePointPnpExport -Sets $sets -SourceDirectory $sourceDirectory
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', $previousSiteUrl)
+        }
+
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 3 -Exactly
+        Should -Invoke Assert-CodeAppPathHasNoReparsePoint -Times 1 -Exactly -ParameterFilter {
+            $Path -eq $expectedOutputPath -and
+                $PathLabel -eq "SharePoint PnP set 'renamed-core' output path"
+        }
+        Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly -ParameterFilter {
+            $Out -eq $expectedOutputPath -and $Force
+        }
     }
 }
 

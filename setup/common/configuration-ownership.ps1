@@ -50,6 +50,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
+        'sharepointpnp'                    = 'Managed'
         'importTimeoutSeconds'             = 'Managed'
         'buildValidation'                  = 'Managed'
         'solutionCheck'                    = 'Managed'
@@ -85,6 +86,8 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'buildVersion'                = @('default', 'branches')
         'export'                      = @('parallel', 'maxParallel', 'maxConcurrentOperations')
         'build'                       = @('parallel', 'maxParallel', 'versionCollisionGuard')
+        'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
+        'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'runner'                       = @('GitHub', 'azDO')
         'hooks'                       = @()
     }
@@ -255,6 +258,36 @@ function Get-SetupConfigurationOwnership {
                             -Path "classicPowerPagesSites[$siteName].$property" `
                             -Status 'Preserved' `
                             -Description 'Unknown classic Power Pages site property. Setup reports it and preserves it.'))
+            }
+        }
+    }
+
+    if ($Configuration.Contains('sharepointpnp') -and $Configuration.sharepointpnp -is [System.Collections.IDictionary]) {
+        $sharePointPnp = $Configuration.sharepointpnp
+        foreach ($property in @($sharePointPnp.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['sharepointpnp']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "sharepointpnp.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown SharePoint PnP setting. Setup reports it and preserves it.'))
+        }
+        if ($sharePointPnp.Contains('sets') -and
+            $sharePointPnp.sets -is [System.Collections.IEnumerable] -and
+            $sharePointPnp.sets -isnot [System.Collections.IDictionary] -and
+            $sharePointPnp.sets -isnot [string]) {
+            $setIndex = 0
+            foreach ($set in @($sharePointPnp.sets)) {
+                $setIndex++
+                if ($set -isnot [System.Collections.IDictionary]) { continue }
+                $setName = [string](Get-OptionalObjectPropertyValue -InputObject $set -PropertyName 'name')
+                if ([string]::IsNullOrWhiteSpace($setName)) { $setName = "#$setIndex" }
+                foreach ($property in @($set.Keys | Sort-Object)) {
+                    if ([string]$property -in $nested['sharepointpnp.sets']) { continue }
+                    $records.Add((Get-SetupConfigurationOwnershipMember `
+                                -Path "sharepointpnp.sets[$setName#$setIndex].$property" `
+                                -Status 'Preserved' `
+                                -Description 'Unknown SharePoint PnP set property. Setup reports it and preserves it.'))
+                }
             }
         }
     }

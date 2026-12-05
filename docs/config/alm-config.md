@@ -158,6 +158,7 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
+| `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
 
@@ -1161,6 +1162,74 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 Guided setup can edit assets and hooks with the
 [assets and hooks step](../setup/assets-and-hooks.md).
 
+### SharePoint PnP template sets
+
+`sharepointpnp` declares one or more ordered SharePoint PnP template sets. The
+repository configuration contains paths and environment-variable names only;
+it never contains a site URL or other environment-specific value.
+
+```powershell
+sharepointpnp = @{
+    siteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+    sets = @(
+        @{
+            name = 'core-site'
+            path = 'sharepoint/core-site'
+        }
+        @{
+            name = 'intranet-site'
+            path = 'sharepoint/intranet-site'
+            siteUrlEnvironmentVariable = 'SHAREPOINT_INTRANET_SITE_URL'
+            export = $false
+        }
+    )
+}
+```
+
+Each set requires a unique `name` and repository-relative `path`. EXPORT and
+DEPLOY resolve the site URL from the set's `siteUrlEnvironmentVariable`, or from
+the top-level `siteUrlEnvironmentVariable` when no per-set override is present.
+The default variable name is `SHAREPOINT_SITE_URL`. Export is enabled unless a
+set explicitly sets `export = $false`. BUILD packages configured PnP paths
+automatically, so they do not need to be repeated in `assets`.
+EXPORT writes `<folder-name>.xml` in each set folder, where `folder-name` is
+the final path component; renaming the set does not rename its exported file.
+EXPORT runs the `preExport` hook before retrieving PnP templates, so the hook can
+prepare source-site state or refreshable federation credentials.
+BUILD and DEPLOY require each configured folder to contain at least one
+top-level XML file. Before changing the target or running deployment hooks,
+DEPLOY checks every set, the PnP.PowerShell module and commands, and the selected
+federation context. Configure the required identity variables and refreshable
+token file in the pipeline environment rather than creating them in a deployment hook.
+
+The provider environment must define the selected variable for each EXPORT or
+DEPLOY target. Azure DevOps values belong in the target variable group; GitHub
+values belong in the target environment or repository variable configuration.
+GitHub Actions must allow the workflow to request an ID token (`id-token:
+write`) and provide `AZURE_CLIENT_ID` and `AZURE_TENANT_ID`. PnP PowerShell
+requests fresh GitHub federation assertions as needed. Azure DevOps can use its
+provider-native federation context when available; the workload-identity file
+fallback requires `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`,
+`AZURE_TENANT_ID`, and `AZURE_AUTHORITY_HOST`. For Azure public cloud, set
+`AZURE_AUTHORITY_HOST` to `https://login.microsoftonline.com/`. Any token-file
+producer must refresh the assertion during long-running provisioning.
+
+The Entra application also needs SharePoint permissions; Dataverse access
+alone is not sufficient. For templates using all handlers, grant the SharePoint
+application permission `Sites.FullControl.All` and admin consent. If using
+`Sites.Selected`, grant the permission and separately assign the application
+appropriate access (normally `FullControl`) on every target site. Handlers that
+use Microsoft Graph may need additional Graph application permissions; grant
+only the permissions required by the handlers in use.
+
+The workflow also needs `PnP.PowerShell` 3.4.0 or later for renewable,
+provider-native federation. Add a pinned `'PnP.PowerShell'` entry to
+`scriptDependencies` so BUILD records and later EXPORT, DEPLOY, and IMPORT runs
+install the same version.
+
+Guided setup can edit these settings with the
+[SharePoint PnP templates step](../setup/sharepoint-pnp.md).
+
 ### Hooks
 
 Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook is a list of script paths relative to the repository root that will be executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
@@ -1292,7 +1361,7 @@ PowerShell modules required by the scripts, with optional version pinning.
 
 ```powershell
 scriptDependencies = @{
-    'PnP.PowerShell' = '2.12.1'     # Specific version
+    'PnP.PowerShell' = '3.4.0'      # Minimum for renewable provider-native federation
     'PSFramework'    = ''           # Latest stable
     'MyModule'       = 'prerelease' # Latest prerelease
 }
@@ -1302,7 +1371,7 @@ scriptDependencies = @{
 
 - Empty string (`''`): Installs the latest stable version
 - `'prerelease'`: Installs the latest prerelease version
-- Specific version (e.g., `'2.12.1'` or `'1.0.0-beta.1'`): Installs that exact version
+- Specific version (e.g., `'3.4.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
 The build writes the exact loaded module versions and installed PAC version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 

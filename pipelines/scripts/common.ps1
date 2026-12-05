@@ -313,6 +313,254 @@ function Get-AlmConfig {
     return $config
 }
 
+function Get-AlmSharePointPnpConfiguration {
+    <#
+    .SYNOPSIS
+        Validates SharePoint PnP template sets and optionally resolves target URLs.
+    .PARAMETER RequireTemplates
+        Requires every set path to contain at least one top-level XML template file.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$BaseDirectory,
+        [Parameter()][switch]$RequireSiteUrls,
+        [Parameter()][switch]$RequirePaths,
+        [Parameter()][switch]$RequireTemplates
+    )
+
+    if (-not $Config.Contains('sharepointpnp') -or $null -eq $Config.sharepointpnp) {
+        return @()
+    }
+    $definition = $Config.sharepointpnp
+    if ($definition -isnot [System.Collections.IDictionary]) {
+        throw 'sharepointpnp must be a hashtable.'
+    }
+    $defaultVariable = if ($definition.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$definition.siteUrlEnvironmentVariable)) {
+        [string]$definition.siteUrlEnvironmentVariable
+    } else { 'SHAREPOINT_SITE_URL' }
+    if ($defaultVariable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+        throw 'sharepointpnp.siteUrlEnvironmentVariable must be a valid process environment variable name.'
+    }
+    $sets = @()
+    if ($definition.Contains('sets')) {
+        $sets = @($definition.sets)
+    }
+    if ($sets -is [System.Collections.IDictionary] -or $sets -isnot [System.Collections.IEnumerable] -or $sets -is [string]) {
+        throw 'sharepointpnp.sets must be an array of hashtables.'
+    }
+    $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $exportPaths = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $result = [System.Collections.Generic.List[object]]::new()
+    $index = 0
+    foreach ($set in @($sets)) {
+        $index++
+        if ($set -isnot [System.Collections.IDictionary]) { throw "sharepointpnp.sets[$index] must be a hashtable." }
+        $name = [string]$set['name']
+        $path = [string]$set['path']
+        if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or $name -match '[\\/:*?"<>|]' -or -not $names.Add($name)) { throw "sharepointpnp.sets[$index] must have a unique, safe filename-compatible name." }
+        if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) { throw "SharePoint PnP set '$name' path must be a non-empty repository-relative path." }
+        $variable = if ($set.Contains('siteUrlEnvironmentVariable') -and -not [string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) { [string]$set.siteUrlEnvironmentVariable } else { $defaultVariable }
+        if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "SharePoint PnP set '$name' has an invalid site URL environment variable name." }
+        $export = if ($set.Contains('export')) { $set.export } else { $true }
+        if ($export -isnot [bool]) { throw "SharePoint PnP set '$name' export must be a Boolean." }
+        $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
+        $fullPath = [System.IO.Path]::GetFullPath((Join-Path $basePath $path))
+        $normalizedPath = [System.IO.Path]::TrimEndingDirectorySeparator($fullPath)
+        $relativePath = [System.IO.Path]::GetRelativePath($basePath, $fullPath)
+        if ([System.IO.Path]::IsPathRooted($relativePath) -or $relativePath -eq '..' -or $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) { throw "SharePoint PnP set '$name' path must remain inside the repository." }
+        if ($export -and -not $exportPaths.Add($normalizedPath)) { throw "SharePoint PnP export-enabled sets must use unique paths; set '$name' shares a normalized path with another export-enabled set." }
+        if (($RequirePaths -or $RequireTemplates) -and -not (Test-Path -LiteralPath $fullPath -PathType Container)) { throw "SharePoint PnP set '$name' path was not found: $fullPath" }
+        if ($RequireTemplates) {
+            $templateFile = Get-ChildItem -LiteralPath $fullPath -Filter '*.xml' -File -ErrorAction Stop | Select-Object -First 1
+            if ($null -eq $templateFile) { throw "SharePoint PnP set '$name' contains no top-level XML template files at '$fullPath'." }
+        }
+        $siteUrl = $null
+        if ($RequireSiteUrls) {
+            $siteUrl = [Environment]::GetEnvironmentVariable($variable)
+            if ([string]::IsNullOrWhiteSpace($siteUrl)) { throw "SharePoint PnP set '$name' requires non-empty environment variable '$variable'." }
+            $parsedUrl = $null
+            if (-not [Uri]::TryCreate($siteUrl, [UriKind]::Absolute, [ref]$parsedUrl) -or $parsedUrl.Scheme -ne 'https') { throw "SharePoint PnP set '$name' environment variable '$variable' must contain an absolute https URL." }
+        }
+        $result.Add([pscustomobject]@{ Name = $name; Path = $path; SiteUrlEnvironmentVariable = $variable; SiteUrl = $siteUrl; Export = [bool]$export })
+    }
+    return @($result)
+}
+
+function Assert-AlmSharePointPnpPrerequisite {
+    <#
+    .SYNOPSIS
+        Validates the installed PnP.PowerShell version and commands.
+    .PARAMETER ForExport
+        Also requires the site-template export command.
+    #>
+    [CmdletBinding()]
+    param([Parameter()][switch]$ForExport)
+
+    $module = Get-Module -Name 'PnP.PowerShell' | Sort-Object Version -Descending | Select-Object -First 1
+    if ($null -eq $module) {
+        $module = Get-Module -Name 'PnP.PowerShell' -ListAvailable | Sort-Object Version -Descending | Select-Object -First 1
+    }
+    if ($null -eq $module) {
+        throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates. Add a pinned 'PnP.PowerShell' entry to scriptDependencies and rebuild the artifact."
+    }
+    if ($module.Version -lt [version]'3.4.0') {
+        throw "PnP.PowerShell $($module.Version) is installed, but version 3.4.0 or later is required for renewable federated identity. Update scriptDependencies and rebuild the artifact."
+    }
+
+    $requiredCommands = @('Connect-PnPOnline', 'Invoke-PnPSiteTemplate')
+    if ($ForExport) { $requiredCommands += 'Get-PnPSiteTemplate' }
+    foreach ($commandName in $requiredCommands) {
+        if ($null -eq (Get-Command -Name $commandName -ErrorAction SilentlyContinue)) {
+            throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates; command '$commandName' is unavailable. Check scriptDependencies and rebuild the artifact."
+        }
+    }
+}
+
+function Connect-AlmSharePointPnpSite {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$SiteUrl)
+
+    Assert-AlmSharePointPnpPrerequisite
+    $authentication = Resolve-AlmSharePointPnpAuthenticationContext
+    switch ($authentication.Mode) {
+        'GitHubFederated' {
+            Connect-PnPOnline -Url $SiteUrl -ClientId $authentication.ClientId -Tenant $authentication.TenantId -FederatedIdentity
+        }
+        'AzureDevOpsFederated' {
+            Connect-PnPOnline -Url $SiteUrl -ClientId $authentication.ClientId -Tenant $authentication.TenantId -FederatedIdentity
+        }
+        'WorkloadIdentity' {
+            Connect-PnPOnline -Url $SiteUrl -AzureADWorkloadIdentity
+        }
+    }
+}
+
+function Resolve-AlmSharePointPnpAuthenticationContext {
+    <#
+    .SYNOPSIS
+        Validates the available federation context before connecting to SharePoint.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    $actionsTokenUrl = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL')
+    $actionsToken = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($actionsTokenUrl) -and -not [string]::IsNullOrWhiteSpace($actionsToken)) {
+        if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+            throw 'SharePoint PnP GitHub Actions federation requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+        }
+        $authentication = [pscustomobject]@{
+            Mode = 'GitHubFederated'
+            ClientId = $env:AZURE_CLIENT_ID
+            TenantId = $env:AZURE_TENANT_ID
+        }
+    } else {
+        $azureDevOpsServiceConnectionId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_SERVICE_CONNECTION_ID')
+        $azureDevOpsClientId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_CLIENT_ID')
+        $azureDevOpsTenantId = [Environment]::GetEnvironmentVariable('AZURESUBSCRIPTION_TENANT_ID')
+        if (-not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_OIDCREQUESTURI')) -and
+            -not [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable('SYSTEM_ACCESSTOKEN')) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsServiceConnectionId) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsClientId) -and
+            -not [string]::IsNullOrWhiteSpace($azureDevOpsTenantId)) {
+            $authentication = [pscustomobject]@{
+                Mode = 'AzureDevOpsFederated'
+                ClientId = $azureDevOpsClientId
+                TenantId = $azureDevOpsTenantId
+            }
+        } else {
+            $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+            if ([string]::IsNullOrWhiteSpace($federatedTokenFile) -or -not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
+                throw 'SharePoint PnP requires provider-native federation or a refreshable AZURE_FEDERATED_TOKEN_FILE together with AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+            }
+            if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID) -or [string]::IsNullOrWhiteSpace($env:AZURE_TENANT_ID)) {
+                throw 'SharePoint PnP workload identity requires AZURE_CLIENT_ID and AZURE_TENANT_ID.'
+            }
+            $authorityHost = [Environment]::GetEnvironmentVariable('AZURE_AUTHORITY_HOST')
+            if ([string]::IsNullOrWhiteSpace($authorityHost)) {
+                throw 'SharePoint PnP workload identity requires AZURE_AUTHORITY_HOST; use https://login.microsoftonline.com/ for Azure public cloud.'
+            }
+            $authentication = [pscustomobject]@{
+                Mode = 'WorkloadIdentity'
+                ClientId = $env:AZURE_CLIENT_ID
+                TenantId = $env:AZURE_TENANT_ID
+                TokenFile = $federatedTokenFile
+                AuthorityHost = $authorityHost
+            }
+        }
+    }
+
+    $connectCommand = Get-Command Connect-PnPOnline -ErrorAction SilentlyContinue
+    if ($null -eq $connectCommand) {
+        throw "PnP.PowerShell 3.4.0 or later is required for SharePoint PnP templates; command 'Connect-PnPOnline' is unavailable. Check scriptDependencies and rebuild the artifact."
+    }
+    if ($authentication.Mode -in @('GitHubFederated', 'AzureDevOpsFederated') -and
+        -not $connectCommand.Parameters.ContainsKey('FederatedIdentity')) {
+        if ($authentication.Mode -eq 'GitHubFederated') {
+            throw 'SharePoint PnP GitHub Actions federation requires PnP.PowerShell 3.4.0 or later.'
+        }
+        throw 'SharePoint PnP Azure DevOps federation requires PnP.PowerShell 3.4.0 or later.'
+    }
+    if ($authentication.Mode -eq 'WorkloadIdentity' -and
+        -not $connectCommand.Parameters.ContainsKey('AzureADWorkloadIdentity')) {
+        throw 'SharePoint PnP workload identity requires PnP.PowerShell with AzureADWorkloadIdentity support.'
+    }
+    return $authentication
+}
+
+function Invoke-AlmSharePointPnpExport {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Sets,
+        [Parameter(Mandatory)][string]$SourceDirectory
+    )
+
+    foreach ($set in @($Sets | Where-Object Export)) {
+        $sourceRoot = [System.IO.Path]::GetFullPath($SourceDirectory)
+        $setPath = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath((Join-Path $sourceRoot $set.Path)))
+        $setPathLabel = "SharePoint PnP set '$($set.Name)' path"
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
+        New-Item -ItemType Directory -Path $setPath -Force | Out-Null
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $setPath -PathLabel $setPathLabel
+        $outputFileName = [System.IO.Path]::GetFileName($setPath)
+        if ([string]::IsNullOrWhiteSpace($outputFileName)) { $outputFileName = 'sharepointpnp' }
+        $outputPath = Join-Path $setPath "$outputFileName.xml"
+        $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $sourceRoot -Path $outputPath -PathLabel "SharePoint PnP set '$($set.Name)' output path"
+        Connect-AlmSharePointPnpSite -SiteUrl ([Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable))
+        Write-Host "Exporting SharePoint PnP template set '$($set.Name)'"
+        Get-PnPSiteTemplate -Out $outputPath -Handlers All -Force
+    }
+}
+
+function Invoke-AlmSharePointPnpDeploy {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object[]]$Sets,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    $setPlans = [System.Collections.Generic.List[object]]::new()
+    foreach ($set in @($Sets)) {
+        $templates = @(Get-ChildItem -LiteralPath (Join-Path $BaseDirectory $set.Path) -Filter '*.xml' -File -ErrorAction Stop | Sort-Object Name)
+        if ($templates.Count -eq 0) {
+            throw "SharePoint PnP template set '$($set.Name)' contains no XML template files at '$(Join-Path $BaseDirectory $set.Path)'."
+        }
+        $setPlans.Add([pscustomobject]@{ Set = $set; Templates = $templates })
+    }
+
+    foreach ($plan in $setPlans) {
+        $set = $plan.Set
+        Connect-AlmSharePointPnpSite -SiteUrl $set.SiteUrl
+        foreach ($template in $plan.Templates) {
+            Write-Host "Applying SharePoint PnP template '$($template.Name)' from set '$($set.Name)'"
+            Invoke-PnPSiteTemplate -Path $template.FullName
+        }
+    }
+}
+
 function Get-AlmModuleConfiguration {
     <#
     .SYNOPSIS
@@ -1835,6 +2083,8 @@ function Assert-CodeAppPathHasNoReparsePoint {
         Trusted repository or code app root.
     .PARAMETER Path
         Existing path that must remain on ordinary filesystem directories.
+    .PARAMETER PathLabel
+        Human-readable path description used in validation errors.
     .OUTPUTS
         The normalized path when no reparse point is found.
     #>
@@ -1843,7 +2093,8 @@ function Assert-CodeAppPathHasNoReparsePoint {
         [Parameter(Mandatory = $true)]
         [string]$BaseDirectory,
         [Parameter(Mandatory = $true)]
-        [string]$Path
+        [string]$Path,
+        [Parameter()][string]$PathLabel = 'Code app path'
     )
 
     $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
@@ -1852,12 +2103,12 @@ function Assert-CodeAppPathHasNoReparsePoint {
         [System.IO.Path]::DirectorySeparatorChar
     if (-not $targetPath.StartsWith($basePrefix, [System.StringComparison]::OrdinalIgnoreCase) -and
         -not $targetPath.Equals($basePath, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Code app path '$Path' must stay within '$BaseDirectory'."
+        throw "$PathLabel '$Path' must stay within '$BaseDirectory'."
     }
 
     $baseItem = Get-Item -LiteralPath $basePath -Force -ErrorAction Stop
     if (($baseItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Code app path '$Path' uses a linked or reparse base directory '$basePath'."
+        throw "$PathLabel '$Path' uses a linked or reparse base directory '$basePath'."
     }
 
     $relativePath = [System.IO.Path]::GetRelativePath($basePath, $targetPath)
@@ -1867,7 +2118,7 @@ function Assert-CodeAppPathHasNoReparsePoint {
         if (Test-Path -LiteralPath $currentPath) {
             $item = Get-Item -LiteralPath $currentPath -Force -ErrorAction Stop
             if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Code app path '$Path' contains a linked or reparse path component '$currentPath'."
+                throw "$PathLabel '$Path' contains a linked or reparse path component '$currentPath'."
             }
         }
     }

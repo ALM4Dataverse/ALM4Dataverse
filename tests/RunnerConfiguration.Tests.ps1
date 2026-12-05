@@ -12,7 +12,6 @@ Describe 'Runner configuration' {
                 }
             }
         }
-
         (Get-SetupEffectiveRunner -Provider GitHub -Scope build -Configuration $configuration).runsOn |
             Should -Be @('ubuntu-latest')
         (Get-SetupEffectiveRunner -Provider GitHub -Scope deployment -Configuration $configuration).runsOn |
@@ -96,7 +95,6 @@ Describe 'Runner configuration' {
             { Assert-SetupRunnerConfiguration -Configuration $invalid } | Should -Throw
         }
     }
-
     It 'resolves containers and Azure demand overrides' {
         $configuration = @{
             azDO = @{
@@ -195,4 +193,3 @@ Describe 'Runner configuration' {
         $result.azDO.default.container.image | Should -Be ''
     }
 }
-

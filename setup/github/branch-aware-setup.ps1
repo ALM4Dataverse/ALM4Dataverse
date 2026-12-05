@@ -157,6 +157,8 @@ function Invoke-GitHubBranchAwareSetup {
             DataJobSettingsChanged = $false
             AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             AssetsAndHooksChanged = $false
+            SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            SharePointPnpChanged = $false
             ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
             ClassicPowerPagesSitesChanged = $false
             BuildExportTuning = Get-SetupBuildExportTuningSettings -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
@@ -176,6 +178,10 @@ function Invoke-GitHubBranchAwareSetup {
             ComponentCandidates = @()
             ComponentMappingsChanged = $false
             PublishPlan = $null
+        }
+        $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+        if ($existingConfiguration.Contains('sharepointpnp')) {
+            $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
         }
         # Preview must see the committed or default subject format even when the
         # Advanced step has not been opened in this run.
@@ -931,6 +937,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
                         -HelpRef $ALM4DataverseRef `
                         -InitialEditTarget $menuTarget
+                    $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
                 }
             },
             [pscustomobject]@{
@@ -1128,6 +1135,30 @@ function Invoke-GitHubBranchAwareSetup {
                     if ($assetAndHookErrors.Count -gt 0) {
                         Write-Host "Fix $($assetAndHookErrors.Count) asset or hook error(s) before applying changes." -ForegroundColor Yellow
                     }
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure SharePoint PnP templates'
+                Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
+                HelpDocRelativePath = 'docs/config/alm-config.md'
+                IsOptional = $true
+                InputSignature = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
+                Summary = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
+                Warning = {
+                    $issues = @(Test-SetupSharePointPnpConfiguration -Configuration $wizardState.SharePointPnp -RepositoryRoot $CloneRoot | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) { "Fix $($issues.Count) SharePoint PnP issue(s) before applying: $($issues[0].Message)" }
+                }
+                SubItems = { Get-SetupSharePointPnpMenuItems -Configuration $wizardState.SharePointPnp }
+                Action = {
+                    param($menuTarget)
+                    $result = Invoke-SetupSharePointPnpEditor -Configuration $wizardState.SharePointPnp -InitialEditTarget $menuTarget -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef $ALM4DataverseRef
+                    if ($null -eq $result) {
+                        & $requestSetupWizardBackCommand
+                        return
+                    }
+                    $wizardState.SharePointPnp = $result.Configuration
+                    $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+                    $wizardState.SharePointPnpChanged = [bool]$wizardState.SharePointPnpChanged -or [bool]$result.Changed
                 }
             },
             [pscustomobject]@{

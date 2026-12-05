@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 157
+        $scenes.Count | Should -Be 163
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -492,7 +492,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $script:fakeCaptureWindow = [pscustomobject]@{ Terminal = $terminal; Window = $window }
         Mock Open-CaptureTerminalWindow { $script:fakeCaptureWindow }
         Mock Connect-CaptureTerminal {}
-        Mock Wait-ForTerminalText { "ALM4Dataverse Setup - $ExpectedText`nvisible terminal screen" }
+        Mock Wait-ForTerminalText { "ALM4Dataverse $ExpectedText`nvisible terminal screen" }
         Mock Invoke-CaptureDispatcherQueue {}
         Mock Invoke-CaptureRenderTick {}
         Mock Save-CaptureFrame {}
@@ -510,7 +510,7 @@ Describe 'Setup screenshot capture infrastructure' {
         Should -Invoke Save-CaptureFrame -Times 1
         Should -Invoke Connect-CaptureTerminal -Times 1
         Should -Invoke Wait-ForTerminalText -Times 1 -Exactly -ParameterFilter {
-            $ExpectedText -eq 'ALM4Dataverse Setup -'
+            $ExpectedText -eq 'ALM4Dataverse'
         }
     }
 
@@ -600,7 +600,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 157
+        $listedScenes.Count | Should -Be 163
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
