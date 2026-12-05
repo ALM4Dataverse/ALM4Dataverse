@@ -458,13 +458,18 @@ matches a component type to entity metadata when both its label and
 come from `EntityMetadata`.
 
 The report explicitly marks solution component updates as unassessed when changed
-package files cannot be mapped reliably to individual components. Its
+package files cannot be mapped reliably to individual components. When mapping
+paths and package metadata identify one existing manifest component, it reports
+that package component as updated without claiming to simulate an import. Its
 `UnsupportedComponentTypes` section lists observed solution component types whose
 identity or update comparison is incomplete. `UnsupportedConfiguredComponents`
 also inventories configured assets, infrastructure modules, code apps/sites,
 Power Pages sites, deployment hooks, settings, and data features not yet compared.
-Ambiguous data matches, lookup resolution, file-column attachments, and dynamic
-scriptblocks or custom parameters are reported as unassessed rather than guessed.
+Configured lookups are resolved with `lookupColumns` keys rather than compared by
+environment-specific record IDs. File and image columns are compared by content
+hashes; neither data nor file contents are included in the report. Ambiguous data
+matches, unavailable content, and dynamic scriptblocks or custom parameters are
+reported as unassessed rather than guessed.
 Both providers render a Markdown report in the job summary, including record-level
 impact and the unsupported inventory; the full JSON report remains a pipeline
 artifact. Package-file differences are advisory because exports can contain

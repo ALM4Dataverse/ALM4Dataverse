@@ -4,21 +4,23 @@ function Add-AnalysisSolutionComponentReportSection {
         [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][System.Collections.Generic.List[string]]$Lines,
         [Parameter(Mandatory)]$Report
     )
-$componentUpdates = @($Report.DeploymentImpact.ComponentUpdates)
-    $lines.Add('### Package file changes not linked to specific components')
+    $componentUpdates = @($Report.DeploymentImpact.ComponentUpdates)
+    $lines.Add('### Package file changes and component updates')
     $lines.Add('')
-    $lines.Add('The report can identify components added or removed between builds, but it cannot reliably link changed package files to updates of individual components yet.')
+    $lines.Add('Mapping paths and solution-package metadata can link some changed files to existing components. This compares package contents only; it does not simulate a solution import.')
     $lines.Add('')
     if ($componentUpdates.Count -eq 0) {
-        $lines.Add('No changed package files need to be linked to an existing component update.')
+        $lines.Add('No changed package files were identified for existing component updates.')
     }
     else {
-        $lines.Add('| Solution | Component type | Components that may have changed | Changed package files | Status |')
+        $lines.Add('| Solution | Component type | Components | Changed package files | Assessment |')
         $lines.Add('|---|---|---|---|---|')
         foreach ($update in $componentUpdates) {
-            $components = @($update.Components) -join ', '
+            $components = if (@($update.Components).Count -gt 0) { @($update.Components) -join ', ' } else { 'Not identified' }
             $files = @($update.Files | ForEach-Object { [string]$_.Path }) -join ', '
-            $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$update.Solution)) | $(ConvertTo-AnalysisMarkdownCell ("$($update.Name) ($($update.TypeId))")) | $(ConvertTo-AnalysisMarkdownCell $components) | $(ConvertTo-AnalysisMarkdownCell $files) | Not assessed |")
+            $componentType = if ([string]::IsNullOrWhiteSpace([string]$update.TypeId)) { [string]$update.Name } else { "$($update.Name) ($($update.TypeId))" }
+            $assessment = if ([string]$update.Status -eq 'Updated') { 'Mapped to existing component; import effects are not simulated.' } else { 'Not assessed' }
+            $lines.Add("| $(ConvertTo-AnalysisMarkdownCell ([string]$update.Solution)) | $(ConvertTo-AnalysisMarkdownCell $componentType) | $(ConvertTo-AnalysisMarkdownCell $components) | $(ConvertTo-AnalysisMarkdownCell $files) | $(ConvertTo-AnalysisMarkdownCell $assessment) |")
         }
     }
     $lines.Add('')

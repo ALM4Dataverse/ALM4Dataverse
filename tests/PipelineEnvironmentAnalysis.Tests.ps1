@@ -12,8 +12,8 @@ BeforeAll {
 
     function Get-DataverseRecord {
         [CmdletBinding()]
-        param($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
-        $null = @($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
+        param($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml, $Top)
+        $null = @($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml, $Top)
     }
 
     function Get-TestAttribute {
@@ -48,6 +48,12 @@ BeforeAll {
         [CmdletBinding()]
         param($InputPath, [switch]$deletions)
         $null = @($InputPath, $deletions)
+    }
+
+    function Get-DataverseFileData {
+        [CmdletBinding()]
+        param($Connection, $TableName, $Id, $ColumnName, [switch]$AsBytes)
+        $null = @($Connection, $TableName, $Id, $ColumnName, $AsBytes)
     }
 
     function Export-DataverseSolution {
@@ -273,6 +279,100 @@ Describe 'Read-only Dataverse environment analysis' {
         Should -Invoke Import-DataverseSolution -Times 0 -Exactly
         Should -Invoke Set-DataverseRecord -Times 0 -Exactly
         Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'links mapped package-file changes to one existing manifest component' {
+        $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{
+            'PluginAssemblies/example_flow.dll' = 'baseline-plugin'
+            'WebResources/example_flow/site.js' = 'baseline-web-resource'
+            'Other/example_flow.json' = 'baseline-package-file'
+        }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{
+            'PluginAssemblies/example_flow.dll' = 'candidate-plugin'
+            'WebResources/example_flow/site.js' = 'candidate-web-resource'
+            'Other/example_flow.json' = 'candidate-package-file'
+        }
+        $mappingConfig = @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            mappings = @(
+                @{ type = 'FileToFile'; source = 'plugins/example_flow/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
+                @{ type = 'Folder'; source = 'webresources/example_flow'; destination = 'WebResources' }
+                @{ type = 'FileToPath'; source = 'other-resources'; destination = 'Other/*.json' }
+            )
+        }
+    )
+}
+'@
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1') -Value $mappingConfig
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value $mappingConfig
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $updates = @($report.DeploymentImpact.ComponentUpdates)
+        $updates.Count | Should -Be 1
+        $updates[0].Status | Should -Be 'Updated'
+        $updates[0].Components | Should -Contain 'example_flow'
+        $updates[0].Files.Path | Should -Contain 'PluginAssemblies/example_flow.dll'
+        $updates[0].Files.Path | Should -Contain 'WebResources/example_flow/site.js'
+        $updates[0].Files.Path | Should -Contain 'Other/example_flow.json'
+        $report.UnsupportedConfiguredComponents.Type | Should -Not -Contain 'SolutionPackageMapping'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'Mapped to existing component; import effects are not simulated'
+        $reportText | Should -Not -Match 'candidate-plugin|baseline-plugin|candidate-web-resource|baseline-web-resource|candidate-package-file|baseline-package-file'
+    }
+
+    It 'leaves changed package files not covered by a mapping unassessed' {
+        $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'baseline-file' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'candidate-file' }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.ComponentUpdates.Status | Should -Contain 'UpdatesNotCompared'
+        $report.DeploymentImpact.ComponentUpdates.Status | Should -Not -Contain 'Updated'
+        $report.UnsupportedConfiguredComponents.Type | Should -Not -Contain 'SolutionPackageMapping'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'Not assessed'
+        $summary | Should -Match 'PluginAssemblies/example_flow.dll'
+    }
+
+    It 'leaves changed package files unassessed when mappings overlap' {
+        $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'baseline-file' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'candidate-file' }
+        $mappingConfig = @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            mappings = @(
+                @{ type = 'FileToFile'; source = 'plugins/first/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
+                @{ type = 'FileToFile'; source = 'plugins/second/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
+            )
+        }
+    )
+}
+'@
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1') -Value $mappingConfig
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value $mappingConfig
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.ComponentUpdates.Status | Should -Contain 'UpdatesNotCompared'
+        $report.DeploymentImpact.ComponentUpdates.Status | Should -Not -Contain 'Updated'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'SolutionPackageMapping'
+        $mappingIssue = @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'SolutionPackageMapping')
+        $mappingIssue[0].Reason | Should -Match 'More than one configured solution mapping'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'More than one configured solution mapping covers this changed package file'
     }
 
     It 'compares managed solution root component IDs without exporting or writing' {
@@ -794,6 +894,296 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'resolves configured lookup values against target alternate keys' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    data = @(
+        @{
+            tableName = 'contoso_setting'
+            path = 'data/settings'
+            matchOn = @('contoso_name')
+            lookupColumns = @{ contoso_categoryid = 'contoso_name' }
+        }
+    )
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $script:candidatePath 'data/settings') -Force | Out-Null
+        $unchangedLookupId = '11111111-1111-1111-1111-111111111111'
+        $changedLookupId = '22222222-2222-2222-2222-222222222222'
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'unchanged'; contoso_categoryid = 'hardware' }
+                [pscustomobject]@{ contoso_name = 'changed'; contoso_categoryid = 'software' }
+            )
+        }
+        Mock Get-DataverseEntityMetadata {
+            switch ($EntityName) {
+                'contoso_setting' {
+                    return [pscustomobject]@{
+                        LogicalName = 'contoso_setting'
+                        PrimaryIdAttribute = 'contoso_settingid'
+                        Attributes = @(
+                            [pscustomobject]@{
+                                LogicalName = 'contoso_categoryid'
+                                AttributeTypeName = [pscustomobject]@{ Value = 'LookupType' }
+                                Targets = @('contoso_category')
+                            }
+                        )
+                    }
+                }
+                'contoso_category' {
+                    return [pscustomobject]@{
+                        LogicalName = 'contoso_category'
+                        PrimaryIdAttribute = 'contoso_categoryid'
+                        Attributes = @()
+                    }
+                }
+                default { return @() }
+            }
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'unchanged') {
+                        return [pscustomobject]@{
+                            Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+                            contoso_name = 'unchanged'
+                            contoso_categoryid = [pscustomobject]@{ LogicalName = 'contoso_category'; Id = $unchangedLookupId }
+                        }
+                    }
+                    if ($InputObject.contoso_name -eq 'changed') {
+                        return [pscustomobject]@{
+                            Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+                            contoso_name = 'changed'
+                            contoso_categoryid = [pscustomobject]@{ LogicalName = 'contoso_category'; Id = '33333333-3333-3333-3333-333333333333' }
+                        }
+                    }
+                    return @()
+                }
+                'contoso_category' {
+                    $lookupName = [string]$FilterValues[0]['contoso_name']
+                    if ($lookupName -eq 'hardware') {
+                        return [pscustomobject]@{ Id = $unchangedLookupId; contoso_name = $lookupName }
+                    }
+                    if ($lookupName -eq 'software') {
+                        return [pscustomobject]@{ Id = $changedLookupId; contoso_name = $lookupName }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $data = ($reportText | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'Assessed'
+        $data.Counts.Update | Should -Be 1
+        $update = $data.Operations | Where-Object Operation -eq 'Update'
+        $update.Record | Should -Be 'Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+        $update.ChangedColumns | Should -Contain 'contoso_categoryid'
+        $reportText | Should -Not -Match 'hardware|software'
+        Should -Invoke Get-DataverseRecord -Times 2 -Exactly -ParameterFilter { $TableName -eq 'contoso_category' }
+    }
+
+    It 'compares file attachment contents without reporting the contents or hashes' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name') })
+}
+'@
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        $sameFileId = '11111111-1111-1111-1111-111111111111'
+        $changedFileId = '22222222-2222-2222-2222-222222222222'
+        foreach ($file in @(
+                [pscustomobject]@{ Id = $sameFileId; Content = 'same-private-file-content' }
+                [pscustomobject]@{ Id = $changedFileId; Content = 'new-private-file-content' }
+            )) {
+            $fileDirectory = Join-Path (Join-Path $dataPath 'files') $file.Id
+            New-Item -ItemType Directory -Path $fileDirectory -Force | Out-Null
+            [System.IO.File]::WriteAllBytes((Join-Path $fileDirectory 'attachment.bin'), [System.Text.Encoding]::UTF8.GetBytes($file.Content))
+        }
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'unchanged'; documentfile = @{ Id = $sameFileId } }
+                [pscustomobject]@{ contoso_name = 'changed'; documentfile = @{ Id = $changedFileId } }
+            )
+        }
+        Mock Get-DataverseEntityMetadata {
+            if ($EntityName -eq 'contoso_setting') {
+                return [pscustomobject]@{
+                    LogicalName = 'contoso_setting'
+                    PrimaryIdAttribute = 'contoso_settingid'
+                    Attributes = @(
+                        [pscustomobject]@{
+                            LogicalName = 'documentfile'
+                            AttributeTypeName = [pscustomobject]@{ Value = 'FileType' }
+                        }
+                    )
+                }
+            }
+            return @()
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'unchanged') {
+                        return [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'unchanged'; documentfile = @{ Id = '33333333-3333-3333-3333-333333333333' } }
+                    }
+                    if ($InputObject.contoso_name -eq 'changed') {
+                        return [pscustomobject]@{ Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; contoso_name = 'changed'; documentfile = @{ Id = '44444444-4444-4444-4444-444444444444' } }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        Mock Get-DataverseFileData {
+            if ([string]$Id -eq 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa') {
+                return [System.Text.Encoding]::UTF8.GetBytes('same-private-file-content')
+            }
+            if ([string]$Id -eq 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') {
+                return [System.Text.Encoding]::UTF8.GetBytes('old-private-file-content')
+            }
+            throw "Unexpected file download record ID: $Id"
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $data = ($reportText | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'Assessed'
+        $data.Counts.Update | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Update').ChangedColumns | Should -Contain 'documentfile'
+        $reportText | Should -Not -Match 'same-private-file-content|new-private-file-content|old-private-file-content|[A-F0-9]{64}'
+        Should -Invoke Get-DataverseFileData -Times 2 -Exactly
+    }
+
+    It 'compares image contents without reporting the contents or hashes' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name') })
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $script:candidatePath 'data/settings') -Force | Out-Null
+        $sameImage = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('same-private-image-content'))
+        $changedImage = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes('new-private-image-content'))
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'unchanged'; entityimage = $sameImage }
+                [pscustomobject]@{ contoso_name = 'changed'; entityimage = $changedImage }
+            )
+        }
+        Mock Get-DataverseEntityMetadata {
+            if ($EntityName -eq 'contoso_setting') {
+                return [pscustomobject]@{
+                    LogicalName = 'contoso_setting'
+                    PrimaryIdAttribute = 'contoso_settingid'
+                    Attributes = @(
+                        [pscustomobject]@{
+                            LogicalName = 'entityimage'
+                            AttributeTypeName = [pscustomobject]@{ Value = 'ImageType' }
+                        }
+                    )
+                }
+            }
+            return @()
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'unchanged') {
+                        return [pscustomobject]@{
+                            Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+                            contoso_name = 'unchanged'
+                            entityimage = [System.Text.Encoding]::UTF8.GetBytes('same-private-image-content')
+                        }
+                    }
+                    if ($InputObject.contoso_name -eq 'changed') {
+                        return [pscustomobject]@{
+                            Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+                            contoso_name = 'changed'
+                            entityimage = [System.Text.Encoding]::UTF8.GetBytes('old-private-image-content')
+                        }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $data = ($reportText | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'Assessed'
+        $data.Counts.Update | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Update').ChangedColumns | Should -Contain 'entityimage'
+        $reportText | Should -Not -Match 'same-private-image-content|new-private-image-content|old-private-image-content|[A-F0-9]{64}'
+        $reportText | Should -Not -Match $sameImage
+        $reportText | Should -Not -Match $changedImage
+    }
+
+    It 'leaves custom deployment parameters unassessed without evaluating their values' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    data = @(
+        @{
+            tableName = 'contoso_setting'
+        name = 'custom-parameters'
+            path = 'data/custom'
+            matchOn = @('contoso_name')
+            deployParameters = @{ CustomMode = 'private-custom-parameter-value' }
+        }
+        @{
+            tableName = 'contoso_setting'
+        name = 'script-parameters'
+            path = 'data/script'
+            matchOn = @('contoso_name')
+            deployParameters = @{ CustomMode = { throw 'script-executed-should-not-appear' } }
+        }
+    )
+}
+'@
+        New-Item -ItemType Directory -Path (Join-Path $script:candidatePath 'data/custom') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $script:candidatePath 'data/script') -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            if ($InputPath -match 'data[\\/]custom$') {
+                return @([pscustomobject]@{ contoso_name = 'custom-parameter-record' })
+            }
+            if ($InputPath -match 'data[\\/]script$') {
+                return @([pscustomobject]@{ contoso_name = 'script-parameter-record' })
+            }
+            return @()
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $data = ($reportText | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'PartiallyAssessed'
+        $data.Counts.Unassessed | Should -Be 2
+        $data.Operations.Reason | Should -Contain 'Custom deployParameters are not modeled: CustomMode.'
+        $data.Operations.Reason | Should -Contain 'Deployment parameter scriptblocks are not executed or evaluated during read-only analysis.'
+        $reportText | Should -Not -Match 'private-custom-parameter-value|script-executed-should-not-appear'
+        Should -Invoke Get-DataverseRecord -Times 0 -Exactly -ParameterFilter { $TableName -eq 'contoso_setting' }
+    }
+
     It 'does not execute custom data deletion scripts and reports their records as unassessed' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); onDelete = { throw 'Deletion hook was executed.' } }) }"
         $dataPath = Join-Path $script:candidatePath 'data/settings'
@@ -850,7 +1240,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $types = @($report.UnsupportedConfiguredComponents.Type)
         $types | Should -Contain 'CodeApp'
         $types | Should -Contain 'CodeSite'
-        $types | Should -Contain 'SolutionPackageMapping'
+        $types | Should -Not -Contain 'SolutionPackageMapping'
         $types | Should -Contain 'ClassicPowerPagesSite'
         $types | Should -Contain 'InfrastructureModule'
         $types | Should -Contain 'Asset'
@@ -1497,14 +1887,33 @@ Describe 'Environment analysis report sections' {
         . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/runtime-value-impact.ps1')
     }
 
-    It 'mutates configured-item report lines without emitting the list' {
+    It 'omits the configured-item section when there are no unassessed items' {
         $lines = [System.Collections.Generic.List[string]]::new()
         $report = [pscustomobject]@{ UnsupportedConfiguredComponents = @() }
 
         $output = @(Add-AnalysisConfiguredItemsReportSection -Lines $lines -Report $report)
 
         $output.Count | Should -Be 0
-        ($lines -join "`n") | Should -Match 'No additional configured deployment items were found'
+        $lines.Count | Should -Be 0
+    }
+
+    It 'preserves the configured-item section when an item is unassessed' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $report = [pscustomobject]@{
+            UnsupportedConfiguredComponents = @(
+                [pscustomobject]@{
+                    Type = 'DeploymentHook'
+                    ConfigPath = 'hooks.preDeploy[0]'
+                    Name = 'hooks/pre.ps1'
+                    Reason = 'Hooks are not run during analysis.'
+                }
+            )
+        }
+
+        Add-AnalysisConfiguredItemsReportSection -Lines $lines -Report $report
+
+        ($lines -join "`n") | Should -Match '## Other configured items'
+        ($lines -join "`n") | Should -Match '\| Deployment hook \| hooks.preDeploy\[0\] \| hooks/pre.ps1 \| Hooks are not run during analysis\. \|'
     }
 
     It 'distinguishes no configured runtime values from matching values' {

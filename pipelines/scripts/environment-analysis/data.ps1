@@ -119,6 +119,470 @@ function Get-AnalysisDataRecordLookup {
     return @{ Id = $recordId }
 }
 
+function Get-AnalysisDataEntityInfo {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$MetadataCache
+    )
+
+    if ($MetadataCache.Contains($TableName)) {
+        return $MetadataCache[$TableName]
+    }
+
+    $entities = @(
+        Get-DataverseEntityMetadata `
+            -Connection $Connection `
+            -EntityName $TableName `
+            -ExcludeRelationships `
+            -ExcludePrivileges
+    )
+    $entityMatches = @($entities | Where-Object { [string]$_.LogicalName -ieq $TableName })
+    $entity = if ($entityMatches.Count -eq 1) { $entityMatches[0] } else { $null }
+    $MetadataCache[$TableName] = $entity
+    return $entity
+}
+
+function Get-AnalysisDataColumnKind {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$ColumnName,
+        [Parameter()][AllowNull()]$EntityMetadata,
+        [Parameter()][AllowNull()]$CandidateValue,
+        [Parameter()][AllowNull()]$TargetValue,
+        [Parameter()][string]$FilesDirectory = '',
+        [Parameter()][bool]$LookupConfigured = $false
+    )
+
+    $attribute = $null
+    if ($null -ne $EntityMetadata) {
+        $attributesProperty = $EntityMetadata.PSObject.Properties['Attributes']
+        $allAttributes = if ($null -ne $attributesProperty) { @($attributesProperty.Value) } else { @() }
+        $attributes = @(
+            $allAttributes |
+                Where-Object { $null -ne $_ -and [string]$_.LogicalName -ieq $ColumnName }
+        )
+        if ($attributes.Count -eq 1) {
+            $attribute = $attributes[0]
+        }
+    }
+
+    $attributeTypeName = ''
+    if ($null -ne $attribute) {
+        $typeNameProperty = $attribute.PSObject.Properties['AttributeTypeName']
+        if ($null -ne $typeNameProperty -and $null -ne $typeNameProperty.Value) {
+            $valueProperty = $typeNameProperty.Value.PSObject.Properties['Value']
+            $attributeTypeName = if ($null -ne $valueProperty) {
+                [string]$valueProperty.Value
+            }
+            else {
+                [string]$typeNameProperty.Value
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($attributeTypeName)) {
+            $attributeTypeProperty = $attribute.PSObject.Properties['AttributeType']
+            if ($null -ne $attributeTypeProperty) {
+                $attributeTypeName = [string]$attributeTypeProperty.Value
+            }
+        }
+    }
+
+    $targets = @()
+    $targetsProperty = if ($null -ne $attribute) { $attribute.PSObject.Properties['Targets'] } else { $null }
+    if ($null -ne $targetsProperty -and $null -ne $targetsProperty.Value) {
+        $targets = @($targetsProperty.Value | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
+
+    if ($targets.Count -gt 0 -or $attributeTypeName -match 'Lookup|Customer|Owner') {
+        return [pscustomobject]@{ Kind = 'Lookup'; Targets = $targets }
+    }
+    if ($attributeTypeName -match 'FileType') {
+        return [pscustomobject]@{ Kind = 'File'; Targets = @() }
+    }
+    if ($attributeTypeName -match 'ImageType' -or
+        $CandidateValue -is [byte[]] -or $TargetValue -is [byte[]]) {
+        return [pscustomobject]@{ Kind = 'Image'; Targets = @() }
+    }
+    if ($LookupConfigured) {
+        return [pscustomobject]@{ Kind = 'Unsupported'; Targets = @() }
+    }
+
+    foreach ($value in @($CandidateValue, $TargetValue)) {
+        if ($null -eq $value) { continue }
+        if ($value.GetType().FullName -eq 'Microsoft.Xrm.Sdk.EntityReference' -or
+            $null -ne $value.PSObject.Properties['LogicalName'] -or
+            $null -ne $value.PSObject.Properties['KeyAttributes']) {
+            return [pscustomobject]@{ Kind = 'Lookup'; Targets = $targets }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($FilesDirectory)) {
+        $fileReference = Get-AnalysisDataFileReference -Value $CandidateValue
+        if ($fileReference.Valid -and -not $fileReference.IsNull -and
+            (Test-Path -LiteralPath (Join-Path $FilesDirectory $fileReference.Id.ToString('D')) -PathType Container)) {
+            return [pscustomobject]@{ Kind = 'File'; Targets = @() }
+        }
+    }
+
+    return [pscustomobject]@{ Kind = 'Value'; Targets = @() }
+}
+
+function Get-AnalysisDataFileReference {
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()]$Value)
+
+    if ($null -eq $Value -or ($Value -is [string] -and [string]::IsNullOrWhiteSpace($Value))) {
+        return [pscustomobject]@{ Valid = $true; IsNull = $true; Id = [guid]::Empty }
+    }
+
+    $idValue = $Value
+    if ($Value -isnot [guid] -and $Value -isnot [string]) {
+        $idField = Get-AnalysisRecordField -Record $Value -Name 'Id'
+        if (-not $idField.Found) {
+            return [pscustomobject]@{ Valid = $false; IsNull = $false; Id = [guid]::Empty }
+        }
+        $idValue = $idField.Value
+    }
+
+    $fileId = [guid]::Empty
+    if (-not [guid]::TryParse([string]$idValue, [ref]$fileId)) {
+        return [pscustomobject]@{ Valid = $false; IsNull = $false; Id = [guid]::Empty }
+    }
+    return [pscustomobject]@{
+        Valid  = $true
+        IsNull = ($fileId -eq [guid]::Empty)
+        Id     = $fileId
+    }
+}
+
+function Get-AnalysisDataBytesHash {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
+
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        return [Convert]::ToHexString($sha256.ComputeHash($Bytes))
+    }
+    finally {
+        $sha256.Dispose()
+    }
+}
+
+function Get-AnalysisDataImageContent {
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()]$Value)
+
+    if ($null -eq $Value -or ($Value -is [string] -and [string]::IsNullOrWhiteSpace($Value))) {
+        return [pscustomobject]@{ Valid = $true; IsNull = $true; Bytes = [byte[]]::new(0) }
+    }
+    if ($Value -is [byte[]]) {
+        return [pscustomobject]@{ Valid = $true; IsNull = $false; Bytes = $Value }
+    }
+    if ($Value -is [string]) {
+        try {
+            return [pscustomobject]@{
+                Valid  = $true
+                IsNull = $false
+                Bytes  = [Convert]::FromBase64String($Value)
+            }
+        }
+        catch [System.FormatException] {
+            return [pscustomobject]@{ Valid = $false; IsNull = $false; Bytes = [byte[]]::new(0) }
+        }
+    }
+    return [pscustomobject]@{ Valid = $false; IsNull = $false; Bytes = [byte[]]::new(0) }
+}
+
+function Get-AnalysisDataArtifactFileHash {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()]$Value,
+        [Parameter(Mandatory)][string]$FilesDirectory
+    )
+
+    $fileReference = Get-AnalysisDataFileReference -Value $Value
+    if (-not $fileReference.Valid) {
+        return [pscustomobject]@{ Comparable = $false; IsNull = $false; Hash = ''; Reason = 'The configured file column does not contain a usable file reference.' }
+    }
+    if ($fileReference.IsNull) {
+        return [pscustomobject]@{ Comparable = $true; IsNull = $true; Hash = ''; Reason = '' }
+    }
+
+    $fileDirectory = Join-Path $FilesDirectory $fileReference.Id.ToString('D')
+    if (-not (Test-Path -LiteralPath $fileDirectory -PathType Container)) {
+        return [pscustomobject]@{ Comparable = $false; IsNull = $false; Hash = ''; Reason = 'The candidate file content is missing from its data artifact.' }
+    }
+    $files = @(Get-ChildItem -LiteralPath $fileDirectory -File -Force)
+    if ($files.Count -ne 1) {
+        return [pscustomobject]@{ Comparable = $false; IsNull = $false; Hash = ''; Reason = 'The candidate file reference does not identify exactly one artifact file.' }
+    }
+
+    $stream = [System.IO.File]::OpenRead($files[0].FullName)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hash = [Convert]::ToHexString($sha256.ComputeHash($stream))
+    }
+    finally {
+        $sha256.Dispose()
+        $stream.Dispose()
+    }
+    return [pscustomobject]@{ Comparable = $true; IsNull = $false; Hash = $hash; Reason = '' }
+}
+
+function Get-AnalysisDataLookupKey {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Value,
+        [Parameter(Mandatory)][string]$KeyColumn
+    )
+
+    $tableName = ''
+    $tableField = Get-AnalysisRecordField -Record $Value -Name 'LogicalName'
+    if (-not $tableField.Found) {
+        $tableField = Get-AnalysisRecordField -Record $Value -Name 'TableName'
+    }
+    if ($tableField.Found) { $tableName = [string]$tableField.Value }
+
+    $keyField = Get-AnalysisRecordField -Record $Value -Name $KeyColumn
+    if (-not $keyField.Found) {
+        $keyAttributes = Get-AnalysisRecordField -Record $Value -Name 'KeyAttributes'
+        if ($keyAttributes.Found -and $keyAttributes.Value -is [System.Collections.IDictionary] -and $keyAttributes.Value.Contains($KeyColumn)) {
+            $keyField = [pscustomobject]@{ Found = $true; Value = $keyAttributes.Value[$KeyColumn] }
+        }
+    }
+    if (-not $keyField.Found -and
+        ($Value -is [string] -or $Value -is [guid] -or $Value.GetType().IsPrimitive -or $Value -is [decimal])) {
+        $keyField = [pscustomobject]@{ Found = $true; Value = $Value }
+    }
+    if (-not $keyField.Found -or $null -eq $keyField.Value -or
+        ($keyField.Value -is [string] -and [string]::IsNullOrWhiteSpace($keyField.Value))) {
+        return [pscustomobject]@{ Found = $false; TableName = $tableName; Value = $null }
+    }
+
+    return [pscustomobject]@{ Found = $true; TableName = $tableName; Value = $keyField.Value }
+}
+
+function Get-AnalysisDataResolvedLookup {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Value,
+        [Parameter(Mandatory)][string]$KeyColumn,
+        [Parameter(Mandatory)][string[]]$Targets,
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$MetadataCache
+    )
+
+    $key = Get-AnalysisDataLookupKey -Value $Value -KeyColumn $KeyColumn
+    if (-not $key.Found) {
+        return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The lookup value does not contain the configured key.' }
+    }
+    $tableNames = [System.Collections.Generic.List[string]]::new()
+    if ([string]::IsNullOrWhiteSpace([string]$key.TableName)) {
+        foreach ($targetName in $Targets) {
+            $tableNames.Add([string]$targetName)
+        }
+    }
+    elseif ($Targets -contains [string]$key.TableName) {
+        $tableNames.Add([string]$key.TableName)
+    }
+    else {
+        return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The lookup table is not one of the tables allowed by Dataverse metadata.' }
+    }
+    if ($tableNames.Count -eq 0) {
+        return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'Dataverse metadata does not identify a lookup target table.' }
+    }
+
+    $resolvedMatches = [System.Collections.Generic.List[object]]::new()
+    foreach ($tableName in $tableNames) {
+        $targetMetadata = Get-AnalysisDataEntityInfo -Connection $Connection -TableName $tableName -MetadataCache $MetadataCache
+        $primaryIdField = if ($null -ne $targetMetadata) {
+            Get-AnalysisRecordField -Record $targetMetadata -Name 'PrimaryIdAttribute'
+        }
+        else {
+            $null
+        }
+        if ($null -eq $targetMetadata -or $null -eq $primaryIdField -or
+            -not $primaryIdField.Found -or
+            [string]$primaryIdField.Value -ieq $KeyColumn -or
+            $KeyColumn -ieq 'Id') {
+            return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The configured lookup key is not available as a stable alternate key.' }
+        }
+
+        $filter = @{}
+        $filter[$KeyColumn] = $key.Value
+        $lookupMatches = @(
+            Get-DataverseRecord `
+                -Connection $Connection `
+                -TableName $tableName `
+                -FilterValues @($filter) `
+                -Top 2
+        )
+        if ($lookupMatches.Count -gt 1) {
+            return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The configured lookup key matches more than one target record.' }
+        }
+        if ($lookupMatches.Count -eq 1) {
+            $idField = Get-AnalysisRecordField -Record $lookupMatches[0] -Name 'Id'
+            $recordId = [guid]::Empty
+            if (-not $idField.Found -or -not [guid]::TryParse([string]$idField.Value, [ref]$recordId)) {
+                return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The target record found by the configured lookup key has no usable record ID.' }
+            }
+            $resolvedMatches.Add([pscustomobject]@{ TableName = [string]$tableName; Id = $recordId })
+        }
+    }
+
+    if ($resolvedMatches.Count -ne 1) {
+        return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty; Reason = 'The configured lookup key did not resolve to exactly one target record.' }
+    }
+    return [pscustomobject]@{
+        Comparable = $true
+        TableName  = [string]$resolvedMatches[0].TableName
+        Id         = [guid]$resolvedMatches[0].Id
+        Reason     = ''
+    }
+}
+
+function Get-AnalysisDataActualLookup {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Value,
+        [Parameter(Mandatory)][string[]]$Targets
+    )
+
+    $tableField = Get-AnalysisRecordField -Record $Value -Name 'LogicalName'
+    if (-not $tableField.Found) {
+        $tableField = Get-AnalysisRecordField -Record $Value -Name 'TableName'
+    }
+    $tableName = if ($tableField.Found) { [string]$tableField.Value } elseif ($Targets.Count -eq 1) { [string]$Targets[0] } else { '' }
+    $idField = Get-AnalysisRecordField -Record $Value -Name 'Id'
+    $recordId = [guid]::Empty
+    if ([string]::IsNullOrWhiteSpace($tableName) -or
+        $Targets -notcontains $tableName -or
+        -not $idField.Found -or
+        -not [guid]::TryParse([string]$idField.Value, [ref]$recordId)) {
+        return [pscustomobject]@{ Comparable = $false; TableName = ''; Id = [guid]::Empty }
+    }
+    return [pscustomobject]@{ Comparable = $true; TableName = $tableName; Id = $recordId }
+}
+
+function Get-AnalysisDataColumnComparison {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Kind,
+        [Parameter(Mandatory)][AllowNull()]$CandidateValue,
+        [Parameter(Mandatory)][AllowNull()]$TargetValue,
+        [Parameter(Mandatory)][bool]$TargetFound,
+        [Parameter(Mandatory)][string]$ColumnName,
+        [Parameter()][AllowEmptyString()][string]$LookupKeyColumn = '',
+        [Parameter()][string[]]$LookupTargets = @(),
+        [Parameter(Mandatory)][string]$FilesDirectory,
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$MetadataCache,
+        [Parameter(Mandatory)][AllowNull()]$TargetRecord
+    )
+
+    if ($Kind -eq 'Value') {
+        return [pscustomobject]@{
+            Comparable = $true
+            Changed    = (-not $TargetFound -or -not (Test-AnalysisDataValueEqual -Expected $CandidateValue -Actual $TargetValue))
+            Reason     = ''
+        }
+    }
+    if (-not $TargetFound) {
+        return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'The target record did not include this column.' }
+    }
+    if ($Kind -eq 'Unsupported') {
+        return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'The configured lookup column is not a supported Dataverse lookup.' }
+    }
+    if ($Kind -eq 'Lookup') {
+        if ([string]::IsNullOrWhiteSpace($LookupKeyColumn)) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'No lookupColumns key is configured, so environment-specific record IDs cannot be compared.' }
+        }
+        if ($null -eq $CandidateValue -or $null -eq $TargetValue) {
+            return [pscustomobject]@{
+                Comparable = $true
+                Changed    = ($null -ne $CandidateValue -or $null -ne $TargetValue)
+                Reason     = ''
+            }
+        }
+        $candidateLookup = Get-AnalysisDataResolvedLookup `
+            -Value $CandidateValue `
+            -KeyColumn $LookupKeyColumn `
+            -Targets $LookupTargets `
+            -Connection $Connection `
+            -MetadataCache $MetadataCache
+        if (-not $candidateLookup.Comparable) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = $candidateLookup.Reason }
+        }
+        $targetLookup = Get-AnalysisDataActualLookup -Value $TargetValue -Targets $LookupTargets
+        if (-not $targetLookup.Comparable) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'The target lookup does not have a usable table and record identity.' }
+        }
+        return [pscustomobject]@{
+            Comparable = $true
+            Changed    = ($candidateLookup.TableName -ine $targetLookup.TableName -or $candidateLookup.Id -ne $targetLookup.Id)
+            Reason     = ''
+        }
+    }
+    if ($Kind -eq 'Image') {
+        $candidateImage = Get-AnalysisDataImageContent -Value $CandidateValue
+        $targetImage = Get-AnalysisDataImageContent -Value $TargetValue
+        if (-not $candidateImage.Valid -or -not $targetImage.Valid) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'Image content is not in a supported byte-array or base64 format.' }
+        }
+        if ($candidateImage.IsNull -or $targetImage.IsNull) {
+            return [pscustomobject]@{
+                Comparable = $true
+                Changed    = ($candidateImage.IsNull -ne $targetImage.IsNull)
+                Reason     = ''
+            }
+        }
+        return [pscustomobject]@{
+            Comparable = $true
+            Changed    = ((Get-AnalysisDataBytesHash -Bytes $candidateImage.Bytes) -cne (Get-AnalysisDataBytesHash -Bytes $targetImage.Bytes))
+            Reason     = ''
+        }
+    }
+    if ($Kind -eq 'File') {
+        $candidateFile = Get-AnalysisDataArtifactFileHash -Value $CandidateValue -FilesDirectory $FilesDirectory
+        if (-not $candidateFile.Comparable) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = $candidateFile.Reason }
+        }
+        $targetFileReference = Get-AnalysisDataFileReference -Value $TargetValue
+        if (-not $targetFileReference.Valid) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'The target file column does not contain a usable file reference.' }
+        }
+        if ($candidateFile.IsNull -or $targetFileReference.IsNull) {
+            return [pscustomobject]@{
+                Comparable = $true
+                Changed    = ($candidateFile.IsNull -ne $targetFileReference.IsNull)
+                Reason     = ''
+            }
+        }
+        $recordIdField = Get-AnalysisRecordField -Record $TargetRecord -Name 'Id'
+        $recordId = [guid]::Empty
+        if (-not $recordIdField.Found -or -not [guid]::TryParse([string]$recordIdField.Value, [ref]$recordId)) {
+            return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = 'The target record ID is unavailable for downloading file content.' }
+        }
+        $targetBytes = [byte[]](
+            Get-DataverseFileData `
+                -Connection $Connection `
+                -TableName $TableName `
+                -Id $recordId `
+                -ColumnName $ColumnName `
+                -AsBytes
+        )
+        return [pscustomobject]@{
+            Comparable = $true
+            Changed    = ($candidateFile.Hash -cne (Get-AnalysisDataBytesHash -Bytes $targetBytes))
+            Reason     = ''
+        }
+    }
+
+    return [pscustomobject]@{ Comparable = $false; Changed = $false; Reason = "Unsupported data column type '$Kind'." }
+}
+
 function Get-AnalysisChangedDataColumn {
     [OutputType([object[]])]
     [CmdletBinding()]
@@ -176,9 +640,11 @@ function Get-AnalysisDataImpact {
     $entries = @(Get-AlmDataEntry -Config $config)
     $operations = [System.Collections.Generic.List[object]]::new()
     $unsupported = [System.Collections.Generic.List[object]]::new()
+    $metadataCache = @{}
 
     foreach ($entry in $entries) {
         $entryPath = Join-Path $ArtifactsPath $entry.Path
+        $filesPath = Join-Path $entryPath 'files'
         $deployParameters = $entry.DeployParameters
         $deleteParameters = $entry.DeleteParameters
         $noCreate = $deployParameters.ContainsKey('NoCreate') -and [bool]$deployParameters['NoCreate']
@@ -195,17 +661,17 @@ function Get-AnalysisDataImpact {
             (Test-AnalysisContainsScriptBlock -Value $entry.DeleteState)
         $unknownDeleteKeys = @($deleteParameters.Keys | Where-Object { $_ -notin @('TableName', 'MatchOn', 'IfExists', 'Verbose', 'Debug', 'ErrorAction', 'WarningAction', 'InformationAction', 'ProgressAction') })
         $customDeleteScript = $entry.OnDelete -is [scriptblock]
-        $lookupColumns = @(
-            if ($deployParameters.ContainsKey('LookupColumns') -and $deployParameters['LookupColumns'] -is [System.Collections.IDictionary]) {
-                $deployParameters['LookupColumns'].Keys | ForEach-Object { [string]$_ }
+        $lookupColumnMap = @{}
+        if ($deployParameters.ContainsKey('LookupColumns') -and $deployParameters['LookupColumns'] -is [System.Collections.IDictionary]) {
+            foreach ($column in $deployParameters['LookupColumns'].Keys) {
+                $lookupColumnMap[[string]$column] = $deployParameters['LookupColumns'][$column]
             }
-        )
+        }
         $deployMatchOn = if ($deployParameters.ContainsKey('MatchOn')) { $deployParameters['MatchOn'] } else { $entry.MatchOn }
         $deleteMatchOn = if ($deleteParameters.ContainsKey('MatchOn')) { $deleteParameters['MatchOn'] } else { $entry.MatchOn }
         $ignoreColumns = @()
         if ($deployParameters.ContainsKey('IgnoreProperties')) { $ignoreColumns += @($deployParameters['IgnoreProperties']) }
         if ($deployParameters.ContainsKey('NoUpdateColumns')) { $ignoreColumns += @($deployParameters['NoUpdateColumns']) }
-        $ignoreColumns += $lookupColumns
 
         if ($dynamicDeployParameters -or $unknownDeployKeys.Count -gt 0) {
             $reason = if ($dynamicDeployParameters) {
@@ -219,14 +685,6 @@ function Get-AnalysisDataImpact {
                     ConfigPath = "data.$($entry.Name).deployParameters"
                     Name       = $entry.Name
                     Reason     = $reason
-                })
-        }
-        if ($lookupColumns.Count -gt 0) {
-            $unsupported.Add([pscustomobject]@{
-                    Type       = 'DataLookupColumns'
-                    ConfigPath = "data.$($entry.Name).lookupColumns"
-                    Name       = $entry.Name
-                    Reason     = "Lookup resolution for configured columns ($($lookupColumns -join ', ')) is not compared."
                 })
         }
         if ($customDeleteScript) {
@@ -257,20 +715,13 @@ function Get-AnalysisDataImpact {
             continue
         }
 
-        $filesPath = Join-Path $entryPath 'files'
-        if (Test-Path -LiteralPath $filesPath -PathType Container) {
-            $fileCount = @(Get-ChildItem -LiteralPath $filesPath -File -Recurse -Force).Count
-            if ($fileCount -gt 0) {
-                $unsupported.Add([pscustomobject]@{
-                        Type       = 'DataFileColumns'
-                        ConfigPath = "data.$($entry.Name).path/files"
-                        Name       = $entry.Name
-                        Reason     = "$fileCount file-column attachment(s) are not compared with target file contents."
-                    })
-            }
-        }
-
         $candidateRecords = @(Get-DataverseRecordsFolder -InputPath $entryPath)
+        $entityMetadata = if ($candidateRecords.Count -gt 0) {
+            Get-AnalysisDataEntityInfo -Connection $Connection -TableName $entry.TableName -MetadataCache $metadataCache
+        }
+        else {
+            $null
+        }
         if ($dynamicDeployParameters -or $unknownDeployKeys.Count -gt 0) {
             for ($index = 0; $index -lt $candidateRecords.Count; $index++) {
                 $operations.Add([pscustomobject]@{
@@ -344,19 +795,66 @@ function Get-AnalysisDataImpact {
                 if ($noUpdate) {
                     continue
                 }
-                if ($lookupColumns.Count -gt 0) {
+                $specialColumns = [System.Collections.Generic.List[string]]::new()
+                $specialChangedColumns = [System.Collections.Generic.List[string]]::new()
+                $unassessedColumns = [System.Collections.Generic.List[string]]::new()
+                foreach ($column in Get-AnalysisRecordFieldName -Record $record) {
+                    if ($column -ieq 'Id' -or $ignoreColumns -icontains $column) { continue }
+                    $candidateField = Get-AnalysisRecordField -Record $record -Name $column
+                    $targetField = Get-AnalysisRecordField -Record $targetMatches[0] -Name $column
+                    $hasLookupConfiguration = $lookupColumnMap.ContainsKey($column)
+                    $columnKind = Get-AnalysisDataColumnKind `
+                        -ColumnName $column `
+                        -EntityMetadata $entityMetadata `
+                        -CandidateValue $candidateField.Value `
+                        -TargetValue $targetField.Value `
+                        -FilesDirectory $filesPath `
+                        -LookupConfigured $hasLookupConfiguration
+                    if ($columnKind.Kind -eq 'Value') { continue }
+                    $specialColumns.Add($column)
+                    $lookupKeyColumn = ''
+                    if ($hasLookupConfiguration -and $lookupColumnMap[$column] -is [string]) {
+                        $lookupKeyColumn = [string]$lookupColumnMap[$column]
+                    }
+                    $comparison = Get-AnalysisDataColumnComparison `
+                        -Kind ([string]$columnKind.Kind) `
+                        -CandidateValue $candidateField.Value `
+                        -TargetValue $targetField.Value `
+                        -TargetFound $targetField.Found `
+                        -ColumnName $column `
+                        -LookupKeyColumn $lookupKeyColumn `
+                        -LookupTargets ([string[]]$columnKind.Targets) `
+                        -FilesDirectory $filesPath `
+                        -TableName $entry.TableName `
+                        -Connection $Connection `
+                        -MetadataCache $metadataCache `
+                        -TargetRecord $targetMatches[0]
+                    if (-not $comparison.Comparable) {
+                        $unassessedColumns.Add("$column`: $($comparison.Reason)")
+                    }
+                    elseif ($comparison.Changed) {
+                        $specialChangedColumns.Add($column)
+                    }
+                }
+                $changedColumns = @(
+                    @(Get-AnalysisChangedDataColumn `
+                            -Candidate $record `
+                            -Target $targetMatches[0] `
+                            -IgnoredColumns (@($ignoreColumns) + @($specialColumns.ToArray()))) +
+                    @($specialChangedColumns.ToArray()) |
+                        Sort-Object -Unique
+                )
+                if ($unassessedColumns.Count -gt 0) {
                     $operations.Add([pscustomobject]@{
                             Operation      = 'Unassessed'
                             Table          = $entry.TableName
-                            Record          = $recordIdentity
+                            Record          = Get-AnalysisDataRecordIdentity -Record $targetMatches[0] -Entry $entry -Index ($index + 1) -MatchOn $deployMatchOn
                             Source          = $entry.Path
-                            ChangedColumns  = @()
-                            Reason          = 'Configured lookup-column resolution prevents an exact update comparison.'
+                            ChangedColumns  = $changedColumns
+                            Reason          = "Some columns could not be compared: $($unassessedColumns -join '; ')."
                         })
                     continue
                 }
-
-                $changedColumns = @(Get-AnalysisChangedDataColumn -Candidate $record -Target $targetMatches[0] -IgnoredColumns $ignoreColumns)
                 if ($changedColumns.Count -gt 0) {
                     $targetIdentity = Get-AnalysisDataRecordIdentity -Record $targetMatches[0] -Entry $entry -Index ($index + 1) -MatchOn $deployMatchOn
                     $operations.Add([pscustomobject]@{
