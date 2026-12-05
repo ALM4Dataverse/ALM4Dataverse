@@ -2082,6 +2082,44 @@ Describe 'Generated Azure DevOps pipeline files' {
         Test-Path -LiteralPath $path | Should -BeFalse
     }
 
+    It 'does not carry Azure COMPARE secrets to a branch with different casing' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA' })
+            })
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $customizedContent = (Get-Content -LiteralPath $path -Raw).Replace(
+            "        targetBranch: 'main'",
+            "        targetBranch: 'Main'"
+        ).Replace(
+            "        sharedTemplateVersion: '6'",
+            "        sharedTemplateVersion: '6'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+        )
+        Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
+
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $regeneratedContent = Get-Content -LiteralPath $path -Raw
+        $regeneratedContent | Should -Match "targetBranch: 'main'"
+        $regeneratedContent | Should -Not -Match 'CASE_DISTINCT_SECRET'
+    }
+
     It 'omits the Azure schedule when every target opts out but keeps manual selection' {
         $definitions = @([pscustomobject]@{
                 BranchName = 'main'

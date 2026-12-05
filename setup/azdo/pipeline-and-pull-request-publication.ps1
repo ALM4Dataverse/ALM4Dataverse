@@ -79,7 +79,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     $defaultBranchYaml = ([string]$DefaultBranch).Replace("'", "''")
     $pipelineRunner = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
     $templateVersion = Get-AlmSharedTemplateVersion
-    $preservedSecretsByTarget = @{}
+    $preservedSecretsByTarget = [System.Collections.Generic.Dictionary[string, string[]]]::new([System.StringComparer]::Ordinal)
     if (Test-Path -LiteralPath $analysisPath -PathType Leaf) {
         $existingLines = @(Get-Content -LiteralPath $analysisPath)
         for ($index = 0; $index -lt $existingLines.Count; $index++) {
