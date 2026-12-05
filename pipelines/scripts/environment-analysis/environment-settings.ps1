@@ -1,3 +1,45 @@
+function ConvertTo-AnalysisComparableSettingValue {
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$ConfiguredValue,
+        [AllowNull()]$CurrentValue
+    )
+
+    if ($null -eq $ConfiguredValue -or $null -eq $CurrentValue) {
+        return [pscustomobject]@{
+            Supported = ($null -eq $ConfiguredValue -and $null -eq $CurrentValue)
+            Value = $null
+        }
+    }
+
+    $targetType = $CurrentValue.GetType()
+    if ($targetType.IsInstanceOfType($ConfiguredValue)) {
+        return [pscustomobject]@{ Supported = $true; Value = $ConfiguredValue }
+    }
+    if (-not [System.IConvertible].IsAssignableFrom($targetType) -or $ConfiguredValue -isnot [System.IConvertible]) {
+        return [pscustomobject]@{ Supported = $false; Value = $null }
+    }
+
+    try {
+        $convertedValue = [System.Convert]::ChangeType(
+            $ConfiguredValue,
+            $targetType,
+            [System.Globalization.CultureInfo]::InvariantCulture
+        )
+    }
+    catch [System.FormatException] {
+        return [pscustomobject]@{ Supported = $false; Value = $null }
+    }
+    catch [System.InvalidCastException] {
+        return [pscustomobject]@{ Supported = $false; Value = $null }
+    }
+    catch [System.OverflowException] {
+        return [pscustomobject]@{ Supported = $false; Value = $null }
+    }
+
+    return [pscustomobject]@{ Supported = $true; Value = $convertedValue }
+}
+
 function Get-AnalysisConfiguredSettingImpact {
     [CmdletBinding()]
     param(
@@ -120,6 +162,18 @@ function Get-AnalysisConfiguredSettingImpact {
                 if (-not $current.Found) {
                     $operation = 'Unassessed'
                     $reason = 'The target settings response did not contain this setting.'
+                }
+                elseif ($group.Reader -eq 'Organization') {
+                    $comparableValue = ConvertTo-AnalysisComparableSettingValue -ConfiguredValue $value -CurrentValue $current.Value
+                    if (-not $comparableValue.Supported) {
+                        $operation = 'Unassessed'
+                        $reason = 'The configured value could not be converted to the current Dataverse setting type.'
+                    }
+                    elseif ((ConvertTo-AnalysisComparableValue -Value $current.Value) -cne
+                        (ConvertTo-AnalysisComparableValue -Value $comparableValue.Value)) {
+                        $operation = 'Update'
+                        $reason = 'The configured value differs from the current target value.'
+                    }
                 }
                 elseif ((ConvertTo-AnalysisComparableValue -Value $current.Value) -cne
                     (ConvertTo-AnalysisComparableValue -Value $value)) {

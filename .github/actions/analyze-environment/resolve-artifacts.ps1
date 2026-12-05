@@ -96,6 +96,9 @@ function Find-LatestBuildReleaseForBranch {
             if ($null -eq $metadata -or $metadata.Branch -cne $BranchName) { continue }
 
             $buildRunId = [long]$metadata.RunId
+            if ($null -ne $latestMatch -and $buildRunId -le $latestMatch.BuildRunId) {
+                continue
+            }
             $buildRun = Invoke-GitHubGet -Path "actions/runs/$buildRunId" -AllowNotFound
             if ($null -eq $buildRun -or -not (Test-BuildRun -Run $buildRun)) { continue }
             if ($null -eq $latestMatch -or $buildRunId -gt $latestMatch.BuildRunId) {

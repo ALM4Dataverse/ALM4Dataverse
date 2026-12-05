@@ -92,8 +92,13 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
             $secretNames = [System.Collections.Generic.List[string]]::new()
             $readingSecrets = $false
             $index++
-            while ($index -lt $existingLines.Count -and $existingLines[$index] -match '^\s{6,}\S') {
+            while ($index -lt $existingLines.Count) {
                 $parameterLine = $existingLines[$index]
+                if ($parameterLine -match '^\s*$' -or $parameterLine -match '^\s*#') {
+                    $index++
+                    continue
+                }
+                if ($parameterLine -notmatch '^\s{6,}\S') { break }
                 if ($parameterLine -match '^\s{8}targetBranch:\s*(.*?)\s*$') {
                     $branchName = ConvertFrom-AzDoYamlScalar -Value $Matches[1]
                     $readingSecrets = $false

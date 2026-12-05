@@ -224,7 +224,8 @@ Some comparisons need extra setup or permissions:
   that method deploys project files separately from the solution package.
 - Infrastructure plans need suitable Azure and Terraform backend access for each
   configured scope. A failed plan is marked as not assessed; it does not run a
-  deployment command.
+  deployment command. Some Azure results cannot confirm whether a resource will
+  change, so the report marks them as not assessed instead of counting them as changes.
 
 For details, see the
 [environment analysis reference](../config/pipelines.md#environment-analysis),

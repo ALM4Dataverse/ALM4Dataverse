@@ -2047,9 +2047,9 @@ Describe 'Generated Azure DevOps pipeline files' {
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(
             $testParameters,
-            $testParameters + "`n        secretVariables:`n          - 'DataverseEnvVar_contoso_APIKey'"
+            $testParameters + "`n        secretVariables:`n        # Preserve this selected secret`n`n          - 'DataverseEnvVar_contoso_APIKey'"
         )
-        $customizedContent | Should -Match "secretVariables:`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+        $customizedContent | Should -Match "secretVariables:[\s\S]*?DataverseEnvVar_contoso_APIKey"
         $customizedContent | Should -Match "targetBranch: 'feature/o''hare'[\s\S]*?secretVariables:`n\s+- 'DataverseEnvVar_contoso_OHare'"
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
         $expandedDefinitions = $definitions + @(

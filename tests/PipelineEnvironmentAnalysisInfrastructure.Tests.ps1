@@ -114,6 +114,31 @@ Describe 'Read-only infrastructure analysis' {
         (ConvertTo-Json -InputObject $impact -Depth 10) | Should -Not -Match 'private-plan-value'
     }
 
+    It 'marks ignored and ResourceIdOnly Deploy entries unassessed' {
+        Set-Content -LiteralPath (Join-Path $TestDrive 'main.bicep') -Value '// mock'
+        $script:whatIfOutput = '{"changes":[{"changeType":"Ignore","resourceId":"/subscriptions/test/resourceGroups/test/providers/Microsoft.Storage/storageAccounts/ignored"},{"changeType":"Deploy","resourceId":"/subscriptions/test/resourceGroups/test/providers/Microsoft.Storage/storageAccounts/uncertain"},{"changeType":"NoChange","resourceId":"/subscriptions/test/resourceGroups/test/providers/Microsoft.Storage/storageAccounts/unchanged"}]}'
+        $config = @{
+            modules = @(@{
+                    name = 'storage'
+                    type = 'bicep'
+                    path = 'main.bicep'
+                    scope = @{
+                        type = 'resourceGroup'
+                        subscriptionId = @{ env = 'TEST_ANALYSIS_SUBSCRIPTION' }
+                        resourceGroup = @{ env = 'TEST_ANALYSIS_RESOURCE_GROUP' }
+                    }
+                })
+        }
+
+        $impact = Get-AnalysisInfrastructureImpact -Config $config -ArtifactsPath $TestDrive
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        $impact.Operations | Should -HaveCount 2
+        $impact.Operations.Operation | Should -Be @('Unassessed', 'Unassessed')
+        $impact.Operations.Reason | Should -Not -BeNullOrEmpty
+        $impact.UnsupportedItems | Should -HaveCount 1
+    }
+
     It 'runs Terraform plan without applying and restores its temporary execution environment' {
         $terraformDirectory = Join-Path $TestDrive 'terraform'
         New-Item -ItemType Directory -Path $terraformDirectory -Force | Out-Null

@@ -178,10 +178,12 @@ record cannot be identified.
 Configured Bicep and Terraform modules are assessed with plan-only commands. Bicep
 uses Azure What-If; Terraform runs `plan` and never `apply`. The report lists resource
 actions and identifiers or Terraform addresses, but not parameter values or raw
-command output. A failed plan is marked as not assessed. Terraform can read remote
-state and run configured providers and data sources while planning, so only use this
-analysis with trusted module code. It may briefly acquire Terraform's normal state
-lock, but does not apply the plan.
+command output. A failed plan is marked as not assessed. Azure What-If `Ignore`
+results and `Deploy` results from resource-ID-only output are also marked as not
+assessed because they cannot confirm whether a resource will change. Terraform can
+read remote state and run configured providers and data sources while planning, so
+only use this analysis with trusted module code. It may briefly acquire Terraform's
+normal state lock, but does not apply the plan.
 
 SharePoint PnP template sets are listed by file, but are not compared with a live
 SharePoint site. They appear as not compared in the report and in the unsupported

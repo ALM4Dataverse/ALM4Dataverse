@@ -870,6 +870,36 @@ Describe 'Read-only Dataverse environment analysis' {
         $summary | Should -Match 'hooks.preDeploy'
     }
 
+    It 'compares organization setting values using the target value type' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); organizationSettings = @{ maxuploadfilesize = '5120'; iscustomcontrolsincanvasappsenabled = 'true' } }"
+        Mock Get-DataverseOrganizationSettings {
+            [pscustomobject]@{
+                maxuploadfilesize = 5120
+                iscustomcontrolsincanvasappsenabled = $true
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Settings.Status | Should -Be 'Assessed'
+        $report.DeploymentImpact.Settings.Operations | Should -BeNullOrEmpty
+    }
+
+    It 'marks organization setting values unassessed when they cannot be converted to the target type' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); organizationSettings = @{ maxuploadfilesize = 'not-a-number' } }"
+        Mock Get-DataverseOrganizationSettings { [pscustomobject]@{ maxuploadfilesize = 5120 } }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.Settings.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Settings.Operations.Operation | Should -Be 'Unassessed'
+        $report.DeploymentImpact.Settings.Operations.Reason | Should -Match 'could not be converted'
+        $reportText | Should -Not -Match 'not-a-number|5120'
+    }
+
     It 'lists SharePoint PnP templates without connecting to a SharePoint site' {
         $templateDirectory = Join-Path $script:candidatePath 'sharepoint/templates'
         New-Item -ItemType Directory -Path $templateDirectory -Force | Out-Null
@@ -1195,6 +1225,35 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.DeploymentImpact.Sites.Operations.Name | Should -Contain 'classic-portal'
         $report.DeploymentImpact.Sites.Operations.Path | Should -Contain '.portalconfig/manifest.yml'
         $reportText | Should -Not -Match '11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|candidate-code-content|candidate-classic-content|sensitive-deletion-details'
+    }
+
+    It 'clears a handled PAC site download failure exit code' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{ solutions = @(@{ name = 'Example'; codeSites = @('sites/code') }) }
+        $codeSitePath = Join-Path $TestDrive 'sites/code'
+        New-Item -ItemType Directory -Path (Join-Path $codeSitePath 'dist') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'powerpages.config.json') -Value '{"siteName":"code-portal","compiledPath":"dist"}'
+        Set-Content -LiteralPath (Join-Path $codeSitePath 'dist/index.html') -Value 'candidate-code-content'
+        Mock Get-DataverseRecord { [pscustomobject]@{ powerpagesiteid = 'site-id'; name = 'code-portal' } }
+        Mock Invoke-PacPagesCommand {
+            $global:LASTEXITCODE = 17
+            throw 'PAC download failed'
+        }
+        $global:LASTEXITCODE = 0
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $TestDrive `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'temporary')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        $impact.Operations.Operation | Should -Be 'Unassessed'
+        $global:LASTEXITCODE | Should -Be 0
+        Should -Invoke Invoke-PacPagesCommand -Times 1 -Exactly
     }
 
     It 'marks classic Power Pages deployment profiles unassessed while still comparing site files' {

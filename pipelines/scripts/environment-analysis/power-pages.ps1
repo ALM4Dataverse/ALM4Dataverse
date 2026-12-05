@@ -251,6 +251,7 @@ function Get-AnalysisConfiguredSiteImpact {
             $exceptionType = $_.Exception.GetType().Name
             $reason = 'The site could not be downloaded or compared. Check the pipeline logs for details.'
             Write-Warning "Unable to compare $type '$($site.SiteName)' ($exceptionType); recording it as unassessed."
+            $global:LASTEXITCODE = 0
             $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
             $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
         }

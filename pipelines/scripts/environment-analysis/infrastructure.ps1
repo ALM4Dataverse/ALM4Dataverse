@@ -11,12 +11,12 @@ function ConvertFrom-AnalysisBicepWhatIf {
 
     foreach ($change in @($result['changes'])) {
         $changeType = [string]$change['changeType']
-        if ($changeType -in @('NoChange', 'Ignore', 'NoEffect')) { continue }
+        if ($changeType -in @('NoChange', 'NoEffect')) { continue }
         $operation = switch ($changeType) {
             'Create' { 'Create' }
             'Modify' { 'Update' }
             'Delete' { 'Delete' }
-            'Deploy' { 'Deploy' }
+            { $_ -in @('Deploy', 'Ignore') } { 'Unassessed' }
             'Unsupported' { 'Unassessed' }
             default { 'Unassessed' }
         }

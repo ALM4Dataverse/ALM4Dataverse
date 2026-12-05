@@ -149,10 +149,10 @@ Describe 'GitHub environment analysis artifact resolver' {
                 if ($Uri -match 'page=1$') {
                     return @(
                         (New-ResolverBuildRelease -BranchName 'other' -RunId '300')
-                        (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId '199')
                         (New-ResolverBuildRelease -BranchName 'main' -RunId '202')
                         (New-ResolverBuildRelease -BranchName 'main' -RunId '203')
                         (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId $global:githubCandidateRunId)
+                        (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId '199')
                     )
                 }
                 return @()
@@ -245,6 +245,13 @@ Describe 'GitHub environment analysis artifact resolver' {
         (Get-Content -LiteralPath $env:GITHUB_OUTPUT) | Should -Contain 'candidate_run_id=200'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -match '/actions/runs/202$' }
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -match '/actions/runs/203$' }
+    }
+
+    It 'skips run lookups for older releases after validating the newest candidate' {
+        & $script:githubResolver -EnvironmentName TEST -BranchName main -OutputRoot (Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis')
+
+        (Get-Content -LiteralPath $env:GITHUB_OUTPUT) | Should -Contain 'candidate_run_id=200'
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly -ParameterFilter { $Uri -match '/actions/runs/199$' }
     }
 
     It 'selects the candidate using the encoded source-branch metadata in BUILD releases' {
