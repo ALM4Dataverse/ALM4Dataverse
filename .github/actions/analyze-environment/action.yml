@@ -24,6 +24,17 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Clear previous analysis reports
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        foreach ($reportName in @('environment-analysis-report.json', 'environment-analysis-report.md')) {
+          $reportPath = Join-Path $env:GITHUB_WORKSPACE $reportName
+          if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+            Remove-Item -LiteralPath $reportPath -Force
+          }
+        }
+
     - name: Validate shared template version
       shell: pwsh
       env:

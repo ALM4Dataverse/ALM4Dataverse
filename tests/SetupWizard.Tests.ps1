@@ -1238,9 +1238,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Set-Item -Path Function:Get-VSTeamBuildDefinition -Value { @() }
         Mock Get-VSTeamBuildDefinition {
             @(
-                [pscustomobject]@{ name = 'BUILD'; path = '\repo'; id = 1 }
-                [pscustomobject]@{ name = 'EXPORT'; path = '\repo'; id = 2 }
-                [pscustomobject]@{ name = 'DEPLOY-main'; path = '\repo'; id = 3 }
+                [pscustomobject]@{ name = 'repo-BUILD'; path = '\repo'; id = 1 }
+                [pscustomobject]@{ name = 'repo-EXPORT'; path = '\repo'; id = 2 }
+                [pscustomobject]@{ name = 'repo-DEPLOY-main'; path = '\repo'; id = 3 }
+                [pscustomobject]@{ name = 'repo-COMPARE'; path = '\repo'; id = 4 }
             )
         }
         Mock Initialize-AzDoPipelinePermission {}
@@ -1263,9 +1264,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             -OrganizationName org
 
         Should -Invoke Initialize-AzDoMainRepositoryPipeline -Times 1 -Exactly -ParameterFilter {
-            $YamlFiles -contains 'pipelines/DEPLOY-main.yml'
+            $YamlFiles -contains 'pipelines/DEPLOY-main.yml' -and $YamlFiles -contains 'pipelines/COMPARE.yml'
         }
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly
+        Should -Invoke Set-AzDoEnvironmentConfiguration -Times 1 -Exactly -ParameterFilter {
+            $AnalysisPipeline.id -eq 4
+        }
     }
 
     It 'configures a branch BUILD environment and a separate baseline' {

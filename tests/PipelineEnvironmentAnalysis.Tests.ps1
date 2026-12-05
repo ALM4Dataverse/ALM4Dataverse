@@ -674,6 +674,47 @@ Describe 'Read-only Dataverse environment analysis' {
         @($data.Operations).Count | Should -Be 0 -Because (ConvertTo-Json -InputObject $data.Operations -Depth 5 -Compress)
     }
 
+    It 'treats explicitly false deployment switches as enabled create and update operations' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); noCreate = `$false; noUpdate = `$false; createOnly = `$false }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'new'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true }
+                }
+                'solutioncomponent' {
+                    return @(
+                        [pscustomobject]@{ componenttype = 29; objectid = 'component-id' }
+                        [pscustomobject]@{ componenttype = 2; objectid = 'attribute-id' }
+                    )
+                }
+                'msdyn_componentlayer' {
+                    return [pscustomobject]@{ msdyn_componentid = 'component-id'; msdyn_solutioncomponentname = 'Example flow'; msdyn_solutionname = 'Active'; msdyn_order = 0 }
+                }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'target-existing'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Counts.Create | Should -Be 1
+        $data.Counts.Update | Should -Be 1
+    }
+
     It 'does not execute custom data deletion scripts and reports their records as unassessed' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); onDelete = { throw 'Deletion hook was executed.' } }) }"
         $dataPath = Join-Path $script:candidatePath 'data/settings'
@@ -940,7 +981,7 @@ Describe 'Read-only Dataverse environment analysis' {
                 'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
                 'solutioncomponent' { return @() }
                 'powerpagesite' { return [pscustomobject]@{ powerpagesiteid = '11111111-1111-1111-1111-111111111111'; name = 'code-portal' } }
-                'mspp_website' { return [pscustomobject]@{ mspp_websiteid = '22222222-2222-2222-2222-222222222222'; mspp_name = 'classic-portal' } }
+                'adx_website' { return [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'classic-portal' } }
                 default { throw "Unexpected read query: $TableName" }
             }
         }
@@ -963,6 +1004,54 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.DeploymentImpact.Sites.Operations.Name | Should -Contain 'classic-portal'
         $report.DeploymentImpact.Sites.Operations.Path | Should -Contain '.portalconfig/manifest.yml'
         $reportText | Should -Not -Match '11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|candidate-code-content|candidate-classic-content|sensitive-deletion-details'
+    }
+
+    It 'records an unavailable enhanced Power Pages site-table read as unassessed' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'Example' })
+    classicPowerPagesSites = @(@{ name = 'classic-portal'; path = 'sites/classic'; websiteId = '12345678-1234-1234-1234-123456789012'; modelVersion = 2 })
+}
+'@
+        $classicSitePath = Join-Path $script:candidatePath 'sites/classic'
+        New-Item -ItemType Directory -Path $classicSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $classicSitePath 'index.html') -Value 'candidate-classic-content'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                'powerpagesite' { throw 'Enhanced Power Pages table is unavailable.' }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Sites.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Sites.Operations.Operation | Should -Be 'Unassessed'
+        $report.DeploymentImpact.Sites.Operations.Name | Should -Be 'classic-portal'
+        Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
+            $TableName -eq 'powerpagesite' -and $Columns -contains 'powerpagesitetype'
+        }
+    }
+
+    It 'marks configured sites partially assessed when their files cannot be inspected' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeSites = @('sites/missing') }) }"
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Sites.Status | Should -Be 'PartiallyAssessed'
+        @($report.DeploymentImpact.Sites.Operations).Count | Should -Be 0
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeSite'
     }
 
     It 'reports an uninstalled solution and does not export or inspect layers' {
@@ -1057,5 +1146,51 @@ Describe 'Read-only Dataverse environment analysis' {
         $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
         $summary | Should -Match '\*\*Not assessed\*\* - no last deployed build is recorded'
         $summary | Should -Match 'Possible effects of deploying the proposed build'
+    }
+}
+
+Describe 'Environment analysis report sections' {
+    BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/configured-items-impact.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/report/runtime-value-impact.ps1')
+    }
+
+    It 'mutates configured-item report lines without emitting the list' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $report = [pscustomobject]@{ UnsupportedConfiguredComponents = @() }
+
+        $output = @(Add-AnalysisConfiguredItemsReportSection -Lines $lines -Report $report)
+
+        $output.Count | Should -Be 0
+        ($lines -join "`n") | Should -Match 'No additional configured deployment items were found'
+    }
+
+    It 'distinguishes no configured runtime values from matching values' {
+        $lines = [System.Collections.Generic.List[string]]::new()
+        $report = [pscustomobject]@{
+            DeploymentImpact = [pscustomobject]@{
+                RuntimeValues = [pscustomobject]@{ Status = 'NotConfigured'; Operations = @() }
+            }
+        }
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        ($lines -join "`n") | Should -Match 'No environment variable or connection reference values were provided'
+
+        $lines.Clear()
+        $report.DeploymentImpact.RuntimeValues.Status = 'Assessed'
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        ($lines -join "`n") | Should -Match 'No differences were found for the supplied environment variable and connection reference values'
+        ($lines -join "`n") | Should -Not -Match 'No environment variable or connection reference values were provided'
+
+        $lines.Clear()
+        $report.DeploymentImpact.RuntimeValues.Status = 'PartiallyAssessed'
+        $report.DeploymentImpact.RuntimeValues.Operations = @(
+            [pscustomobject]@{ Type = 'EnvironmentVariable'; Name = 'contoso_missing'; Operation = 'Unassessed'; Reason = '' }
+            [pscustomobject]@{ Type = 'ConnectionReference'; Name = 'contoso_connection'; Operation = 'Update'; Reason = 'The connection differs.' }
+        )
+        Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $report
+        $summary = $lines -join "`n"
+        $summary | Should -Match '\| Environment variable \| Not assessed \| contoso_missing \| - \|'
+        $summary | Should -Match '\| Connection reference \| Update \| contoso_connection \| The connection differs\. \|'
     }
 }

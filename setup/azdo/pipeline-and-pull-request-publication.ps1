@@ -55,7 +55,8 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         return $false
     }
 
-    if ([string]::IsNullOrWhiteSpace($DefaultBranch)) {
+    $scheduledTargets = @($targets | Where-Object { $_.ScheduledAnalysisEnabled })
+    if ($scheduledTargets.Count -gt 0 -and [string]::IsNullOrWhiteSpace($DefaultBranch)) {
         throw 'The repository default branch is required to schedule environment analysis.'
     }
     $directory = Split-Path -Parent $analysisPath
@@ -118,14 +119,16 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     $lines.Add('trigger: none')
     $lines.Add('pr: none')
     $lines.Add('')
-    $lines.Add('schedules:')
-    $lines.Add("  - cron: '17 3 * * *'")
-    $lines.Add("    displayName: 'Daily environment comparison'")
-    $lines.Add('    branches:')
-    $lines.Add('      include:')
-    $lines.Add("        - '$defaultBranchYaml'")
-    $lines.Add('    always: true')
-    $lines.Add('')
+    if ($scheduledTargets.Count -gt 0) {
+        $lines.Add('schedules:')
+        $lines.Add("  - cron: '17 3 * * *'")
+        $lines.Add("    displayName: 'Daily environment comparison'")
+        $lines.Add('    branches:')
+        $lines.Add('      include:')
+        $lines.Add("        - '$defaultBranchYaml'")
+        $lines.Add('    always: true')
+        $lines.Add('')
+    }
     $lines.Add('parameters:')
     $lines.Add("  - name: analysisTarget")
     $lines.Add('    displayName: Branch and environment')
@@ -150,7 +153,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         $environmentYaml = ([string]$target.EnvironmentName).Replace("'", "''")
         $keyYaml = ([string]$target.Key).Replace("'", "''")
         $scheduledAnalysisEnabled = $target.ScheduledAnalysisEnabled.ToString().ToLowerInvariant()
-        $lines.Add("  - `${{ if or(and(eq(variables['Build.Reason'], 'Schedule'), eq($scheduledAnalysisEnabled, true)), eq(parameters.analysisTarget, '$keyYaml')) }}:")
+        $lines.Add("  - `${{ if or(and(eq(variables['Build.Reason'], 'Schedule'), eq($scheduledAnalysisEnabled, true)), and(eq(variables['Build.Reason'], 'Manual'), eq(parameters.analysisTarget, '$keyYaml'))) }}:")
         $lines.Add('    - template: pipelines/templates/stages/analyze-environment.yml@ALM4Dataverse')
         $lines.Add('      parameters:')
         $lines.Add("        targetId: '$($target.TargetId)'")

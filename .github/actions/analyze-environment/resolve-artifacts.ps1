@@ -65,9 +65,15 @@ function Test-BuildRun {
 
 function Get-BuildRun {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$RunId)
+    param(
+        [Parameter(Mandatory)][string]$RunId,
+        [Parameter()][switch]$AllowNotFound
+    )
 
-    $run = Invoke-GitHubGet -Path "actions/runs/$RunId"
+    $run = Invoke-GitHubGet -Path "actions/runs/$RunId" -AllowNotFound:$AllowNotFound
+    if ($null -eq $run) {
+        return $null
+    }
     if (-not (Test-BuildRun -Run $run)) {
         throw "GitHub run '$RunId' is not a successful BUILD workflow run."
     }
@@ -138,7 +144,7 @@ if ([string]::IsNullOrWhiteSpace($BranchName)) {
     throw 'A source branch is required to select the candidate BUILD.'
 }
 
-$buildWorkflowPath = [System.Uri]::EscapeDataString('.github/workflows/BUILD.yml')
+$buildWorkflowPath = [System.Uri]::EscapeDataString('BUILD.yml')
 $encodedBranch = [System.Uri]::EscapeDataString($BranchName)
 $candidateResponse = Invoke-GitHubGet -Path "actions/workflows/$buildWorkflowPath/runs?branch=$encodedBranch&status=success&per_page=1"
 $candidateRun = @($candidateResponse.workflow_runs | Where-Object { Test-BuildRun -Run $_ } | Select-Object -First 1)
@@ -192,7 +198,13 @@ if ($null -ne $pointer) {
     if ([string]::IsNullOrWhiteSpace($baselineRunId)) {
         throw "Deployment pointer '$pointerTag' exists but has no resolvable BUILD run identity. Deploy again to refresh its metadata."
     }
-    $null = Get-BuildRun -RunId $baselineRunId
+    $baselineRun = Get-BuildRun -RunId $baselineRunId -AllowNotFound
+    if ($null -eq $baselineRun -and [string]::IsNullOrWhiteSpace($releaseTag)) {
+        throw "Deployment pointer '$pointerTag' references BUILD run '$baselineRunId', which no longer exists, and has no retained Release tag."
+    }
+    if ($null -eq $baselineRun) {
+        Write-Warning "BUILD run '$baselineRunId' no longer exists; trying its retained Release asset."
+    }
     $baselineSource = Expand-BuildArtifact -RunId $baselineRunId -Destination $baselineDirectory -ReleaseTag $releaseTag
     $baselineState = 'Available'
 }

@@ -586,6 +586,9 @@ function Get-DataverseEnvironmentsSelection {
             }
         }
 
+        $completedEnvironment = Copy-DeploymentEnvironmentWithScheduledAnalysis `
+            -Environment $completedEnvironment `
+            -ScheduledAnalysisEnabled ([bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'ScheduledAnalysisEnabled'))
         $resolvedEnvironmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $completedEnvironment.Url
         if (-not [string]::IsNullOrWhiteSpace($normalizedExcludedUrl) -and $resolvedEnvironmentUrl -eq $normalizedExcludedUrl) {
             Write-Warning "Skipping deployment environment '$($completedEnvironment.ShortName)' because it points at the selected DEV environment URL."

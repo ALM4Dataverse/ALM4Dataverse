@@ -87,14 +87,17 @@ function Find-AzDoBuildForCommit {
             throw "Azure DevOps BUILD query failed with HTTP $($response.StatusCode): $($response.Content)"
         }
         $payload = $response.Content | ConvertFrom-Json
-        $match = @($payload.value | Where-Object {
+        $matchingBuilds = @($payload.value | Where-Object {
                 [string]$_.definition.id -eq $script:buildDefinitionId -and
                 [string]$_.status -eq 'completed' -and
                 [string]$_.result -eq 'succeeded' -and
                 [string]$_.sourceVersion -ieq $CommitSha
-            } | Select-Object -First 1)
-        if ($match.Count -gt 0) {
-            $matchingBuildIds.Add([string]$match[0].id)
+            })
+        foreach ($match in $matchingBuilds) {
+            $matchingBuildId = [string]$match.id
+            if (-not $matchingBuildIds.Contains($matchingBuildId)) {
+                $matchingBuildIds.Add($matchingBuildId)
+            }
         }
         $continuationToken = [string]$response.Headers['x-ms-continuationtoken']
     } while (-not [string]::IsNullOrWhiteSpace($continuationToken))
@@ -117,8 +120,20 @@ function Save-AzDoBuildArtifact {
 
     $artifactName = [System.Uri]::EscapeDataString('artifacts')
     $artifactResponse = Invoke-AzDoGet -Uri "$script:projectApi/build/builds/$BuildId/artifacts?artifactName=$artifactName&api-version=7.1"
-    $artifact = @($artifactResponse.value | Where-Object { [string]$_.name -ceq 'artifacts' } | Select-Object -First 1)
-    if ($artifact.Count -eq 0 -or [string]::IsNullOrWhiteSpace([string]$artifact[0].resource.downloadUrl)) {
+    if ($null -eq $artifactResponse) {
+        $artifactRows = @()
+    }
+    elseif ($artifactResponse -is [System.Collections.IDictionary] -and $artifactResponse.Contains('value')) {
+        $artifactRows = @($artifactResponse['value'])
+    }
+    elseif ($artifactResponse.PSObject.Properties.Name -contains 'value') {
+        $artifactRows = @($artifactResponse.value)
+    }
+    else {
+        $artifactRows = @($artifactResponse)
+    }
+    $artifacts = @($artifactRows | Where-Object { [string]$_.name -ceq 'artifacts' })
+    if ($artifacts.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$artifacts[0].resource.downloadUrl)) {
         throw "Azure DevOps build '$BuildId' does not have a downloadable 'artifacts' artifact."
     }
 
@@ -126,7 +141,7 @@ function Save-AzDoBuildArtifact {
     $archivePath = Join-Path $Destination 'build-artifacts.zip'
     Invoke-WebRequest `
         -Method Get `
-        -Uri ([string]$artifact[0].resource.downloadUrl) `
+        -Uri ([string]$artifacts[0].resource.downloadUrl) `
         -Headers @{ Authorization = "Bearer $env:SYSTEM_ACCESSTOKEN" } `
         -OutFile $archivePath
     Expand-Archive -LiteralPath $archivePath -DestinationPath $Destination -Force

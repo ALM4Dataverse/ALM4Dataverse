@@ -1871,6 +1871,39 @@ Describe 'Setup selector state transitions' {
         $result[0].ScheduledAnalysisEnabled | Should -BeFalse
         $script:menuAnswers.Count | Should -Be 0
     }
+
+    It 'keeps scheduled analysis enabled when an existing deployment target is edited' {
+        Mock Read-YesNo {
+            if ($DefaultNo) { return $false }
+            return $true
+        }
+        Mock Show-EnvironmentConfigurationTable {}
+        foreach ($answer in @('Edit an environment', 'TEST - Test (https://test.example.com)', 'Done')) {
+            $script:menuAnswers.Enqueue($answer)
+        }
+        $initialEnvironment = [pscustomobject]@{
+            ShortName = 'TEST'
+            FriendlyName = 'Test'
+            Url = 'https://test.example.com'
+            ScheduledAnalysisEnabled = $true
+        }
+
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @($initialEnvironment) `
+            -AddEnvironmentScriptBlock { throw 'The edit flow must not add an environment.' } `
+            -EditEnvironmentScriptBlock {
+                param($currentSelections, $environment, $index)
+                $null = @($currentSelections, $environment, $index)
+                [pscustomobject]@{
+                    ShortName = 'TEST'
+                    FriendlyName = 'Updated'
+                    Url = 'https://test.example.com'
+                }
+            })
+
+        $result[0].ScheduledAnalysisEnabled | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { -not $DefaultNo }
+    }
 }
 
 Describe 'Setup wizard navigation menu' {

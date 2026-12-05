@@ -27,6 +27,7 @@ parameters:
 
 stages:
   - stage: Analyze_${{ parameters.targetId }}
+    dependsOn: []
     displayName: 'Analyze ${{ parameters.targetBranch }} / ${{ parameters.environmentName }}'
     jobs:
       - deployment: Analyze
@@ -42,16 +43,31 @@ stages:
           runOnce:
             deploy:
               steps:
+                - pwsh: |
+                    $ErrorActionPreference = 'Stop'
+                    foreach ($reportName in @('environment-analysis-report.json', 'environment-analysis-report.md')) {
+                      $reportPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY $reportName
+                      if (Test-Path -LiteralPath $reportPath -PathType Leaf) {
+                        Remove-Item -LiteralPath $reportPath -Force
+                      }
+                    }
+                    Write-Host '##vso[task.setvariable variable=AnalysisReportExists]false'
+                  displayName: 'Clear previous environment analysis reports'
+                  env:
+                    BUILD_ARTIFACTSTAGINGDIRECTORY: $(Build.ArtifactStagingDirectory)
+
                 - template: ../steps/validate-shared-template-version.yml
                   parameters:
                     sharedTemplateVersion: ${{ parameters.sharedTemplateVersion }}
 
                 - checkout: self
+                  path: s/application
                   persistCredentials: true
                   fetchDepth: 1
                   displayName: 'Checkout Source Repository'
 
                 - checkout: ALM4Dataverse
+                  path: s/ALM4Dataverse
                   fetchDepth: 1
                   displayName: 'Checkout ALM4Dataverse analysis resolver'
 
@@ -82,7 +98,7 @@ stages:
                       -BranchName '${{ parameters.targetBranch }}' `
                       -EnvironmentName '${{ parameters.environmentName }}' `
                       -OutputRoot "$(Agent.TempDirectory)/environment-analysis-$(Build.BuildId)-$(System.JobId)" `
-                      -RepositoryPath "$(Build.SourcesDirectory)"
+                      -RepositoryPath "$(Pipeline.Workspace)/s/application"
                   displayName: 'Resolve candidate BUILD and deployed baseline'
                   env:
                     SYSTEM_ACCESSTOKEN: $(System.AccessToken)
@@ -189,7 +205,7 @@ stages:
                   condition: and(always(), eq(variables['AnalysisReportExists'], 'true'))
                   inputs:
                     targetPath: '$(Build.ArtifactStagingDirectory)/environment-analysis-report.json'
-                    artifact: 'environment-analysis-report'
+                    artifact: 'environment-analysis-report-${{ parameters.targetId }}'
                     publishLocation: 'pipeline'
 
                 - pwsh: |

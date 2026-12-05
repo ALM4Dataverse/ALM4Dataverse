@@ -975,8 +975,11 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     $lines.Add('name: COMPARE')
     $lines.Add('')
     $lines.Add('on:')
-    $lines.Add('  schedule:')
-    $lines.Add("    - cron: '17 3 * * *'")
+    $scheduledTargets = @($targets | Where-Object { $_.ScheduledAnalysisEnabled })
+    if ($scheduledTargets.Count -gt 0) {
+        $lines.Add('  schedule:')
+        $lines.Add("    - cron: '17 3 * * *'")
+    }
     $lines.Add('  workflow_dispatch:')
     $lines.Add('    inputs:')
     $lines.Add('      target:')
@@ -994,60 +997,61 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
     $lines.Add('  id-token: write')
     $lines.Add('')
     $lines.Add('jobs:')
-    $lines.Add('  analyze:')
-    $lines.Add('    if: github.event_name == ''schedule'' && matrix.scheduledAnalysisEnabled || github.event_name == ''workflow_dispatch'' && inputs.target == matrix.targetLabel')
     $runnerConfiguration = Get-SetupActiveRunnerConfiguration
     $analysisRunsOn = Get-SetupGitHubRunsOnValue -Scope deployment -Configuration $runnerConfiguration
     $analysisContainer = Get-SetupGitHubContainerYaml -Scope deployment -Configuration $runnerConfiguration
-    foreach ($runnerLine in $analysisRunsOn -split "`r?`n") {
-        $lines.Add("    $runnerLine")
-    }
-    if (-not [string]::IsNullOrWhiteSpace($analysisContainer)) {
-        foreach ($containerLine in $analysisContainer -split "`r?`n") {
-            $lines.Add("    $containerLine")
-        }
-    }
-    $lines.Add('    timeout-minutes: 360')
-    $lines.Add('    strategy:')
-    $lines.Add('      fail-fast: false')
-    $lines.Add('      matrix:')
-    $lines.Add('        include:')
-    foreach ($target in $targets) {
+    for ($targetIndex = 0; $targetIndex -lt $targets.Count; $targetIndex++) {
+        $target = $targets[$targetIndex]
         $branch = ([string]$target.BranchName).Replace("'", "''")
         $environment = ([string]$target.EnvironmentName).Replace("'", "''")
         $label = ([string]$target.TargetLabel).Replace("'", "''")
-        $lines.Add("          - branchName: '$branch'")
-        $lines.Add("            environmentName: '$environment'")
-        $lines.Add("            targetLabel: '$label'")
-        $lines.Add("            artifactName: '$($target.ArtifactName)'")
-        $lines.Add("            scheduledAnalysisEnabled: $($target.ScheduledAnalysisEnabled.ToString().ToLowerInvariant())")
+        $jobId = "analyze_$($targetIndex + 1)"
+        $condition = if ($target.ScheduledAnalysisEnabled) {
+            "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.target == '$label')"
+        }
+        else {
+            "github.event_name == 'workflow_dispatch' && inputs.target == '$label'"
+        }
+        $lines.Add("  $jobId`:")
+        $lines.Add("    name: 'Compare $label'")
+        $lines.Add("    if: $condition")
+        foreach ($runnerLine in $analysisRunsOn -split "`r?`n") {
+            $lines.Add("    $runnerLine")
+        }
+        if (-not [string]::IsNullOrWhiteSpace($analysisContainer)) {
+            foreach ($containerLine in $analysisContainer -split "`r?`n") {
+                $lines.Add("    $containerLine")
+            }
+        }
+        $lines.Add('    timeout-minutes: 360')
+        $lines.Add("    environment: '$environment'")
+        $lines.Add('    concurrency:')
+        $lines.Add("      group: 'alm4dataverse-analysis-$environment'")
+        $lines.Add('      cancel-in-progress: false')
+        $lines.Add('    steps:')
+        $lines.Add("      - name: 'Compare $label'")
+        $lines.Add("        uses: $SharedWorkflowRepository/.github/actions/analyze-environment@$SharedWorkflowRef")
+        $lines.Add('        with:')
+        $lines.Add("          shared-template-version: '$(Get-AlmSharedTemplateVersion)'")
+        $lines.Add("          environment-name: '$environment'")
+        $lines.Add("          branch-name: '$branch'")
+        $lines.Add('          vars-json: ${{ toJSON(vars) }}')
+        $lines.Add('          # Add selected authentication and Dataverse runtime-value secrets explicitly to this JSON object.')
+        $lines.Add('          secrets-json: >-')
+        $lines.Add('            {')
+        $lines.Add('              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}')
+        $lines.Add('            }')
+        $lines.Add('')
+        $lines.Add("      - name: 'Upload environment analysis report'")
+        $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
+        $lines.Add('        uses: actions/upload-artifact@v4')
+        $lines.Add('        with:')
+        $lines.Add("          name: '$($target.ArtifactName)'")
+        $lines.Add('          path: environment-analysis-report.json')
+        $lines.Add('          retention-days: 90')
+        $lines.Add('          if-no-files-found: error')
+        if ($targetIndex -lt $targets.Count - 1) { $lines.Add('') }
     }
-    $lines.Add('    environment: ${{ matrix.environmentName }}')
-    $lines.Add('    concurrency:')
-    $lines.Add('      group: alm4dataverse-analysis-${{ matrix.environmentName }}')
-    $lines.Add('      cancel-in-progress: false')
-    $lines.Add('    steps:')
-    $lines.Add('      - name: Compare ${{ matrix.targetLabel }}')
-    $lines.Add("        uses: $SharedWorkflowRepository/.github/actions/analyze-environment@$SharedWorkflowRef")
-    $lines.Add('        with:')
-    $lines.Add("          shared-template-version: '$(Get-AlmSharedTemplateVersion)'")
-    $lines.Add('          environment-name: ${{ matrix.environmentName }}')
-    $lines.Add('          branch-name: ${{ matrix.branchName }}')
-    $lines.Add('          vars-json: ${{ toJSON(vars) }}')
-    $lines.Add('          # Add selected authentication and Dataverse runtime-value secrets explicitly to this JSON object.')
-    $lines.Add('          secrets-json: >-')
-    $lines.Add('            {')
-    $lines.Add('              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}')
-    $lines.Add('            }')
-    $lines.Add('')
-    $lines.Add('      - name: Upload environment analysis report')
-    $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
-    $lines.Add('        uses: actions/upload-artifact@v4')
-    $lines.Add('        with:')
-    $lines.Add('          name: ${{ matrix.artifactName }}')
-    $lines.Add('          path: environment-analysis-report.json')
-    $lines.Add('          retention-days: 90')
-    $lines.Add('          if-no-files-found: error')
 
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output

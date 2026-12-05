@@ -55,23 +55,74 @@ function Get-AnalysisConfiguredSiteImpact {
         }
     }
 
-    $codeTargets = if ($codeSites.Count -gt 0) {
-        @(Get-DataverseRecord -Connection $Connection -TableName 'powerpagesite' -Columns @('powerpagesiteid', 'name'))
+    $targetSiteLookups = @{}
+    $failedSiteLookups = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($codeSites.Count -gt 0) {
+        try {
+            $targetSiteLookups['CodeSite'] = [pscustomobject]@{
+                Targets = @(Get-DataverseRecord -Connection $Connection -TableName 'powerpagesite' -Columns @('powerpagesiteid', 'name'))
+                NameColumn = 'name'
+                IdColumn = 'powerpagesiteid'
+            }
+        }
+        catch {
+            [void]$failedSiteLookups.Add('CodeSite')
+            Write-Warning "Unable to read target Power Pages code sites ($($_.Exception.GetType().Name)); recording them as unassessed."
+        }
     }
-    else { @() }
-    $classicTargets = if ($classicSites.Count -gt 0) {
-        @(Get-DataverseRecord -Connection $Connection -TableName 'mspp_website' -Columns @('mspp_websiteid', 'mspp_name'))
+    foreach ($modelVersion in @($classicSites.ToArray() | ForEach-Object { [int]$_.ModelVersion } | Sort-Object -Unique)) {
+        $lookupKey = "ClassicPowerPagesSite:$modelVersion"
+        try {
+            if ([int]$modelVersion -eq 1) {
+                $targets = @(Get-DataverseRecord -Connection $Connection -TableName 'adx_website' -Columns @('adx_websiteid', 'adx_name'))
+                $targetSiteLookups[$lookupKey] = [pscustomobject]@{
+                    Targets = $targets
+                    NameColumn = 'adx_name'
+                    IdColumn = 'adx_websiteid'
+                }
+            }
+            elseif ([int]$modelVersion -eq 2) {
+                $targets = @(Get-DataverseRecord -Connection $Connection -TableName 'powerpagesite' -Columns @('powerpagesiteid', 'name', 'powerpagesitetype') |
+                    Where-Object { [string]$_.powerpagesitetype -ne '2' })
+                $targetSiteLookups[$lookupKey] = [pscustomobject]@{
+                    Targets = $targets
+                    NameColumn = 'name'
+                    IdColumn = 'powerpagesiteid'
+                }
+            }
+            else {
+                [void]$failedSiteLookups.Add($lookupKey)
+                Write-Warning "Classic Power Pages model version '$modelVersion' is not supported; recording its sites as unassessed."
+            }
+        }
+        catch {
+            [void]$failedSiteLookups.Add($lookupKey)
+            Write-Warning "Unable to read target classic Power Pages sites for model version '$modelVersion' ($($_.Exception.GetType().Name)); recording them as unassessed."
+        }
     }
-    else { @() }
 
     $siteIndex = 0
     foreach ($site in (@($codeSites.ToArray()) + @($classicSites.ToArray()))) {
         $siteIndex++
         $isCodeSite = $null -eq $site.PSObject.Properties['ModelVersion']
         $type = if ($isCodeSite) { 'CodeSite' } else { 'ClassicPowerPagesSite' }
-        $targets = if ($isCodeSite) { $codeTargets } else { $classicTargets }
-        $nameColumn = if ($isCodeSite) { 'name' } else { 'mspp_name' }
-        $idColumn = if ($isCodeSite) { 'powerpagesiteid' } else { 'mspp_websiteid' }
+        $lookupKey = if ($isCodeSite) { 'CodeSite' } else { "ClassicPowerPagesSite:$([int]$site.ModelVersion)" }
+        if ($failedSiteLookups.Contains($lookupKey)) {
+            $reason = 'The target Power Pages site table could not be read. Check the pipeline logs for details.'
+            $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
+            $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+            continue
+        }
+        $lookup = $targetSiteLookups[$lookupKey]
+        if ($null -eq $lookup) {
+            $reason = 'The configured Power Pages site model is not supported for comparison.'
+            $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
+            $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+            continue
+        }
+        $targets = @($lookup.Targets)
+        $nameColumn = [string]$lookup.NameColumn
+        $idColumn = [string]$lookup.IdColumn
         $matchingSites = @($targets | Where-Object { [string]$_.$nameColumn -ieq [string]$site.SiteName })
         if ($matchingSites.Count -ne 1) {
             $reason = "Could not find exactly one site named '$($site.SiteName)' in the current environment (found $($matchingSites.Count)). The development environment's site ID is not used to identify the target site."
@@ -136,7 +187,7 @@ function Get-AnalysisConfiguredSiteImpact {
 
     $isConfigured = $codeSites.Count -gt 0 -or $classicSites.Count -gt 0 -or $unsupported.Count -gt 0
     [pscustomobject]@{
-        Status = if (-not $isConfigured) { 'NotConfigured' } elseif (@($operations | Where-Object Operation -eq 'Unassessed').Count -gt 0) { 'PartiallyAssessed' } else { 'Assessed' }
+        Status = if (-not $isConfigured) { 'NotConfigured' } elseif ($unsupported.Count -gt 0 -or @($operations | Where-Object Operation -eq 'Unassessed').Count -gt 0) { 'PartiallyAssessed' } else { 'Assessed' }
         Operations = @($operations.ToArray())
         UnsupportedItems = @($unsupported.ToArray())
     }

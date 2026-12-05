@@ -1584,10 +1584,10 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'main / PROD'
         $content | Should -Match 'release/1.0 / QA'
         $content | Should -Match 'environment-analysis-3'
-        $content | Should -Match 'scheduledAnalysisEnabled: true'
-        $content | Should -Match 'scheduledAnalysisEnabled: false'
-        $content | Should -Match "if: github.event_name == 'schedule' && matrix.scheduledAnalysisEnabled"
-        $content | Should -Match "github.event_name == 'workflow_dispatch' && inputs.target == matrix.targetLabel"
+        $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'main / TEST'\)"
+        $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / PROD'"
+        $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
+        $content | Should -Not -Match 'matrix\.'
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
         Update-EnvironmentAnalysisWorkflowInRepoClone `
             -RepoRoot $workingRoot `
@@ -1595,6 +1595,25 @@ Describe 'Generated GitHub workflow files' {
             -SharedWorkflowRepository owner/shared `
             -SharedWorkflowRef stable
         Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'keeps manual comparisons available without scheduling opted-out targets' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $false })
+            })
+        Update-EnvironmentAnalysisWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -SharedWorkflowRepository owner/shared `
+            -SharedWorkflowRef stable
+
+        $content = Get-Content -LiteralPath (Join-Path $workingRoot '.github/workflows/COMPARE.yml') -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedWorkflowActionlint -Content $content
+        $content | Should -Not -Match '(?m)^\s+schedule:'
+        $content | Should -Match 'workflow_dispatch:'
+        $content | Should -Match "if: github.event_name == 'workflow_dispatch' && inputs.target == 'main / QA'"
     }
 
     It 'preserves status-aware predecessor guards in <Mode> mode' -ForEach @(
@@ -1856,9 +1875,9 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "values:`r?`n\s+- 'main\|TEST'"
         $content | Should -Match "default: 'main\|TEST'"
         $content | Should -Match "eq\(variables\['Build.Reason'\], 'Schedule'\)"
-        $content | Should -Match "eq\(true, true\).*eq\(parameters.analysisTarget, 'main\|TEST'\)"
-        $content | Should -Match "eq\(false, true\).*eq\(parameters.analysisTarget, 'main\|PROD'\)"
-        $content | Should -Match "eq\(parameters.analysisTarget, 'release/1.0\|QA'\)"
+        $content | Should -Match "eq\(true, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|TEST'\)\)"
+        $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
+        $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
         $content | Should -Match "sharedTemplateVersion: '6'"
 
@@ -1902,6 +1921,29 @@ Describe 'Generated Azure DevOps pipeline files' {
             -BuildPipelineName 'Example - BUILD' `
             -UseAlm4DataverseExtension $true | Should -BeTrue
         Test-Path -LiteralPath $path | Should -BeFalse
+    }
+
+    It 'omits the Azure schedule when every target opts out but keeps manual selection' {
+        $definitions = @([pscustomobject]@{
+                BranchName = 'main'
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $false })
+            })
+        Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -BranchDefinitions $definitions `
+            -DefaultBranch main `
+            -SharedRepositoryName project/shared `
+            -SharedRepositoryRef stable `
+            -BuildPipelineName 'Example - BUILD' `
+            -UseAlm4DataverseExtension $true | Should -BeTrue
+
+        $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Not -Match '(?m)^schedules:'
+        $content | Should -Match "eq\(variables\['Build.Reason'\], 'Manual'\)"
+        $content | Should -Match "eq\(parameters.analysisTarget, 'main\|QA'\)"
     }
 
     It 'preserves per-environment extra deployment parameters when regenerating stages' {

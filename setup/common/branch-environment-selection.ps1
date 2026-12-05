@@ -337,9 +337,12 @@ function Select-ConfiguredDeploymentEnvironment {
                 throw "No deployment environment matches '$InitialEditEnvironmentName'."
             }
 
+            $savedScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironments[$editIndex] -PropertyName 'ScheduledAnalysisEnabled')
             $updatedEnvironment = & $EditEnvironmentScriptBlock @($selectedEnvironments) $selectedEnvironments[$editIndex] $editIndex
             if ($null -ne $updatedEnvironment) {
-                $selectedEnvironments[$editIndex] = $updatedEnvironment
+                $selectedEnvironments[$editIndex] = Copy-DeploymentEnvironmentWithScheduledAnalysis `
+                    -Environment $updatedEnvironment `
+                    -ScheduledAnalysisEnabled $savedScheduledAnalysisEnabled
             }
             return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
         }
@@ -427,9 +430,12 @@ function Select-ConfiguredDeploymentEnvironment {
                     continue
                 }
 
+                $savedScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironments[$editSelection] -PropertyName 'ScheduledAnalysisEnabled')
                 $updatedEnvironment = & $EditEnvironmentScriptBlock @($selectedEnvironments) $selectedEnvironments[$editSelection] $editSelection
                 if ($null -ne $updatedEnvironment) {
-                    $selectedEnvironments[$editSelection] = $updatedEnvironment
+                    $selectedEnvironments[$editSelection] = Copy-DeploymentEnvironmentWithScheduledAnalysis `
+                        -Environment $updatedEnvironment `
+                        -ScheduledAnalysisEnabled $savedScheduledAnalysisEnabled
                 }
             }
             'Done' {

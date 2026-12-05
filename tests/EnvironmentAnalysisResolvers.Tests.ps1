@@ -95,6 +95,7 @@ Describe 'GitHub environment analysis artifact resolver' {
         $global:githubPointerMode = 'tag'
         $global:githubCandidateRuns = $true
         $global:githubBaselineArtifactExpired = $true
+        $global:githubBaselineRunMissing = $false
         Mock Invoke-RestMethod {
             $candidate = [pscustomobject]@{
                 id = 200
@@ -128,6 +129,7 @@ Describe 'GitHub environment analysis artifact resolver' {
                 return @{ workflow_runs = @($baseline) }
             }
             if ($Uri -match '/actions/runs/100') {
+                if ($global:githubBaselineRunMissing) { return $null }
                 return [pscustomobject]@{
                     id = 100; path = '.github/workflows/BUILD.yml'; status = 'completed'
                     conclusion = 'success'; head_sha = ('a' * 40); head_branch = 'main'
@@ -163,6 +165,7 @@ Describe 'GitHub environment analysis artifact resolver' {
             [Environment]::SetEnvironmentVariable($name, $script:savedResolverEnvironment[$name])
         }
         Remove-Variable -Name githubPointerMode, githubCandidateRuns, githubBaselineArtifactExpired -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name githubBaselineRunMissing -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'downloads candidate and baseline artifacts with a release fallback' {
@@ -171,12 +174,24 @@ Describe 'GitHub environment analysis artifact resolver' {
         $outputs = Get-Content -LiteralPath $env:GITHUB_OUTPUT
         $candidatePath = ($outputs | Where-Object { $_ -like 'candidate_path=*' }) -replace '^candidate_path=', ''
         $baselinePath = ($outputs | Where-Object { $_ -like 'baseline_path=*' }) -replace '^baseline_path=', ''
-        $candidatePath | Should -Match 'run-[0-9a-f]{32}\\candidate$'
+        $candidatePath | Should -Match 'run-[0-9a-f]{32}[\\/]candidate$'
         Test-Path -LiteralPath (Join-Path $candidatePath 'alm-config.psd1') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $baselinePath 'alm-config.psd1') | Should -BeTrue
         $outputs | Should -Contain 'candidate_run_id=200'
         $outputs | Should -Contain 'baseline_run_id=100'
         $outputs | Should -Contain 'candidate_source=ActionsArtifact'
+        $outputs | Should -Contain 'baseline_source=ReleaseAsset'
+        $outputs | Should -Contain 'baseline_state=Available'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Uri -match '/actions/workflows/BUILD\.yml/runs\?' -and $Uri -match 'branch='
+        }
+    }
+
+    It 'uses the retained Release asset when the deployed BUILD run was deleted' {
+        $global:githubBaselineRunMissing = $true
+        & $script:githubResolver -EnvironmentName TEST -BranchName main -OutputRoot (Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis')
+
+        $outputs = Get-Content -LiteralPath $env:GITHUB_OUTPUT
         $outputs | Should -Contain 'baseline_source=ReleaseAsset'
         $outputs | Should -Contain 'baseline_state=Available'
     }
@@ -217,6 +232,8 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         $null = New-Item -ItemType Directory -Path $env:AGENT_TEMPDIRECTORY -Force
         $global:azdoPointerMode = 'tag'
         $global:azdoCandidateRuns = $true
+        $global:azdoArtifactResponseMode = 'collection'
+        $global:azdoDuplicateLegacyBuilds = $false
         Mock Invoke-RestMethod {
             if ($Uri -match '/build/definitions\?') {
                 return @{ value = @([pscustomobject]@{ id = 7; name = 'Example - BUILD' }) }
@@ -232,6 +249,9 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
                 return @{ id = 100; definition = @{ id = 7 }; status = 'completed'; result = 'succeeded' }
             }
             if ($Uri -match '/build/builds/\d+/artifacts\?') {
+                if ($global:azdoArtifactResponseMode -eq 'single') {
+                    return [pscustomobject]@{ name = 'artifacts'; resource = @{ downloadUrl = 'https://example.invalid/artifact.zip' } }
+                }
                 return @{ value = @([pscustomobject]@{ name = 'artifacts'; resource = @{ downloadUrl = 'https://example.invalid/artifact.zip' } }) }
             }
             throw "Unexpected Azure DevOps request: $Uri"
@@ -246,9 +266,15 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
                     return @{ StatusCode = 200; Content = '{"value":[]}'; Headers = @{} }
                 }
                 $run = @{ id = 100; definition = @{ id = 7 }; status = 'completed'; result = 'succeeded'; sourceVersion = $global:azdoFixtureCommit }
+                $matchingRuns = if ($global:azdoDuplicateLegacyBuilds) {
+                    @($run, @{ id = 101; definition = @{ id = 7 }; status = 'completed'; result = 'succeeded'; sourceVersion = $global:azdoFixtureCommit })
+                }
+                else {
+                    @($run)
+                }
                 return @{
                     StatusCode = 200
-                    Content = (@{ value = @($run) } | ConvertTo-Json -Depth 5)
+                    Content = (@{ value = $matchingRuns } | ConvertTo-Json -Depth 5)
                     Headers = @{ 'x-ms-continuationtoken' = 'next' }
                 }
             }
@@ -259,7 +285,7 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         foreach ($name in $script:savedResolverEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($name, $script:savedResolverEnvironment[$name])
         }
-        Remove-Variable -Name azdoPointerMode, azdoCandidateRuns, azdoFixtureCommit -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name azdoPointerMode, azdoCandidateRuns, azdoArtifactResponseMode, azdoDuplicateLegacyBuilds, azdoFixtureCommit -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'downloads the latest successful candidate and the annotated deployed BUILD' {
@@ -285,6 +311,17 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         Test-Path -LiteralPath (Join-Path $outputRoot 'baseline') | Should -BeFalse
     }
 
+    It 'accepts the single-artifact response from the Azure DevOps artifact endpoint' {
+        $global:azdoArtifactResponseMode = 'single'
+        $repo = Join-Path $TestDrive "app-repo-$([guid]::NewGuid().ToString('N'))"
+        Initialize-AzDoRepositoryFixture -Path $repo -PointerMode 'missing'
+        $outputRoot = Join-Path $env:AGENT_TEMPDIRECTORY 'environment-analysis-204-Job_1'
+
+        & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo
+
+        Test-Path -LiteralPath (Join-Path $outputRoot 'candidate/alm-config.psd1') | Should -BeTrue
+    }
+
     It 'resolves legacy source-commit pointers through paged successful BUILD results' {
         $global:azdoPointerMode = 'legacy'
         $repo = Join-Path $TestDrive "app-repo-$([guid]::NewGuid().ToString('N'))"
@@ -292,6 +329,17 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         $outputRoot = Join-Path $env:AGENT_TEMPDIRECTORY 'environment-analysis-202-Job_1'
         & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo
         Should -Invoke Invoke-WebRequest -Times 4 -Exactly
+    }
+
+    It 'rejects multiple successful BUILDs for a legacy deployment commit on one page' {
+        $global:azdoPointerMode = 'legacy'
+        $global:azdoDuplicateLegacyBuilds = $true
+        $repo = Join-Path $TestDrive "app-repo-$([guid]::NewGuid().ToString('N'))"
+        Initialize-AzDoRepositoryFixture -Path $repo -PointerMode 'legacy'
+        $outputRoot = Join-Path $env:AGENT_TEMPDIRECTORY 'environment-analysis-205-Job_1'
+
+        { & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo } |
+            Should -Throw '*Multiple successful BUILD runs match*'
     }
 
     It 'requires a dedicated directory below Agent.TempDirectory' {

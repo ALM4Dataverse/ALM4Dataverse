@@ -1,6 +1,5 @@
 function Add-AnalysisConfiguredItemsReportSection {
     [CmdletBinding()]
-    [OutputType([System.Collections.Generic.List[string]])]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][System.Collections.Generic.List[string]]$Lines,
         [Parameter(Mandatory)]$Report
@@ -23,5 +22,4 @@ $configuredItems = @($Report.UnsupportedConfiguredComponents)
         }
     }
     $lines.Add('')
-    $lines
 }

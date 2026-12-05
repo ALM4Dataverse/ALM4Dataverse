@@ -159,6 +159,9 @@ function Get-AnalysisDataImpact {
         $entryPath = Join-Path $ArtifactsPath $entry.Path
         $deployParameters = $entry.DeployParameters
         $deleteParameters = $entry.DeleteParameters
+        $noCreate = $deployParameters.ContainsKey('NoCreate') -and [bool]$deployParameters['NoCreate']
+        $noUpdate = $deployParameters.ContainsKey('NoUpdate') -and [bool]$deployParameters['NoUpdate']
+        $createOnly = $deployParameters.ContainsKey('CreateOnly') -and [bool]$deployParameters['CreateOnly']
         $deployKeysSupported = @(
             'TableName', 'MatchOn', 'NoCreate', 'NoUpdate', 'CreateOnly', 'Upsert',
             'IgnoreProperties', 'NoUpdateColumns', 'LookupColumns', 'FileDirectory',
@@ -281,7 +284,7 @@ function Get-AnalysisDataImpact {
                     continue
                 }
                 if ($targetMatches.Count -eq 0) {
-                    if (-not $deployParameters.ContainsKey('NoCreate')) {
+                    if (-not $noCreate) {
                         $operations.Add([pscustomobject]@{
                                 Operation      = 'Create'
                                 Table          = $entry.TableName
@@ -294,7 +297,7 @@ function Get-AnalysisDataImpact {
                     continue
                 }
 
-                if ($deployParameters.ContainsKey('NoUpdate') -or $deployParameters.ContainsKey('CreateOnly')) {
+                if ($noUpdate -or $createOnly) {
                     continue
                 }
                 if ($lookupColumns.Count -gt 0) {

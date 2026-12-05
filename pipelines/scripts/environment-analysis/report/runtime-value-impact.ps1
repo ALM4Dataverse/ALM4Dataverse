@@ -13,7 +13,12 @@ $runtimeImpact = $Report.DeploymentImpact.RuntimeValues
     $lines.Add('')
     $runtimeOperations = @($runtimeImpact.Operations)
     if ($runtimeOperations.Count -eq 0) {
-        $lines.Add('No environment variable or connection reference values were provided for comparison.')
+        if ([string]$runtimeImpact.Status -eq 'NotConfigured') {
+            $lines.Add('No environment variable or connection reference values were provided for comparison.')
+        }
+        else {
+            $lines.Add('No differences were found for the supplied environment variable and connection reference values.')
+        }
     }
     else {
         $lines.Add('| Type | Operation | Schema name | Explanation |')

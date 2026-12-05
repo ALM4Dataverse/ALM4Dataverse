@@ -41,9 +41,16 @@ Describe 'Workflow and pipeline YAML validation' {
         $githubAction | Should -Match 'GITHUB_STEP_SUMMARY'
         $githubAction | Should -Match 'ChangeExtension\(\$env:REPORT_PATH, ''\.md''\)'
         $githubAction | Should -Match 'assert-environment-analysis-drift\.ps1'
+        $githubAction.IndexOf('Clear previous analysis reports') | Should -BeLessThan $githubAction.IndexOf('Validate shared template version')
         $azureTemplate | Should -Match 'task\.uploadsummary\]\$summaryPath'
         $azureTemplate | Should -Match 'environment-analysis-report\.json'
         $azureTemplate | Should -Match 'assert-environment-analysis-drift\.ps1'
+        $azureTemplate | Should -Match 'dependsOn: \[\]'
+        $azureTemplate | Should -Match "artifact: 'environment-analysis-report-\$\{\{ parameters\.targetId \}\}'"
+        $azureTemplate | Should -Match 'path: s/application'
+        $azureTemplate | Should -Match 'path: s/ALM4Dataverse'
+        $azureTemplate | Should -Match '-RepositoryPath "\$\(Pipeline\.Workspace\)/s/application"'
+        $azureTemplate.IndexOf('Clear previous environment analysis reports') | Should -BeLessThan $azureTemplate.IndexOf('validate-shared-template-version.yml')
         $azureTemplate.IndexOf('PublishPipelineArtifact@1') | Should -BeLessThan $azureTemplate.IndexOf('Fail when confirmed environment drift is detected')
     }
 
