@@ -220,6 +220,8 @@ Some comparisons need extra setup or permissions:
 - Power Pages comparisons need exactly one matching site and a successful PAC download.
 - Code App files may be compared with the last deployed BUILD instead of the live
   environment. Check the report to see which was used.
+- Code Apps configured with `codeAppPublishMethod = 'pac'` are not yet assessed;
+  that method deploys project files separately from the solution package.
 - Infrastructure plans need suitable Azure and Terraform backend access for each
   configured scope. A failed plan is marked as not assessed; it does not run a
   deployment command.

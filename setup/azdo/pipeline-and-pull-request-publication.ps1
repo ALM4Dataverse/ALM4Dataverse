@@ -23,6 +23,16 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps environment analysis pipeline')) { return $false }
 
+    function ConvertFrom-AzDoYamlScalar {
+        param([Parameter(Mandatory)][string]$Value)
+
+        $scalar = $Value.Trim()
+        if ($scalar.Length -ge 2 -and $scalar[0] -eq "'" -and $scalar[$scalar.Length - 1] -eq "'") {
+            return $scalar.Substring(1, $scalar.Length - 2).Replace("''", "'")
+        }
+        return $scalar.Trim("'", '"')
+    }
+
     $analysisPath = Join-Path $RepoRoot 'pipelines\COMPARE.yml'
     $targets = [System.Collections.Generic.List[object]]::new()
     foreach ($definition in @($BranchDefinitions)) {
@@ -85,11 +95,11 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
             while ($index -lt $existingLines.Count -and $existingLines[$index] -match '^\s{6,}\S') {
                 $parameterLine = $existingLines[$index]
                 if ($parameterLine -match '^\s{8}targetBranch:\s*(.*?)\s*$') {
-                    $branchName = $Matches[1].Trim("'", '"')
+                    $branchName = ConvertFrom-AzDoYamlScalar -Value $Matches[1]
                     $readingSecrets = $false
                 }
                 elseif ($parameterLine -match '^\s{8}environmentName:\s*(.*?)\s*$') {
-                    $environmentName = $Matches[1].Trim("'", '"')
+                    $environmentName = ConvertFrom-AzDoYamlScalar -Value $Matches[1]
                     $readingSecrets = $false
                 }
                 elseif ($parameterLine -match '^\s{8}secretVariables:\s*$') {

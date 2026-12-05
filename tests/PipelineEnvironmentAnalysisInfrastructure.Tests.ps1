@@ -44,6 +44,7 @@ Describe 'Read-only infrastructure analysis' {
         $script:azCalls = [System.Collections.Generic.List[object]]::new()
         $script:terraformCalls = [System.Collections.Generic.List[object]]::new()
         $script:whatIfOutput = '{"changes":[{"changeType":"Modify","resourceId":"/subscriptions/analysis-subscription/resourceGroups/analysis-resource-group/providers/Microsoft.Storage/storageAccounts/example","before":{"secret":"private-plan-value"},"after":{"secret":"private-plan-value"}}]}'
+        $script:terraformPlanExitCode = 2
         $script:terraformOutput = @(
             '{"type":"planned_change","change":{"resource":{"addr":"azurerm_resource_group.example"},"action":"update"}}'
             '{"type":"diagnostic","diagnostic":{"detail":"private-plan-value"}}'
@@ -68,7 +69,7 @@ Describe 'Read-only infrastructure analysis' {
                     DataDirectory = [Environment]::GetEnvironmentVariable('TF_DATA_DIR', 'Process')
                 })
             if ($Arguments[0] -eq 'plan') {
-                $global:LASTEXITCODE = 2
+                    $global:LASTEXITCODE = $script:terraformPlanExitCode
                 $script:terraformOutput
             }
             else {
@@ -108,6 +109,7 @@ Describe 'Read-only infrastructure analysis' {
         $script:azCalls | Should -HaveCount 1
         $script:azCalls[0] | Should -Contain 'what-if'
         $script:azCalls[0] | Should -Contain 'ResourceIdOnly'
+        $script:azCalls[0] | Should -Contain '--no-pretty-print'
         $script:azCalls[0] | Should -Not -Contain 'create'
         (ConvertTo-Json -InputObject $impact -Depth 10) | Should -Not -Match 'private-plan-value'
     }
@@ -145,7 +147,28 @@ Describe 'Read-only infrastructure analysis' {
         $script:terraformCalls[1].DataDirectory | Should -Not -Be 'prior-terraform-data'
         Test-Path -LiteralPath $script:terraformCalls[1].DataDirectory | Should -BeFalse
         [Environment]::GetEnvironmentVariable('TF_DATA_DIR', 'Process') | Should -Be 'prior-terraform-data'
+        $global:LASTEXITCODE | Should -Be 0
         (ConvertTo-Json -InputObject $impact -Depth 10) | Should -Not -Match 'private-plan-value|private-terraform-parameter'
+    }
+
+    It 'clears a handled Terraform plan failure after reporting the module as unassessed' {
+        $terraformDirectory = Join-Path $TestDrive 'terraform'
+        New-Item -ItemType Directory -Path $terraformDirectory -Force | Out-Null
+        $script:terraformPlanExitCode = 23
+        $config = @{
+            modules = @(@{
+                    name = 'network'
+                    type = 'terraform'
+                    path = 'terraform'
+                    scope = @{ type = 'subscription'; subscriptionId = @{ env = 'TEST_ANALYSIS_SUBSCRIPTION' }; location = 'westus' }
+                })
+        }
+
+        $impact = Get-AnalysisInfrastructureImpact -Config $config -ArtifactsPath $TestDrive
+
+        $impact.Modules[0].Status | Should -Be 'Unassessed'
+        $impact.Operations[0].Operation | Should -Be 'Unassessed'
+        $global:LASTEXITCODE | Should -Be 0
     }
 
     It 'marks an unknown Terraform action as unassessed rather than omitting it' {

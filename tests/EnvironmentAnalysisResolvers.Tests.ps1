@@ -378,6 +378,7 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo
         Test-Path -LiteralPath (Join-Path $outputRoot 'candidate/alm-config.psd1') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $outputRoot 'baseline') | Should -BeFalse
+        $global:LASTEXITCODE | Should -Be 0
     }
 
     It 'accepts the single-artifact response from the Azure DevOps artifact endpoint' {

@@ -1024,7 +1024,9 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
             }
         }
         $lines.Add('    timeout-minutes: 360')
-        $lines.Add("    environment: '$environment'")
+        $lines.Add('    environment:')
+        $lines.Add("      name: '$environment'")
+        $lines.Add('      deployment: false')
         $lines.Add('    concurrency:')
         $lines.Add("      group: 'alm4dataverse-analysis-$environment'")
         $lines.Add('      cancel-in-progress: false')

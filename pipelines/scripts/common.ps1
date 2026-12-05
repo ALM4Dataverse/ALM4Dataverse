@@ -922,7 +922,7 @@ function Invoke-AlmInfrastructureModule {
                 $outputFormat = if ($PlanOnly) { 'json' } else { 'none' }
                 $arguments += @('--template-file', $compiledFile, '--parameters', "@$parameterFile", '--output', $outputFormat, '--only-show-errors')
                 if ($PlanOnly) {
-                    $arguments += @('--result-format', 'ResourceIdOnly')
+                    $arguments += @('--result-format', 'ResourceIdOnly', '--no-pretty-print')
                     try { $commandOutput = @(& az @arguments 2>$null) }
                     catch { throw "Bicep module $moduleIndex What-If could not be started." }
                     $exitCode = $LASTEXITCODE
@@ -943,6 +943,7 @@ function Invoke-AlmInfrastructureModule {
             finally {
                 if ($ownsParameterFile -and (Test-Path -LiteralPath $parameterFile)) { Remove-Item -LiteralPath $parameterFile -Force }
                 if ($ownsCompiledFile -and (Test-Path -LiteralPath $compiledFile)) { Remove-Item -LiteralPath $compiledFile -Force }
+                if ($PlanOnly) { $global:LASTEXITCODE = 0 }
             }
         }
         else {
@@ -1020,6 +1021,7 @@ function Invoke-AlmInfrastructureModule {
                     Remove-Item -LiteralPath $temporaryTerraformDataDirectory -Recurse -Force
                 }
                 Pop-Location
+                if ($PlanOnly) { $global:LASTEXITCODE = 0 }
             }
         }
     }

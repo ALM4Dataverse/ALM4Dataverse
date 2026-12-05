@@ -232,6 +232,7 @@ try {
     $pointerExitCode = $LASTEXITCODE
     if ($pointerExitCode -eq 2) {
         $baselineState = 'NoDeploymentRecorded'
+        $global:LASTEXITCODE = 0
     }
     elseif ($pointerExitCode -ne 0) {
         throw "Could not check deployment pointer '$pointerTag': $($remotePointer -join ' ')"

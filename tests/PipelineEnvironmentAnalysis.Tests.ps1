@@ -1114,6 +1114,26 @@ Describe 'Read-only Dataverse environment analysis' {
         $reportText | Should -Not -Match 'baseline app content|candidate app content'
     }
 
+    It 'marks PAC-published Code App files unassessed instead of comparing solution packages' {
+        $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client'); codeAppPublishMethod = 'pac' }) }"
+        Mock Export-DataverseSolution {
+            New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'NotAssessed'
+        $report.DeploymentImpact.CodeApps.Operations | Should -BeNullOrEmpty
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeApp'
+        $report.UnsupportedConfiguredComponents.Name | Should -Contain 'apps/client'
+        $reportText | Should -Not -Match 'candidate app content|baseline app content'
+    }
+
     It 'uses the last deployed package when the solution is not installed' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }

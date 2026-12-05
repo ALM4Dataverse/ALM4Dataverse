@@ -286,6 +286,7 @@ try {
         -ComponentDefinitionRows $componentDefinitionRows
     $solutionReports = $solutionImpact.Solutions
     $codeAppImpacts = $solutionImpact.CodeApps
+    $codeAppStatus = $solutionImpact.CodeAppStatus
     $unsupportedConfiguredComponents.AddRange([object[]]$solutionImpact.UnsupportedItems)
     $driftSolutionReports = $solutionImpact.DriftSolutions
     $impactSolutionReports = $solutionImpact.ImpactSolutions
@@ -360,7 +361,7 @@ try {
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact
             CodeApps = [pscustomobject]@{
-                Status = if (@($unsupportedConfiguredComponents | Where-Object Type -eq 'CodeApp').Count -gt 0) { 'PartiallyAssessed' } elseif ($codeAppImpacts.Count -gt 0) { 'Assessed' } else { 'NotConfigured' }
+                Status = $codeAppStatus
                 Operations = @($codeAppImpacts.ToArray())
             }
             ComponentUpdates = @(

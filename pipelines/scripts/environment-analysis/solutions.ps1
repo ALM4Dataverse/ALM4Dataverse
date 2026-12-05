@@ -721,6 +721,7 @@ function Get-AnalysisSolutionImpact {
 
     $solutionReports = [System.Collections.Generic.List[object]]::new()
     $codeAppImpacts = [System.Collections.Generic.List[object]]::new()
+    $codeAppStatuses = [System.Collections.Generic.List[string]]::new()
     $solutionUnsupportedItems = [System.Collections.Generic.List[object]]::new()
     $allComponentSummaryRowCount = 0
     foreach ($solutionName in $solutionNames) {
@@ -1172,6 +1173,7 @@ function Get-AnalysisSolutionImpact {
             -CandidateSnapshot $candidateSnapshot `
             -LiveSnapshot $liveSnapshot `
             -LivePackageAvailable:$livePackageAvailable
+        $codeAppStatuses.Add([string]$codeAppImpact.Status)
         $codeAppImpacts.AddRange([object[]]$codeAppImpact.Operations)
         $solutionUnsupportedItems.AddRange([object[]]$codeAppImpact.UnsupportedItems)
 
@@ -1294,9 +1296,24 @@ function Get-AnalysisSolutionImpact {
         $solutionReports |
             Where-Object { $_.UnsupportedComponentTypes.Count -gt 0 -or $_.UnassessedComponentUpdates.Count -gt 0 }
     ).Count -gt 0
+    $configuredCodeAppStatuses = @($codeAppStatuses.ToArray() | Where-Object { $_ -ne 'NotConfigured' })
+    $unassessedCodeAppCount = @($configuredCodeAppStatuses | Where-Object { $_ -eq 'NotAssessed' }).Count
+    $codeAppStatus = if ($configuredCodeAppStatuses.Count -eq 0) {
+        'NotConfigured'
+    }
+    elseif ($unassessedCodeAppCount -eq $configuredCodeAppStatuses.Count) {
+        'NotAssessed'
+    }
+    elseif ($unassessedCodeAppCount -gt 0 -or @($configuredCodeAppStatuses | Where-Object { $_ -eq 'PartiallyAssessed' }).Count -gt 0) {
+        'PartiallyAssessed'
+    }
+    else {
+        'Assessed'
+    }
     [pscustomobject]@{
         Solutions = $solutionReports
         CodeApps = $codeAppImpacts
+        CodeAppStatus = $codeAppStatus
         UnsupportedItems = $solutionUnsupportedItems
         DriftSolutions = $driftSolutionReports
         ImpactSolutions = $impactSolutionReports

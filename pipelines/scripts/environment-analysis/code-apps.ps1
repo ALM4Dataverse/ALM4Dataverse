@@ -29,6 +29,16 @@ function Get-AnalysisCodeAppPackageImpact {
         return [pscustomobject]@{ Status = 'NotAssessed'; Operations = @(); UnsupportedItems = @($unsupported.ToArray()) }
     }
 
+    if ([string]$configuredSolutions[0]['codeAppPublishMethod'] -ieq 'pac') {
+        foreach ($path in $configuredPaths) {
+            $unsupported.Add([pscustomobject]@{
+                    Type = 'CodeApp'; ConfigPath = "solutions.$SolutionName.codeApps"; Name = $path
+                    Reason = 'PAC Code App publishing deploys the built project files separately from the solution package. The analysis cannot yet compare those PAC push inputs with the target.'
+                })
+        }
+        return [pscustomobject]@{ Status = 'NotAssessed'; Operations = @(); UnsupportedItems = @($unsupported.ToArray()) }
+    }
+
     $candidateFiles = @($CandidateSnapshot.EntryHashes.Keys | Where-Object { $_ -match '^CanvasApps/[^/]+_CodeAppPackages/' })
     if ($candidateFiles.Count -eq 0) {
         foreach ($path in $configuredPaths) {

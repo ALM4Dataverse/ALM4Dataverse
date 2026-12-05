@@ -1589,6 +1589,9 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
         $content | Should -Not -Match 'matrix\.'
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
+        $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $workflow.jobs['analyze_1'].environment.name | Should -Be 'TEST'
+        $workflow.jobs['analyze_1'].environment.deployment | Should -BeFalse
         Update-EnvironmentAnalysisWorkflowInRepoClone `
             -RepoRoot $workingRoot `
             -BranchDefinitions @() `
@@ -1996,6 +1999,10 @@ Describe 'Generated Azure DevOps pipeline files' {
                 BranchName = 'release/1.0'
                 DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'QA'; ScheduledAnalysisEnabled = $true })
             }
+            [pscustomobject]@{
+                BranchName = "feature/o'hare"
+                DeploymentEnvironments = @([pscustomobject]@{ ShortName = 'UAT'; ScheduledAnalysisEnabled = $false })
+            }
         )
         Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
             -RepoRoot $workingRoot `
@@ -2021,17 +2028,29 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "sharedTemplateVersion: '6'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
+        $quotedBranchParameters = @(
+            "        targetBranch: 'feature/o''hare'"
+            "        environmentName: 'UAT'"
+            "        buildPipelineName: 'Example - BUILD'"
+            '        useAlm4DataverseExtension: true'
+            "        sharedTemplateVersion: '6'"
+        ) -join "`n"
+        $customizedContent = $normalizedContent.Replace(
+            $quotedBranchParameters,
+            $quotedBranchParameters + "`n        secretVariables:`n          - 'DataverseEnvVar_contoso_OHare'"
+        )
         $testParameters = @(
             "        environmentName: 'TEST'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
             "        sharedTemplateVersion: '6'"
         ) -join "`n"
-        $customizedContent = $normalizedContent.Replace(
+        $customizedContent = $customizedContent.Replace(
             $testParameters,
             $testParameters + "`n        secretVariables:`n          - 'DataverseEnvVar_contoso_APIKey'"
         )
         $customizedContent | Should -Match "secretVariables:`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+        $customizedContent | Should -Match "targetBranch: 'feature/o''hare'[\s\S]*?secretVariables:`n\s+- 'DataverseEnvVar_contoso_OHare'"
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
         $expandedDefinitions = $definitions + @(
             [pscustomobject]@{
@@ -2049,6 +2068,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             -UseAlm4DataverseExtension $true | Should -BeTrue
         $regeneratedContent = Get-Content -LiteralPath $path -Raw
         $regeneratedContent | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+        $regeneratedContent | Should -Match "targetBranch: 'feature/o''hare'[\s\S]*?secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_OHare'"
         $regeneratedContent | Should -Match "targetBranch: 'feature/next'"
 
         Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `

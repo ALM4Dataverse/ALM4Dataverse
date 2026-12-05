@@ -314,6 +314,9 @@ are not compared. Code App package changes identify
 whether they were compared with a live unmanaged-solution export or the deployed
 BUILD package; managed Canvas App package content is not readable from the target
 Dataverse API and is explicitly not presented as live-verified.
+Code Apps configured with `codeAppPublishMethod = 'pac'` are unassessed because DEPLOY
+pushes the built project files separately from the solution package, and analysis does
+not yet compare those PAC push inputs with the target.
 
 ## Setup Script Parameters
 
@@ -331,8 +334,8 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `LauncherMode` | String | `Full` | `Full` runs the normal setup wizard. `SignIn` starts the browser host, connects the provider account and exits. `ListRepositories` reports cached sign-in state and accessible repositories without prompting. Launcher modes require `LauncherResultPath` and cannot be combined with apply/commit options. |
 | `LauncherResultPath` | String | Empty | File that receives the JSON result for `SignIn` or `ListRepositories`. It is separate from the browser setup handshake and contains no access tokens. |
 | `ApplyConfig` | Switch | Off | Select an existing repository and review then regenerate/publish workflow or pipeline files from its committed `alm-config.psd1`; skips settings editors and provider-resource provisioning. Branch, environment, solution, BUILD validation and OIDC changes are made only by editing and committing `alm-config.psd1`. Its external-resource plan is empty. Requires provider, repository, ref, and a non-empty branches map. |
-| `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG caller's preview option uses this. |
-| `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG caller; it requires the headless parameters below. |
+| `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG workflow's preview option uses this. |
+| `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG workflow; it requires the headless parameters below. |
 | `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository. Supplying it without an apply/commit mode targets that existing repository in guided setup and clones it into a temporary working tree. For unattended `-Commit` and `-PreviewOnly` runs it is resolved from the running workflow's repository by the APPLY-CONFIG action. |
 | `AccessToken` | String | Empty | Azure DevOps only: bearer token for unattended `-Commit` and `-PreviewOnly` runs; the APPLY-CONFIG pipeline supplies `System.AccessToken`. |
 | `OrganizationName` | String | Empty | Azure DevOps only: organization for the target project. Supply it with `ProjectName` and `RepositoryName` to target an existing repository in guided setup (no local checkout is required); unattended apply runs derive it from `System.CollectionUri`. |
@@ -371,7 +374,7 @@ Target an existing remote repository without a local checkout:
 ```
 
 Setup still clones the repository into a temporary working tree for review and publication; the
-caller only supplies a working folder for the setup script, log and handshake. The launcher modes
+The launcher only supplies a working folder for the setup script, log and handshake. The launcher modes
 return machine-readable results:
 
 ```powershell
