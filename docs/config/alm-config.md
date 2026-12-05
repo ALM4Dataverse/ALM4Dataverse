@@ -994,6 +994,15 @@ DEPLOY, IMPORT and BUILD validation create or update the entries after customiza
 published, then process deletion markers, and finally run the `postDeploy` hook. A
 missing folder is skipped at deployment, so an older artifact still deploys.
 
+Read-only environment analysis compares candidate JSON records with the target using
+the configured `matchOn` rules and reports exact create, update, delete and deactivate
+operations by record identity. It shows identity keys and changed column names, but
+not other record values, and honors `noCreate`, `noUpdate`, `createOnly`,
+`ignoreProperties` and `noUpdateColumns`.
+Ambiguous matches, lookup resolution, file-column attachments, custom cmdlet parameters
+and scriptblocks are listed as unassessed; analysis never executes deletion scripts or
+writes records.
+
 #### Dependencies And Parallel Jobs
 
 The scheduler applies the same dependency graph to export, upsert and deletion phases:

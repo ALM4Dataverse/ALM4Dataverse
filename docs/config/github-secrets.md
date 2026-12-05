@@ -199,7 +199,9 @@ for `DATAVERSE_URL`, not a maker-portal URL. These identifiers and URLs normally
 in variables; genuine secrets belong in Secrets.
 
 Store each sensitive Dataverse environment-variable value as an individual secret and
-map it to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`.
+map it to its `DataverseEnvVar_<schema_name>` runtime name in `secrets-json`. The
+environment-analysis action uses the same mapping to compare the candidate runtime
+value with Dataverse; values are never included in the report.
 
 ### Entra ID federated credential setup
 
@@ -300,7 +302,10 @@ For each non-sensitive Dataverse environment variable, add a GitHub environment
 
 For each sensitive value, add its target name such as `DataverseEnvVar_contoso_APIKey`
 to the `secrets-json` object with the corresponding individual GitHub secret reference.
-Only entries explicitly listed there are passed.
+Only entries explicitly listed there are passed. The generated analysis workflow
+already includes the authentication secret; add other secrets there when the
+environment analysis needs them. Non-sensitive candidate values are supplied through
+the selected GitHub environment's variables.
 
 To select an individual secret, add it to the action's `secrets-json` input. This is
 a field inside the existing action `with` mapping:
@@ -513,6 +518,11 @@ For prefixed variables, `DATAVERSE_SERVICE_ACCOUNT_UPN` also populates
 > Configure each connection reference in either JSON or an individual variable, not both.
 > The calling action expands JSON before deployment. This supplies connection IDs; it
 > does not create Power Platform connections or grant sharing permissions.
+
+The environment-analysis action compares any supplied `DataverseEnvVar_*`,
+`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS` candidate values with the current
+environment. It omits the values from the report. Solution-package defaults are not
+used as substitutes for target-specific runtime values.
 
 `WORKFLOW_DISPATCH_TOKEN` is the runtime name for the optional EXPORT dispatch token.
 The copied EXPORT mapping also accepts the stored secret name `GH_WORKFLOW_TOKEN` as

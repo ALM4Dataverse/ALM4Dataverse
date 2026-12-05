@@ -1,3 +1,181 @@
+function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
+    <#
+    .SYNOPSIS
+        Generates the scheduled and manually selectable read-only analysis pipeline.
+    .DESCRIPTION
+        Generates one stage per configured branch/environment pair. Scheduled
+        runs include every stage on the repository default branch; manual runs
+        include only the selected pair. Selected secretVariables lists are
+        preserved by branch and environment when setup regenerates the caller.
+        No configured targets removes the caller.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$BranchDefinitions,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][string]$SharedRepositoryName,
+        [Parameter(Mandatory)][string]$SharedRepositoryRef,
+        [Parameter(Mandatory)][string]$BuildPipelineName,
+        [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps environment analysis pipeline')) { return $false }
+
+    $analysisPath = Join-Path $RepoRoot 'pipelines\ANALYZE-ENVIRONMENTS.yml'
+    $targets = [System.Collections.Generic.List[object]]::new()
+    foreach ($definition in @($BranchDefinitions)) {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
+        if ([string]::IsNullOrWhiteSpace($branchName)) { continue }
+        foreach ($environment in @(Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'DeploymentEnvironments')) {
+            $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+            if ([string]::IsNullOrWhiteSpace($environmentName)) { continue }
+            if ($environmentName -notmatch '^[A-Za-z0-9._-]+$') {
+                throw "Environment '$environmentName' contains characters that cannot be used for a deployment-pointer tag."
+            }
+            $key = "$branchName|$environmentName"
+            if (@($targets | Where-Object { $_.Key -ieq $key }).Count -gt 0) { continue }
+            $targets.Add([pscustomobject]@{
+                    BranchName      = $branchName
+                    EnvironmentName = $environmentName
+                    Key             = $key
+                    TargetId        = [string]($targets.Count + 1)
+                })
+        }
+    }
+
+    if ($targets.Count -eq 0) {
+        if (Test-Path -LiteralPath $analysisPath) {
+            Remove-Item -LiteralPath $analysisPath -Force
+            Write-Host 'Removed ANALYZE-ENVIRONMENTS.yml because no deployment environments are configured.' -ForegroundColor Yellow
+            return $true
+        }
+        return $false
+    }
+
+    if ([string]::IsNullOrWhiteSpace($DefaultBranch)) {
+        throw 'The repository default branch is required to schedule environment analysis.'
+    }
+    $directory = Split-Path -Parent $analysisPath
+    if (-not (Test-Path -LiteralPath $directory)) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    }
+    $sharedName = ([string]$SharedRepositoryName).Replace("'", "''")
+    $sharedRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+    $buildName = ([string]$BuildPipelineName).Replace("'", "''")
+    $defaultBranchYaml = ([string]$DefaultBranch).Replace("'", "''")
+    $pipelineRunner = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
+    $templateVersion = Get-AlmSharedTemplateVersion
+    $preservedSecretsByTarget = @{}
+    if (Test-Path -LiteralPath $analysisPath -PathType Leaf) {
+        $existingLines = @(Get-Content -LiteralPath $analysisPath)
+        for ($index = 0; $index -lt $existingLines.Count; $index++) {
+            if ($existingLines[$index] -notmatch '^\s*-\s*template:\s*pipelines/templates/stages/analyze-environment\.yml@ALM4Dataverse\s*$') {
+                continue
+            }
+
+            $branchName = ''
+            $environmentName = ''
+            $secretNames = [System.Collections.Generic.List[string]]::new()
+            $readingSecrets = $false
+            $index++
+            while ($index -lt $existingLines.Count -and $existingLines[$index] -match '^\s{6,}\S') {
+                $parameterLine = $existingLines[$index]
+                if ($parameterLine -match '^\s{8}targetBranch:\s*(.*?)\s*$') {
+                    $branchName = $Matches[1].Trim("'", '"')
+                    $readingSecrets = $false
+                }
+                elseif ($parameterLine -match '^\s{8}environmentName:\s*(.*?)\s*$') {
+                    $environmentName = $Matches[1].Trim("'", '"')
+                    $readingSecrets = $false
+                }
+                elseif ($parameterLine -match '^\s{8}secretVariables:\s*$') {
+                    $readingSecrets = $true
+                }
+                elseif ($readingSecrets -and $parameterLine -match '^\s{10}-\s*(?<name>.*?)\s*$') {
+                    $secretName = $Matches['name'].Trim("'", '"')
+                    if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                        throw "Analysis secret variable name '$secretName' is not a valid environment variable name."
+                    }
+                    $secretNames.Add($secretName)
+                }
+                elseif ($parameterLine -match '^\s{8}\S') {
+                    $readingSecrets = $false
+                }
+                $index++
+            }
+            if ($branchName -and $environmentName -and $secretNames.Count -gt 0) {
+                $preservedSecretsByTarget["$branchName|$environmentName"] = @($secretNames.ToArray() | Select-Object -Unique)
+            }
+        }
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('# Setup generates this file from alm-config.psd1: direct edits are not supported, except that per-target secretVariables lists are preserved.')
+    $lines.Add('# Change deploymentEnvironments, commit alm-config.psd1, and apply it again to regenerate.')
+    $lines.Add('')
+    $lines.Add('trigger: none')
+    $lines.Add('pr: none')
+    $lines.Add('')
+    $lines.Add('schedules:')
+    $lines.Add("  - cron: '17 3 * * *'")
+    $lines.Add("    displayName: 'Daily environment analysis'")
+    $lines.Add('    branches:')
+    $lines.Add('      include:')
+    $lines.Add("        - '$defaultBranchYaml'")
+    $lines.Add('    always: true')
+    $lines.Add('')
+    $lines.Add('parameters:')
+    $lines.Add("  - name: analysisTarget")
+    $lines.Add('    displayName: Branch and environment')
+    $lines.Add('    type: string')
+    $lines.Add("    default: '$($targets[0].Key.Replace("'", "''"))'")
+    $lines.Add('    values:')
+    foreach ($target in $targets) {
+        $escapedKey = ([string]$target.Key).Replace("'", "''")
+        $lines.Add("      - '$escapedKey'")
+    }
+    $lines.Add('')
+    $lines.Add('resources:')
+    $lines.Add('  repositories:')
+    $lines.Add('    - repository: ALM4Dataverse')
+    $lines.Add('      type: git')
+    $lines.Add("      name: '$sharedName'")
+    $lines.Add("      ref: 'refs/heads/$sharedRef'")
+    $lines.Add('')
+    $lines.Add('stages:')
+    foreach ($target in $targets) {
+        $branchYaml = ([string]$target.BranchName).Replace("'", "''")
+        $environmentYaml = ([string]$target.EnvironmentName).Replace("'", "''")
+        $keyYaml = ([string]$target.Key).Replace("'", "''")
+        $lines.Add("  - `${{ if or(eq(variables['Build.Reason'], 'Schedule'), eq(parameters.analysisTarget, '$keyYaml')) }}:")
+        $lines.Add('    - template: pipelines/templates/stages/analyze-environment.yml@ALM4Dataverse')
+        $lines.Add('      parameters:')
+        $lines.Add("        targetId: '$($target.TargetId)'")
+        $lines.Add("        targetBranch: '$branchYaml'")
+        $lines.Add("        environmentName: '$environmentYaml'")
+        $lines.Add("        buildPipelineName: '$buildName'")
+        $lines.Add("        useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())")
+        $lines.Add("        sharedTemplateVersion: '$templateVersion'")
+        if ($preservedSecretsByTarget.ContainsKey([string]$target.Key)) {
+            $lines.Add('        secretVariables:')
+            foreach ($secretName in $preservedSecretsByTarget[[string]$target.Key]) {
+                $lines.Add("          - '$secretName'")
+            }
+        }
+        $lines.Add("        runner: $pipelineRunner")
+    }
+    $content = ($lines -join [Environment]::NewLine) + [Environment]::NewLine
+    $oldContent = if (Test-Path -LiteralPath $analysisPath -PathType Leaf) { Get-Content -LiteralPath $analysisPath -Raw } else { '' }
+    if ($oldContent -ceq $content) {
+        Write-Host 'ANALYZE-ENVIRONMENTS.yml already matches the configured deployment environments.' -ForegroundColor Green
+        return $false
+    }
+    Set-Content -LiteralPath $analysisPath -Value $content -NoNewline
+    Write-Host 'ANALYZE-ENVIRONMENTS.yml updated in the working tree.' -ForegroundColor Green
+    return $true
+}
+
 function Update-DeployPipelineInWorkingTree {
     <#
     .SYNOPSIS
@@ -337,6 +515,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter(Mandatory)][string]$SharedRepositoryRef,
         [Parameter(Mandatory)][string]$Branch,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch = '',
         [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
         [Parameter()][AllowNull()][array]$Solutions,
         [Parameter()][AllowNull()][array]$Data,
@@ -423,6 +602,25 @@ function Invoke-AzDoSetupArtifactGeneration {
             -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
             -PreserveBuildPipelineSource:$PreserveDeployBuildPipelineSource | Out-Null
     }
+
+    $analysisDefaultBranch = $DefaultBranch
+    if ([string]::IsNullOrWhiteSpace($analysisDefaultBranch)) {
+        $defaultBranchRef = [string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'defaultBranch')
+        if (-not [string]::IsNullOrWhiteSpace($defaultBranchRef)) {
+            $analysisDefaultBranch = ConvertFrom-GitRefToBranchName -Ref $defaultBranchRef
+        }
+        else {
+            $analysisDefaultBranch = $Branch
+        }
+    }
+    Update-AzDoEnvironmentAnalysisPipelineInWorkingTree `
+        -RepoRoot $RepoRoot `
+        -BranchDefinitions $deployBranchDefinitions `
+        -DefaultBranch $analysisDefaultBranch `
+        -SharedRepositoryName $SharedRepositoryName `
+        -SharedRepositoryRef $SharedRepositoryRef `
+        -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
+        -UseAlm4DataverseExtension $UseAlm4DataverseExtension | Out-Null
 }
 
 function Publish-AzDoBranchSetupChange {
@@ -591,6 +789,7 @@ function Publish-AzDoBranchSetupChange {
             -SharedRepositoryName $SharedRepositoryName `
             -SharedRepositoryRef $SharedRepositoryRef `
             -Branch $ConfiguredBranch `
+            -DefaultBranch $DefaultBranch `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -Solutions $Solutions `
             -Data $Data `

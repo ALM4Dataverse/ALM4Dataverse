@@ -22,7 +22,7 @@ The templates reference `ALM4Dataverse/ALM4Dataverse/.github/actions/<action>@ma
 Setup substitutes its selected ALM4Dataverse ref.
 
 > [!TIP]
-> Pin a tested release tag or commit for controlled upgrades. Update all four action
+> Pin a tested release tag or commit for controlled upgrades. Update all generated action
 > references and the cleanup workflow consistently. A private fork must also allow
 > application repositories to use its actions.
 
@@ -118,6 +118,56 @@ No action outputs. Build selection comes from the caller's `build-run-name` and 
 
 The selector accepts a Release tag, exact BUILD name, or numeric BUILD run ID; blank selects the latest successful BUILD from the selected branch. It validates branch/build identity, prefers Release assets, and can fall back to retained Actions artifacts. See [deployment modes and recovery](../usage/deploying.md).
 
+### Environment Analysis
+
+Source: [analyze-environment action](../../.github/actions/analyze-environment/action.yml).
+Setup generates one `ANALYZE-ENVIRONMENTS` caller for all configured deployment
+environments. It runs daily at 03:17 UTC across configured branch/environment pairs;
+manual runs select one pair. This report-only workflow does not gate or modify a
+deployment.
+
+The caller has `actions: read`, `contents: read`, and `id-token: write` permissions.
+It resolves the latest successful BUILD on the selected branch as the candidate and
+the `deployed/<environment>` pointer as the baseline. If no deployment pointer exists,
+it still analyzes candidate impact and clearly marks drift as not assessed. The action
+downloads retained Actions artifacts, falling back to the BUILD Release asset when
+needed. Each run publishes `environment-analysis-report.json` as a workflow artifact.
+The generated action receives `environment-name` and `branch-name` to select the
+target and candidate BUILD; it also accepts the common shared-template and
+authentication-variable inputs above.
+
+The report includes separate `Drift` and `DeploymentImpact` sections, baseline and
+candidate BUILD IDs, confirmed observations (including installed solution versions
+and unmanaged layers), possible candidate risks, and every component type found in
+the live configured solution inventory that the analyzer cannot compare by
+root-component identity. Drift is marked `NotAssessed` when there is no deployment
+baseline; candidate impact can still be assessed. Package-content differences
+are advisory; they are not an import simulation and may include environment-specific
+metadata. Unmanaged solutions are exported for package comparison. Managed solutions
+cannot be exported, so their root components are compared by object ID where the
+baseline and candidate packages provide complete IDs for that component type;
+missing IDs and managed package-content changes remain unassessed. The connection
+needs read access to the solution inventory and configured data tables, plus export
+permission for unmanaged solutions. Failure to query or export stops analysis rather
+than returning a success-shaped report.
+
+The report catalogs every component type exposed by the target's
+`solutioncomponent.componenttype` metadata, then adds any types found only in the
+solution manifests or component-count summaries. Root components are compared
+generically by component type plus object ID, falling back to component type plus
+manifest schema name. This avoids a fixed allowlist, so a newly introduced type
+is still compared and included in the report. A manifest entry with neither
+identity is listed as unassessed rather than silently skipped.
+
+When available, `msdyn_solutioncomponentcountsummary` supplies supplemental
+per-type information and `msdyn_solutioncomponentsummary` supplies
+instance-level table mappings. Entity metadata resolves the mapped table's
+primary name and ID columns. These mappings improve the report's component
+details; a missing summary row does not block generic identity comparison.
+The Markdown and JSON reports include the component type catalog and a
+source-by-source mapping/identity status for every root component found in the
+baseline, candidate, or live package.
+
 ### Caller Settings And Permissions
 
 Each caller workflow starts with a notice that it is generated from
@@ -131,6 +181,7 @@ regenerate the workflow.
 | `EXPORT` | Manual dispatch with commit message | `contents: write`, `actions: write`, `id-token: write` |
 | `IMPORT` | Manual dispatch | `contents: read`, `id-token: write` |
 | `DEPLOY-<branch>` | Manual dispatch and, in approval mode, branch-scoped build dispatch | `contents: write`, `actions: read`, `id-token: write` |
+| `ANALYZE-ENVIRONMENTS` | Daily at 03:17 UTC and manual target selection | `actions: read`, `contents: read`, `id-token: write` |
 | `CLEANUP-RELEASES` | Delete events, daily at 03:17 UTC, manual dispatch | `contents: write` |
 
 `id-token: write` permits OIDC authentication; it does not grant Dataverse permissions. `contents: write` supports commits, dispatches, Releases, and/or deployment tags depending on the caller. Grant only what each job needs, subject to organization policy.
@@ -143,7 +194,7 @@ Shipped action callers run on `ubuntu-latest` with `timeout-minutes: 360`.
 > stopping its Dataverse import. Review this policy for long-running production
 > deployments; approval and concurrency are separate controls.
 
-The cleanup caller invokes a **reusable workflow**, unlike the four actions. Its `max-releases-per-branch` number input defaults to `10`. Use a positive retention count; the caller's expression treats zero as the default. Active deployment-pointer Releases may be retained beyond the cap. See [cleanup behavior](../usage/building-releases.md#github-release-cleanup).
+The cleanup caller invokes a **reusable workflow**, unlike the five composite actions. Its `max-releases-per-branch` number input defaults to `10`. Use a positive retention count; the caller's expression treats zero as the default. Active deployment-pointer Releases may be retained beyond the cap. See [cleanup behavior](../usage/building-releases.md#github-release-cleanup).
 
 ## Azure DevOps Templates
 
@@ -174,6 +225,12 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | deploy stage | `sharedTemplateVersion` | String | `''` | Shared template version this caller was generated for; a missing or stale value fails the stage's first step with a regeneration instruction. |
 | deploy stage | `timeoutInMinutes` | Number | `360` | Deployment job timeout in minutes. |
 | deploy stage | `secretVariables` | List of names | `[]` | Secret variables from `Environment-<environmentName>` to expose to the deployment script and hooks. |
+| [analysis stage](../../pipelines/templates/stages/analyze-environment.yml) | `targetId` | String | Required | Unique generated stage identifier. |
+| analysis stage | `targetBranch`, `environmentName`, `buildPipelineName` | String | Required | Selects the latest successful BUILD for the branch and the deployed pointer for the environment. The stage exports and inspects the environment without importing or publishing solutions. |
+| analysis stage | `useAlm4DataverseExtension` | Boolean | `true` | Connection-variable task selection. |
+| analysis stage | `sharedTemplateVersion` | String | `''` | Shared template version this caller was generated for; a missing or stale value fails the stage's first step with a regeneration instruction. |
+| analysis stage | `secretVariables` | List of names | `[]` | Secret values from `Environment-<environmentName>` to expose to analysis, including sensitive `DataverseEnvVar_<name>` values. |
+| analysis stage | `timeoutInMinutes` | Number | `360` | Analysis job timeout in minutes. |
 | [apply config](../../pipelines/templates/apply-config.yml) | `organizationUri` | String | `''` | Azure DevOps collection URI; the template derives the organization from it. The static APPLY-CONFIG caller passes `$(System.CollectionUri)`. |
 | apply config | `projectName` | String | `''` | Azure DevOps project name. The static APPLY-CONFIG caller passes `$(System.TeamProject)`. |
 | apply config | `preview` | Boolean | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |
@@ -192,13 +249,49 @@ environment under the same name, for example:
 
 Non-secret group variables need no entry. Re-running setup keeps existing
 `secretVariables` lists in BUILD, EXPORT and IMPORT, and keeps `secretVariables` and
-other extra stage parameters for DEPLOY environments that are still selected.
+other extra stage parameters for DEPLOY environments that are still selected. It
+also preserves per-branch/environment `secretVariables` lists in
+`ANALYZE-ENVIRONMENTS.yml`.
 
 With `useAlm4DataverseExtension: false`, the Microsoft Power Platform Build Tools task is used and **client-secret authentication is required**. WIF requires the ALM4Dataverse extension. Tool installation keeps `AddToolsToPath: false` so the configured PAC version is used.
 
 EXPORT and IMPORT resolve their development service connection from `Dev-$(Build.SourceBranchName)`. Azure DevOps's `Build.SourceBranchName` is the final branch path component: `feature/customer-import` resolves to `Dev-customer-import`, unlike GitHub's full branch name. Avoid branch-leaf collisions or customize the naming logic consistently.
 
 DEPLOY expects a pipeline resource alias `build`, whose source names the application's repository-qualified BUILD pipeline, for example `app-BUILD`. Setup qualifies BUILD, EXPORT, IMPORT and DEPLOY names with the application repository name so several repositories can share one project without ambiguous pipeline resources. The deployment job downloads that resource's `artifacts` and runs its packaged scripts. It updates the annotated `deployed/<environmentName>` tag after success. Grant repository tag creation and force-update permissions only to the trusted build identity and required scope.
+
+`ANALYZE-ENVIRONMENTS.yml` runs daily at 03:17 UTC on the repository's default
+branch and analyzes every configured branch/environment pair. A manual run offers a
+single branch/environment selector. It resolves the latest successful BUILD through
+the Azure DevOps read API, reads the annotated deployment pointer, downloads the
+corresponding artifacts, and publishes `environment-analysis-report.json` as the
+`environment-analysis-report` pipeline artifact. The pipeline identity needs read
+access to BUILD runs/artifacts and repository tags, plus the selected Power Platform
+service connection. Analysis is advisory and never blocks deployment. Non-secret
+values from the selected target variable group are available to the analysis step.
+List any sensitive candidate values, such as a secret
+`DataverseEnvVar_<schema-name>`, under that target's `secretVariables` parameter in
+the generated caller; setup preserves these lists when regenerating it. Runtime
+environment-variable values and connection IDs are compared with Dataverse, but
+their values are never written to either report. The analysis identity also needs
+`EnvironmentManagement.Settings.Read` to compare Power Platform settings; denied
+access is reported as unassessed.
+
+The GitHub analysis action receives environment/repository variables through
+`vars-json` and only the explicitly selected secrets through `secrets-json`. Add
+sensitive Dataverse environment-variable values to that input under their
+`DataverseEnvVar_<schema-name>` runtime name. Candidate values come from the target
+environment's configured variables, not from solution-package defaults; if no
+runtime value is supplied, the analyzer does not infer one.
+
+The report also compares configured organization settings and OrgDbOrgSettings,
+Power Pages code-site and classic-site files, and Code App package files. Site
+matching requires exactly one target with the configured site name; missing or
+ambiguous matches and failed PAC downloads are unassessed. Classic-site PAC
+deletion-manifest entries remain unassessed because they are not yet translated
+into individual Dataverse record deletions. Code App package changes identify
+whether they were compared with a live unmanaged-solution export or the deployed
+BUILD package; managed Canvas App package content is not readable from the target
+Dataverse API and is explicitly not presented as live-verified.
 
 ## Setup Script Parameters
 
@@ -270,12 +363,73 @@ files only and is not a dry run unless `-PreviewOnly` is specified.
 
 Use PowerShell 7 with Git and a .NET SDK compatible with the selected PAC tool, access to the PowerShell Gallery/NuGet feeds, and trusted scripts. The installer uses the current directory for configuration and any lock file. Authenticate non-interactively before connected operations; `connect.ps1` uses `DefaultAzureCredential`, confirms access with `WhoAmI`, and initializes PAC authentication.
 
+To run a read-only environment comparison, first connect to the target, then provide
+the last successfully deployed BUILD artifact (when available) and the candidate
+BUILD artifact:
+
+```powershell
+& './alm/pipelines/scripts/connect.ps1' -Url $environmentUrl
+$env:ALM_ENVIRONMENT_NAME = 'TEST'
+& './alm/pipelines/scripts/analyze-environment.ps1' `
+    -CandidateArtifactsPath './candidate-artifacts' `
+    -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+    -BaselineBuildId '1234' `
+    -CandidateBuildId '5678' `
+    -ReportPath './environment-analysis-report.json'
+```
+
+Omit `BaselineArtifactsPath` when no successful deployment baseline exists; the
+report then records `NoDeploymentRecorded` and does not claim that drift was assessed.
+`BaselineBuildId`, `CandidateBuildId`, and `BaselineState` identify resolved runs in
+automated callers. The report has separate `Drift` and `DeploymentImpact` sections.
+Drift contains directly observed findings (installed solution versions, comparable
+root-component differences, and active unmanaged layers). Deployment impact lists
+exact comparable root-component additions/removals and declarative data record
+creates, updates, deletes, and deactivations. Data matching follows configured
+`matchOn` rules; the report lists record identity keys and changed column names,
+not other record values. It does not execute hooks or write records.
+
+The report builds its component-type catalog from Dataverse metadata and includes
+types found in solution manifests even when Dataverse has no catalog entry for
+them. It compares package identities by component type plus object ID, falling
+back to type plus schema name when the ID is absent. The report separates package
+identity coverage from live-target comparison coverage. Managed live comparison
+requires object IDs; where a component type lacks them, live additions/removals
+for that type are suppressed and the entries are marked as not compared against
+the target rather than implying full coverage. The component mapping inventory
+shows per-entry identity, table/name-column enrichment, and target comparison
+status. Optional `msdyn_solutioncomponentsummary` and
+`msdyn_solutioncomponentcountsummary` rows enrich mappings when available, but
+missing rows do not prevent generic identity comparison. The analyzer also reads
+`solutioncomponentdefinition` for its component-type-to-table definitions and
+matches a component type to entity metadata when both its label and
+`ObjectTypeCode` identify the same table. For example, component type 300
+(`Canvas App`) maps to the `canvasapp` table, whose primary ID and name columns
+come from `EntityMetadata`.
+
+The report explicitly marks solution component updates as unassessed when changed
+package files cannot be mapped reliably to individual components. Its
+`UnsupportedComponentTypes` section lists observed solution component types whose
+identity or update comparison is incomplete. `UnsupportedConfiguredComponents`
+also inventories configured assets, infrastructure modules, code apps/sites,
+Power Pages sites, deployment hooks, settings, and data features not yet compared.
+Ambiguous data matches, lookup resolution, file-column attachments, and dynamic
+scriptblocks or custom parameters are reported as unassessed rather than guessed.
+Both providers render a Markdown report in the job summary, including record-level
+impact and the unsupported inventory; the full JSON report remains a pipeline
+artifact. Package-file differences are advisory because exports can contain
+environment-specific metadata. The analyzer never imports, publishes, or writes
+Dataverse; export and query failures stop the run rather than producing a
+success-shaped report.
+
 | Script | Parameters | Working directory and effect |
 | --- | --- | --- |
 | [installdependencies.ps1](../../pipelines/scripts/installdependencies.ps1) | `ForBuild` (switch, off by default) | Application or artifact root; installs/imports configured modules, downloads configured NuGet libraries and installs PAC, honoring `scriptDependencies.lock.json` when present. Pass `-ForBuild` before BUILD or IMPORT; it ensures configured Node.js only when a solution has `codeApps`. |
 | [connect.ps1](../../pipelines/scripts/connect.ps1) | `Url` (required string) | Authenticates to the supplied Dataverse URL using the process's Azure identity. |
 | [build.ps1](../../pipelines/scripts/build.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; packs both solution types, runs checker/build hooks, copies assets, snapshots scripts, writes dependency lock. No validation-environment deployment on its own. |
 | [export.ps1](../../pipelines/scripts/export.ps1) | `SourceDirectory`, `ArtifactStagingDirectory`, `BranchName` (required); `TempDirectory`; `EnvironmentName` (default `Unknown`); `DefaultBranchName` (optional); `PassThru` (switch, off) | Application root; exports and updates source and Dataverse versions. `BranchName` is the exact source branch; `DefaultBranchName` identifies the repository default branch for the default-version warning and otherwise resolves from `origin/HEAD`. Always pass a real writable temporary directory. `EnvironmentName` is a label, not authentication. `PassThru` additionally returns elapsed seconds and package timings; it does not disable source or version updates. |
+| [analyze-environment.ps1](../../pipelines/scripts/analyze-environment.ps1) | `CandidateArtifactsPath`, `EnvironmentName` (required); `BaselineArtifactsPath`, `BaselineBuildId`, `CandidateBuildId`, `BaselineState`, `ReportPath` (optional) | Read-only comparison of packaged solutions and configured data with a connected Dataverse environment. Baseline is optional. Requires read access to solutions, components, component layers and configured data tables, plus permission to export configured solutions; writes JSON and Markdown reports beside the selected report path. |
+| [resolve-azdo-environment-analysis.ps1](../../pipelines/scripts/resolve-azdo-environment-analysis.ps1) | `BuildPipelineName`, `BranchName`, `EnvironmentName`, `OutputRoot`, `RepositoryPath` (required) | Azure DevOps caller helper; uses read APIs and the checked-out repository's deployed pointer to download candidate and optional baseline artifacts. It does not change remote refs. |
 | [deploy.ps1](../../pipelines/scripts/deploy.ps1) | `ArtifactsPath` (required); `UseUnmanagedSolutions` (switch, off by default) | Artifact root; imports, upgrades, activates processes, publishes, and runs deployment hooks. |
 | [import.ps1](../../pipelines/scripts/import.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; builds and deploys unmanaged. Already requires a connection. |
 | [resolvedependencycache.ps1](../../pipelines/scripts/resolvedependencycache.ps1) | `BaseDirectory` (default `.`); `AlmScriptsRoot` (default script directory) | Emits `module_cache_enabled`, `module_cache_key`, `pac_cache_enabled`, `pac_cache_key` for GitHub caching. |
