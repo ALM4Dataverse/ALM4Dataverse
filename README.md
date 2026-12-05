@@ -70,13 +70,15 @@ Not sure which platform? Read
 - Zero, one, or multiple solutions per application, ordered by dependency; managed deployment by default with per-solution unmanaged options.
 - Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, and process ownership/activation.
 - Configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
+- Optional Bicep or Terraform modules and SharePoint PnP template sets, packaged and deployed with the application.
+- Classic Power Pages sites with per-environment deployment profiles, Power Pages code sites built from source, and configurable self-hosted runners or job containers.
 - Pinned module/PAC dependencies, cache-aware installation, and a per-build dependency lock.
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
 
 ## How It Compares
 
-![Comparison of ALM4Dataverse, Power Platform Pipelines and hand-crafted Azure DevOps or GitHub pipelines across common Dataverse ALM capabilities, each marked as standard, by extension, or not present](docs/alm4dataverse-vs-power-platform-pipelines.drawio.png)
+![Comparison of ALM4Dataverse, Power Platform Pipelines and hand-crafted Azure DevOps or GitHub pipelines across common Dataverse application ALM capabilities, each marked as standard, by extension, or not present](docs/alm4dataverse-vs-power-platform-pipelines.drawio.png)
 
 For when each approach fits, see
 [Why should I use this instead of Power Platform Pipelines?](docs/faqs.md#why-should-i-use-this-instead-of-power-platform-pipelines).
