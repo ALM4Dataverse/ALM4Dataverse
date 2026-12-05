@@ -2223,7 +2223,8 @@ if ($captureMode -eq 'Web') {
         -Title $(if ($captureWebProvider -eq 'Azure DevOps') { 'Azure DevOps setup' } else { 'GitHub Actions setup' }) `
         -Reference $script:ALM4DataverseRef `
         -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
-        -NoBrowser
+        -NoBrowser `
+        -NoLauncherHandshake
     if (-not [string]::IsNullOrWhiteSpace($captureSection)) {
         Write-Section -Message $captureSection
     }

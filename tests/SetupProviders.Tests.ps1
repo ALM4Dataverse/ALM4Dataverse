@@ -1127,6 +1127,26 @@ Describe 'GitHub setup authentication and application repository context' {
         }
     }
 
+    It 'returns only the native exit code when console setup runs the GitHub CLI' {
+        Mock Get-SetupWebHost { $null }
+        Mock Write-Host {}
+        Mock gh {
+            $global:LASTEXITCODE = 0
+            'Open this URL to continue in your web browser: https://github.com/login/device'
+        }
+
+        $exitCode = Invoke-GitHubCliAuthenticationCommand `
+            -Arguments @('auth', 'login', '--web', '--hostname', 'github.com') `
+            -Status 'Waiting for GitHub sign-in in your browser...' `
+            -ShowDeviceMessages
+
+        $exitCode | Should -BeOfType [int]
+        $exitCode | Should -Be 0
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq 'Open this URL to continue in your web browser: https://github.com/login/device'
+        }
+    }
+
     It 'does not promote GitHub CLI sign-in stderr into a terminating error' {
         $previousErrorActionPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Stop'
@@ -1252,6 +1272,11 @@ Describe 'Azure DevOps organization selection' {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Initialize-AzDoOrganization'
         }, $false)
         Set-Item -Path 'Function:Initialize-AzDoOrganization' -Value $definition.Body.GetScriptBlock()
+        $organizationListDefinition = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-AzDoOrganizationList'
+        }, $false)
+        Set-Item -Path 'Function:Get-AzDoOrganizationList' -Value $organizationListDefinition.Body.GetScriptBlock()
         function Set-VSTeamAccount {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty test command stub; it performs no account or service mutation.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]

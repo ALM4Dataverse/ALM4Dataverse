@@ -1,0 +1,281 @@
+BeforeAll {
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'setup/setup-common.ps1')
+    . (Join-Path $repoRoot 'setup/setup-github.ps1')
+    . (Join-Path $repoRoot 'setup/setup-azdo.ps1')
+
+    function Set-VSTeamAccount {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty test stub; it performs no account or service mutation.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param($Account, $SecurePersonalAccessToken, [switch]$UseBearerToken, [switch]$Force)
+    }
+
+    function Get-VSTeamProject {
+        [CmdletBinding()]
+        param()
+    }
+
+    function Get-VSTeamGitRepository {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [CmdletBinding()]
+        param($ProjectName)
+    }
+}
+
+Describe 'Launcher operation result files' {
+    It 'writes an atomic JSON result and reads it back' {
+        $path = Join-Path $TestDrive '.alm4dataverse/launcher-result.json'
+        $payload = New-SetupLauncherOperationResult `
+            -Operation ListRepositories `
+            -Provider github `
+            -SignedIn:$true `
+            -Account 'octocat' `
+            -Repositories @([ordered]@{ id = 'octocat/app'; name = 'octocat/app' })
+
+        Write-SetupLauncherOperationResult -Path $path -Payload $payload
+        Write-SetupLauncherOperationResult -Path $path -Payload $payload
+
+        Test-Path -LiteralPath $path | Should -BeTrue
+        $written = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $written.schemaVersion | Should -Be 1
+        $written.product | Should -Be 'ALM4Dataverse'
+        $written.operation | Should -Be 'ListRepositories'
+        $written.provider | Should -Be 'github'
+        $written.signedIn | Should -BeTrue
+        $written.account | Should -Be 'octocat'
+        $written.repositories[0].id | Should -Be 'octocat/app'
+        if (-not $IsWindows) {
+            $mode = (Get-Item -LiteralPath $path).UnixFileMode
+            ($mode -band [System.IO.UnixFileMode]::UserRead) | Should -Not -Be 0
+            ($mode -band [System.IO.UnixFileMode]::GroupRead) | Should -Be 0
+            ($mode -band [System.IO.UnixFileMode]::OtherRead) | Should -Be 0
+        }
+    }
+
+    It 'resolves a relative result path against the PowerShell location' {
+        $payload = New-SetupLauncherOperationResult -Operation ListRepositories -Provider github
+        Push-Location $TestDrive
+        try {
+            Write-SetupLauncherOperationResult -Path '.alm4dataverse/relative-result.json' -Payload $payload
+            Test-Path -LiteralPath (Join-Path $TestDrive '.alm4dataverse/relative-result.json') | Should -BeTrue
+        }
+        finally {
+            Pop-Location
+        }
+    }
+}
+
+Describe 'GitHub launcher repositories' {
+    BeforeEach {
+        $script:originalErrorActionPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Stop'
+    }
+
+    AfterEach {
+        $ErrorActionPreference = $script:originalErrorActionPreference
+    }
+
+    It 'reports signed out without asking for credentials' {
+        Mock Invoke-GitHubCliCapture {
+            param($Arguments)
+            $null = $Arguments
+            [pscustomobject]@{ Output = @('not logged in'); ExitCode = 1 }
+        }
+
+        $result = Get-GitHubLauncherRepositories
+
+        $result.signedIn | Should -BeFalse
+        $result.account | Should -BeNullOrEmpty
+        $result.repositories.Count | Should -Be 0
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'auth' -and $Arguments[1] -eq 'status'
+        }
+    }
+
+    It 'returns signed-in repositories with their default branch' {
+        Mock Invoke-GitHubCliCapture {
+            param($Arguments)
+            if ($Arguments[0] -eq 'auth') {
+                return [pscustomobject]@{ Output = @('Logged in'); ExitCode = 0 }
+            }
+            return [pscustomobject]@{ Output = @('octocat'); ExitCode = 0 }
+        }
+        Mock Get-GitHubRepoList {
+            [pscustomobject]@{
+                nameWithOwner    = 'octocat/example'
+                name             = 'example'
+                defaultBranchRef = [pscustomobject]@{ name = 'main' }
+            }
+        }
+
+        $result = Get-GitHubLauncherRepositories
+
+        $result.signedIn | Should -BeTrue
+        $result.account | Should -Be 'octocat'
+        $result.repositories.Count | Should -Be 1
+        $result.repositories[0].id | Should -Be 'octocat/example'
+        $result.repositories[0].defaultBranch | Should -Be 'main'
+    }
+
+    It 'returns no account when the GitHub user cannot be read' {
+        Mock Invoke-GitHubCliCapture {
+            param($Arguments)
+            if ($Arguments[0] -eq 'auth') {
+                return [pscustomobject]@{ Output = @('Logged in'); ExitCode = 0 }
+            }
+            return [pscustomobject]@{ Output = @('token cannot read user'); ExitCode = 1 }
+        }
+
+        Get-GitHubLauncherAccount | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'GitHub launcher sign-in' {
+    It 'returns the existing account without starting a sign-in' {
+        Mock Get-GitHubLauncherAccount { 'octocat' }
+        Mock Invoke-GitHubCliAuthenticationCommand { throw 'Unexpected sign-in command.' }
+
+        Connect-GitHubLauncherAccount | Should -Be 'octocat'
+        Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 0 -Exactly
+    }
+
+    It 'starts GitHub CLI sign-in when no account is available' {
+        $script:accountCalls = 0
+        Mock Get-GitHubLauncherAccount {
+            $script:accountCalls++
+            if ($script:accountCalls -eq 1) { return '' }
+            return 'octocat'
+        }
+        Mock Invoke-GitHubCliAuthenticationCommand { 0 }
+
+        Connect-GitHubLauncherAccount | Should -Be 'octocat'
+        Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 1 -Exactly
+    }
+
+    It 'fails when GitHub CLI sign-in fails' {
+        Mock Get-GitHubLauncherAccount { '' }
+        Mock Invoke-GitHubCliAuthenticationCommand { 1 }
+
+        { Connect-GitHubLauncherAccount } | Should -Throw '*GitHub authentication failed*'
+    }
+}
+
+Describe 'Azure DevOps launcher repositories' {
+    It 'returns the cached Azure DevOps token when one is available' {
+        Mock Get-AuthToken { [pscustomobject]@{ AccessToken = 'example-token' } }
+
+        (Get-AzDoLauncherAuthentication -TenantId 'example.com').AccessToken | Should -Be 'example-token'
+        Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
+            $ResourceUrl -eq '499b84ac-1321-427f-aa17-267ca6975798' -and
+            $TenantId -eq 'example.com' -and
+            $SilentOnly
+        }
+    }
+
+    It 'reports signed out when no silent token can be acquired' {
+        Mock Get-AzDoLauncherAuthentication { $null }
+
+        $result = Get-AzDoLauncherRepositories
+
+        $result.signedIn | Should -BeFalse
+        $result.repositories.Count | Should -Be 0
+    }
+
+    It 'returns organizations, projects and repositories from a cached sign-in' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Get-AzDoOrganizationList {
+            [pscustomobject]@{
+                Orgs = @(
+                    [pscustomobject]@{ accountName = 'contoso'; accountUri = 'https://dev.azure.com/contoso' }
+                )
+            }
+        }
+        Mock Set-VSTeamAccount {}
+        Mock Get-VSTeamProject {
+            [pscustomobject]@{ Name = 'Platform' }
+        }
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{
+                Name          = 'App'
+                defaultBranch = 'refs/heads/main'
+                webUrl        = 'https://dev.azure.com/contoso/Platform/_git/App'
+            }
+        }
+
+        $result = Get-AzDoLauncherRepositories
+
+        $result.signedIn | Should -BeTrue
+        $result.account | Should -Be 'rob@example.com'
+        $result.repositories.Count | Should -Be 1
+        $result.repositories[0].id | Should -Be 'contoso/Platform/App'
+        $result.repositories[0].organization | Should -Be 'contoso'
+        $result.repositories[0].project | Should -Be 'Platform'
+        $result.repositories[0].defaultBranch | Should -Be 'refs/heads/main'
+        Should -Invoke Set-VSTeamAccount -Times 1 -Exactly -ParameterFilter {
+            $Account -eq 'contoso' -and $UseBearerToken -and $Force
+        }
+    }
+
+    It 'reports a failed organization without discarding other results' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Get-AzDoOrganizationList {
+            [pscustomobject]@{
+                Orgs = @(
+                    [pscustomobject]@{ accountName = 'broken'; accountUri = 'https://dev.azure.com/broken' }
+                    [pscustomobject]@{ accountName = 'working'; accountUri = 'https://dev.azure.com/working' }
+                )
+            }
+        }
+        Mock Set-VSTeamAccount {
+            if ($Account -eq 'broken') { throw 'Access denied.' }
+        }
+        Mock Get-VSTeamProject {
+            [pscustomobject]@{ Name = 'Platform' }
+        }
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Name = 'App'; defaultBranch = 'main' }
+        }
+
+        $result = Get-AzDoLauncherRepositories
+
+        $result.repositories.Count | Should -Be 1
+        $result.error | Should -Match 'broken: Access denied'
+    }
+
+    It 'returns the Azure DevOps account from sign-in' {
+        Mock Initialize-AzDoAuthentication {
+            [pscustomobject]@{ AuthResult = [pscustomobject]@{ Account = [pscustomobject]@{ Username = 'rob@example.com' } } }
+        }
+
+        Connect-AzDoLauncherAccount -TenantId 'example.com' | Should -Be 'rob@example.com'
+    }
+}
+
+Describe 'Remote repository setup parameters' {
+    It 'exposes launcher modes and target parameters on both entrypoints' {
+        foreach ($name in 'setup-github.ps1', 'setup-azdo.ps1') {
+            $parameters = (Get-Command (Join-Path $repoRoot $name)).Parameters.Keys
+            $parameters | Should -Contain 'LauncherMode'
+            $parameters | Should -Contain 'LauncherResultPath'
+            if ($name -eq 'setup-github.ps1') {
+                $parameters | Should -Contain 'RepositoryFullName'
+            }
+            else {
+                $parameters | Should -Contain 'OrganizationName'
+                $parameters | Should -Contain 'ProjectName'
+                $parameters | Should -Contain 'RepositoryName'
+            }
+        }
+    }
+}

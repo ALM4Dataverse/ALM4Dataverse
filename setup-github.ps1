@@ -36,6 +36,9 @@
 .PARAMETER NoBrowser
     Starts browser setup without launching a browser, for example when controlling the
     local setup page through automation.
+.PARAMETER Port
+    Optional fixed loopback port for the browser setup. Zero chooses an available port.
+    Use a fixed port when a launcher or firewall needs a predictable address.
 .PARAMETER Web
     Deprecated. Setup opens the browser setup by default, so this switch changes
     nothing; use Console to force the console menu.
@@ -50,6 +53,18 @@
 .PARAMETER ConfiguredSharedRepository
     Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
     Keeps the shared source fixed during guided setup and checks it against committed configuration.
+.PARAMETER RepositoryFullName
+    GitHub owner/name of an existing application repository. Supplying it without an
+    apply/commit mode targets that repository in guided setup and clones it into a
+    temporary working tree; no caller checkout is required. Unattended ApplyConfig
+    runs also use it.
+.PARAMETER LauncherMode
+    Full runs the normal setup wizard. SignIn starts the browser host, signs in to
+    GitHub only, writes LauncherResultPath and exits. ListRepositories reports cached
+    sign-in state and accessible repositories without prompting or starting a wizard.
+.PARAMETER LauncherResultPath
+    Required with LauncherMode SignIn or ListRepositories. Receives the operation result
+    JSON; the file is separate from the browser setup handshake.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -84,6 +99,10 @@ param(
     [switch]$NoBrowser,
 
     [Parameter()]
+    [ValidateRange(0, 65535)]
+    [int]$Port = 0,
+
+    [Parameter()]
     [switch]$Web,
 
     [Parameter()]
@@ -96,7 +115,14 @@ param(
     [string]$RepositoryFullName,
 
     [Parameter()]
-    [string]$ConfiguredSharedRepository
+    [string]$ConfiguredSharedRepository,
+
+    [Parameter()]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories')]
+    [string]$LauncherMode = 'Full',
+
+    [Parameter()]
+    [string]$LauncherResultPath
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
@@ -152,6 +178,28 @@ if ($Commit -and [string]::IsNullOrWhiteSpace($RepositoryFullName)) {
     throw 'Commit requires RepositoryFullName so the repository can be resolved without prompts.'
 }
 
+$launcherOperation = $LauncherMode -ne 'Full'
+if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
+    throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
+}
+if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource)) {
+    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
+}
+
+# A repository supplied without an apply/commit mode targets that existing repository
+# in guided setup. It still clones into a temporary working tree; no local checkout is
+# required from the caller.
+$guidedExistingRepository = (
+    -not [string]::IsNullOrWhiteSpace($RepositoryFullName) -and
+    -not $ApplyConfig -and
+    -not $Commit -and
+    -not $PreviewOnly -and
+    -not $useConfiguredSource
+)
+if ($guidedExistingRepository -and $RepositoryFullName -notmatch '^[^/\s]+/[^/\s]+$') {
+    throw 'RepositoryFullName must use owner/repository format.'
+}
+
 # A supplied repository name makes ApplyConfig run unattended for Commit and
 # PreviewOnly (the apply-config caller uses this); without it, setup stays interactive.
 $headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and -not [string]::IsNullOrWhiteSpace($RepositoryFullName)
@@ -169,6 +217,10 @@ else {
 
 $interfaceSelection = Resolve-SetupInterfaceMode -Console:$Console -Web:$Web -Unattended:$headlessMode
 $webMode = $interfaceSelection.Mode -eq 'Web'
+if ($LauncherMode -eq 'ListRepositories') {
+    # Repository listing is a headless request. It must not leave a wizard host alive.
+    $webMode = $false
+}
 if ($Web) {
     Write-Host 'The -Web switch is deprecated. Setup opens the browser by default; use -Console to force the console menu.' -ForegroundColor Yellow
 }
@@ -185,6 +237,7 @@ if ($webMode) {
             -Reference $ALM4DataverseRef `
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
+            -Port $Port `
             -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
     }
     catch {
@@ -195,6 +248,8 @@ if ($webMode) {
         Close-SetupWebHost
     }
 }
+
+try {
 
 #region Initialization
 
@@ -478,7 +533,56 @@ else {
 
 
 
-if ($ApplyConfig -or $useConfiguredSource) {
+if ($LauncherMode -eq 'ListRepositories') {
+    try {
+        $result = Get-GitHubLauncherRepositories
+    }
+    catch {
+        $result = New-SetupLauncherOperationResult `
+            -Operation ListRepositories `
+            -Provider github `
+            -SignedIn:$false `
+            -ErrorMessage $_.Exception.Message
+    }
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
+}
+
+if ($LauncherMode -eq 'SignIn') {
+    $result = $null
+    try {
+        Write-Section -Message 'Sign in to GitHub'
+        $account = Connect-GitHubLauncherAccount
+        $result = New-SetupLauncherOperationResult -Operation SignIn -Provider github -SignedIn:$true -Account $account
+        Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+        Register-SetupLauncherTerminalState -Finished -Result ([ordered]@{
+                repositoryUrl = $null
+                provider      = 'github'
+                applied       = $false
+                summary       = "Signed in to GitHub as $account."
+            })
+    }
+    catch {
+        $message = $_.Exception.Message
+        $result = New-SetupLauncherOperationResult -Operation SignIn -Provider github -SignedIn:$false -ErrorMessage $message
+        Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+        Register-SetupLauncherTerminalState -ErrorMessage $message
+        if ($webMode) {
+            Show-SetupWebFailure -Title 'GitHub sign-in failed' -ErrorRecord $_
+        }
+    }
+    finally {
+        if ($webMode) {
+            Close-SetupWebHost
+        }
+    }
+    return
+}
+
+if ($guidedExistingRepository) {
+    $script:existingSetupMode = $true
+}
+elseif ($ApplyConfig -or $useConfiguredSource) {
     $script:existingSetupMode = $true
 }
 else {
@@ -516,7 +620,7 @@ $startupSteps = @(
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$script:existingSetupMode `
                 -NewSetupMode:(-not $script:existingSetupMode) `
-                -RepoFullName $(if ($useConfiguredSource) { $RepositoryFullName })
+                -RepoFullName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryFullName })
         }
     }
 )
@@ -1199,7 +1303,15 @@ Show-SetupCompletionScreen `
         @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/github-variables.md' -Ref $ALM4DataverseRef) },
         @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Ref $ALM4DataverseRef) }
     )
-
-if ($webMode) {
-    Close-SetupWebHost
+}
+catch {
+    if ($webMode) {
+        Show-SetupWebFailure -Title 'GitHub setup failed' -ErrorRecord $_
+    }
+    throw
+}
+finally {
+    if ($webMode) {
+        Close-SetupWebHost
+    }
 }

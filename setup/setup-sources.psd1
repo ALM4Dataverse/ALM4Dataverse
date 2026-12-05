@@ -29,6 +29,7 @@
         'common/service-account-validation.ps1'
         'common/web-setup-assets.ps1'
         'common/web-setup-host.ps1'
+        'common/launcher-operations.ps1'
     )
     AzDoBootstrap = @(
         'azdo/bootstrap.ps1'

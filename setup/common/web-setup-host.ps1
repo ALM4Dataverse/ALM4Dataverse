@@ -60,6 +60,8 @@ namespace ALM4Dataverse
         private string deviceCode = "";
         private DateTime lastRequestUtc = DateTime.MinValue;
         private bool rootTokenRedirect;
+        private string heartbeatPath = "";
+        private DateTime lastHeartbeatWriteUtc = DateTime.MinValue;
 
         public int Port
         {
@@ -130,6 +132,61 @@ namespace ALM4Dataverse
             lock (syncRoot)
             {
                 rootTokenRedirect = enabled;
+            }
+        }
+
+        public void SetHeartbeatPath(string path)
+        {
+            lock (syncRoot)
+            {
+                heartbeatPath = path ?? "";
+            }
+        }
+
+        // The browser polls /api/state while setup waits on a prompt. Touch a small
+        // sibling file so launchers can distinguish an idle wizard from a dead host.
+        private void TouchHeartbeat()
+        {
+            string path;
+            lock (syncRoot)
+            {
+                path = heartbeatPath;
+                if (string.IsNullOrEmpty(path))
+                {
+                    return;
+                }
+                if ((DateTime.UtcNow - lastHeartbeatWriteUtc).TotalSeconds < 5)
+                {
+                    return;
+                }
+                lastHeartbeatWriteUtc = DateTime.UtcNow;
+            }
+
+            try
+            {
+                string temp = path + ".tmp";
+                File.WriteAllText(temp, DateTimeOffset.UtcNow.ToString("o"));
+                if (File.Exists(path))
+                {
+                    File.Replace(temp, path, null);
+                }
+                else
+                {
+                    File.Move(temp, path);
+                }
+            }
+            catch
+            {
+                try
+                {
+                    if (File.Exists(path + ".tmp"))
+                    {
+                        File.Delete(path + ".tmp");
+                    }
+                }
+                catch
+                {
+                }
             }
         }
 
@@ -348,6 +405,8 @@ namespace ALM4Dataverse
                     return;
                 }
 
+                TouchHeartbeat();
+
                 string state;
                 long version;
                 string currentDeviceCode;
@@ -395,6 +454,26 @@ namespace ALM4Dataverse
                     return;
                 }
                 WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                return;
+            }
+
+            // Launchers use this endpoint to stop a browser setup that is waiting for
+            // an action. Stopping the listener releases WaitForAction so the script
+            // can unwind instead of leaving a blocked pipeline behind.
+            if (string.Equals(path, "/api/shutdown", StringComparison.OrdinalIgnoreCase))
+            {
+                if (method != "POST")
+                {
+                    WriteResponse(stream, 405, "Method Not Allowed", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Use POST."));
+                    return;
+                }
+                if (!IsAuthorized(GetProvidedToken(target, headers)))
+                {
+                    WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid setup token."));
+                    return;
+                }
+                WriteResponse(stream, 200, "OK", "application/json; charset=utf-8", Encoding.UTF8.GetBytes("{\"ok\":true}"));
+                Stop();
                 return;
             }
 
@@ -922,6 +1001,286 @@ function Resolve-SetupInterfaceMode {
     return [pscustomobject]@{ Mode = 'Web'; Reason = ''; BrowserAccess = (Get-SetupBrowserAccessMode) }
 }
 
+function Register-SetupLauncherTerminalState {
+    # Records the terminal handshake values once; later state publishes keep them.
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$Finished,
+        [Parameter()][switch]$Cancelled,
+        [Parameter()][AllowEmptyString()][string]$ErrorMessage,
+        [Parameter()]$Result
+    )
+
+    $script:SetupLauncherTerminalState = @{
+        Finished  = [bool]$Finished
+        Cancelled = [bool]$Cancelled
+        Error     = $ErrorMessage
+        Result    = $Result
+    }
+}
+
+function Get-SetupLauncherProviderKey {
+    # Maps the display provider used by setup to the contract's provider key.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Provider)
+
+    if ($Provider -eq 'Azure DevOps') {
+        return 'azdo'
+    }
+    return 'github'
+}
+
+function Get-SetupLauncherCompletionResult {
+    # Builds the result object written to the handshake after a successful setup.
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+
+    $webHost = Get-SetupWebHost
+    $prompt = Get-Variable -Name 'SetupWebPrompt' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $summary = $null
+    if ($null -ne $prompt) {
+        $values = @()
+        foreach ($item in @($prompt.summary)) {
+            if ($null -eq $item) {
+                continue
+            }
+            $label = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'label')
+            $value = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'value')
+            if (-not [string]::IsNullOrWhiteSpace($label)) {
+                $values += "$label`: $value"
+            }
+            elseif (-not [string]::IsNullOrWhiteSpace($value)) {
+                $values += $value
+            }
+        }
+        if ($values.Count -gt 0) {
+            $summary = $values -join '; '
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace([string]$prompt.heading)) {
+            $summary = [string]$prompt.heading
+        }
+    }
+    if ($null -ne $summary -and $summary.Length -gt 2000) {
+        $summary = $summary.Substring(0, 2000)
+    }
+
+    return [ordered]@{
+        repositoryUrl = if ($null -ne $webHost -and -not [string]::IsNullOrWhiteSpace([string]$webHost.RepositoryUrl)) { [string]$webHost.RepositoryUrl } else { $null }
+        provider      = if ($null -ne $webHost) { Get-SetupLauncherProviderKey -Provider ([string]$webHost.Provider) } else { $null }
+        applied       = $true
+        summary       = if ([string]::IsNullOrWhiteSpace($summary)) { $null } else { $summary }
+    }
+}
+
+function Get-SetupLauncherStopState {
+    # Classifies the final stop screen as a cancellation or a stopped/failed run.
+    [CmdletBinding()]
+    param()
+
+    $prompt = Get-Variable -Name 'SetupWebPrompt' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $title = if ($null -ne $prompt) { [string]$prompt.title } else { '' }
+    $message = if ($null -ne $prompt) { [string]$prompt.message } else { '' }
+    $cancelled = $title -match '(?i)cancel'
+    $errorMessage = if ($cancelled) {
+        $null
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($message)) {
+        $message
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($title)) {
+        $title
+    }
+    else {
+        'Setup stopped before it finished.'
+    }
+
+    return [pscustomobject]@{
+        Cancelled = $cancelled
+        Error     = $errorMessage
+    }
+}
+
+function Set-SetupPrivateFilePermission {
+    # Restricts a file to the current user on Windows and Unix-like hosts.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory internal step in an atomic private-file write; confirmation would break the security guarantee.')]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
+            'FullControl',
+            'Allow')
+        $acl.AddAccessRule($rule)
+        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+        return
+    }
+
+    # SetUnixFileMode needs .NET 7, while setup supports PowerShell 7.2 on .NET 6.
+    $chmod = @('/bin/chmod', '/usr/bin/chmod') |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($chmod)) {
+        throw 'chmod was not found, so the launcher file cannot be made user-only.'
+    }
+    & $chmod '600' $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "chmod could not make '$Path' user-only."
+    }
+}
+
+function New-SetupPrivateFile {
+    <#
+    .SYNOPSIS
+        Creates an empty file with user-only permissions before anything is written.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Mandatory internal step in an atomic private-file write; confirmation would break the security guarantee.')]
+    [CmdletBinding()]
+    [OutputType([System.IO.FileStream])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $directory = [System.IO.Path]::GetDirectoryName($Path)
+    if (-not [string]::IsNullOrWhiteSpace($directory)) {
+        [System.IO.Directory]::CreateDirectory($directory) | Out-Null
+    }
+
+    $stream = [System.IO.File]::Open(
+        $Path,
+        [System.IO.FileMode]::CreateNew,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::None)
+    try {
+        Set-SetupPrivateFilePermission -Path $Path
+    }
+    catch {
+        $stream.Dispose()
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    return $stream
+}
+
+function Write-SetupLauncherHandshake {
+    <#
+    .SYNOPSIS
+        Writes the launcher handshake beside the working directory.
+    .DESCRIPTION
+        The handshake lets a launcher attach to the browser setup without copying the
+        tokenized URL. It is updated on state changes and throttled while setup is idle.
+        A terminal write clears the loopback token and URL and records the result or
+        the stop reason. Writes are atomic and the file is user-only.
+
+        The sibling setup-host.heartbeat file is touched by the loopback server while
+        it is alive; launchers use it to distinguish an idle prompt from a dead host.
+    .PARAMETER Force
+        Writes even when the regular throttle would skip this call.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][switch]$Force
+    )
+
+    $webHost = Get-SetupWebHost
+    if ($null -eq $webHost -or [bool]$webHost.NoLauncherHandshake) {
+        return
+    }
+
+    $terminal = Get-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    $finished = $false
+    $cancelled = $false
+    $errorMessage = $null
+    $result = $null
+    if ($null -ne $terminal) {
+        $finished = [bool]$terminal.Finished
+        $cancelled = [bool]$terminal.Cancelled
+        $errorMessage = if ([string]::IsNullOrWhiteSpace([string]$terminal.Error)) { $null } else { [string]$terminal.Error }
+        $result = $terminal.Result
+    }
+
+    $stopped = $finished -or $cancelled -or (-not [string]::IsNullOrWhiteSpace($errorMessage))
+    $now = [DateTimeOffset]::UtcNow
+    $lastWrite = Get-Variable -Name 'SetupLauncherLastHandshakeWrite' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if (-not $Force -and -not $stopped -and $null -ne $lastWrite -and ($now - $lastWrite).TotalSeconds -lt 5) {
+        return
+    }
+    $payload = [ordered]@{
+        schemaVersion         = 1
+        product               = 'ALM4Dataverse'
+        provider              = Get-SetupLauncherProviderKey -Provider ([string]$webHost.Provider)
+        setupVersion          = [string]$webHost.Version
+        sharedRef             = [string]$webHost.Reference
+        browserAccess         = [string]$webHost.BrowserAccess
+        url                   = if ($stopped) { '' } else { [string]$webHost.Url }
+        token                 = if ($stopped) { '' } else { [string]$webHost.Token }
+        port                  = [int]$webHost.Port
+        pid                   = $PID
+        workingDirectory      = [string]$webHost.WorkingDirectory
+        applicationRepository = if ([string]::IsNullOrWhiteSpace([string]$webHost.Repository)) { $null } else { [string]$webHost.Repository }
+        startedAt             = [string]$webHost.StartedAt
+        updatedAt             = $now.ToString('o')
+        finished              = $finished
+        cancelled             = $cancelled
+        error                 = $errorMessage
+        result                = if ($finished) { $result } else { $null }
+    }
+
+    $stateDirectory = [string]$webHost.StateDirectory
+    $path = Join-Path $stateDirectory 'setup-host.json'
+    $temp = "$path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $json = ConvertTo-Json -InputObject $payload -Depth 8
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json)
+        $stream = New-SetupPrivateFile -Path $temp
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
+        }
+        finally {
+            $stream.Dispose()
+        }
+
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            try {
+                if (Test-Path -LiteralPath $path) {
+                    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                        [System.IO.File]::Replace($temp, $path, $null)
+                    }
+                    else {
+                        [System.IO.File]::Move($temp, $path, $true)
+                    }
+                }
+                else {
+                    [System.IO.File]::Move($temp, $path)
+                }
+                break
+            }
+            catch {
+                if ($attempt -eq 4) {
+                    throw
+                }
+                Start-Sleep -Milliseconds 50
+            }
+        }
+
+        $script:SetupLauncherLastHandshakeWrite = $now
+        if ($stopped) {
+            $heartbeatPath = [string]$webHost.HeartbeatPath
+            if (-not [string]::IsNullOrWhiteSpace($heartbeatPath)) {
+                Remove-Item -LiteralPath $heartbeatPath -Force -ErrorAction SilentlyContinue
+            }
+        }
+    }
+    catch {
+        Write-Verbose "Could not write the setup launcher handshake: $($_.Exception.Message)"
+        if (Test-Path -LiteralPath $temp) {
+            Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 function Initialize-SetupWebHost {
     <#
     .SYNOPSIS
@@ -959,6 +1318,12 @@ function Initialize-SetupWebHost {
         CloudShell publishes Web preview instructions, and DevContainer publishes VS
         Code port forwarding instructions. The forwarded modes also enable the port
         root redirect to the action token.
+    .PARAMETER LauncherWorkingDirectory
+        Folder that receives the launcher handshake and heartbeat. Defaults to the
+        current directory. Launchers use the handshake to attach to the wizard.
+    .PARAMETER NoLauncherHandshake
+        Skips the launcher handshake and heartbeat. Use it for tests and screenshot
+        captures that must not write launcher artifacts.
     .OUTPUTS
         PSCustomObject with Server, Port, Token, Url, Provider, Title and Version.
     #>
@@ -972,7 +1337,9 @@ function Initialize-SetupWebHost {
         [Parameter()][string]$DefaultHelpDocRelativePath,
         [Parameter()][ValidateRange(0, 65535)][int]$Port = 0,
         [Parameter()][switch]$NoBrowser,
-        [Parameter()][ValidateSet('Local', 'CloudShell', 'DevContainer')][string]$BrowserAccess = 'Local'
+        [Parameter()][ValidateSet('Local', 'CloudShell', 'DevContainer')][string]$BrowserAccess = 'Local',
+        [Parameter()][string]$LauncherWorkingDirectory,
+        [Parameter()][switch]$NoLauncherHandshake
     )
 
     $existingWebHost = Get-SetupWebHost
@@ -1011,20 +1378,51 @@ function Initialize-SetupWebHost {
     $server.SetBinaryAsset('/logo.png', 'image/png', (Get-SetupWebLogo))
 
     $url = "http://127.0.0.1:$($server.Port)/?token=$token"
+    $launcherDirectory = if (-not [string]::IsNullOrWhiteSpace($LauncherWorkingDirectory)) {
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LauncherWorkingDirectory)
+    }
+    else {
+        (Get-Location).Path
+    }
+    $stateDirectory = Join-Path $launcherDirectory '.alm4dataverse'
+    $heartbeatPath = Join-Path $stateDirectory 'setup-host.heartbeat'
+    $handshakeEnabled = -not $NoLauncherHandshake
+    if ($handshakeEnabled) {
+        try {
+            [System.IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
+            $server.SetHeartbeatPath($heartbeatPath)
+        }
+        catch {
+            # The optional launcher handshake must not disable browser setup.
+            $handshakeEnabled = $false
+            $stateDirectory = ''
+            $heartbeatPath = ''
+            Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
+        }
+    }
+
     $webHost = [pscustomobject]@{
-        Server      = $server
-        Port        = [int]$server.Port
-        Token       = $token
-        Url         = $url
-        Provider    = $Provider
-        Title       = $Title
-        Version       = $ProductVersion
-        Reference     = $Reference
-        Repository    = ''
-        RepositoryUrl = ''
+        Server               = $server
+        Port                 = [int]$server.Port
+        Token                = $token
+        Url                  = $url
+        Provider             = $Provider
+        Title                = $Title
+        Version              = $ProductVersion
+        Reference            = $Reference
+        Repository           = ''
+        RepositoryUrl        = ''
+        BrowserAccess        = [string]$BrowserAccess
+        WorkingDirectory     = [string]$launcherDirectory
+        StateDirectory       = [string]$stateDirectory
+        HeartbeatPath        = if ($handshakeEnabled) { [string]$heartbeatPath } else { '' }
+        StartedAt            = [DateTimeOffset]::UtcNow.ToString('o')
+        NoLauncherHandshake  = -not $handshakeEnabled
     }
 
     $script:SetupWebHost = $webHost
+    Remove-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ErrorAction SilentlyContinue
+    Remove-Variable -Name 'SetupLauncherLastHandshakeWrite' -Scope Script -ErrorAction SilentlyContinue
     $script:SetupWebActivity = [System.Collections.Generic.List[object]]::new()
     $script:SetupWebPrompt = $null
     $script:SetupWebWizard = $null
@@ -1043,6 +1441,7 @@ function Initialize-SetupWebHost {
     Enable-SetupWebOverride
     Add-SetupWebActivity -Text "Started $Provider setup in the browser." -Tone 'success'
     Publish-SetupWebState -Force
+    Write-SetupLauncherHandshake -Force
 
     if ($BrowserAccess -eq 'CloudShell') {
         Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is ready in Azure Cloud Shell on port $($webHost.Port)." -ForegroundColor Green
@@ -1085,6 +1484,27 @@ function Close-SetupWebHost {
 
     $webHost = Get-SetupWebHost
     if ($null -ne $webHost) {
+        if (-not [bool]$webHost.NoLauncherHandshake) {
+            $terminal = Get-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+            if ($null -eq $terminal) {
+                $prompt = Get-Variable -Name 'SetupWebPrompt' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+                if ($script:SetupWebFinished -and $null -ne $prompt -and [string]$prompt.kind -eq 'complete') {
+                    Register-SetupLauncherTerminalState -Finished -Result (Get-SetupLauncherCompletionResult)
+                }
+                elseif ($script:SetupWebFinished -and $null -ne $prompt -and [string]$prompt.kind -eq 'stopped') {
+                    $launcherStopState = Get-SetupLauncherStopState
+                    Register-SetupLauncherTerminalState -Cancelled:$launcherStopState.Cancelled -ErrorMessage $launcherStopState.Error
+                }
+                else {
+                    Register-SetupLauncherTerminalState -Cancelled -ErrorMessage 'Setup closed before it finished.'
+                }
+            }
+            Write-SetupLauncherHandshake -Force
+            if (-not [string]::IsNullOrWhiteSpace([string]$webHost.HeartbeatPath)) {
+                Remove-Item -LiteralPath ([string]$webHost.HeartbeatPath) -Force -ErrorAction SilentlyContinue
+            }
+        }
+
         try {
             $webHost.Server.Stop()
         }
@@ -1094,6 +1514,8 @@ function Close-SetupWebHost {
     }
 
     Remove-Variable -Name 'SetupWebHost' -Scope Script -ErrorAction SilentlyContinue
+    Remove-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ErrorAction SilentlyContinue
+    Remove-Variable -Name 'SetupLauncherLastHandshakeWrite' -Scope Script -ErrorAction SilentlyContinue
 }
 
 function Open-SetupWebBrowser {
@@ -1297,6 +1719,7 @@ function Publish-SetupWebState {
     $payload = Get-SetupWebStatePayload
     $json = ConvertTo-Json -InputObject $payload -Depth 32 -Compress
     $webHost.Server.SetState($json)
+    Write-SetupLauncherHandshake -Force:$Force
 }
 
 function Publish-SetupWebBusy {
@@ -3839,6 +4262,7 @@ function Show-SetupWebCompletionScreen {
     $script:SetupWebPrompt = $prompt
     $script:SetupWebBusy = $null
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
+    Register-SetupLauncherTerminalState -Finished -Result (Get-SetupLauncherCompletionResult)
     Add-SetupWebActivity -Text $Heading -Tone 'success'
     Publish-SetupWebState -Force
 
@@ -3880,6 +4304,10 @@ function Show-SetupWebFailure {
     if ($ErrorRecord.InvocationInfo -and $ErrorRecord.InvocationInfo.PositionMessage) {
         Add-SetupWebActivity -Text $ErrorRecord.InvocationInfo.PositionMessage.Trim() -Tone 'muted'
     }
+    $terminal = Get-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $terminal) {
+        Register-SetupLauncherTerminalState -ErrorMessage $detail
+    }
     Show-SetupWebStopScreen -Title $Title -Message $detail
 }
 
@@ -3911,6 +4339,8 @@ function Show-SetupWebStopScreen {
     $script:SetupWebPrompt = $prompt
     $script:SetupWebBusy = $null
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
+    $launcherStopState = Get-SetupLauncherStopState
+    Register-SetupLauncherTerminalState -Cancelled:$launcherStopState.Cancelled -ErrorMessage $launcherStopState.Error
     Add-SetupWebActivity -Text $Title -Tone 'warn'
     Publish-SetupWebState -Force
 

@@ -11,12 +11,15 @@ public static class Alm4DataverseSetupWebTestActions
 }
 '@
     }
-    $script:webHost = Initialize-SetupWebHost -Provider 'GitHub' -ProductVersion '1.2.3-test' -Title 'Test setup' -NoBrowser
+    $script:launcherRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-web-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $script:launcherRoot -Force | Out-Null
+    $script:webHost = Initialize-SetupWebHost -Provider 'GitHub' -ProductVersion '1.2.3-test' -Title 'Test setup' -NoBrowser -LauncherWorkingDirectory $script:launcherRoot
     $script:baseUrl = "http://127.0.0.1:$($script:webHost.Port)"
 }
 
 AfterAll {
     Close-SetupWebHost
+    Remove-Item -LiteralPath $script:launcherRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Describe 'Embedded browser setup assets' {
@@ -78,6 +81,16 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'renderSubItemTree'
         $js | Should -Match 'interactiveVersion'
         $js | Should -Match 'asArray'
+        $js | Should -Match 'postToLauncher'
+        $js | Should -Match 'publishEmbeddedState'
+        $js | Should -Match 'alm4dataverse-setup'
+        $js | Should -Match 'pptb-alm4dataverse-setup'
+        $js | Should -Match 'open-url'
+        $js | Should -Match "postToLauncher\('copy'"
+        $js | Should -Match "copyText\(text, 'Device code copied\.'\)"
+        $js | Should -Match "classList\.add\('embedded'\)"
+        $css | Should -Match ':root\.embedded \.shell-header'
+        $css | Should -Match 'display:\s*none'
         $css | Should -Match 'search-field'
         $css.Length | Should -BeGreaterThan 10000
         $js.Length | Should -BeGreaterThan 10000
@@ -117,6 +130,7 @@ Describe 'Loopback setup web server' {
         { Invoke-WebRequest -Uri "$script:baseUrl/api/state?token=wrong" -UseBasicParsing } | Should -Throw '*403*'
         { Invoke-WebRequest -Uri "$script:baseUrl/api/heartbeat?token=wrong" -UseBasicParsing } | Should -Throw '*403*'
         { Invoke-WebRequest -Uri "$script:baseUrl/api/action?token=wrong" -Method Post -Body '{}' -UseBasicParsing } | Should -Throw '*403*'
+        { Invoke-WebRequest -Uri "$script:baseUrl/api/shutdown?token=wrong" -Method Post -Body '{}' -UseBasicParsing } | Should -Throw '*403*'
     }
 
     It 'accepts one action and exposes device code text separately from state' {
@@ -144,7 +158,9 @@ Describe 'Loopback setup web server' {
         $server.SetToken('token')
         $server.Start(0)
         $server.Port | Should -BeGreaterThan 0
-        $server.Stop()
+
+        $shutdown = Invoke-WebRequest -Uri "http://127.0.0.1:$($server.Port)/api/shutdown?token=token" -Method Post -Body '{}' -UseBasicParsing
+        $shutdown.StatusCode | Should -Be 200
         $server.WaitForAction(100) | Should -BeNullOrEmpty
         $server.Dispose()
     }
@@ -1513,5 +1529,111 @@ Describe 'Browser status and error handling' {
             'status result'
         } | Should -BeNullOrEmpty
         @((Get-SetupWebStatePayload).activity | Where-Object { $_.text -eq 'status result' }).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Launcher host options' {
+    It 'supports a fixed port on both setup entrypoints' {
+        foreach ($name in 'setup-github.ps1', 'setup-azdo.ps1') {
+            $command = Get-Command (Join-Path $repoRoot $name)
+            $command.Parameters.Keys | Should -Contain 'Port'
+        }
+    }
+
+    It 'supports a launcher working folder and an opt-out for tests and captures' {
+        $parameters = (Get-Command Initialize-SetupWebHost).Parameters.Keys
+        $parameters | Should -Contain 'LauncherWorkingDirectory'
+        $parameters | Should -Contain 'NoLauncherHandshake'
+    }
+
+    It 'keeps launcher file permissions compatible with PowerShell 7.2' {
+        foreach ($relativePath in 'setup/common/web-setup-host.ps1', 'setup/common/launcher-operations.ps1') {
+            Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw |
+                Should -Not -Match '\[System\.IO\.File\]::SetUnixFileMode|\[System\.IO\.UnixFileMode\]'
+        }
+    }
+}
+
+Describe 'Launcher handshake' {
+    BeforeAll {
+        Remove-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'SetupLauncherLastHandshakeWrite' -Scope Script -ErrorAction SilentlyContinue
+        Write-SetupLauncherHandshake -Force
+    }
+
+    It 'writes a user-only handshake beside the setup working folder' {
+        $path = Join-Path $script:webHost.StateDirectory 'setup-host.json'
+        Test-Path -LiteralPath $path | Should -BeTrue
+        $handshake = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $handshake.schemaVersion | Should -Be 1
+        $handshake.product | Should -Be 'ALM4Dataverse'
+        $handshake.provider | Should -Be 'github'
+        $handshake.setupVersion | Should -Be $script:webHost.Version
+        $handshake.browserAccess | Should -Be 'Local'
+        $handshake.url | Should -Be $script:webHost.Url
+        $handshake.token | Should -Be $script:webHost.Token
+        $handshake.port | Should -Be $script:webHost.Port
+        $handshake.pid | Should -Be $PID
+        $handshake.workingDirectory | Should -Be ([System.IO.Path]::GetFullPath($script:launcherRoot))
+        $handshake.finished | Should -BeFalse
+        $handshake.cancelled | Should -BeFalse
+        $handshake.error | Should -BeNullOrEmpty
+        $handshake.result | Should -BeNullOrEmpty
+        if (-not $IsWindows) {
+            $mode = (Get-Item -LiteralPath $path).UnixFileMode
+            ($mode -band [System.IO.UnixFileMode]::UserRead) | Should -Not -Be 0
+            ($mode -band [System.IO.UnixFileMode]::UserWrite) | Should -Not -Be 0
+            ($mode -band [System.IO.UnixFileMode]::GroupRead) | Should -Be 0
+            ($mode -band [System.IO.UnixFileMode]::OtherRead) | Should -Be 0
+        }
+    }
+
+    It 'touches the heartbeat while the wizard polls state' {
+        $server = [System.Activator]::CreateInstance((Get-SetupWebServerType))
+        $heartbeat = Join-Path $script:launcherRoot 'heartbeat-check'
+        $token = [guid]::NewGuid().ToString('N')
+        try {
+            $server.Start(0)
+            $server.SetToken($token)
+            $server.SetHeartbeatPath($heartbeat)
+            Invoke-WebRequest -Uri "http://127.0.0.1:$($server.Port)/api/state?token=$token" -UseBasicParsing | Out-Null
+            Test-Path -LiteralPath $heartbeat | Should -BeTrue
+            { [DateTimeOffset]::Parse((Get-Content -LiteralPath $heartbeat -Raw)) } | Should -Not -Throw
+        }
+        finally {
+            $server.Stop()
+        }
+    }
+
+    It 'publishes the repository and provider with state changes' {
+        $script:webHost.Repository = 'example/app'
+        Publish-SetupWebState -Force
+        $path = Join-Path $script:webHost.StateDirectory 'setup-host.json'
+        $handshake = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $handshake.applicationRepository | Should -Be 'example/app'
+        $handshake.provider | Should -Be 'github'
+    }
+
+    It 'clears the token and records the completion result' {
+        $completion = [ordered]@{
+            repositoryUrl = 'https://github.com/example/app'
+            provider      = 'github'
+            applied       = $true
+            summary       = 'Applied 4 changes'
+        }
+        Register-SetupLauncherTerminalState -Finished -Result $completion
+        Write-SetupLauncherHandshake -Force
+        $path = Join-Path $script:webHost.StateDirectory 'setup-host.json'
+        $handshake = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $handshake.finished | Should -BeTrue
+        $handshake.cancelled | Should -BeFalse
+        $handshake.url | Should -Be ''
+        $handshake.token | Should -Be ''
+        $handshake.error | Should -BeNullOrEmpty
+        $handshake.result.repositoryUrl | Should -Be $completion.repositoryUrl
+        $handshake.result.provider | Should -Be 'github'
+        $handshake.result.applied | Should -BeTrue
+        $handshake.result.summary | Should -Be $completion.summary
+        Test-Path -LiteralPath (Join-Path $script:webHost.StateDirectory 'setup-host.heartbeat') | Should -BeFalse
     }
 }
