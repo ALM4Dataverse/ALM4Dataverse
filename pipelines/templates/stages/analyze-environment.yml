@@ -94,13 +94,15 @@ stages:
 
                 - pwsh: |
                     & "$(Pipeline.Workspace)/s/ALM4Dataverse/pipelines/scripts/resolve-azdo-environment-analysis.ps1" `
-                      -BuildPipelineName '${{ parameters.buildPipelineName }}' `
-                      -BranchName '${{ parameters.targetBranch }}' `
+                      -BuildPipelineName $env:ALM4DATAVERSE_BUILD_PIPELINE_NAME `
+                      -BranchName $env:ALM4DATAVERSE_TARGET_BRANCH `
                       -EnvironmentName '${{ parameters.environmentName }}' `
                       -OutputRoot "$(Agent.TempDirectory)/environment-analysis-$(Build.BuildId)-$(System.JobId)" `
                       -RepositoryPath "$(Pipeline.Workspace)/s/application"
                   displayName: 'Resolve candidate BUILD and deployed baseline'
                   env:
+                    ALM4DATAVERSE_BUILD_PIPELINE_NAME: ${{ convertToJson(parameters.buildPipelineName) }}
+                    ALM4DATAVERSE_TARGET_BRANCH: ${{ convertToJson(parameters.targetBranch) }}
                     SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                     SYSTEM_COLLECTIONURI: $(System.CollectionUri)
                     SYSTEM_TEAMPROJECT: $(System.TeamProject)

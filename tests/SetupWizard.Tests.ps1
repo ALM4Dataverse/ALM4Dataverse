@@ -1266,6 +1266,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Initialize-AzDoMainRepositoryPipeline -Times 1 -Exactly -ParameterFilter {
             $YamlFiles -contains 'pipelines/DEPLOY-main.yml' -and $YamlFiles -contains 'pipelines/COMPARE.yml'
         }
+        Should -Invoke Initialize-AzDoPipelinePermission -Times 2 -Exactly -ParameterFilter {
+            $ResourceType -eq 'repository' -and $PipelineId -eq 4
+        }
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 1 -Exactly -ParameterFilter {
             $AnalysisPipeline.id -eq 4

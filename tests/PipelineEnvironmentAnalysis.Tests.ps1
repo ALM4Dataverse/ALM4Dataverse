@@ -1056,6 +1056,44 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'reports an update when a target connection reference has a null connection ID' {
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"candidate-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = $null
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            $report.DeploymentImpact.RuntimeValues.Operations.Operation | Should -Be 'Update'
+            $reportText | Should -Not -Match 'candidate-connection-id'
+        }
+        finally {
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
     It 'reports Code App package file updates against the live exported solution' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
@@ -1188,6 +1226,46 @@ Describe 'Read-only Dataverse environment analysis' {
         $impact.Operations.Path | Should -Contain 'deployment-profiles'
         @($impact.Operations | Where-Object Operation -eq 'Update').Count | Should -Be 2
         @($impact.UnsupportedItems | Where-Object { $_.Type -eq 'ClassicPowerPagesSite' }).Count | Should -Be 2
+    }
+
+    It 'does not report target-only classic Power Pages files as confirmed deletions' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{
+            classicPowerPagesSites = @(
+                @{ name = 'classic-portal'; path = 'sites/classic'; websiteId = '12345678-1234-1234-1234-123456789012' }
+            )
+        }
+        $candidateSitePath = Join-Path $script:candidatePath 'sites/classic'
+        New-Item -ItemType Directory -Path $candidateSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $candidateSitePath 'index.html') -Value 'candidate-content'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'adx_website' { return [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'classic-portal' } }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        function Export-ClassicPowerPagesSite {
+            param($Site, $EnvironmentUrl)
+            $null = $EnvironmentUrl
+            New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Site.Path 'index.html') -Value 'running-content'
+            Set-Content -LiteralPath (Join-Path $Site.Path 'target-only.html') -Value 'target-only-content'
+        }
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $script:candidatePath `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'classic-site-deletion-comparison')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        @($impact.Operations | Where-Object Operation -eq 'Delete').Count | Should -Be 0
+        ($impact.Operations | Where-Object Path -eq 'target-only.html').Operation | Should -Be 'Unassessed'
+        $impact.UnsupportedItems.Type | Should -Contain 'ClassicPowerPagesSite'
     }
 
     It 'records an unavailable enhanced Power Pages site-table read as unassessed' {

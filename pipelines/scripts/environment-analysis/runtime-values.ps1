@@ -45,7 +45,7 @@ function Get-AnalysisRuntimeValueImpact {
             if ($matchingReferences.Count -ne 1) { $operation = 'Unassessed'; $reason = "Expected one target connection reference; found $($matchingReferences.Count)." }
             else {
                 $currentConnectionId = $matchingReferences[0].connectionid
-                $connectionIdField = Get-AnalysisRecordField -Record $currentConnectionId -Name 'Id'
+                $connectionIdField = Get-AnalysisObjectValue -InputObject $currentConnectionId -Name 'Id'
                 if ($connectionIdField.Found) { $currentConnectionId = $connectionIdField.Value }
                 if ([string]$currentConnectionId -cne [string]$connectionReferences[$name]) {
                     $operation = 'Update'

@@ -96,11 +96,14 @@ function Find-LatestBuildReleaseForBranch {
             if ($null -eq $metadata -or $metadata.Branch -cne $BranchName) { continue }
 
             $buildRunId = [long]$metadata.RunId
+            $buildRun = Invoke-GitHubGet -Path "actions/runs/$buildRunId" -AllowNotFound
+            if ($null -eq $buildRun -or -not (Test-BuildRun -Run $buildRun)) { continue }
             if ($null -eq $latestMatch -or $buildRunId -gt $latestMatch.BuildRunId) {
                 $latestMatch = [pscustomobject]@{
                     Release = $release
                     Metadata = $metadata
                     BuildRunId = $buildRunId
+                    BuildRun = $buildRun
                 }
             }
         }
@@ -194,7 +197,7 @@ $candidateRelease = Find-LatestBuildReleaseForBranch -BranchName $BranchName
 if ($null -eq $candidateRelease) {
     throw "No successful BUILD release was found for source branch '$BranchName'."
 }
-$candidateRun = Get-BuildRun -RunId $candidateRelease.Metadata.RunId
+$candidateRun = $candidateRelease.BuildRun
 
 $runRoot = [System.IO.Path]::GetFullPath($OutputRoot)
 $expectedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis'))

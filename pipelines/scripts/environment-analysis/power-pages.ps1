@@ -181,6 +181,7 @@ function Get-AnalysisConfiguredSiteImpact {
         }
 
         $livePath = Join-Path $TemporaryDirectory "site-$siteIndex"
+        $classicDeletionManifestReported = $false
         try {
             if ($isCodeSite) {
                 New-Item -ItemType Directory -Path $livePath -Force | Out-Null
@@ -209,12 +210,33 @@ function Get-AnalysisConfiguredSiteImpact {
                     $reason = 'The classic site lists files to delete, but the report cannot yet identify the affected records.'
                     $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path='.portalconfig/manifest.yml'; Reason=$reason })
                     $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
+                    $classicDeletionManifestReported = $true
                 }
                 Export-ClassicPowerPagesSite -Site $targetSite -EnvironmentUrl $env:DATAVERSE_URL
                 $candidateHashes = Get-AnalysisDirectoryHashMap -Path $site.CandidatePath -ClassicPowerPagesContent
                 $liveHashes = Get-AnalysisDirectoryHashMap -Path $livePath -ClassicPowerPagesContent
             }
             foreach ($change in @(Compare-AnalysisPackageEntry -Expected $liveHashes -Actual $candidateHashes)) {
+                if (-not $isCodeSite -and $change.Change -eq 'Removed') {
+                    $reason = 'A classic Power Pages file missing from the candidate is not necessarily deleted; target deletions are controlled by a manifest that is not yet compared to individual records.'
+                    $operations.Add([pscustomobject]@{
+                            Type = $type
+                            Name = [string]$site.SiteName
+                            Operation = 'Unassessed'
+                            Path = [string]$change.Path
+                            Reason = $reason
+                        })
+                    if (-not $classicDeletionManifestReported) {
+                        $unsupported.Add([pscustomobject]@{
+                                Type = $type
+                                ConfigPath = [string]$site.ConfigPath
+                                Name = [string]$site.SiteName
+                                Reason = $reason
+                            })
+                        $classicDeletionManifestReported = $true
+                    }
+                    continue
+                }
                 $operation = switch ($change.Change) { 'Added' { 'Create' } 'Changed' { 'Update' } 'Removed' { 'Delete' } }
                 $operations.Add([pscustomobject]@{
                         Type = $type

@@ -306,10 +306,11 @@ The report also compares configured organization settings and OrgDbOrgSettings,
 Power Pages code-site and classic-site files, and Code App package files. Site
 matching requires exactly one target with the configured site name; missing or
 ambiguous matches and failed PAC downloads are unassessed. Classic-site PAC
-deletion-manifest entries remain unassessed because they are not yet translated
-into individual Dataverse record deletions. A classic-site deployment profile
-selected for the target environment is also marked unassessed because its applied
-values are not compared. Code App package changes identify
+file removals are unassessed because a file missing from the candidate is not
+necessarily deleted in the target; deletions are controlled by a manifest that is
+not yet compared to individual records. A classic-site deployment profile selected
+for the target environment is also marked unassessed because its applied values
+are not compared. Code App package changes identify
 whether they were compared with a live unmanaged-solution export or the deployed
 BUILD package; managed Canvas App package content is not readable from the target
 Dataverse API and is explicitly not presented as live-verified.

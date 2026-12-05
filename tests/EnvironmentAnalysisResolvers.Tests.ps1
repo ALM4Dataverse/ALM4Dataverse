@@ -150,18 +150,24 @@ Describe 'GitHub environment analysis artifact resolver' {
                     return @(
                         (New-ResolverBuildRelease -BranchName 'other' -RunId '300')
                         (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId '199')
+                        (New-ResolverBuildRelease -BranchName 'main' -RunId '202')
+                        (New-ResolverBuildRelease -BranchName 'main' -RunId '203')
                         (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId $global:githubCandidateRunId)
                     )
                 }
                 return @()
             }
-            if ($Uri -match '/actions/runs/(200|201|199|300)$') {
+            if ($Uri -match '/actions/runs/(200|201|199|300|202|203)$') {
                 $runId = [regex]::Match($Uri, '/actions/runs/(?<id>\d+)$').Groups['id'].Value
+                $status = 'completed'
+                $conclusion = 'success'
+                if ($runId -eq '202') { $conclusion = 'failure' }
+                if ($runId -eq '203') { $status = 'in_progress'; $conclusion = '' }
                 return [pscustomobject]@{
                     id = [long]$runId
                     path = '.github/workflows/BUILD.yml'
-                    status = 'completed'
-                    conclusion = 'success'
+                    status = $status
+                    conclusion = $conclusion
                     head_sha = ('b' * 40)
                     head_branch = 'main'
                 }
@@ -231,6 +237,14 @@ Describe 'GitHub environment analysis artifact resolver' {
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
             $Uri -match '/releases\?' -and $Uri -match 'page=1$'
         }
+    }
+
+    It 'skips failed and in-progress newer BUILD releases' {
+        & $script:githubResolver -EnvironmentName TEST -BranchName main -OutputRoot (Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis')
+
+        (Get-Content -LiteralPath $env:GITHUB_OUTPUT) | Should -Contain 'candidate_run_id=200'
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -match '/actions/runs/202$' }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -match '/actions/runs/203$' }
     }
 
     It 'selects the candidate using the encoded source-branch metadata in BUILD releases' {

@@ -54,6 +54,17 @@ Describe 'Workflow and pipeline YAML validation' {
         $azureTemplate.IndexOf('PublishPipelineArtifact@1') | Should -BeLessThan $azureTemplate.IndexOf('Fail when confirmed environment drift is detected')
     }
 
+    It 'passes BUILD names and target branches through safely serialized environment values' {
+        $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
+
+        $azureTemplate | Should -Match 'BuildPipelineName \$env:ALM4DATAVERSE_BUILD_PIPELINE_NAME'
+        $azureTemplate | Should -Match 'BranchName \$env:ALM4DATAVERSE_TARGET_BRANCH'
+        $azureTemplate | Should -Match 'ALM4DATAVERSE_BUILD_PIPELINE_NAME: \$\{\{ convertToJson\(parameters\.buildPipelineName\) \}\}'
+        $azureTemplate | Should -Match 'ALM4DATAVERSE_TARGET_BRANCH: \$\{\{ convertToJson\(parameters\.targetBranch\) \}\}'
+        $azureTemplate | Should -Not -Match "BuildPipelineName '\$\{\{ parameters\.buildPipelineName \}\}'"
+        $azureTemplate | Should -Not -Match "BranchName '\$\{\{ parameters\.targetBranch \}\}'"
+    }
+
     It 'parses every repository workflow, action, and Azure DevOps pipeline YAML file' {
         $failures = [System.Collections.Generic.List[string]]::new()
         foreach ($file in $script:yamlFiles) {
