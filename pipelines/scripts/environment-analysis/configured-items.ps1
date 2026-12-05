@@ -34,19 +34,6 @@ function Get-AnalysisUnsupportedConfiguredComponent {
             }
         }
     }
-    if ($Config.Contains('solutions')) {
-        foreach ($solution in @($Config['solutions'])) {
-            $solutionName = [string]$solution.name
-            if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('mappings')) {
-                $mappingIndex = 0
-                foreach ($mapping in @($solution['mappings'])) {
-                    $mappingIndex++
-                    $destination = if ($mapping -is [System.Collections.IDictionary] -and $mapping.Contains('destination')) { [string]$mapping['destination'] } else { "mapping $mappingIndex" }
-                    & $addItem 'SolutionPackageMapping' "solutions.$solutionName.mappings[$($mappingIndex - 1)]" $destination 'The report compares package files but cannot reliably link their changes to individual component updates.'
-                }
-            }
-        }
-    }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
         foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy')) {
             if (-not $Config['hooks'].Contains($hookType)) { continue }

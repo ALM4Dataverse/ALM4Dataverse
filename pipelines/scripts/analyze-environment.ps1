@@ -366,7 +366,7 @@ try {
             }
             ComponentUpdates = @(
                 foreach ($solutionReport in $solutionReports) {
-                    foreach ($update in $solutionReport.UnassessedComponentUpdates) {
+                    foreach ($update in (@($solutionReport.MappedComponentUpdates) + @($solutionReport.UnassessedComponentUpdates))) {
                         [pscustomobject]@{
                             Solution    = $solutionReport.Name
                             TypeId      = $update.TypeId
@@ -400,6 +400,7 @@ try {
                     }
                 }
                 foreach ($componentUpdate in $solutionReport.UnassessedComponentUpdates) {
+                    if ([string]::IsNullOrWhiteSpace([string]$componentUpdate.TypeId)) { continue }
                     [pscustomobject]@{
                         Solution    = $solutionReport.Name
                         TypeId      = $componentUpdate.TypeId

@@ -220,6 +220,241 @@ function Compare-AnalysisPackageEntry {
     return @($changes.ToArray())
 }
 
+function Get-AnalysisConfiguredSolutionMapping {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter(Mandatory)][string]$Source
+    )
+
+    if ($null -eq $Config -or $Config['solutions'] -isnot [array]) {
+        return @()
+    }
+
+    $solution = @(
+        $Config['solutions'] |
+            Where-Object { [string]$_.name -ieq $SolutionName }
+    ) | Select-Object -First 1
+    if ($null -eq $solution -or $solution -isnot [System.Collections.IDictionary] -or
+        $solution['mappings'] -isnot [array]) {
+        return @()
+    }
+
+    $mappings = [System.Collections.Generic.List[object]]::new()
+    for ($index = 0; $index -lt $solution['mappings'].Count; $index++) {
+        $mapping = $solution['mappings'][$index]
+        if ($mapping -isnot [System.Collections.IDictionary]) { continue }
+        $type = [string]$mapping['type']
+        $sourcePath = [string]$mapping['source']
+        $destination = [string]$mapping['destination']
+        if ([string]::IsNullOrWhiteSpace($type) -or
+            [string]::IsNullOrWhiteSpace($sourcePath) -or
+            [string]::IsNullOrWhiteSpace($destination)) {
+            continue
+        }
+        $mappings.Add([pscustomobject]@{
+                Type        = $type
+                Source      = $sourcePath
+                Destination = $destination
+                ConfigPath  = "solutions.$SolutionName.mappings[$index]"
+                SourceName  = $Source
+            })
+    }
+    return @($mappings.ToArray())
+}
+
+function ConvertTo-AnalysisPackagePath {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowEmptyString()][string]$Path = '')
+
+    $normalized = $Path.Replace('\', '/').Trim()
+    while ($normalized.StartsWith('./', [StringComparison]::Ordinal)) {
+        $normalized = $normalized.Substring(2)
+    }
+    return $normalized.Trim('/')
+}
+
+function Test-AnalysisPackageMappingPath {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)]$Mapping
+    )
+
+    $packagePath = ConvertTo-AnalysisPackagePath -Path $Path
+    $destination = ConvertTo-AnalysisPackagePath -Path ([string]$Mapping.Destination)
+    if ([string]::IsNullOrWhiteSpace($packagePath) -or [string]::IsNullOrWhiteSpace($destination)) {
+        return $false
+    }
+    if ([string]$Mapping.Type -ieq 'Folder' -and $destination -notmatch '[*?]') {
+        return $packagePath.StartsWith("$destination/", [StringComparison]::OrdinalIgnoreCase)
+    }
+
+    $pattern = [regex]::Escape($destination).
+        Replace('\*\*', '.*').
+        Replace('\*', '[^/]*').
+        Replace('\?', '[^/]')
+    return [regex]::IsMatch($packagePath, "^$pattern$", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+}
+
+function Get-AnalysisPackagePathToken {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][AllowEmptyString()][string[]]$Paths = @())
+
+    $tokens = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in $Paths) {
+        foreach ($segment in ($path.Replace('\', '/') -split '/')) {
+            if ([string]::IsNullOrWhiteSpace($segment) -or $segment -match '[*?%]') { continue }
+            $token = $segment.Trim('{}')
+            [void]$tokens.Add($token)
+            $stem = [System.IO.Path]::GetFileNameWithoutExtension($token)
+            if (-not [string]::IsNullOrWhiteSpace($stem)) {
+                [void]$tokens.Add($stem.Trim('{}'))
+            }
+        }
+    }
+    return [string[]]@($tokens)
+}
+
+function Get-AnalysisMappedPackageUpdate {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Changes,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Components,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Mappings
+    )
+
+    $mappedFilesByComponent = @{}
+    $unmappedFiles = [System.Collections.Generic.List[object]]::new()
+    $unsupportedItems = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($change in $Changes) {
+        $matchingMappings = @(
+            foreach ($mapping in $Mappings) {
+                if (Test-AnalysisPackageMappingPath -Path ([string]$change.Path) -Mapping $mapping) {
+                    $mapping
+                }
+            }
+        )
+        $uniqueMappings = @(
+            $matchingMappings |
+                Group-Object { "$($_.Type)|$($_.Source)|$($_.Destination)" } |
+                ForEach-Object { $_.Group[0] }
+        )
+        if ($uniqueMappings.Count -eq 0) {
+            $unmappedFiles.Add($change)
+            continue
+        }
+        if ($uniqueMappings.Count -ne 1) {
+            $unmappedFiles.Add($change)
+            $unsupportedItems.Add([pscustomobject]@{
+                    Type       = 'SolutionPackageMapping'
+                    ConfigPath = [string]$uniqueMappings[0].ConfigPath
+                    Name       = [string]$change.Path
+                    Reason     = 'More than one configured solution mapping covers this changed package file.'
+                })
+            continue
+        }
+
+        $mapping = $uniqueMappings[0]
+        $pathTokens = Get-AnalysisPackagePathToken -Paths @(
+            [string]$mapping.Source
+            [string]$mapping.Destination
+            [string]$change.Path
+        )
+        $matchingComponents = @(
+            foreach ($component in $Components) {
+                $componentTokens = @(
+                    [string]$component.Name
+                    ([string]$component.ObjectId).Trim('{}')
+                ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+                if (@($componentTokens | Where-Object { $pathTokens -contains $_ }).Count -gt 0) {
+                    $component
+                }
+            }
+        )
+        if ($matchingComponents.Count -ne 1) {
+            $unmappedFiles.Add($change)
+            $unsupportedItems.Add([pscustomobject]@{
+                    Type       = 'SolutionPackageMapping'
+                    ConfigPath = [string]$mapping.ConfigPath
+                    Name       = [string]$change.Path
+                    Reason     = 'The mapping and package metadata do not identify exactly one existing component.'
+                })
+            continue
+        }
+
+        $component = $matchingComponents[0]
+        $componentKey = "$($component.Type)|$($component.Key)"
+        if (-not $mappedFilesByComponent.ContainsKey($componentKey)) {
+            $mappedFilesByComponent[$componentKey] = [pscustomobject]@{
+                Component = $component
+                Files     = [System.Collections.Generic.List[object]]::new()
+            }
+        }
+        $mappedFilesByComponent[$componentKey].Files.Add($change)
+    }
+
+    $mappedUpdates = @(
+        foreach ($componentKey in @($mappedFilesByComponent.Keys | Sort-Object)) {
+            $mapped = $mappedFilesByComponent[$componentKey]
+            $component = $mapped.Component
+            [pscustomobject]@{
+                TypeId     = [string]$component.Type
+                Name       = Get-AnalysisComponentTypeName -TypeId ([string]$component.Type)
+                Count      = 1
+                Components = @([string]$component.Name)
+                Files      = @($mapped.Files.ToArray())
+                Status     = 'Updated'
+                Comparison = 'The mapping paths identify one existing manifest component for the changed package files.'
+                Reason     = 'This is a package comparison only; the report does not simulate a solution import.'
+            }
+        }
+    )
+
+    $unassessedUpdates = [System.Collections.Generic.List[object]]::new()
+    if ($unmappedFiles.Count -gt 0) {
+        $componentGroups = @($Components | Group-Object Type)
+        if ($componentGroups.Count -eq 0) {
+            $unassessedUpdates.Add([pscustomobject]@{
+                    TypeId     = ''
+                    Name       = 'Unidentified component'
+                    Count      = 0
+                    Components = @()
+                    Files      = @($unmappedFiles.ToArray())
+                    Status     = 'UpdatesNotCompared'
+                    Comparison = 'Changed package files could not be linked to an existing component.'
+                    Reason     = 'The mappings or package metadata do not identify a unique existing component.'
+                })
+        }
+        else {
+            foreach ($typeGroup in $componentGroups) {
+                $unassessedUpdates.Add([pscustomobject]@{
+                        TypeId     = [string]$typeGroup.Name
+                        Name       = Get-AnalysisComponentTypeName -TypeId ([string]$typeGroup.Name)
+                        Count      = $typeGroup.Count
+                        Components = @($typeGroup.Group | ForEach-Object { [string]$_.Name })
+                        Files      = @($unmappedFiles.ToArray())
+                        Status     = 'UpdatesNotCompared'
+                        Comparison = 'Changed package files may belong to one or more listed components; the report cannot identify which component was updated.'
+                        Reason     = 'Changed package files cannot be mapped reliably to these individual root components.'
+                    })
+            }
+        }
+    }
+
+    [pscustomobject]@{
+        MappedUpdates     = $mappedUpdates
+        UnassessedUpdates = @($unassessedUpdates.ToArray())
+        UnsupportedItems  = @($unsupportedItems.ToArray())
+    }
+}
+
 function Get-AnalysisSolutionName {
     [OutputType([object[]])]
     [CmdletBinding()]
@@ -723,6 +958,12 @@ function Get-AnalysisSolutionImpact {
     $codeAppImpacts = [System.Collections.Generic.List[object]]::new()
     $codeAppStatuses = [System.Collections.Generic.List[string]]::new()
     $solutionUnsupportedItems = [System.Collections.Generic.List[object]]::new()
+    $baselineConfiguration = if (-not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+        Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
+    }
+    else {
+        $null
+    }
     $allComponentSummaryRowCount = 0
     foreach ($solutionName in $solutionNames) {
         $baselinePath = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
@@ -738,6 +979,10 @@ function Get-AnalysisSolutionImpact {
         else {
             $null
         }
+        $solutionMappings = @(
+            @(Get-AnalysisConfiguredSolutionMapping -Config $baselineConfiguration -SolutionName $solutionName -Source 'Baseline') +
+            @(Get-AnalysisConfiguredSolutionMapping -Config $CandidateConfiguration -SolutionName $solutionName -Source 'Candidate')
+        )
         $candidateSnapshot = if (Test-Path -LiteralPath $candidatePath -PathType Leaf) {
             Get-AnalysisPackageSnapshot -Path $candidatePath
         }
@@ -754,6 +999,7 @@ function Get-AnalysisSolutionImpact {
         $confirmedFindings = [System.Collections.Generic.List[object]]::new()
         $possibleRisks = [System.Collections.Generic.List[object]]::new()
         $unassessedComponentUpdates = [System.Collections.Generic.List[object]]::new()
+        $mappedComponentUpdates = [System.Collections.Generic.List[object]]::new()
         $componentMappings = [System.Collections.Generic.List[object]]::new()
         $componentSummaryRows = @()
         $liveSolution = Get-DataverseRecord `
@@ -1041,18 +1287,13 @@ function Get-AnalysisSolutionImpact {
                 $componentContentChanges = @($candidateEntryChanges | Where-Object { $_.Path -ine 'solution.xml' })
                 if ($componentContentChanges.Count -gt 0) {
                     $sharedComponents = @(Get-AnalysisSharedComponent -Expected $baselineSnapshot.Components -Actual $candidateSnapshot.Components)
-                    foreach ($typeGroup in @($sharedComponents | Group-Object Type)) {
-                        $unassessedComponentUpdates.Add([pscustomobject]@{
-                                TypeId     = [string]$typeGroup.Name
-                                Name       = Get-AnalysisComponentTypeName -TypeId ([string]$typeGroup.Name)
-                                Count      = $typeGroup.Count
-                                Components = @($typeGroup.Group | ForEach-Object { [string]$_.Name })
-                                Files      = $componentContentChanges
-                                Status     = 'UpdatesNotCompared'
-                                Comparison = 'Changed package files may belong to one or more listed components; the report cannot identify which component was updated.'
-                                Reason     = 'Changed package files cannot be mapped reliably to these individual root components.'
-                            })
-                    }
+                    $packageUpdates = Get-AnalysisMappedPackageUpdate `
+                        -Changes $componentContentChanges `
+                        -Components $sharedComponents `
+                        -Mappings $solutionMappings
+                    $mappedComponentUpdates.AddRange([object[]]$packageUpdates.MappedUpdates)
+                    $unassessedComponentUpdates.AddRange([object[]]$packageUpdates.UnassessedUpdates)
+                    $solutionUnsupportedItems.AddRange([object[]]$packageUpdates.UnsupportedItems)
                 }
             }
         }
@@ -1098,19 +1339,14 @@ function Get-AnalysisSolutionImpact {
                         })
                     $componentContentChanges = @($liveToCandidateEntries | Where-Object { $_.Path -ine 'solution.xml' })
                     if ($componentContentChanges.Count -gt 0) {
-                            $sharedComponents = @(Get-AnalysisSharedComponent -Expected $liveSnapshot.Components -Actual $candidateComponentsForLiveComparison)
-                        foreach ($typeGroup in @($sharedComponents | Group-Object Type)) {
-                            $unassessedComponentUpdates.Add([pscustomobject]@{
-                                    TypeId    = [string]$typeGroup.Name
-                                    Name      = Get-AnalysisComponentTypeName -TypeId ([string]$typeGroup.Name)
-                                    Count     = $typeGroup.Count
-                                    Components = @($typeGroup.Group | ForEach-Object { [string]$_.Name })
-                                    Files     = $componentContentChanges
-                                    Status    = 'UpdatesNotCompared'
-                                    Comparison = 'Changed package files may belong to one or more listed components; the report cannot identify which component was updated.'
-                                    Reason    = 'Changed package files cannot be mapped reliably to these individual root components.'
-                                })
-                        }
+                        $sharedComponents = @(Get-AnalysisSharedComponent -Expected $liveSnapshot.Components -Actual $candidateComponentsForLiveComparison)
+                        $packageUpdates = Get-AnalysisMappedPackageUpdate `
+                            -Changes $componentContentChanges `
+                            -Components $sharedComponents `
+                            -Mappings $solutionMappings
+                        $mappedComponentUpdates.AddRange([object[]]$packageUpdates.MappedUpdates)
+                        $unassessedComponentUpdates.AddRange([object[]]$packageUpdates.UnassessedUpdates)
+                        $solutionUnsupportedItems.AddRange([object[]]$packageUpdates.UnsupportedItems)
                     }
                 }
                 $candidateVersion = $null
@@ -1208,6 +1444,7 @@ function Get-AnalysisSolutionImpact {
                 PossibleRisks           = @($possibleRisks.ToArray())
                 UnsupportedComponentTypes = @($unsupportedComponentTypes)
                 UnassessedComponentUpdates = @($unassessedComponentUpdates.ToArray())
+                MappedComponentUpdates = @($mappedComponentUpdates.ToArray())
                 ComponentMappings      = @($componentMappings.ToArray())
                 ComponentCoverage      = [pscustomobject]@{
                     ManifestRootComponentCount = $manifestComponentMappings.Count

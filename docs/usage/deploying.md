@@ -62,6 +62,8 @@ for the full JSON report. The report has two main sections:
   components, configured data records, settings, environment variables, connection
   references, Power Pages sites, Code App files, and infrastructure plans. Data
   changes show the record identity and changed columns, not the record's other values.
+  Configured lookups are resolved by their configured key; file and image columns are
+  compared by content hash. Neither lookup values nor file or image contents are included.
   Setting values, connection IDs, infrastructure parameter values and raw plan output
   are not shown. Where the target record can be identified, the report links to it in
   Dataverse. New records do not have a target record to link to.
@@ -70,7 +72,9 @@ Check the status and the **Unsupported component types** and **Other configured 
 sections. **Partially assessed** means some items could not be
 compared. **Not assessed** means the report could not compare that area. Neither means
 there were no changes. The report does not simulate a deployment: it cannot always link
-changed package files to a specific component, and it does not run hooks or scripts.
+changed package files to a specific component. Mapping paths and package metadata link
+files to existing components only when that match is unambiguous; other effects remain
+not assessed. The report does not run hooks or scripts.
 Classic Power Pages files are compared, but a deployment profile selected for the
 environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
@@ -95,11 +99,11 @@ fails the run.
 > [!WARNING]
 > **PREVIEW:** Environment Analysis is a preview feature. Results could be incomplete or incorrect. Verify important findings in the target environment before deployment.
 
-> Read-only comparison generated 2026-12-05T10:00:00Z. It does not import solutions or change Dataverse records.
+> Read-only comparison generated 2026-12-05T16:58:33.4348777Z. It does not import solutions or change Dataverse records.
 
 | Last deployed build | Proposed build | Environment drift | Deployment impact |
 |---|---|---|---|
-| Build 100 | Build 200 | **Partially assessed** - 1 confirmed difference; some items could not be checked | **Partially assessed** - 1 possible solution change or issue; 1 configured data change; 0 infrastructure changes |
+| Not recorded | Not available | **Assessed** - 2 confirmed differences | **Partially assessed** - 2 possible solution changes or issues; 3 configured data changes; 0 infrastructure changes |
 
 **How to read this:** the proposed build is the latest successful build for the selected branch. Environment drift shows differences from the last deployed build. Deployment impact estimates what the proposed build may change; it does not simulate a solution import. Review items marked **Partially assessed** or **Not assessed** before deployment.
 
@@ -111,7 +115,8 @@ Differences between the current environment and the last deployed build:
 
 | Finding | What this means | Dataverse record |
 |---|---|---|
-| Solution version differs from last deployment | The installed version 1.0.1.0 differs from the version 1.0.0.0 in the last deployed build. | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=solution&id=00000000-0000-0000-0000-000000000001) |
+| Unmanaged customization | This component has an unmanaged customization in the 'Active' layer. | - |
+| Solution version differs from last deployment | The installed version 1.0.1.0 differs from the version 1.0.0.0 in the last deployed build. | - |
 
 ## Deployment impact
 
@@ -121,7 +126,8 @@ Possible effects of deploying the proposed build to this environment:
 
 | Potential change | What this means |
 |---|---|
-| Component may be added by proposed build | The proposed build may add component 'contoso_widget' (type 1) to this environment. |
+| Component added to proposed build | The proposed build adds component 'new_flow' (type 29) compared with the last deployed build. |
+| Package files differ from last deployed build | The proposed package files differ from the last deployed build. This does not show exactly what an import will change. Files: customizations.xml, solution.xml. |
 
 ### Configuration data
 
@@ -129,11 +135,13 @@ Assessment: **Assessed**. The report shows record identifiers and changed column
 
 | Create | Update | Delete | Deactivate | Not assessed |
 |---:|---:|---:|---:|---:|
-| 1 | 0 | 0 | 0 | 0 |
+| 1 | 1 | 1 | 0 | 0 |
 
 | Change | Table | Record | Changed columns | Found in | Details | Target record |
 |---|---|---|---|---|---|---|
-| Create | contoso_setting | contoso_name=example | contoso_value | Proposed build | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=00000000-0000-0000-0000-000000000002) |
+| Update | contoso_setting | Id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | contoso_value | data/settings | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
+| Create | contoso_setting | Id=candidate-new |  | data/settings | - | - |
+| Delete | contoso_setting | Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb |  | data/settings/deletions | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
 
 ### Environment settings
 
@@ -149,33 +157,35 @@ No environment variable or connection reference values were provided for compari
 
 ### Power Pages sites
 
-Assessment: **Not configured**. Site files are downloaded and compared without making changes. The report lists file paths, but not file contents or site IDs. Deletions listed by a classic site are marked not assessed because the affected records cannot yet be identified.
+Assessment: **Partially assessed**. Site files are downloaded and compared without making changes. The report lists file paths, but not file contents or site IDs. Deletions listed by a classic site are marked not assessed because the affected records cannot yet be identified.
 
 No configured Power Pages site changes were identified.
 
 ### Code Apps
 
-Assessment: **Assessed**. Code App files are compared with the current environment when an export is available; otherwise, they are compared with the last deployed build. The report says which comparison was used.
+Assessment: **Not configured**. Code App files are compared with the current environment when an export is available; otherwise, they are compared with the last deployed build. The report says which comparison was used.
 
-| Change | Package file | Compared with | Details |
-|---|---|---|---|
-| Update | CanvasApps/contoso_widget_CodeAppPackages/app.js | Current environment | This Code App file differs from the comparison package. |
+No Code App file changes were identified.
 
-### Package file changes not linked to specific components
+### Package file changes and component updates
 
-The report can identify components added or removed between builds, but it cannot reliably link changed package files to updates of individual components yet.
+Mapping paths and solution-package metadata can link some changed files to existing components. This compares package contents only; it does not simulate a solution import.
 
-No changed package files need to be linked to an existing component update.
+| Solution | Component type | Components | Changed package files | Assessment |
+|---|---|---|---|---|
+| Example | Workflow (29) | example_flow | customizations.xml | Not assessed |
 
 ### Solution component coverage
 
-The report found 3 component types in Dataverse and 3 component types in solution packages, including types not listed by Dataverse. It matched 2 of 2 components between packages (100%) and compared 1 of them with the current environment (50%). It could not compare 1 of these components with the environment. Matches use the component type and package ID, or the schema name when no ID is available. Components without enough information to match are listed as not compared.
+The report found 3 component types in Dataverse and 3 component types in solution packages, including types not listed by Dataverse. It matched 3 of 3 components between packages (100%) and compared 0 of them with the current environment (0%). It could not compare 3 of these components with the environment. Matches use the component type and package ID, or the schema name when no ID is available. Components without enough information to match are listed as not compared.
 
 When Dataverse can identify a component's table and record name, the report includes a link to that record. If it cannot identify the table, package comparison can still be performed.
 
 | Solution | Found in | Component type | Component | Dataverse table | Record name column | How matched | Comparison with environment | Target record |
 |---|---|---|---|---|---|---|---|---|
-| Example | Proposed build | Canvas App (300) | contoso_widget | canvasapp | name | Matched; Dataverse table identified | Compared with the environment | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=canvasapp&id=00000000-0000-0000-0000-000000000003) |
+| Example | Last deployed build | Workflow (29) | example_flow | Not identified | Not identified | Matched by component type and ID or schema name | Not compared: unsupported component type | - |
+| Example | Proposed build | Workflow (29) | example_flow | Not identified | Not identified | Matched by component type and ID or schema name | Not compared: unsupported component type | - |
+| Example | Proposed build | Workflow (29) | new_flow | Not identified | Not identified | Matched by component type and ID or schema name | Not compared: unsupported component type | - |
 
 ### Unsupported component types
 
@@ -183,7 +193,9 @@ These component types were found in the solution packages but could not be fully
 
 | Solution | Component type | Count | Found in | Why it was not compared |
 |---|---|---:|---|---|
-| Example | Attribute (2) | 1 | Proposed build | Some components do not have IDs that can be matched to the current environment. |
+| Example | Attribute (2) | 1 | Current environment | These components could not be identified well enough to match them to the current environment. |
+| Example | Workflow (29) | 3 | Last deployed build, Proposed build, Current environment | Some package components do not have IDs that can be matched to the current environment. |
+| Example | Workflow (29) | 1 | Current environment, Proposed build | Changed package files may belong to one or more listed components; the report cannot identify which component was updated. |
 
 ### Infrastructure modules
 
@@ -203,7 +215,8 @@ These configured items could not be fully compared. The reason is shown for each
 
 | Type | Configuration path | Configured item | Why it could not be compared |
 |---|---|---|---|
-| Deployment hook | hooks.preDeploy[0] | hooks/pre.ps1 | Hooks can run custom actions. The report does not run or simulate them. |
+| Power Pages code site | solutions.Example.codeSites |  | The proposed code site files could not be inspected. Check the pipeline logs for details. |
+
 
 For more detail, download the JSON report: `environment-analysis-report.json`.
 ```
