@@ -994,8 +994,8 @@ Describe 'Read-only Dataverse environment analysis' {
                 switch ($TableName) {
                     'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
                     'solutioncomponent' { return @() }
-                    'environmentvariabledefinition' { return [pscustomobject]@{ environmentvariabledefinitionid = 'env-definition-id'; schemaname = 'contoso_secret'; defaultvalue = 'running-secret-value'; type = 100000000 } }
-                    'environmentvariablevalue' { return [pscustomobject]@{ environmentvariablevalueid = 'env-value-id'; environmentvariabledefinitionid = 'env-definition-id'; schemaname = 'contoso_secret'; value = 'running-secret-value' } }
+                    'environmentvariabledefinition' { return [pscustomobject]@{ environmentvariabledefinitionid = 'env-definition-id'; schemaname = 'contoso_secret'; defaultvalue = 'candidate-secret-value'; type = 100000000 } }
+                    'environmentvariablevalue' { return [pscustomobject]@{ environmentvariablevalueid = 'env-value-id'; environmentvariabledefinitionid = [pscustomobject]@{ Id = 'env-definition-id'; LogicalName = 'environmentvariabledefinition' }; schemaname = 'contoso_secret'; value = 'running-secret-value' } }
                     'connectionreference' { return [pscustomobject]@{ connectionreferenceid = 'connection-ref-id'; connectionreferencelogicalname = 'contoso_sharedconnection'; connectionid = 'running-connection-id'; connectorid = 'connector-id' } }
                     default { throw "Unexpected read query: $TableName" }
                 }

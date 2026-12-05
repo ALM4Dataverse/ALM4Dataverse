@@ -1,3 +1,13 @@
+function Get-AnalysisRuntimeLookupId {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowNull()][object]$Value)
+
+    if ($null -eq $Value) { return $null }
+    $idField = Get-AnalysisObjectValue -InputObject $Value -Name 'Id'
+    if ($idField.Found) { return $idField.Value }
+    return $Value
+}
+
 function Get-AnalysisRuntimeValueImpact {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Connection)
@@ -27,7 +37,10 @@ function Get-AnalysisRuntimeValueImpact {
             if ($matchingDefinitions.Count -ne 1) { $operation = 'Unassessed'; $reason = "Expected one target environment-variable definition; found $($matchingDefinitions.Count)." }
             else {
                 $definition = $matchingDefinitions[0]
-                $matchingValues = @($values | Where-Object { [string]$_.environmentvariabledefinitionid -ieq [string]$definition.environmentvariabledefinitionid })
+                $definitionId = Get-AnalysisRuntimeLookupId -Value $definition.environmentvariabledefinitionid
+                $matchingValues = @($values | Where-Object {
+                        [string](Get-AnalysisRuntimeLookupId -Value $_.environmentvariabledefinitionid) -ieq [string]$definitionId
+                    })
                 if ($matchingValues.Count -gt 1) { $operation = 'Unassessed'; $reason = 'The target has more than one current value for this environment variable.' }
                 else {
                     $current = if ($matchingValues.Count -eq 1 -and $null -ne $matchingValues[0].value) { [string]$matchingValues[0].value } else { [string]$definition.defaultvalue }
@@ -44,9 +57,7 @@ function Get-AnalysisRuntimeValueImpact {
             $operation = ''; $reason = ''
             if ($matchingReferences.Count -ne 1) { $operation = 'Unassessed'; $reason = "Expected one target connection reference; found $($matchingReferences.Count)." }
             else {
-                $currentConnectionId = $matchingReferences[0].connectionid
-                $connectionIdField = Get-AnalysisObjectValue -InputObject $currentConnectionId -Name 'Id'
-                if ($connectionIdField.Found) { $currentConnectionId = $connectionIdField.Value }
+                $currentConnectionId = Get-AnalysisRuntimeLookupId -Value $matchingReferences[0].connectionid
                 if ([string]$currentConnectionId -cne [string]$connectionReferences[$name]) {
                     $operation = 'Update'
                     $reason = 'The supplied connection reference differs from the current environment connection.'
