@@ -961,6 +961,24 @@ Describe 'Read-only Dataverse environment analysis' {
         $reportText | Should -Not -Match 'baseline app content|candidate app content'
     }
 
+    It 'uses the last deployed package when the solution is not installed' {
+        $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
+        New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
+        New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Mock Get-DataverseRecord { return @() }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.CodeApps.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.CodeApps.Operations.Path | Should -Be 'CanvasApps/example_CodeAppPackages/app.js'
+        $report.DeploymentImpact.CodeApps.Operations.ComparisonBasis | Should -Be 'Last deployed BUILD package'
+        $report.UnsupportedConfiguredComponents.Type | Should -Contain 'CodeApp'
+        $report.UnsupportedConfiguredComponents.Name | Should -Contain 'apps/client'
+        Should -Invoke Export-DataverseSolution -Times 0 -Exactly
+    }
+
     It 'reports configured sites as unassessed when read-only downloads are unavailable' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
 @{
