@@ -1733,6 +1733,145 @@ jobs:
         $second | Should -BeExactly $merged
     }
 
+    It 'preserves COMPARE secrets only for exact branch and environment matches' {
+        $existing = @'
+jobs:
+  compare-quoted-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: 'feature/it''s'
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "FEATURE_HOOK_SECRET": ${{ toJSON(secrets.FEATURE_HOOK_SECRET) }}
+            }
+  compare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: release/1.0
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "RELEASE_HOOK_SECRET": ${{ toJSON(secrets.RELEASE_HOOK_SECRET) }}
+            }
+  compare-removed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: feature/old
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
+              "OLD_HOOK_SECRET": ${{ toJSON(secrets.OLD_HOOK_SECRET) }}
+            }
+'@
+        $generated = @'
+jobs:
+  compare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: release/1.0
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+  compare-quoted-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: 'feature/it''s'
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+  compare-new:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: owner/shared/.github/actions/analyze-environment@stable
+        with:
+          environment-name: TEST
+          branch-name: feature/new
+          secrets-json: >-
+            {
+              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+            }
+'@
+
+        $merged = Merge-SecretJsonInput -ExistingContent $existing -GeneratedContent $generated
+        $mergedLines = [regex]::Split($merged, "`r`n|`n|`r")
+        $mergedBlocks = @(Get-SecretJsonInputBlock -Lines $mergedLines)
+        $secretsByTarget = @{}
+        foreach ($block in $mergedBlocks) {
+            $blockLines = @($mergedLines[$block.StartLine..$block.EndLine])
+            $entries = Get-SecretJsonBlockContent -Lines $blockLines
+            $secretsByTarget["$($block.BranchName)|$($block.EnvironmentName)"] = @($entries.Entries | ForEach-Object Key)
+        }
+
+        $secretsByTarget["feature/it's|TEST"] | Should -Contain 'FEATURE_HOOK_SECRET'
+        $secretsByTarget["feature/it's|TEST"] | Should -Not -Contain 'RELEASE_HOOK_SECRET'
+        $secretsByTarget['release/1.0|TEST'] | Should -Contain 'RELEASE_HOOK_SECRET'
+        $secretsByTarget['release/1.0|TEST'] | Should -Not -Contain 'MAIN_HOOK_SECRET'
+        $secretsByTarget['feature/new|TEST'] | Should -Not -Contain 'OLD_HOOK_SECRET'
+        $merged | Should -Not -Match 'OLD_HOOK_SECRET|feature/old'
+
+        $second = Merge-SecretJsonInput -ExistingContent $merged -GeneratedContent $generated
+        $second | Should -BeExactly $merged
+    }
+
+    It 'does not use legacy secret fallbacks for COMPARE inputs without a source branch' {
+        $existing = @'
+jobs:
+    old-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  branch-name: 'feature/old'
+                  secrets-json: >-
+                      {
+                          "OLD_CUSTOM_SECRET": ${{ toJSON(secrets.OLD_CUSTOM_SECRET) }}
+                      }
+    legacy-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  secrets-json: >-
+                      {
+                          "LEGACY_CUSTOM_SECRET": ${{ toJSON(secrets.LEGACY_CUSTOM_SECRET) }}
+                      }
+'@
+        $generated = @'
+jobs:
+    compare-analysis:
+        steps:
+            - uses: owner/shared/.github/actions/analyze-environment@stable
+              with:
+                  environment-name: TEST
+                  branch-name: ''
+                  secrets-json: >-
+                      {
+                          "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
+                      }
+'@
+
+        $merged = Merge-SecretJsonInput -ExistingContent $existing -GeneratedContent $generated
+        $merged | Should -Not -Match 'OLD_CUSTOM_SECRET|LEGACY_CUSTOM_SECRET'
+    }
+
     It 'treats unreadable existing JSON as verbatim content outside the split' {
         $existing = @'
 jobs:

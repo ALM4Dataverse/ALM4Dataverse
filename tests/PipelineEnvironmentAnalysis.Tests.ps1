@@ -12,8 +12,8 @@ BeforeAll {
 
     function Get-DataverseRecord {
         [CmdletBinding()]
-        param($Connection, $TableName, $Columns, $FilterValues, $InputObject, $MatchOn, $FetchXml)
-        $null = @($Connection, $TableName, $Columns, $FilterValues, $InputObject, $MatchOn, $FetchXml)
+        param($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
+        $null = @($Connection, $TableName, $Columns, $Id, $FilterValues, $InputObject, $MatchOn, $FetchXml)
     }
 
     function Get-TestAttribute {
@@ -715,6 +715,85 @@ Describe 'Read-only Dataverse environment analysis' {
         $data.Counts.Update | Should -Be 1
     }
 
+    It 'reports existing CreateOnly matches as unassessed while retaining new creates' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); deployParameters = @{ createOnly = `$true } }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path $dataPath -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            return @(
+                [pscustomobject]@{ contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'new'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($InputObject.contoso_name -eq 'existing') {
+                        return [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'PartiallyAssessed'
+        $data.Counts.Create | Should -Be 1
+        $data.Counts.Unassessed | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Unassessed').Reason | Should -Match 'CreateOnly attempts to create'
+    }
+
+    It 'uses record IDs when match rules are absent and marks records without IDs unassessed' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; onDelete = 'delete' }) }"
+        $dataPath = Join-Path $script:candidatePath 'data/settings'
+        New-Item -ItemType Directory -Path (Join-Path $dataPath 'deletions') -Force | Out-Null
+        Mock Get-DataverseRecordsFolder {
+            if ($deletions) {
+                return @([pscustomobject]@{ Id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'; contoso_name = 'removed' })
+            }
+            return @(
+                [pscustomobject]@{ Id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; contoso_name = 'existing'; contoso_value = 'candidate' }
+                [pscustomobject]@{ contoso_name = 'missing-id'; contoso_value = 'candidate' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $true } }
+                'solutioncomponent' { return @() }
+                'msdyn_componentlayer' { return @() }
+                'contoso_setting' {
+                    if ($null -eq $Id) { throw 'Expected an ID-based lookup.' }
+                    if ([string]$Id -eq 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa') {
+                        return [pscustomobject]@{ Id = $Id; contoso_name = 'existing'; contoso_value = 'old' }
+                    }
+                    if ([string]$Id -eq 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb') {
+                        return [pscustomobject]@{ Id = $Id; contoso_name = 'removed' }
+                    }
+                    return @()
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $data = (Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json).DeploymentImpact.Data
+        $data.Status | Should -Be 'PartiallyAssessed'
+        $data.Counts.Update | Should -Be 1
+        $data.Counts.Delete | Should -Be 1
+        $data.Counts.Unassessed | Should -Be 1
+        ($data.Operations | Where-Object Operation -eq 'Unassessed').Reason | Should -Match 'no Dataverse ID and no match rules'
+        Should -Invoke Get-DataverseRecord -Times 2 -Exactly -ParameterFilter {
+            $TableName -eq 'contoso_setting' -and $Id -is [guid] -and $null -eq $InputObject -and $null -eq $MatchOn
+        }
+    }
+
     It 'does not execute custom data deletion scripts and reports their records as unassessed' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }); data = @(@{ tableName = 'contoso_setting'; path = 'data/settings'; matchOn = @('contoso_name'); onDelete = { throw 'Deletion hook was executed.' } }) }"
         $dataPath = Join-Path $script:candidatePath 'data/settings'
@@ -941,6 +1020,42 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'compares connection-reference lookup wrappers using their IDs' {
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"running-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = [pscustomobject]@{ Id = 'running-connection-id' }
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            @($report.DeploymentImpact.RuntimeValues.Operations).Count | Should -Be 0
+        }
+        finally {
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
     It 'reports Code App package file updates against the live exported solution' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
@@ -1022,6 +1137,57 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.DeploymentImpact.Sites.Operations.Name | Should -Contain 'classic-portal'
         $report.DeploymentImpact.Sites.Operations.Path | Should -Contain '.portalconfig/manifest.yml'
         $reportText | Should -Not -Match '11111111-1111-1111-1111-111111111111|22222222-2222-2222-2222-222222222222|candidate-code-content|candidate-classic-content|sensitive-deletion-details'
+    }
+
+    It 'marks classic Power Pages deployment profiles unassessed while still comparing site files' {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
+        . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/power-pages.ps1')
+        $config = @{
+            classicPowerPagesSites = @(
+                @{ name = 'profiled-site'; path = 'sites/profiled'; websiteId = '12345678-1234-1234-1234-123456789012'; deploymentProfiles = @{ TEST = 'test'; OTHER = 'other' } }
+                @{ name = 'missing-profile-site'; path = 'sites/missing-profile'; websiteId = '12345678-1234-1234-1234-123456789013'; deploymentProfiles = @{ TEST = 'missing' } }
+            )
+        }
+        $profiledSitePath = Join-Path $script:candidatePath 'sites/profiled'
+        $missingProfileSitePath = Join-Path $script:candidatePath 'sites/missing-profile'
+        New-Item -ItemType Directory -Path (Join-Path $profiledSitePath 'deployment-profiles'), $missingProfileSitePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $profiledSitePath 'index.html') -Value 'candidate-profiled-site'
+        Set-Content -LiteralPath (Join-Path $profiledSitePath 'deployment-profiles/test.deployment.yml') -Value 'test-profile'
+        Set-Content -LiteralPath (Join-Path $missingProfileSitePath 'index.html') -Value 'candidate-missing-profile-site'
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                'solutioncomponent' { return @() }
+                'adx_website' {
+                    return @(
+                        [pscustomobject]@{ adx_websiteid = '22222222-2222-2222-2222-222222222222'; adx_name = 'profiled-site' }
+                        [pscustomobject]@{ adx_websiteid = '33333333-3333-3333-3333-333333333333'; adx_name = 'missing-profile-site' }
+                    )
+                }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        function Export-ClassicPowerPagesSite {
+            param($Site, $EnvironmentUrl)
+            $null = $EnvironmentUrl
+            New-Item -ItemType Directory -Path $Site.Path -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $Site.Path 'index.html') -Value 'running-site'
+        }
+
+        $impact = Get-AnalysisConfiguredSiteImpact `
+            -Config $config `
+            -ArtifactsPath $script:candidatePath `
+            -Connection ([pscustomobject]@{ Id = 'read-only-test-connection' }) `
+            -EnvironmentName TEST `
+            -TemporaryDirectory (Join-Path $TestDrive 'classic-site-comparison')
+
+        $impact.Status | Should -Be 'PartiallyAssessed'
+        $impact.Operations.Path | Should -Contain 'deployment-profiles/test.deployment.yml'
+        $impact.Operations.Path | Should -Contain 'deployment-profiles'
+        @($impact.Operations | Where-Object Operation -eq 'Update').Count | Should -Be 2
+        @($impact.UnsupportedItems | Where-Object { $_.Type -eq 'ClassicPowerPagesSite' }).Count | Should -Be 2
     }
 
     It 'records an unavailable enhanced Power Pages site-table read as unassessed' {

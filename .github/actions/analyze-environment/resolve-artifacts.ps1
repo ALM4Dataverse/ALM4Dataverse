@@ -63,6 +63,52 @@ function Test-BuildRun {
     )
 }
 
+function Get-BuildReleaseIdentity {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object]$Release)
+
+    $body = [string]$Release.body
+    $branch = [regex]::Match($body, '(?im)<!--\s*alm4dataverse-build-branch:(?<value>[^\s]+)\s*-->')
+    $build = [regex]::Match($body, '(?im)^Build:\s*(?<value>[^\r\n]+)\s*$')
+    $commit = [regex]::Match($body, '(?im)^Source commit:\s*(?<value>[0-9a-f]{40})\s*$')
+    $run = [regex]::Match($body, '(?im)^BUILD run:\s*\[(?<value>\d+)\]\s*\(')
+    if (-not $branch.Success -or -not $build.Success -or -not $commit.Success -or -not $run.Success) {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Branch = [System.Uri]::UnescapeDataString($branch.Groups['value'].Value).Trim()
+        RunId = $run.Groups['value'].Value
+    }
+}
+
+function Find-LatestBuildReleaseForBranch {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$BranchName)
+
+    $latestMatch = $null
+    for ($page = 1; $page -le 100; $page++) {
+        $releases = @(Invoke-GitHubGet -Path "releases?per_page=100&page=$page")
+        if ($releases.Count -eq 0) { break }
+        foreach ($release in $releases) {
+            if (-not [bool]$release.prerelease) { continue }
+            $metadata = Get-BuildReleaseIdentity -Release $release
+            if ($null -eq $metadata -or $metadata.Branch -cne $BranchName) { continue }
+
+            $buildRunId = [long]$metadata.RunId
+            if ($null -eq $latestMatch -or $buildRunId -gt $latestMatch.BuildRunId) {
+                $latestMatch = [pscustomobject]@{
+                    Release = $release
+                    Metadata = $metadata
+                    BuildRunId = $buildRunId
+                }
+            }
+        }
+    }
+
+    return $latestMatch
+}
+
 function Get-BuildRun {
     [CmdletBinding()]
     param(
@@ -144,13 +190,11 @@ if ([string]::IsNullOrWhiteSpace($BranchName)) {
     throw 'A source branch is required to select the candidate BUILD.'
 }
 
-$buildWorkflowPath = [System.Uri]::EscapeDataString('BUILD.yml')
-$encodedBranch = [System.Uri]::EscapeDataString($BranchName)
-$candidateResponse = Invoke-GitHubGet -Path "actions/workflows/$buildWorkflowPath/runs?branch=$encodedBranch&status=success&per_page=1"
-$candidateRun = @($candidateResponse.workflow_runs | Where-Object { Test-BuildRun -Run $_ } | Select-Object -First 1)
-if ($candidateRun.Count -eq 0) {
-    throw "No successful BUILD workflow run was found for branch '$BranchName'."
+$candidateRelease = Find-LatestBuildReleaseForBranch -BranchName $BranchName
+if ($null -eq $candidateRelease) {
+    throw "No successful BUILD release was found for source branch '$BranchName'."
 }
+$candidateRun = Get-BuildRun -RunId $candidateRelease.Metadata.RunId
 
 $runRoot = [System.IO.Path]::GetFullPath($OutputRoot)
 $expectedRoot = [System.IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis'))
@@ -161,8 +205,12 @@ $runDirectory = Join-Path $runRoot "run-$([guid]::NewGuid().ToString('N'))"
 $candidateDirectory = Join-Path $runDirectory 'candidate'
 $baselineDirectory = Join-Path $runDirectory 'baseline'
 $null = New-Item -ItemType Directory -Path $runDirectory -Force
-$candidateSource = Expand-BuildArtifact -RunId ([string]$candidateRun[0].id) -Destination $candidateDirectory
+$candidateSource = Expand-BuildArtifact `
+    -RunId ([string]$candidateRun.id) `
+    -Destination $candidateDirectory `
+    -ReleaseTag ([string]$candidateRelease.Release.tag_name)
 
+$buildWorkflowPath = [System.Uri]::EscapeDataString('BUILD.yml')
 $baselineState = 'NoDeploymentRecorded'
 $baselineRunId = ''
 $baselineSource = ''
@@ -211,7 +259,7 @@ if ($null -ne $pointer) {
 
 "candidate_path=$candidateDirectory" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "baseline_path=$(if ($baselineState -eq 'Available') { $baselineDirectory } else { '' })" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
-"candidate_run_id=$($candidateRun[0].id)" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
+"candidate_run_id=$($candidateRun.id)" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "baseline_run_id=$baselineRunId" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "candidate_source=$candidateSource" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8
 "baseline_source=$baselineSource" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Append -Encoding utf8

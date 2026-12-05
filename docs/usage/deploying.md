@@ -71,6 +71,8 @@ sections. **Partially assessed** means some items could not be
 compared. **Not assessed** means the report could not compare that area. Neither means
 there were no changes. The report does not simulate a deployment: it cannot always link
 changed package files to a specific component, and it does not run hooks or scripts.
+Classic Power Pages files are compared, but a deployment profile selected for the
+environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
 plans. Terraform planning can read remote state and run configured providers and data
 sources, and may briefly acquire its normal state lock. Only use it with trusted

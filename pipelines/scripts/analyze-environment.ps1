@@ -304,6 +304,7 @@ try {
         -Config $candidateConfiguration `
         -ArtifactsPath $CandidateArtifactsPath `
         -Connection $connection `
+        -EnvironmentName $EnvironmentName `
         -TemporaryDirectory $temporaryDirectory
     $unsupportedConfiguredComponents.AddRange([object[]]$siteImpact.UnsupportedItems)
 

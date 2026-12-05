@@ -4,6 +4,7 @@ function Get-AnalysisConfiguredSiteImpact {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][string]$ArtifactsPath,
         [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$EnvironmentName,
         [Parameter(Mandatory)][string]$TemporaryDirectory
     )
 
@@ -42,6 +43,7 @@ function Get-AnalysisConfiguredSiteImpact {
                         SiteName = [string]$site.Name
                         CandidatePath = [string]$site.Path
                         ModelVersion = [int]$site.ModelVersion
+                        DeploymentProfiles = $site.DeploymentProfiles
                     })
             }
         }
@@ -129,6 +131,53 @@ function Get-AnalysisConfiguredSiteImpact {
             $operations.Add([pscustomobject]@{ Type=$type; Name=$site.SiteName; Operation='Unassessed'; Path=''; Reason=$reason })
             $unsupported.Add([pscustomobject]@{ Type=$type; ConfigPath=$site.ConfigPath; Name=$site.SiteName; Reason=$reason })
             continue
+        }
+
+        if (-not $isCodeSite) {
+            $deploymentSite = [pscustomobject]@{
+                Name = [string]$site.SiteName
+                DeploymentProfiles = $site.DeploymentProfiles
+            }
+            try {
+                $selectedProfile = Resolve-ClassicPowerPagesDeploymentProfile `
+                    -Site $deploymentSite `
+                    -EnvironmentName $EnvironmentName `
+                    -SiteRoot $site.CandidatePath
+                if (-not [string]::IsNullOrWhiteSpace([string]$selectedProfile)) {
+                    $reason = 'The target-specific deployment profile can change deployment-time values that are not included in the file comparison.'
+                    $operations.Add([pscustomobject]@{
+                            Type = $type
+                            Name = [string]$site.SiteName
+                            Operation = 'Unassessed'
+                            Path = "deployment-profiles/$selectedProfile.deployment.yml"
+                            Reason = $reason
+                        })
+                    $unsupported.Add([pscustomobject]@{
+                            Type = $type
+                            ConfigPath = "$($site.ConfigPath).deploymentProfiles"
+                            Name = [string]$site.SiteName
+                            Reason = $reason
+                        })
+                }
+            }
+            catch {
+                $exceptionType = $_.Exception.GetType().Name
+                $reason = 'The target-specific deployment profile could not be resolved, so its deployment-time effects were not assessed.'
+                Write-Warning "Unable to resolve the deployment profile for classic Power Pages site '$($site.SiteName)' ($exceptionType); recording it as unassessed."
+                $operations.Add([pscustomobject]@{
+                        Type = $type
+                        Name = [string]$site.SiteName
+                        Operation = 'Unassessed'
+                        Path = 'deployment-profiles'
+                        Reason = $reason
+                    })
+                $unsupported.Add([pscustomobject]@{
+                        Type = $type
+                        ConfigPath = "$($site.ConfigPath).deploymentProfiles"
+                        Name = [string]$site.SiteName
+                        Reason = $reason
+                    })
+            }
         }
 
         $livePath = Join-Path $TemporaryDirectory "site-$siteIndex"

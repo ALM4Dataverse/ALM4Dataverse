@@ -146,7 +146,31 @@ function Save-AzDoBuildArtifact {
         -OutFile $archivePath
     Expand-Archive -LiteralPath $archivePath -DestinationPath $Destination -Force
     Remove-Item -LiteralPath $archivePath -Force
-    if (-not (Test-Path -LiteralPath (Join-Path $Destination 'alm-config.psd1') -PathType Leaf)) {
+
+    $configurationPath = Join-Path $Destination 'alm-config.psd1'
+    $wrappedArtifactDirectory = Join-Path $Destination 'artifacts'
+    $wrappedConfigurationPath = Join-Path $wrappedArtifactDirectory 'alm-config.psd1'
+    if (-not (Test-Path -LiteralPath $configurationPath -PathType Leaf) -and
+        (Test-Path -LiteralPath $wrappedConfigurationPath -PathType Leaf)) {
+        $stagingDirectory = Join-Path $Destination ".artifact-wrapper-$([guid]::NewGuid().ToString('N'))"
+        Move-Item -LiteralPath $wrappedArtifactDirectory -Destination $stagingDirectory
+        try {
+            foreach ($item in Get-ChildItem -LiteralPath $stagingDirectory -Force) {
+                $destinationPath = Join-Path $Destination $item.Name
+                if (Test-Path -LiteralPath $destinationPath) {
+                    throw "Azure DevOps build '$BuildId' artifact contains conflicting root and artifacts/ paths."
+                }
+                Move-Item -LiteralPath $item.FullName -Destination $Destination
+            }
+        }
+        finally {
+            if (Test-Path -LiteralPath $stagingDirectory -PathType Container) {
+                Remove-Item -LiteralPath $stagingDirectory -Recurse -Force
+            }
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $configurationPath -PathType Leaf)) {
         throw "Azure DevOps build '$BuildId' artifact does not contain alm-config.psd1 at its root."
     }
 }

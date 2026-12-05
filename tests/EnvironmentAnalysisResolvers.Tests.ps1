@@ -17,7 +17,10 @@ BeforeAll {
     }
 
     function Write-ResolverArtifact {
-        param([Parameter(Mandatory)][string]$Path)
+        param(
+            [Parameter(Mandatory)][string]$Path,
+            [switch]$WrapInArtifactsDirectory
+        )
 
         $parent = Split-Path -Parent $Path
         if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
@@ -26,13 +29,24 @@ BeforeAll {
         $file = [System.IO.File]::Open($Path, [System.IO.FileMode]::Create)
         $archive = [System.IO.Compression.ZipArchive]::new($file, [System.IO.Compression.ZipArchiveMode]::Create)
         try {
-            $entry = $archive.CreateEntry('alm-config.psd1')
+            $entryName = if ($WrapInArtifactsDirectory) { 'artifacts/alm-config.psd1' } else { 'alm-config.psd1' }
+            $entry = $archive.CreateEntry($entryName)
             $writer = [System.IO.StreamWriter]::new($entry.Open())
             try {
                 $writer.Write("@{ solutions = @(@{ name = 'Example' }) }")
             }
             finally {
                 $writer.Dispose()
+            }
+            if ($WrapInArtifactsDirectory) {
+                $nestedEntry = $archive.CreateEntry('artifacts/artifacts/nested.txt')
+                $nestedWriter = [System.IO.StreamWriter]::new($nestedEntry.Open())
+                try {
+                    $nestedWriter.Write('nested artifact content')
+                }
+                finally {
+                    $nestedWriter.Dispose()
+                }
             }
         }
         finally {
@@ -45,6 +59,25 @@ BeforeAll {
         param([Parameter(Mandatory)][string]$Path)
         $null = New-Item -ItemType Directory -Path $Path -Force
         Set-Content -LiteralPath (Join-Path $Path 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }) }"
+    }
+
+    function New-ResolverBuildRelease {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute(
+            'PSUseShouldProcessForStateChangingFunctions',
+            '',
+            Justification = 'Creates an in-memory test fixture without external side effects.'
+        )]
+        param(
+            [Parameter(Mandatory)][string]$BranchName,
+            [Parameter(Mandatory)][string]$RunId
+        )
+
+        $encodedBranch = [System.Uri]::EscapeDataString($BranchName)
+        return [pscustomobject]@{
+            tag_name = "release-$RunId"
+            prerelease = $true
+            body = "<!-- alm4dataverse-build-branch:$encodedBranch -->`nBuild: Example`nSource commit: $('b' * 40)`nBUILD run: [$RunId](https://github.com/example/application/actions/runs/$RunId)"
+        }
     }
 
     function Initialize-AzDoRepositoryFixture {
@@ -94,17 +127,11 @@ Describe 'GitHub environment analysis artifact resolver' {
         $env:GITHUB_OUTPUT = Join-Path $TestDrive 'github-analysis.outputs'
         $global:githubPointerMode = 'tag'
         $global:githubCandidateRuns = $true
+        $global:githubCandidateBranch = 'main'
+        $global:githubCandidateRunId = '200'
         $global:githubBaselineArtifactExpired = $true
         $global:githubBaselineRunMissing = $false
         Mock Invoke-RestMethod {
-            $candidate = [pscustomobject]@{
-                id = 200
-                path = '.github/workflows/BUILD.yml'
-                status = 'completed'
-                conclusion = 'success'
-                head_sha = ('b' * 40)
-                head_branch = 'main'
-            }
             if ($Uri -match '/git/ref/tags/' -and $global:githubPointerMode -eq 'missing') {
                 return $null
             }
@@ -116,6 +143,28 @@ Describe 'GitHub environment analysis artifact resolver' {
             }
             if ($Uri -match '/git/tags/') {
                 return @{ message = "Deployment pointer`nBUILD run: 100`nRelease tag: release-1"; object = @{ type = 'commit'; sha = ('a' * 40) } }
+            }
+            if ($Uri -match '/releases\?') {
+                if (-not $global:githubCandidateRuns) { return @() }
+                if ($Uri -match 'page=1$') {
+                    return @(
+                        (New-ResolverBuildRelease -BranchName 'other' -RunId '300')
+                        (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId '199')
+                        (New-ResolverBuildRelease -BranchName $global:githubCandidateBranch -RunId $global:githubCandidateRunId)
+                    )
+                }
+                return @()
+            }
+            if ($Uri -match '/actions/runs/(200|201|199|300)$') {
+                $runId = [regex]::Match($Uri, '/actions/runs/(?<id>\d+)$').Groups['id'].Value
+                return [pscustomobject]@{
+                    id = [long]$runId
+                    path = '.github/workflows/BUILD.yml'
+                    status = 'completed'
+                    conclusion = 'success'
+                    head_sha = ('b' * 40)
+                    head_branch = 'main'
+                }
             }
             if ($Uri -match 'head_sha=') {
                 $baseline = [pscustomobject]@{
@@ -134,9 +183,6 @@ Describe 'GitHub environment analysis artifact resolver' {
                     id = 100; path = '.github/workflows/BUILD.yml'; status = 'completed'
                     conclusion = 'success'; head_sha = ('a' * 40); head_branch = 'main'
                 }
-            }
-            if ($Uri -match '/actions/workflows/' -and $Uri -match 'branch=') {
-                return @{ workflow_runs = $(if ($global:githubCandidateRuns) { @($candidate) } else { @() }) }
             }
             return @()
         }
@@ -164,7 +210,7 @@ Describe 'GitHub environment analysis artifact resolver' {
         foreach ($name in $script:savedResolverEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($name, $script:savedResolverEnvironment[$name])
         }
-        Remove-Variable -Name githubPointerMode, githubCandidateRuns, githubBaselineArtifactExpired -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name githubPointerMode, githubCandidateRuns, githubCandidateBranch, githubCandidateRunId, githubBaselineArtifactExpired -Scope Global -ErrorAction SilentlyContinue
         Remove-Variable -Name githubBaselineRunMissing -Scope Global -ErrorAction SilentlyContinue
     }
 
@@ -183,8 +229,16 @@ Describe 'GitHub environment analysis artifact resolver' {
         $outputs | Should -Contain 'baseline_source=ReleaseAsset'
         $outputs | Should -Contain 'baseline_state=Available'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
-            $Uri -match '/actions/workflows/BUILD\.yml/runs\?' -and $Uri -match 'branch='
+            $Uri -match '/releases\?' -and $Uri -match 'page=1$'
         }
+    }
+
+    It 'selects the candidate using the encoded source-branch metadata in BUILD releases' {
+        $global:githubCandidateBranch = 'feature/analysis'
+        $global:githubCandidateRunId = '201'
+        & $script:githubResolver -EnvironmentName TEST -BranchName 'feature/analysis' -OutputRoot (Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis')
+
+        (Get-Content -LiteralPath $env:GITHUB_OUTPUT) | Should -Contain 'candidate_run_id=201'
     }
 
     It 'uses the retained Release asset when the deployed BUILD run was deleted' {
@@ -215,7 +269,7 @@ Describe 'GitHub environment analysis artifact resolver' {
     It 'rejects a branch without a successful candidate BUILD' {
         $global:githubCandidateRuns = $false
         { & $script:githubResolver -EnvironmentName TEST -BranchName main -OutputRoot (Join-Path $env:RUNNER_TEMP 'alm4dataverse-environment-analysis') } |
-            Should -Throw '*No successful BUILD workflow run*'
+            Should -Throw '*No successful BUILD release*'
     }
 }
 
@@ -233,6 +287,7 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         $global:azdoPointerMode = 'tag'
         $global:azdoCandidateRuns = $true
         $global:azdoArtifactResponseMode = 'collection'
+        $global:azdoArtifactArchiveWrapped = $false
         $global:azdoDuplicateLegacyBuilds = $false
         Mock Invoke-RestMethod {
             if ($Uri -match '/build/definitions\?') {
@@ -258,7 +313,7 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         }
         Mock Invoke-WebRequest {
             if (-not [string]::IsNullOrWhiteSpace($OutFile)) {
-                Write-ResolverArtifact -Path $OutFile
+                Write-ResolverArtifact -Path $OutFile -WrapInArtifactsDirectory:$global:azdoArtifactArchiveWrapped
                 return
             }
             if ($Uri -match '/build/builds\?') {
@@ -285,7 +340,7 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         foreach ($name in $script:savedResolverEnvironment.Keys) {
             [Environment]::SetEnvironmentVariable($name, $script:savedResolverEnvironment[$name])
         }
-        Remove-Variable -Name azdoPointerMode, azdoCandidateRuns, azdoArtifactResponseMode, azdoDuplicateLegacyBuilds, azdoFixtureCommit -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name azdoPointerMode, azdoCandidateRuns, azdoArtifactResponseMode, azdoArtifactArchiveWrapped, azdoDuplicateLegacyBuilds, azdoFixtureCommit -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'downloads the latest successful candidate and the annotated deployed BUILD' {
@@ -320,6 +375,19 @@ Describe 'Azure DevOps environment analysis artifact resolver' {
         & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo
 
         Test-Path -LiteralPath (Join-Path $outputRoot 'candidate/alm-config.psd1') | Should -BeTrue
+    }
+
+    It 'normalizes Azure DevOps ZIPs that wrap files in an artifacts directory' {
+        $global:azdoPointerMode = 'missing'
+        $global:azdoArtifactArchiveWrapped = $true
+        $repo = Join-Path $TestDrive "app-repo-$([guid]::NewGuid().ToString('N'))"
+        Initialize-AzDoRepositoryFixture -Path $repo -PointerMode 'missing'
+        $outputRoot = Join-Path $env:AGENT_TEMPDIRECTORY 'environment-analysis-205-Job_1'
+
+        & $script:azdoResolver -BuildPipelineName 'Example - BUILD' -BranchName main -EnvironmentName TEST -OutputRoot $outputRoot -RepositoryPath $repo
+
+        Test-Path -LiteralPath (Join-Path $outputRoot 'candidate/alm-config.psd1') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $outputRoot 'candidate/artifacts/nested.txt') | Should -BeTrue
     }
 
     It 'resolves legacy source-commit pointers through paged successful BUILD results' {

@@ -819,9 +819,10 @@ function Get-SecretJsonInputBlock {
         Locates secrets-json inputs without evaluating their GitHub expressions.
     .DESCRIPTION
         Returns zero-based inclusive StartLine/EndLine, KeyIndent and the nearest
-        preceding environment-name. Block scalars end at the next nonblank line of
-        equal/lower indentation. This recognizes generated workflow layout, not
-        arbitrary YAML structure; no matching inputs produces no records.
+        preceding environment-name and branch-name within the same job. Block scalars
+        end at the next nonblank line of equal/lower indentation. This recognizes
+        generated workflow layout, not arbitrary YAML structure; no matching inputs
+        produces no records.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines)
@@ -854,12 +855,57 @@ function Get-SecretJsonInputBlock {
         }
 
         $environmentName = ''
-        for ($previousIndex = $lineIndex - 1; $previousIndex -ge 0; $previousIndex--) {
-            $environmentMatch = [regex]::Match($Lines[$previousIndex], '^[\t ]*environment-name:[\t ]*(?<value>.*?)[\t ]*(?:#.*)?$')
-            if ($environmentMatch.Success) {
-                $environmentName = $environmentMatch.Groups['value'].Value.Trim().Trim("'").Trim('"')
+        $branchName = ''
+        $environmentNameFound = $false
+        $branchNameFound = $false
+        $jobIndent = -1
+        for ($searchIndex = $lineIndex - 1; $searchIndex -ge 0; $searchIndex--) {
+            if ($Lines[$searchIndex] -match '^[\t ]*jobs:[\t ]*(?:#.*)?$') {
+                $jobsIndent = [regex]::Match($Lines[$searchIndex], '^[\t ]*').Length
+                for ($candidateIndex = $searchIndex + 1; $candidateIndex -lt $lineIndex; $candidateIndex++) {
+                    if ([string]::IsNullOrWhiteSpace($Lines[$candidateIndex]) -or $Lines[$candidateIndex].TrimStart().StartsWith('#')) {
+                        continue
+                    }
+                    $candidateIndent = [regex]::Match($Lines[$candidateIndex], '^[\t ]*').Length
+                    if ($candidateIndent -le $jobsIndent) { continue }
+                    if ($Lines[$candidateIndex].TrimStart() -match '^[^ \t#][^:]*:\s*(?:#.*)?$') {
+                        $jobIndent = $candidateIndent
+                        break
+                    }
+                }
                 break
             }
+        }
+        $unquoteWorkflowValue = {
+            param([string]$Value)
+            $Value = $Value.Trim()
+            if ($Value.Length -ge 2 -and $Value[0] -eq "'" -and $Value[-1] -eq "'") {
+                return $Value.Substring(1, $Value.Length - 2).Replace("''", "'")
+            }
+            if ($Value.Length -ge 2 -and $Value[0] -eq '"' -and $Value[-1] -eq '"') {
+                return $Value.Substring(1, $Value.Length - 2)
+            }
+            return $Value
+        }
+        for ($previousIndex = $lineIndex - 1; $previousIndex -ge 0; $previousIndex--) {
+            $environmentMatch = [regex]::Match($Lines[$previousIndex], '^[\t ]*environment-name:[\t ]*(?<value>.*?)\s*$')
+            if ($environmentMatch.Success -and -not $environmentNameFound) {
+                $environmentName = & $unquoteWorkflowValue $environmentMatch.Groups['value'].Value
+                $environmentNameFound = $true
+            }
+            $branchMatch = [regex]::Match($Lines[$previousIndex], '^[\t ]*branch-name:[\t ]*(?<value>.*?)\s*$')
+            if ($branchMatch.Success -and -not $branchNameFound) {
+                $branchName = & $unquoteWorkflowValue $branchMatch.Groups['value'].Value
+                $branchNameFound = $true
+            }
+            $previousIndent = [regex]::Match($Lines[$previousIndex], '^[\t ]*').Length
+            $isJobBoundary = if ($jobIndent -ge 0) {
+                $previousIndent -eq $jobIndent -and $Lines[$previousIndex].TrimStart() -match '^[^ \t#][^:]*:\s*(?:#.*)?$'
+            }
+            else {
+                $Lines[$previousIndex] -match '^ {2}[^ \t#][^:]*:\s*(?:#.*)?$'
+            }
+            if ($isJobBoundary) { break }
         }
 
         $blocks.Add([pscustomobject]@{
@@ -867,6 +913,8 @@ function Get-SecretJsonInputBlock {
             EndLine         = $endLine
             KeyIndent       = $keyIndent
             EnvironmentName = $environmentName
+            BranchName      = $branchName
+            HasBranchName   = $branchNameFound
         })
         $lineIndex = $endLine
     }
@@ -946,7 +994,9 @@ function Merge-SecretJsonInput {
     .SYNOPSIS
         Carries existing secrets-json inputs into regenerated workflow text.
     .DESCRIPTION
-        Matches environment names first, then eligible positional fallbacks. A single
+        COMPARE inputs require an exact branch-name and environment-name match and
+        never use positional or split fallbacks. Other generated workflows match
+        environment names first, then eligible positional fallbacks. A single
         existing block in a multi-block generated layout is the pre-split BUILD job,
         so its custom entries are replicated into every generated job. Regenerated
         keys always win; existing-only entries are appended at key level without
@@ -973,6 +1023,10 @@ function Merge-SecretJsonInput {
     if ($existingBlocks.Count -eq 0 -or $generatedBlocks.Count -eq 0) {
         return $GeneratedContent
     }
+    $hasBranchScopedBlocks = @(
+        $existingBlocks | Where-Object HasBranchName
+        $generatedBlocks | Where-Object HasBranchName
+    ).Count -gt 0
 
     $replacements = New-Object System.Collections.Generic.List[object]
     $allGeneratedKeys = @()
@@ -989,26 +1043,42 @@ function Merge-SecretJsonInput {
         $existingBlock = $null
         $splitReplication = $false
 
-        if (-not [string]::IsNullOrWhiteSpace($generatedBlock.EnvironmentName)) {
+        if ($generatedBlock.HasBranchName) {
+            if (-not [string]::IsNullOrWhiteSpace($generatedBlock.BranchName) -and
+                -not [string]::IsNullOrWhiteSpace($generatedBlock.EnvironmentName)) {
+                foreach ($candidate in $existingBlocks) {
+                    if ($candidate.HasBranchName -and
+                        $candidate.BranchName -ceq $generatedBlock.BranchName -and
+                        $candidate.EnvironmentName -ieq $generatedBlock.EnvironmentName) {
+                        $existingBlock = $candidate
+                        break
+                    }
+                }
+            }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($generatedBlock.EnvironmentName)) {
             foreach ($candidate in $existingBlocks) {
-                if ($candidate.EnvironmentName -ieq $generatedBlock.EnvironmentName) {
+                if (-not $candidate.HasBranchName -and
+                    $candidate.EnvironmentName -ieq $generatedBlock.EnvironmentName) {
                     $existingBlock = $candidate
                     break
                 }
             }
         }
 
-        if ($null -eq $existingBlock -and $existingBlocks.Count -eq $generatedBlocks.Count) {
-            $existingBlock = $existingBlocks[$blockIndex]
-        }
-        elseif ($null -eq $existingBlock -and [string]::IsNullOrWhiteSpace($generatedBlock.EnvironmentName) -and $blockIndex -lt $existingBlocks.Count) {
-            $existingBlock = $existingBlocks[$blockIndex]
-        }
-        elseif ($null -eq $existingBlock -and $existingBlocks.Count -eq 1 -and $generatedBlocks.Count -gt 1) {
-            # A single existing block predates the branch-aware BUILD split: its
-            # custom entries belong to every generated job.
-            $existingBlock = $existingBlocks[0]
-            $splitReplication = $true
+        if ($null -eq $existingBlock -and -not $hasBranchScopedBlocks) {
+            if ($existingBlocks.Count -eq $generatedBlocks.Count) {
+                $existingBlock = $existingBlocks[$blockIndex]
+            }
+            elseif ([string]::IsNullOrWhiteSpace($generatedBlock.EnvironmentName) -and $blockIndex -lt $existingBlocks.Count) {
+                $existingBlock = $existingBlocks[$blockIndex]
+            }
+            elseif ($existingBlocks.Count -eq 1 -and $generatedBlocks.Count -gt 1) {
+                # A single existing block predates the branch-aware BUILD split: its
+                # custom entries belong to every generated job.
+                $existingBlock = $existingBlocks[0]
+                $splitReplication = $true
+            }
         }
 
         if ($null -eq $existingBlock) {

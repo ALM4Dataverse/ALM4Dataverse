@@ -43,7 +43,15 @@ function Get-AnalysisRuntimeValueImpact {
             $matchingReferences = @($targets | Where-Object { [string]$_.connectionreferencelogicalname -ieq [string]$name })
             $operation = ''; $reason = ''
             if ($matchingReferences.Count -ne 1) { $operation = 'Unassessed'; $reason = "Expected one target connection reference; found $($matchingReferences.Count)." }
-            elseif ([string]$matchingReferences[0].connectionid -cne [string]$connectionReferences[$name]) { $operation = 'Update'; $reason = 'The supplied connection reference differs from the current environment connection.' }
+            else {
+                $currentConnectionId = $matchingReferences[0].connectionid
+                $connectionIdField = Get-AnalysisRecordField -Record $currentConnectionId -Name 'Id'
+                if ($connectionIdField.Found) { $currentConnectionId = $connectionIdField.Value }
+                if ([string]$currentConnectionId -cne [string]$connectionReferences[$name]) {
+                    $operation = 'Update'
+                    $reason = 'The supplied connection reference differs from the current environment connection.'
+                }
+            }
             if ($operation) { $operations.Add([pscustomobject]@{ Type='ConnectionReference'; Name=[string]$name; Operation=$operation; ValuesOmitted=$true; Reason=$reason }) }
         }
     }

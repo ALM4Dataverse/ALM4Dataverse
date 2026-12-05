@@ -97,6 +97,28 @@ function Get-AnalysisDataRecordIdentity {
     return "$($Entry.TableName) record $Index"
 }
 
+function Get-AnalysisDataRecordLookup {
+    [OutputType([System.Collections.Hashtable])]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Record,
+        [Parameter()][AllowNull()]$MatchOn
+    )
+
+    $matchRules = @()
+    if ($null -ne $MatchOn) { $matchRules = @($MatchOn) }
+    if ($matchRules.Count -gt 0) {
+        return @{ InputObject = $Record; MatchOn = $MatchOn }
+    }
+
+    $idField = Get-AnalysisRecordField -Record $Record -Name 'Id'
+    $recordId = [guid]::Empty
+    if (-not $idField.Found -or -not [guid]::TryParse([string]$idField.Value, [ref]$recordId)) {
+        return $null
+    }
+    return @{ Id = $recordId }
+}
+
 function Get-AnalysisChangedDataColumn {
     [OutputType([object[]])]
     [CmdletBinding()]
@@ -264,14 +286,25 @@ function Get-AnalysisDataImpact {
         else {
             for ($index = 0; $index -lt $candidateRecords.Count; $index++) {
                 $record = $candidateRecords[$index]
-                $query = @{
-                    Connection  = $Connection
-                    TableName   = $entry.TableName
-                    InputObject = $record
-                }
-                if ($null -ne $deployMatchOn) { $query['MatchOn'] = $deployMatchOn }
-                $targetMatches = @(Get-DataverseRecord @query)
                 $recordIdentity = Get-AnalysisDataRecordIdentity -Record $record -Entry $entry -Index ($index + 1) -MatchOn $deployMatchOn
+                $lookupParameters = Get-AnalysisDataRecordLookup -Record $record -MatchOn $deployMatchOn
+                if ($null -eq $lookupParameters) {
+                    $operations.Add([pscustomobject]@{
+                            Operation      = 'Unassessed'
+                            Table          = $entry.TableName
+                            Record          = $recordIdentity
+                            Source          = $entry.Path
+                            ChangedColumns  = @()
+                            Reason          = 'This record has no Dataverse ID and no match rules, so the target record cannot be resolved safely.'
+                        })
+                    continue
+                }
+                $query = @{
+                    Connection = $Connection
+                    TableName  = $entry.TableName
+                }
+                foreach ($key in $lookupParameters.Keys) { $query[$key] = $lookupParameters[$key] }
+                $targetMatches = @(Get-DataverseRecord @query)
                 if ($targetMatches.Count -gt 1) {
                     $operations.Add([pscustomobject]@{
                             Operation      = 'Unassessed'
@@ -297,7 +330,18 @@ function Get-AnalysisDataImpact {
                     continue
                 }
 
-                if ($noUpdate -or $createOnly) {
+                if ($createOnly) {
+                    $operations.Add([pscustomobject]@{
+                            Operation      = 'Unassessed'
+                            Table          = $entry.TableName
+                            Record          = $recordIdentity
+                            Source          = $entry.Path
+                            ChangedColumns  = @()
+                            Reason          = 'CreateOnly attempts to create a record even when a match exists, so the result cannot be predicted safely.'
+                        })
+                    continue
+                }
+                if ($noUpdate) {
                     continue
                 }
                 if ($lookupColumns.Count -gt 0) {
@@ -360,14 +404,25 @@ function Get-AnalysisDataImpact {
 
         for ($index = 0; $index -lt $deletionRecords.Count; $index++) {
             $record = $deletionRecords[$index]
-            $query = @{
-                Connection  = $Connection
-                TableName   = $entry.TableName
-                InputObject = $record
-            }
-            if ($null -ne $deleteMatchOn) { $query['MatchOn'] = $deleteMatchOn }
-            $targetMatches = @(Get-DataverseRecord @query)
             $recordIdentity = Get-AnalysisDataRecordIdentity -Record $record -Entry $entry -Index ($index + 1) -MatchOn $deleteMatchOn
+            $lookupParameters = Get-AnalysisDataRecordLookup -Record $record -MatchOn $deleteMatchOn
+            if ($null -eq $lookupParameters) {
+                $operations.Add([pscustomobject]@{
+                        Operation      = 'Unassessed'
+                        Table          = $entry.TableName
+                        Record          = $recordIdentity
+                        Source          = "$($entry.Path)/deletions"
+                        ChangedColumns  = @()
+                        Reason          = 'This deletion record has no Dataverse ID and no match rules, so the target record cannot be resolved safely.'
+                    })
+                continue
+            }
+            $query = @{
+                Connection = $Connection
+                TableName  = $entry.TableName
+            }
+            foreach ($key in $lookupParameters.Keys) { $query[$key] = $lookupParameters[$key] }
+            $targetMatches = @(Get-DataverseRecord @query)
             if ($targetMatches.Count -gt 1) {
                 $operations.Add([pscustomobject]@{
                         Operation      = 'Unassessed'
