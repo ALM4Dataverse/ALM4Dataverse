@@ -93,9 +93,11 @@ stages:
                       PowerPlatformSPN: '${{ parameters.environmentName }}'
 
                 - pwsh: |
+                    $buildPipelineName = ConvertFrom-Json -InputObject $env:ALM4DATAVERSE_BUILD_PIPELINE_NAME
+                    $targetBranch = ConvertFrom-Json -InputObject $env:ALM4DATAVERSE_TARGET_BRANCH
                     & "$(Pipeline.Workspace)/s/ALM4Dataverse/pipelines/scripts/resolve-azdo-environment-analysis.ps1" `
-                      -BuildPipelineName $env:ALM4DATAVERSE_BUILD_PIPELINE_NAME `
-                      -BranchName $env:ALM4DATAVERSE_TARGET_BRANCH `
+                      -BuildPipelineName $buildPipelineName `
+                      -BranchName $targetBranch `
                       -EnvironmentName '${{ parameters.environmentName }}' `
                       -OutputRoot "$(Agent.TempDirectory)/environment-analysis-$(Build.BuildId)-$(System.JobId)" `
                       -RepositoryPath "$(Pipeline.Workspace)/s/application"

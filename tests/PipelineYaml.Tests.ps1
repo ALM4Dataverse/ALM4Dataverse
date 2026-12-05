@@ -57,8 +57,10 @@ Describe 'Workflow and pipeline YAML validation' {
     It 'passes BUILD names and target branches through safely serialized environment values' {
         $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
 
-        $azureTemplate | Should -Match 'BuildPipelineName \$env:ALM4DATAVERSE_BUILD_PIPELINE_NAME'
-        $azureTemplate | Should -Match 'BranchName \$env:ALM4DATAVERSE_TARGET_BRANCH'
+        $azureTemplate | Should -Match '\$buildPipelineName = ConvertFrom-Json -InputObject \$env:ALM4DATAVERSE_BUILD_PIPELINE_NAME'
+        $azureTemplate | Should -Match '\$targetBranch = ConvertFrom-Json -InputObject \$env:ALM4DATAVERSE_TARGET_BRANCH'
+        $azureTemplate | Should -Match 'BuildPipelineName \$buildPipelineName'
+        $azureTemplate | Should -Match 'BranchName \$targetBranch'
         $azureTemplate | Should -Match 'ALM4DATAVERSE_BUILD_PIPELINE_NAME: \$\{\{ convertToJson\(parameters\.buildPipelineName\) \}\}'
         $azureTemplate | Should -Match 'ALM4DATAVERSE_TARGET_BRANCH: \$\{\{ convertToJson\(parameters\.targetBranch\) \}\}'
         $azureTemplate | Should -Not -Match "BuildPipelineName '\$\{\{ parameters\.buildPipelineName \}\}'"
