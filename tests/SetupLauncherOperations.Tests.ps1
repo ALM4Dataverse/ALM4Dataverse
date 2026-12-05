@@ -262,6 +262,64 @@ Describe 'Azure DevOps launcher repositories' {
     }
 }
 
+Describe 'Azure DevOps launcher shared refs' {
+    It 'returns stable branches and tags and marks prerelease tags' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Set-VSTeamAccount {}
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'shared-id'; Name = 'ALM4Dataverse' }
+        }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{ name = 'refs/heads/stable' }
+                    [pscustomobject]@{ name = 'refs/tags/v1.2.0' }
+                    [pscustomobject]@{ name = 'refs/tags/v1.3.0-beta.1' }
+                    [pscustomobject]@{ name = 'refs/pull/42/merge' }
+                )
+            }
+        }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.operation | Should -Be 'ListSharedRefs'
+        $result.signedIn | Should -BeTrue
+        $result.refs.Count | Should -Be 3
+        $result.refs[0].tag | Should -Be 'stable'
+        $result.refs[0].kind | Should -Be 'branch'
+        $result.refs[1].version | Should -Be '1.2.0'
+        $result.refs[1].isPrerelease | Should -BeFalse
+        $result.refs[2].isPrerelease | Should -BeTrue
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Get' -and
+            $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?api-version=7.1' -and
+            $Headers.Authorization -eq 'Bearer example-token'
+        }
+    }
+
+    It 'does not query Azure DevOps when no cached sign-in is available' {
+        Mock Get-AzDoLauncherAuthentication { $null }
+        Mock Invoke-RestMethod { throw 'Should not query Azure DevOps.' }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.signedIn | Should -BeFalse
+        $result.refs.Count | Should -Be 0
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
+}
+
 Describe 'Remote repository setup parameters' {
     It 'exposes launcher modes and target parameters on both entrypoints' {
         foreach ($name in 'setup-github.ps1', 'setup-azdo.ps1') {
@@ -277,6 +335,9 @@ Describe 'Remote repository setup parameters' {
                 $parameters | Should -Contain 'OrganizationName'
                 $parameters | Should -Contain 'ProjectName'
                 $parameters | Should -Contain 'RepositoryName'
+                (Get-Command (Join-Path $repoRoot $name)).Parameters['LauncherMode'].Attributes |
+                    Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] } |
+                    ForEach-Object ValidValues | Should -Contain 'ListSharedRefs'
             }
         }
     }

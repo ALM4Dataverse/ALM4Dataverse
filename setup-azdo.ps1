@@ -70,6 +70,8 @@ targets an existing repository in guided setup.
 Full runs the normal setup wizard. SignIn starts the browser host, signs in to
 Azure, writes LauncherResultPath and exits. ListRepositories reports cached sign-in
 state and accessible repositories without prompting or starting a wizard.
+ListSharedRefs lists branches and tags for SharedRepository in the supplied
+organization and project using cached sign-in.
 .PARAMETER LauncherResultPath
 Required with LauncherMode SignIn or ListRepositories. Receives the operation result
 JSON; the file is separate from the browser setup handshake.
@@ -135,7 +137,7 @@ param(
     [string]$SharedRepositoryRef,
 
     [Parameter()]
-    [ValidateSet('Full', 'SignIn', 'ListRepositories')]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories', 'ListSharedRefs')]
     [string]$LauncherMode = 'Full',
 
     [Parameter()]
@@ -224,10 +226,15 @@ if ($Commit -and $missingResourceParameters.Count -gt 0) {
 
 $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
-    throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
+    throw 'Launcher operations require LauncherResultPath.'
 }
-if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
+if ($LauncherMode -in @('SignIn', 'ListRepositories') -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
     throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
+}
+if ($LauncherMode -eq 'ListSharedRefs' -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or
+    [string]::IsNullOrWhiteSpace($OrganizationName) -or [string]::IsNullOrWhiteSpace($ProjectName) -or
+    [string]::IsNullOrWhiteSpace($SharedRepository))) {
+    throw 'LauncherMode ListSharedRefs requires OrganizationName, ProjectName and SharedRepository and cannot be combined with ApplyConfig, Commit, PreviewOnly or ConfiguredSharedRepository.'
 }
 
 # Supplying all three target parameters without an apply/commit mode targets that
@@ -275,7 +282,7 @@ else {
 
 $interfaceSelection = Resolve-SetupInterfaceMode -Console:$Console -Web:$Web -Unattended:$headlessMode
 $webMode = $interfaceSelection.Mode -eq 'Web'
-if ($LauncherMode -eq 'ListRepositories') {
+if ($LauncherMode -in @('ListRepositories', 'ListSharedRefs')) {
     # Repository listing is a headless request. It must not leave a wizard host alive.
     $webMode = $false
 }
@@ -425,6 +432,30 @@ if ($LauncherMode -eq 'ListRepositories') {
             -Provider azdo `
             -SignedIn:$false `
             -ErrorMessage $_.Exception.Message
+    }
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
+}
+
+if ($LauncherMode -eq 'ListSharedRefs') {
+    try {
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -TenantId $TenantId `
+            -OrganizationName $OrganizationName `
+            -ProjectName $ProjectName `
+            -SharedRepository $SharedRepository
+    }
+    catch {
+        $result = [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $true
+            account       = $null
+            refs          = @()
+            error         = $_.Exception.Message
+        }
     }
     Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
     return

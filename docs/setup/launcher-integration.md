@@ -54,6 +54,10 @@ handshake:
 .\setup-github.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser
 
+# List branches and tags for one Azure Repos shared source. Never prompts.
+.\setup-azdo.ps1 -LauncherMode ListSharedRefs -OrganizationName 'contoso' -ProjectName 'Platform' `
+    -SharedRepository 'ALM4Dataverse' -LauncherResultPath './refs.json' -NoBrowser
+
 # Open only the provider sign-in flow, then exit.
 .\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
@@ -62,7 +66,8 @@ handshake:
 The result has `schemaVersion`, `product`, `operation`, `provider`, `signedIn`, `account`,
 `repositories` and `error`. GitHub repositories contain `id`, `name` and `defaultBranch`; Azure
 DevOps repositories also contain `organization`, `project` and `repository`. The result never
-contains access tokens. A launcher can run `ListRepositories`, show a sign-in action when
+contains access tokens. `ListSharedRefs` returns `refs` containing branch and tag names, with
+prerelease tags marked for clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
 `signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
 
 Guided setup can target an existing remote repository without a checkout folder:
