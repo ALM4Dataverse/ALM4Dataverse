@@ -249,6 +249,8 @@ if ($webMode) {
     }
 }
 
+try {
+
 #region Initialization
 
 Write-Section `
@@ -1301,7 +1303,15 @@ Show-SetupCompletionScreen `
         @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/github-variables.md' -Ref $ALM4DataverseRef) },
         @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Ref $ALM4DataverseRef) }
     )
-
-if ($webMode) {
-    Close-SetupWebHost
+}
+catch {
+    if ($webMode) {
+        Show-SetupWebFailure -Title 'GitHub setup failed' -ErrorRecord $_
+    }
+    throw
+}
+finally {
+    if ($webMode) {
+        Close-SetupWebHost
+    }
 }

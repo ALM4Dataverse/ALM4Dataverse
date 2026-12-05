@@ -2583,6 +2583,27 @@ $script:SetupWebUiJavaScript = @'
     }
   }
 
+  function copyText(text, successMessage) {
+    if (!text) {
+      showToast('Select the text above to copy it.');
+      return;
+    }
+    if (embedded) {
+      postToLauncher('copy', { text: text });
+      showToast(successMessage);
+      return;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(successMessage);
+      }, function () {
+        showToast('Select the text above to copy it.');
+      });
+      return;
+    }
+    showToast('Select the text above to copy it.');
+  }
+
   function embeddedProvider(state) {
     return String(state && state.app ? state.app : '').toLowerCase().indexOf('azure') === 0 ? 'azdo' : 'github';
   }
@@ -4007,15 +4028,7 @@ $script:SetupWebUiJavaScript = @'
 
     deviceCopy.addEventListener('click', function () {
       var text = deviceCopy.getAttribute('data-code') || deviceMessage.textContent || '';
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () {
-          showToast('Device code copied.');
-        }, function () {
-          showToast('Select the text above to copy it.');
-        });
-      } else {
-        showToast('Select the text above to copy it.');
-      }
+      copyText(text, 'Device code copied.');
     });
   }
 

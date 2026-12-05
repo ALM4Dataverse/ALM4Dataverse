@@ -1102,6 +1102,66 @@ function Get-SetupLauncherStopState {
     }
 }
 
+function Set-SetupPrivateFilePermissions {
+    # Restricts a file to the current user on Windows and Unix-like hosts.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) {
+        $acl = New-Object System.Security.AccessControl.FileSecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+            [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
+            'FullControl',
+            'Allow')
+        $acl.AddAccessRule($rule)
+        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+        return
+    }
+
+    # SetUnixFileMode needs .NET 7, while setup supports PowerShell 7.2 on .NET 6.
+    $chmod = @('/bin/chmod', '/usr/bin/chmod') |
+        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+        Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($chmod)) {
+        throw 'chmod was not found, so the launcher file cannot be made user-only.'
+    }
+    & $chmod '600' $Path
+    if ($LASTEXITCODE -ne 0) {
+        throw "chmod could not make '$Path' user-only."
+    }
+}
+
+function New-SetupPrivateFile {
+    <#
+    .SYNOPSIS
+        Creates an empty file with user-only permissions before anything is written.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.IO.FileStream])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $directory = [System.IO.Path]::GetDirectoryName($Path)
+    if (-not [string]::IsNullOrWhiteSpace($directory)) {
+        [System.IO.Directory]::CreateDirectory($directory) | Out-Null
+    }
+
+    $stream = [System.IO.File]::Open(
+        $Path,
+        [System.IO.FileMode]::CreateNew,
+        [System.IO.FileAccess]::Write,
+        [System.IO.FileShare]::None)
+    try {
+        Set-SetupPrivateFilePermissions -Path $Path
+    }
+    catch {
+        $stream.Dispose()
+        Remove-Item -LiteralPath $Path -Force -ErrorAction SilentlyContinue
+        throw
+    }
+    return $stream
+}
+
 function Write-SetupLauncherHandshake {
     <#
     .SYNOPSIS
@@ -1168,26 +1228,16 @@ function Write-SetupLauncherHandshake {
 
     $stateDirectory = [string]$webHost.StateDirectory
     $path = Join-Path $stateDirectory 'setup-host.json'
-    $temp = "$path.tmp"
+    $temp = "$path.$([guid]::NewGuid().ToString('N')).tmp"
     try {
-        [System.IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
         $json = ConvertTo-Json -InputObject $payload -Depth 8
-        [System.IO.File]::WriteAllText($temp, $json, [System.Text.UTF8Encoding]::new($false))
-
-        if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) {
-            $acl = New-Object System.Security.AccessControl.FileSecurity
-            $acl.SetAccessRuleProtection($true, $false)
-            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-                'FullControl',
-                'Allow')
-            $acl.AddAccessRule($rule)
-            Set-Acl -LiteralPath $temp -AclObject $acl
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json)
+        $stream = New-SetupPrivateFile -Path $temp
+        try {
+            $stream.Write($bytes, 0, $bytes.Length)
         }
-        else {
-            [System.IO.File]::SetUnixFileMode(
-                $temp,
-                [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite)
+        finally {
+            $stream.Dispose()
         }
 
         for ($attempt = 0; $attempt -lt 5; $attempt++) {
@@ -1327,16 +1377,26 @@ function Initialize-SetupWebHost {
 
     $url = "http://127.0.0.1:$($server.Port)/?token=$token"
     $launcherDirectory = if (-not [string]::IsNullOrWhiteSpace($LauncherWorkingDirectory)) {
-        [System.IO.Path]::GetFullPath($LauncherWorkingDirectory)
+        $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LauncherWorkingDirectory)
     }
     else {
         (Get-Location).Path
     }
     $stateDirectory = Join-Path $launcherDirectory '.alm4dataverse'
     $heartbeatPath = Join-Path $stateDirectory 'setup-host.heartbeat'
-    if (-not $NoLauncherHandshake) {
-        [System.IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
-        $server.SetHeartbeatPath($heartbeatPath)
+    $handshakeEnabled = -not $NoLauncherHandshake
+    if ($handshakeEnabled) {
+        try {
+            [System.IO.Directory]::CreateDirectory($stateDirectory) | Out-Null
+            $server.SetHeartbeatPath($heartbeatPath)
+        }
+        catch {
+            # The optional launcher handshake must not disable browser setup.
+            $handshakeEnabled = $false
+            $stateDirectory = ''
+            $heartbeatPath = ''
+            Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
+        }
     }
 
     $webHost = [pscustomobject]@{
@@ -1353,9 +1413,9 @@ function Initialize-SetupWebHost {
         BrowserAccess        = [string]$BrowserAccess
         WorkingDirectory     = [string]$launcherDirectory
         StateDirectory       = [string]$stateDirectory
-        HeartbeatPath        = if ($NoLauncherHandshake) { '' } else { [string]$heartbeatPath }
+        HeartbeatPath        = if ($handshakeEnabled) { [string]$heartbeatPath } else { '' }
         StartedAt            = [DateTimeOffset]::UtcNow.ToString('o')
-        NoLauncherHandshake  = [bool]$NoLauncherHandshake
+        NoLauncherHandshake  = -not $handshakeEnabled
     }
 
     $script:SetupWebHost = $webHost
@@ -4241,6 +4301,10 @@ function Show-SetupWebFailure {
     Add-SetupWebActivity -Text "$Title - $detail" -Tone 'error'
     if ($ErrorRecord.InvocationInfo -and $ErrorRecord.InvocationInfo.PositionMessage) {
         Add-SetupWebActivity -Text $ErrorRecord.InvocationInfo.PositionMessage.Trim() -Tone 'muted'
+    }
+    $terminal = Get-Variable -Name 'SetupLauncherTerminalState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $terminal) {
+        Register-SetupLauncherTerminalState -ErrorMessage $detail
     }
     Show-SetupWebStopScreen -Title $Title -Message $detail
 }

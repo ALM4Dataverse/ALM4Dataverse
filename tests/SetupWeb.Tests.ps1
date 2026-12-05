@@ -86,6 +86,8 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'alm4dataverse-setup'
         $js | Should -Match 'pptb-alm4dataverse-setup'
         $js | Should -Match 'open-url'
+        $js | Should -Match "postToLauncher\('copy'"
+        $js | Should -Match "copyText\(text, 'Device code copied\.'\)"
         $js | Should -Match "classList\.add\('embedded'\)"
         $css | Should -Match ':root\.embedded \.shell-header'
         $css | Should -Match 'display:\s*none'
@@ -1542,6 +1544,13 @@ Describe 'Launcher host options' {
         $parameters = (Get-Command Initialize-SetupWebHost).Parameters.Keys
         $parameters | Should -Contain 'LauncherWorkingDirectory'
         $parameters | Should -Contain 'NoLauncherHandshake'
+    }
+
+    It 'keeps launcher file permissions compatible with PowerShell 7.2' {
+        foreach ($relativePath in 'setup/common/web-setup-host.ps1', 'setup/common/launcher-operations.ps1') {
+            Get-Content -LiteralPath (Join-Path $repoRoot $relativePath) -Raw |
+                Should -Not -Match '\[System\.IO\.File\]::SetUnixFileMode|\[System\.IO\.UnixFileMode\]'
+        }
     }
 }
 

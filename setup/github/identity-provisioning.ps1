@@ -664,7 +664,7 @@ function Invoke-GitHubCliAuthenticationCommand {
         $ErrorActionPreference = 'Continue'
         $webHost = Get-SetupWebHost
         if ($null -eq $webHost) {
-            & gh @Arguments 2>&1
+            & gh @Arguments 2>&1 | ForEach-Object { Microsoft.PowerShell.Utility\Write-Host ([string]$_) }
             return [int]$LASTEXITCODE
         }
 

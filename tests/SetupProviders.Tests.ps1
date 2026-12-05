@@ -1127,6 +1127,26 @@ Describe 'GitHub setup authentication and application repository context' {
         }
     }
 
+    It 'returns only the native exit code when console setup runs the GitHub CLI' {
+        Mock Get-SetupWebHost { $null }
+        Mock Write-Host {}
+        Mock gh {
+            $global:LASTEXITCODE = 0
+            'Open this URL to continue in your web browser: https://github.com/login/device'
+        }
+
+        $exitCode = Invoke-GitHubCliAuthenticationCommand `
+            -Arguments @('auth', 'login', '--web', '--hostname', 'github.com') `
+            -Status 'Waiting for GitHub sign-in in your browser...' `
+            -ShowDeviceMessages
+
+        $exitCode | Should -BeOfType [int]
+        $exitCode | Should -Be 0
+        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+            $Object -eq 'Open this URL to continue in your web browser: https://github.com/login/device'
+        }
+    }
+
     It 'does not promote GitHub CLI sign-in stderr into a terminating error' {
         $previousErrorActionPreference = $ErrorActionPreference
         $ErrorActionPreference = 'Stop'

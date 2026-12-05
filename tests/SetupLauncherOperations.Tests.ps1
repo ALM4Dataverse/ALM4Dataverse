@@ -52,6 +52,18 @@ Describe 'Launcher operation result files' {
             ($mode -band [System.IO.UnixFileMode]::OtherRead) | Should -Be 0
         }
     }
+
+    It 'resolves a relative result path against the PowerShell location' {
+        $payload = New-SetupLauncherOperationResult -Operation ListRepositories -Provider github
+        Push-Location $TestDrive
+        try {
+            Write-SetupLauncherOperationResult -Path '.alm4dataverse/relative-result.json' -Payload $payload
+            Test-Path -LiteralPath (Join-Path $TestDrive '.alm4dataverse/relative-result.json') | Should -BeTrue
+        }
+        finally {
+            Pop-Location
+        }
+    }
 }
 
 Describe 'GitHub launcher repositories' {

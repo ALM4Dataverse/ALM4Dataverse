@@ -14,47 +14,38 @@ function Write-SetupLauncherOperationResult {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Payload
     )
 
-    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $fullPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
     $directory = [System.IO.Path]::GetDirectoryName($fullPath)
     if ([string]::IsNullOrWhiteSpace($directory)) {
         throw 'The launcher result path must name a file.'
     }
-    [System.IO.Directory]::CreateDirectory($directory) | Out-Null
-    $tempPath = "$fullPath.tmp"
-    $json = ConvertTo-Json -InputObject $Payload -Depth 8
-    [System.IO.File]::WriteAllText($tempPath, $json, [System.Text.UTF8Encoding]::new($false))
-
-    if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) {
+    $tempPath = "$fullPath.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        $json = ConvertTo-Json -InputObject $Payload -Depth 8
+        $bytes = [System.Text.UTF8Encoding]::new($false).GetBytes($json)
+        $stream = New-SetupPrivateFile -Path $tempPath
         try {
-            $acl = New-Object System.Security.AccessControl.FileSecurity
-            $acl.SetAccessRuleProtection($true, $false)
-            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                [System.Security.Principal.WindowsIdentity]::GetCurrent().Name,
-                'FullControl',
-                'Allow')
-            $acl.AddAccessRule($rule)
-            Set-Acl -LiteralPath $tempPath -AclObject $acl
+            $stream.Write($bytes, 0, $bytes.Length)
         }
-        catch {
-            Write-Verbose "Could not tighten the launcher result ACL: $($_.Exception.Message)"
+        finally {
+            $stream.Dispose()
         }
-    }
-    else {
-        [System.IO.File]::SetUnixFileMode(
-            $tempPath,
-            [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite)
-    }
 
-    if (Test-Path -LiteralPath $fullPath) {
-        if ($PSVersionTable.PSEdition -eq 'Desktop') {
-            [System.IO.File]::Replace($tempPath, $fullPath, $null)
+        if (Test-Path -LiteralPath $fullPath) {
+            if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                [System.IO.File]::Replace($tempPath, $fullPath, $null)
+            }
+            else {
+                [System.IO.File]::Move($tempPath, $fullPath, $true)
+            }
         }
         else {
-            [System.IO.File]::Move($tempPath, $fullPath, $true)
+            [System.IO.File]::Move($tempPath, $fullPath)
         }
     }
-    else {
-        [System.IO.File]::Move($tempPath, $fullPath)
+    catch {
+        Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+        throw
     }
 }
 
