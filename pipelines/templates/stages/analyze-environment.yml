@@ -147,8 +147,8 @@ stages:
                       )
                       $resolvedClientSecret = Resolve-ConnectionVariable @(
                         $env:AZURE_CLIENT_SECRET
-                        '$(PowerPlatformSetConnectionVariables.BuildTools.ClientSecret)'
-                        '$(BuildTools.ClientSecret)'
+                        $env:POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET
+                        $env:BUILD_TOOLS_CLIENT_SECRET
                       )
                       if ([string]::IsNullOrWhiteSpace($resolvedClientId) -or
                           [string]::IsNullOrWhiteSpace($resolvedTenantId) -or
@@ -202,6 +202,8 @@ stages:
                       AZURE_CLIENT_SECRET: $(PowerPlatformSetConnectionVariables.BuildTools.ClientSecret)
                     ${{ each secretVariable in parameters.secretVariables }}:
                       ${{ secretVariable }}: $(${{ secretVariable }})
+                    POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET: $(PowerPlatformSetConnectionVariables.BuildTools.ClientSecret)
+                    BUILD_TOOLS_CLIENT_SECRET: $(BuildTools.ClientSecret)
                     BUILD_ARTIFACTSTAGINGDIRECTORY: $(Build.ArtifactStagingDirectory)
 
                 - task: PublishPipelineArtifact@1

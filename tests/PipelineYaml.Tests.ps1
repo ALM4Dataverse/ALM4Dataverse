@@ -65,6 +65,12 @@ Describe 'Workflow and pipeline YAML validation' {
         $azureTemplate | Should -Match 'ALM4DATAVERSE_TARGET_BRANCH: \$\{\{ convertToJson\(parameters\.targetBranch\) \}\}'
         $azureTemplate | Should -Not -Match "BuildPipelineName '\$\{\{ parameters\.buildPipelineName \}\}'"
         $azureTemplate | Should -Not -Match "BranchName '\$\{\{ parameters\.targetBranch \}\}'"
+        $azureTemplate | Should -Match '\$env:POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET'
+        $azureTemplate | Should -Match '\$env:BUILD_TOOLS_CLIENT_SECRET'
+        $azureTemplate | Should -Match 'POWERPLATFORM_BUILD_TOOLS_CLIENT_SECRET: \$\(PowerPlatformSetConnectionVariables\.BuildTools\.ClientSecret\)'
+        $azureTemplate | Should -Match 'BUILD_TOOLS_CLIENT_SECRET: \$\(BuildTools\.ClientSecret\)'
+        $azureTemplate | Should -Not -Match "'\$\(PowerPlatformSetConnectionVariables\.BuildTools\.ClientSecret\)'"
+        $azureTemplate | Should -Not -Match "'\$\(BuildTools\.ClientSecret\)'"
     }
 
     It 'parses every repository workflow, action, and Azure DevOps pipeline YAML file' {
