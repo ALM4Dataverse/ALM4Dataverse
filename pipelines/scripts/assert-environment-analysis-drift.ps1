@@ -17,13 +17,17 @@ if (-not (Test-Path -LiteralPath $ReportPath -PathType Leaf)) {
 }
 
 $report = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
-if ($null -eq $report -or
-    $null -eq $report.Drift -or
-    $null -eq $report.Drift.PSObject.Properties['ConfirmedFindingCount']) {
+$driftProperty = if ($null -ne $report) { $report.PSObject.Properties['Drift'] } else { $null }
+if ($null -eq $driftProperty -or $null -eq $driftProperty.Value) {
     throw "Environment analysis report does not include Drift.ConfirmedFindingCount: $ReportPath"
 }
 
-$confirmedFindingCount = [int]$report.Drift.ConfirmedFindingCount
+$findingCountProperty = $driftProperty.Value.PSObject.Properties['ConfirmedFindingCount']
+if ($null -eq $findingCountProperty -or $null -eq $findingCountProperty.Value) {
+    throw "Environment analysis report does not include Drift.ConfirmedFindingCount: $ReportPath"
+}
+
+$confirmedFindingCount = [int]$findingCountProperty.Value
 if ($confirmedFindingCount -lt 0) {
     throw "Environment analysis report has an invalid confirmed drift count: $confirmedFindingCount"
 }

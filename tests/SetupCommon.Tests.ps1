@@ -1636,6 +1636,7 @@ Describe 'Setup selector state transitions' {
             ShortName = 'TEST'
             FriendlyName = 'Test'
             Url = 'https://test.example.com'
+            Credentials = $null
         }
 
         $result = @(Select-ConfiguredDeploymentEnvironment `
