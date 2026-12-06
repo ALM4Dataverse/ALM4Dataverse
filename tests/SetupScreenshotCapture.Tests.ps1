@@ -166,6 +166,8 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be 'Unavailable:'
         ($scenes | Where-Object Name -eq 'azdo-menu-unavailable-shared-repository').ExpectedText |
             Should -Be 'Unavailable:'
+        ($scenes | Where-Object Name -eq 'github-shared-workflow-repository').ExpectedText |
+            Should -Be 'Use the shared ALM4Dataverse repository directly: ALM4Dataverse/ALM4Dataverse'
         ($scenes | Where-Object Name -eq 'setup-mode-choice').ExpectedText |
             Should -Be 'Configure an existing repository'
         ($scenes | Where-Object Name -eq 'azdo-project-selection').ExpectedText |

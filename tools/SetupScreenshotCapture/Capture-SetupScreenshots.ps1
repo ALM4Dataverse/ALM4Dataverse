@@ -234,7 +234,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-shared-workflow-repository'
             Provider = 'github'
-            ExpectedText = 'Use existing fork: example-org/ALM4Dataverse'
+            ExpectedText = 'Use the shared ALM4Dataverse repository directly: ALM4Dataverse/ALM4Dataverse'
             Rows = 32
             Interactions = @()
         },
@@ -2398,12 +2398,14 @@ switch ($scene) {
         Select-FromMenu `
             -Title 'Select shared workflow repository' `
             -Items @(
-                'Create a new repository'
+                'Use the shared ALM4Dataverse repository directly: ALM4Dataverse/ALM4Dataverse'
                 'Use existing fork: example-org/ALM4Dataverse'
+                'Create a new repository'
                 'Use existing repository: example-org/alm-templates'
             ) `
             -PromptGuidanceLines @(
-                'Choose or create a repository that will host the reusable ALM4Dataverse workflow templates.'
+                'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.'
+                'Enterprise teams should use a fork they control for change control and release management.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null

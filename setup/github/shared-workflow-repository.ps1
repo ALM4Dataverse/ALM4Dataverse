@@ -84,16 +84,42 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
     }
 }
 
+function Get-GitHubSharedWorkflowRepositoryReference {
+    <#
+    .SYNOPSIS
+    Gets the ref used for a selected shared workflow repository.
+    .DESCRIPTION
+    Direct use of the upstream repository stays pinned to the ref setup is running;
+    other repositories use their default branch, falling back to main.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$UpstreamRepository,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch,
+        [Parameter(Mandatory)][string]$UpstreamReference
+    )
+
+    if ($Repository -ieq $UpstreamRepository) {
+        return $UpstreamReference
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DefaultBranch)) {
+        return $DefaultBranch
+    }
+    return 'main'
+}
+
 function Select-GitHubSharedWorkflowRepositoryState {
     <#
     .SYNOPSIS
     Selects a shared workflow repository without checking or changing its version.
     .DESCRIPTION
     Re-selecting the current repository preserves its configured ref. A different repository
-    uses its default branch, falling back to main when the provider returns no default. An
-    empty current repository opens the selector without a preferred choice. A repository
-    created during selection is recorded as newly created so the update-strategy step can
-    complete without asking for a strategy.
+    uses its default branch, falling back to main when the provider returns no default; direct
+    use of the upstream repository uses the setup ref. An empty current repository opens the
+    selector without a preferred choice. A repository created during selection is recorded as
+    newly created so the update-strategy step can complete without asking for a strategy.
     .PARAMETER RepositoryState
     Mutable repository/ref state shared with setup previews and publication.
     #>
@@ -129,10 +155,14 @@ function Select-GitHubSharedWorkflowRepositoryState {
         throw 'Shared workflow repository selection did not return a valid owner/repository name.'
     }
 
-    $selectedReference = 'main'
-    if ($selectedSharedWorkflowRepo.defaultBranchRef -and $selectedSharedWorkflowRepo.defaultBranchRef.name) {
-        $selectedReference = [string]$selectedSharedWorkflowRepo.defaultBranchRef.name
-    }
+    $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+            -InputObject (Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'defaultBranchRef') `
+            -PropertyName 'name')
+    $selectedReference = Get-GitHubSharedWorkflowRepositoryReference `
+        -Repository $selectedRepository `
+        -UpstreamRepository $UpstreamFullName `
+        -DefaultBranch $defaultBranch `
+        -UpstreamReference $Reference
     if (
         $selectedRepository -ieq $previousRepository -and
         -not [string]::IsNullOrWhiteSpace([string]$RepositoryState.Reference)
@@ -154,7 +184,8 @@ function Update-GitHubSharedWorkflowRepositoryState {
     .DESCRIPTION
     Uses the selected repository without reopening the selection menu. Its configured ref is
     preserved for generated workflows while the repository is reconciled to Reference.
-    Repository reconciliation and the Actions access-policy update are gated by ShouldProcess.
+    The upstream repository itself is read-only and is never reconciled or modified. Repository
+    reconciliation and the Actions access-policy update are gated by ShouldProcess.
     CheckOnly performs only the read-only comparison and never changes the repository;
     ContinueOnCheckError records a failed comparison on the state instead of throwing.
     .PARAMETER RepositoryState
@@ -198,6 +229,17 @@ function Update-GitHubSharedWorkflowRepositoryState {
             return $RepositoryState
         }
         throw $message
+    }
+    if ($currentRepository -ieq $UpstreamFullName) {
+        $RepositoryState.UpdateKind = 'UpToDate'
+        $RepositoryState.PendingUpdate = $false
+        $RepositoryState.UpdateStatus = "Using the upstream repository directly at '$Reference'; the source repository will not be modified."
+        $RepositoryState.UpdateStrategy = 'None'
+        $RepositoryState.CanFastForward = $false
+        $RepositoryState.IsAhead = $false
+        $RepositoryState.MatchesCanonicalUpstreamDefault = $false
+        $RepositoryState.Changed = $false
+        return $RepositoryState
     }
     if (-not $CheckOnly -and [string]::IsNullOrWhiteSpace($UpdateStrategy)) {
         throw 'UpdateStrategy is required when not using CheckOnly.'
