@@ -667,6 +667,11 @@ run-name: Import `${{ github.ref_name }} by @`${{ github.actor }}
 
 on:
   workflow_dispatch:
+    inputs:
+      source-commit:
+        description: Full commit SHA to import; empty uses the selected branch head.
+        required: false
+        type: string
 
 jobs:
   import:
@@ -689,6 +694,7 @@ jobs:
         uses: $SharedWorkflowRepository/.github/actions/import@$SharedWorkflowRef
         with:
           environment-name: `${{ format('Dev-{0}', github.ref_name) }}
+          source-commit: `${{ inputs['source-commit'] }}
           shared-template-version: '$templateVersion'
           vars-json: `${{ toJSON(vars) }}
           # Add any custom secrets explicitly to this JSON object.

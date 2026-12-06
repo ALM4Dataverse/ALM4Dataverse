@@ -1,4 +1,4 @@
-function Get-SetupDashboardSnapshotModel {
+﻿function Get-SetupDashboardSnapshotModel {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
@@ -154,10 +154,10 @@ function Get-SetupDashboardDemoSnapshot {
                     LatestDeployment = [pscustomobject]@{ Status = 'success'; DisplayName = '9c77be10'; Tag = '1.0.184-main'; Branch = 'main'; CreatedAt = $now.AddHours(-18).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
                     SubsequentFailures = @()
                     PendingApproval = $true
-                    ApprovalId = 'demo-approval'
+                    ApprovalId = $null
                     PendingDeployments = @(
-                        [pscustomobject]@{ Tag = '1.0.186-hotfix'; DisplayName = 'b17e4d60'; CreatedAt = $now.AddMinutes(-20).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
-                        [pscustomobject]@{ Tag = '1.0.187-hotfix'; DisplayName = 'c28f5a71'; CreatedAt = $now.AddMinutes(-10).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions' }
+                        [pscustomobject]@{ Tag = '1.0.186-hotfix'; DisplayName = 'b17e4d60'; CreatedAt = $now.AddMinutes(-20).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/123'; RunId = '123'; EnvironmentId = '456' }
+                        [pscustomobject]@{ Tag = '1.0.187-hotfix'; DisplayName = 'c28f5a71'; CreatedAt = $now.AddMinutes(-10).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/124'; RunId = '124'; EnvironmentId = '456' }
                     )
                 }
             )
@@ -168,7 +168,7 @@ function Get-SetupDashboardDemoSnapshot {
 function Format-SetupDashboardCommitGraph {
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter(Mandatory)][object[]]$Branches)
+    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Branches)
 
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($branch in $Branches) {
@@ -252,7 +252,14 @@ function Invoke-SetupDashboardConsole {
                     [void]$items.Add("EXPORT $($branch.Name)")
                     [void]$items.Add("IMPORT $($branch.Name)")
                 }
-                if ($environment.PendingApproval) {
+                $approvalId = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ApprovalId'
+                $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingDeployments')
+                $canApproveAzure = $snapshot.Provider -in @('Azure DevOps', 'azDO') -and
+                    -not [string]::IsNullOrWhiteSpace([string]$approvalId)
+                $canApproveGitHub = $snapshot.Provider -eq 'GitHub' -and $pendingDeployments.Count -eq 1 -and
+                    -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'RunId')) -and
+                    -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'EnvironmentId'))
+                if ($environment.PendingApproval -and ($canApproveAzure -or $canApproveGitHub)) {
                     [void]$items.Add("APPROVE $($branch.Name)/$($environment.Name)")
                 }
             }
@@ -273,11 +280,32 @@ function Invoke-SetupDashboardConsole {
             $operation = $parts[0].ToLowerInvariant()
             $branch = $parts[1]
             $environment = $null
+            $parameter = $null
             if ($operation -eq 'approve' -and $branch -match '^(.+)/(.+)$') {
                 $branch = $Matches[1]
                 $environment = $Matches[2]
             }
-            & $ActionHandler ([pscustomobject]@{ operation = $operation; branch = $branch; environment = $environment })
+            if ($operation -eq 'import') {
+                $branchSnapshot = @($snapshot.Branches | Where-Object Name -eq $branch) | Select-Object -First 1
+                $commits = @(Get-OptionalObjectPropertyValue -InputObject $branchSnapshot -PropertyName 'Commits')
+                if ($commits.Count -eq 0) {
+                    Write-Warning "No commits are available to import from '$branch'."
+                    continue
+                }
+                $commitChoices = @($commits | ForEach-Object {
+                        $commitId = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Id')
+                        $commitMessage = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Message')
+                        "$commitId · $commitMessage"
+                    })
+                $commitChoice = Select-FromMenu `
+                    -Title "Choose a commit to import from '$branch'" `
+                    -Items $commitChoices `
+                    -PromptGuidanceLines @('Choose the exact commit to import; press Escape to return to the dashboard.')
+                if ($null -eq $commitChoice) { continue }
+                $parameter = [string](Get-OptionalObjectPropertyValue -InputObject $commits[[int]$commitChoice] -PropertyName 'Id')
+            }
+            if (-not (Read-YesNo -Prompt "Run ${selected}?" -DefaultNo)) { continue }
+            & $ActionHandler ([pscustomobject]@{ operation = $operation; branch = $branch; environment = $environment; parameter = $parameter })
         }
     }
 }

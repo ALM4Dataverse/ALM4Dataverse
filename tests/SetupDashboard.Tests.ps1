@@ -36,6 +36,12 @@ Describe 'setup dashboard' {
         $lines | Should -Contain '  |-- 12345678 Add feature'
     }
 
+    It 'renders an empty commit graph when the repository has no configured branches' {
+        $lines = @(Format-SetupDashboardCommitGraph -Branches @())
+
+        $lines.Count | Should -Be 0
+    }
+
     It 'collects GitHub configured environments and successful deployment state' {
         Mock Invoke-GhApi {
             param($Endpoint)
@@ -141,15 +147,127 @@ Describe 'setup dashboard' {
         $snapshot.Branches[0].Commits[0].Build.Tag | Should -Be '1.0.42-main'
         $snapshot.Branches[0].Commits[0].Url | Should -Be 'https://github.com/contoso/app/commit/abcdef0123456789abcdef0123456789abcdef01'
         $snapshot.Branches[0].PullRequest.Number | Should -Be 42
+        $snapshot.Branches[0].PullRequest.CheckStatus | Should -Be 'unknown'
     }
 
-    It 'uses Azure DevOps pending approvals as read-only dashboard state' {
+    It 'uses the current GitHub pull request head checks instead of historical branch failures' {
+        $script:dashboardGithubRequests = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-GhApi {
+            param($Endpoint)
+            [void]$script:dashboardGithubRequests.Add($Endpoint)
+            if ($Endpoint -like '*/compare/*') { return [pscustomobject]@{ ahead_by = 1; behind_by = 0 } }
+            if ($Endpoint -like '*/pulls?*') {
+                return @([pscustomobject]@{
+                        number = 9
+                        title = 'Current change'
+                        html_url = 'https://github.com/contoso/app/pull/9'
+                        head = [pscustomobject]@{ sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }
+                    })
+            }
+            if ($Endpoint -like '*/check-runs?*') {
+                return [pscustomobject]@{
+                    check_runs = @([pscustomobject]@{ status = 'completed'; conclusion = 'success' })
+                }
+            }
+            if ($Endpoint -like '*/commits?*') {
+                return @([pscustomobject]@{
+                        sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                        commit = [pscustomobject]@{ message = 'Current branch commit' }
+                    })
+            }
+            if ($Endpoint -like '*/actions/runs?*') {
+                return [pscustomobject]@{
+                    workflow_runs = @([pscustomobject]@{
+                            name = 'DEPLOY'
+                            path = '.github/workflows/DEPLOY-main.yml'
+                            head_sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                            status = 'completed'
+                            conclusion = 'failure'
+                        })
+                }
+            }
+            if ($Endpoint -like '*/deployments?*') { return @() }
+        }
+
+        $snapshot = Get-GitHubDashboardSnapshot -Repository 'contoso/app' -DefaultBranch 'main' -Configuration @{
+            branches = @{ feature = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @() } }
+        }
+
+        $snapshot.Branches[0].Commits.Count | Should -Be 1
+        $snapshot.Branches[0].Commits[0].Id | Should -Be 'aaaaaaaa'
+        $snapshot.Branches[0].PullRequest.CheckStatus | Should -Be 'success'
+        $script:dashboardGithubRequests | Should -Contain 'repos/contoso/app/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs?filter=latest&per_page=100'
+    }
+
+    It 'caches shared GitHub environment history and scopes pending deployments to the returned environment' {
+        $script:dashboardGithubRequests = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-GhApi {
+            param($Endpoint)
+            [void]$script:dashboardGithubRequests.Add($Endpoint)
+            if ($Endpoint -like '*/compare/*') { return [pscustomobject]@{ ahead_by = 0; behind_by = 0 } }
+            if ($Endpoint -like '*/pending_deployments') {
+                return @([pscustomobject]@{ environment = [pscustomobject]@{ id = 30; name = 'PROD' } })
+            }
+            if ($Endpoint -like '*/actions/runs?*') {
+                $runId = if ($Endpoint -like '*branch=main*') { 10 } else { 11 }
+                return [pscustomobject]@{
+                    workflow_runs = @([pscustomobject]@{
+                            id = $runId
+                            name = 'DEPLOY'
+                            status = 'waiting'
+                            head_sha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+                            html_url = "https://github.com/contoso/app/actions/runs/$runId"
+                        })
+                }
+            }
+            if ($Endpoint -like '*/commits?*') { return @() }
+            if ($Endpoint -like '*/pulls?*') { return @() }
+            if ($Endpoint -like '*/deployments?*') { return @() }
+        }
+
+        $snapshot = Get-GitHubDashboardSnapshot -Repository 'contoso/app' -DefaultBranch 'main' -Configuration @{
+            branches = @{
+                main    = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST', 'PROD') }
+                develop = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST', 'PROD') }
+            }
+        }
+
+        foreach ($branch in $snapshot.Branches) {
+            $branch.Environments.Where({ $_.Name -eq 'PROD' }).PendingApproval | Should -BeTrue
+            $branch.Environments.Where({ $_.Name -eq 'TEST' }).PendingApproval | Should -BeFalse
+            $branch.Environments.Where({ $_.Name -eq 'DEV' }).PendingApproval | Should -BeFalse
+        }
+        @($script:dashboardGithubRequests | Where-Object { $_ -like 'repos/contoso/app/deployments?environment=DEV*' }).Count | Should -Be 1
+        @($script:dashboardGithubRequests | Where-Object { $_ -like 'repos/contoso/app/deployments?environment=TEST*' }).Count | Should -Be 1
+        @($script:dashboardGithubRequests | Where-Object { $_ -like 'repos/contoso/app/deployments?environment=PROD*' }).Count | Should -Be 1
+        @($script:dashboardGithubRequests | Where-Object { $_ -like 'repos/contoso/app/actions/runs/*/pending_deployments' }).Count | Should -Be 2
+    }
+
+    It 'retries a rate-limited GitHub request using its retry-after delay' {
+        $script:dashboardGithubApiCalls = 0
+        Mock Invoke-GhApi {
+            if ($script:dashboardGithubApiCalls -eq 0) {
+                $script:dashboardGithubApiCalls++
+                throw 'GitHub API rate limit exceeded; retry after 1 seconds'
+            }
+            [pscustomobject]@{ ok = $true }
+        }
+        Mock Start-Sleep
+
+        $response = Invoke-GitHubDashboardApi -Endpoint 'repos/contoso/app'
+
+        $response.ok | Should -BeTrue
+        Should -Invoke Start-Sleep -Times 1 -ParameterFilter { $Seconds -eq 1 }
+        Should -Invoke Invoke-GhApi -Times 2
+    }
+
+    It 'keeps Azure DevOps approvals unassociated when the API response has no environment context' {
         Mock Invoke-AzDoDashboardApi {
             param($Uri)
-            if ($Uri -like '*build/builds*') {
-                return [pscustomobject]@{ value = @([pscustomobject]@{ result = 'succeeded'; buildNumber = '42'; sourceVersion = '1234567890'; finishTime = '2026-01-01T00:00:00Z' }) }
+            if ($Uri -like '*_apis/pipelines/approvals*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'approval-42'; status = 'pending'; instructions = 'Review deployment' }) }
             }
-            return [pscustomobject]@{ value = @([pscustomobject]@{ environment = [pscustomobject]@{ name = 'TEST' }; pipeline = [pscustomobject]@{ name = 'deploy' } }) }
+            return [pscustomobject]@{ value = @() }
         }
 
         $snapshot = Get-AzDoDashboardSnapshot `
@@ -159,19 +277,230 @@ Describe 'setup dashboard' {
             -AccessToken 'token' `
             -Configuration @{ branches = @{ main = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST') } } }
 
+        $snapshot.PendingApprovals[0].Id | Should -Be 'approval-42'
         $snapshot.PendingApprovals[0].Status | Should -Be 'Pending approval'
-        $snapshot.Branches[0].Environments[0].LatestDeployment.DisplayName | Should -Be '42'
+        $snapshot.Branches[0].Environments[0].PendingApproval | Should -BeFalse
+        $snapshot.Branches[0].Environments[1].PendingApproval | Should -BeFalse
+    }
+
+    It 'maps one Azure DevOps approval to its unique pending deployment stage' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/pipelines/approvals*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 'approval-42'; status = 'pending'; pipeline = [pscustomobject]@{ id = 42 }; createdOn = '2026-01-03T00:00:00Z' }) }
+            }
+            if ($Uri -like '*_apis/build/definitions?name=app-BUILD*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 41; name = 'app-BUILD' }) }
+            }
+            if ($Uri -like '*_apis/build/definitions?name=app-DEPLOY-main*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 42; name = 'app-DEPLOY-main' }) }
+            }
+            if ($Uri -like '*_apis/pipelines/42/runs*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 99; state = 'inProgress'; createdDate = '2026-01-03T00:00:00Z' }) }
+            }
+            if ($Uri -like '*_apis/build/builds/99?api-version=7.1') {
+                return [pscustomobject]@{
+                    id = 99
+                    sourceBranch = 'refs/heads/main'
+                    repository = [pscustomobject]@{ id = 'repo-id' }
+                    definition = [pscustomobject]@{ id = 42 }
+                    _links = [pscustomobject]@{ web = [pscustomobject]@{ href = 'https://dev.azure.com/contoso/app/_build/results?buildId=99' } }
+                }
+            }
+            if ($Uri -like '*_apis/build/builds/99/timeline*') {
+                return [pscustomobject]@{ records = @([pscustomobject]@{ type = 'Stage'; state = 'pending'; name = 'Deploy TEST'; identifier = 'Deploy_TEST' }) }
+            }
+            if ($Uri -like '*_apis/distributedtask/environments?name=DEV*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 1; name = 'DEV' }) }
+            }
+            if ($Uri -like '*_apis/distributedtask/environments?name=TEST*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 2; name = 'TEST' }) }
+            }
+            if ($Uri -like '*environmentdeploymentrecords*') {
+                return [pscustomobject]@{ value = @() }
+            }
+            [pscustomobject]@{ value = @() }
+        }
+
+        $snapshot = Get-AzDoDashboardSnapshot `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -Repository ([pscustomobject]@{ id = 'repo-id'; name = 'app' }) `
+            -AccessToken 'token' `
+            -DefaultBranch 'main' `
+            -Configuration @{ branches = @{ main = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST') } } }
+
+        $environment = $snapshot.Branches[0].Environments | Where-Object Name -eq 'TEST'
+        Should -Invoke Invoke-AzDoDashboardApi -ParameterFilter { $Uri -like '*_apis/pipelines/42/runs*' } -Times 1
+        Should -Invoke Invoke-AzDoDashboardApi -ParameterFilter { $Uri -like '*_apis/build/builds/99?api-version=7.1' } -Times 1
+        Should -Invoke Invoke-AzDoDashboardApi -ParameterFilter { $Uri -like '*_apis/build/builds/99/timeline*' } -Times 1
+        $environment.PendingApproval | Should -BeTrue
+        $environment.ApprovalId | Should -Be 'approval-42'
+        $environment.PendingDeployments[0].Url | Should -Be 'https://dev.azure.com/contoso/app/_build/results?buildId=99'
+        $snapshot.PendingApprovals[0].MappingStatus | Should -Be 'mapped'
+        $snapshot.PendingApprovals[0].Branch | Should -Be 'main'
+        $snapshot.PendingApprovals[0].Environment | Should -Be 'TEST'
+    }
+
+    It 'leaves an Azure DevOps approval unmapped when multiple run stages match' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/build/builds?definitions=42*') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Uri -like '*_apis/pipelines/42/runs*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{ id = 99; state = 'inProgress' }
+                        [pscustomobject]@{ id = 100; state = 'inProgress' }
+                    )
+                }
+            }
+            if ($Uri -like '*_apis/build/builds/99/timeline*' -or $Uri -like '*_apis/build/builds/100/timeline*') {
+                return [pscustomobject]@{ records = @([pscustomobject]@{ type = 'Stage'; state = 'pending'; identifier = 'Deploy_TEST' }) }
+            }
+            if ($Uri -like '*_apis/build/builds/99?api-version=7.1' -or $Uri -like '*_apis/build/builds/100?api-version=7.1') {
+                $buildId = if ($Uri -like '*_apis/build/builds/99?api-version=7.1') { 99 } else { 100 }
+                return [pscustomobject]@{
+                    id = $buildId
+                    sourceBranch = 'refs/heads/main'
+                    repository = [pscustomobject]@{ id = 'repo-id' }
+                    definition = [pscustomobject]@{ id = 42 }
+                }
+            }
+            [pscustomobject]@{ value = @() }
+        }
+
+        $jobs = Get-AzDoDashboardRunningDeploymentJob `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryId 'repo-id' `
+            -BranchName 'main' `
+            -DeploymentDefinitionId '42' `
+            -BranchConfiguration @{ deploymentEnvironments = @('TEST') } `
+            -AccessToken 'token' `
+            -PendingApprovals @([pscustomobject]@{ id = 'approval-42'; pipeline = [pscustomobject]@{ id = 42 } })
+
+        $jobs | Should -BeNullOrEmpty
+    }
+
+    It 'builds Azure DevOps branch commits from Git history and matches the latest BUILD by full SHA' {
+        $commitOne = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        $commitTwo = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions?name=app-BUILD*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 41; name = 'app-BUILD' }) }
+            }
+            if ($Uri -like '*_apis/build/definitions?name=app-DEPLOY-feature*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 42; name = 'app-DEPLOY-feature' }) }
+            }
+            if ($Uri -like '*_apis/build/builds?definitions=41*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{ sourceVersion = $commitOne; status = 'completed'; result = 'failed'; buildNumber = 'latest-build' }
+                        [pscustomobject]@{ sourceVersion = $commitOne; status = 'completed'; result = 'succeeded'; buildNumber = 'older-build' }
+                    )
+                }
+            }
+            if ($Uri -like '*_apis/git/repositories/repo-id/commits?*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{ commitId = $commitTwo; comment = 'Unbuilt commit'; author = [pscustomobject]@{ date = '2026-01-02T00:00:00Z' } }
+                        [pscustomobject]@{ commitId = $commitOne; comment = 'Built commit'; author = [pscustomobject]@{ date = '2026-01-01T00:00:00Z' } }
+                    )
+                }
+            }
+            if ($Uri -like '*_apis/git/repositories/repo-id/pullrequests?*') {
+                return [pscustomobject]@{ value = @() }
+            }
+            if ($Uri -like '*_apis/git/repositories/repo-id/diffs/commits?*') {
+                return [pscustomobject]@{ aheadCount = 2; behindCount = 1 }
+            }
+            if ($Uri -like '*_apis/distributedtask/environments?name=DEV*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 1; name = 'DEV' }) }
+            }
+            if ($Uri -like '*_apis/distributedtask/environments?name=TEST*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 2; name = 'TEST' }) }
+            }
+            if ($Uri -like '*environmentdeploymentrecords*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                            definition = [pscustomobject]@{ id = 42 }
+                            result = 'succeeded'
+                            finishTime = '2026-01-03T00:00:00Z'
+                            owner = [pscustomobject]@{ name = 'deploy-42' }
+                        })
+                }
+            }
+            [pscustomobject]@{ value = @() }
+        }
+
+        $snapshot = Get-AzDoDashboardSnapshot `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -Repository ([pscustomobject]@{ id = 'repo-id'; name = 'app' }) `
+            -AccessToken 'token' `
+            -DefaultBranch 'main' `
+            -Configuration @{ branches = @{ feature = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST') } } }
+
+        $branch = $snapshot.Branches[0]
+        $branch.Commits.Count | Should -Be 2
+        $branch.Commits[0].Id | Should -Be $commitTwo
+        $branch.Commits[0].Message | Should -Be 'Unbuilt commit'
+        $branch.Commits[0].Build | Should -BeNullOrEmpty
+        $branch.Commits[1].Id | Should -Be $commitOne
+        $branch.Commits[1].Build.Name | Should -Be 'latest-build'
+        $branch.Commits[1].Build.Status | Should -Be 'failed'
+        $branch.AheadBy | Should -Be 2
+        $branch.BehindBy | Should -Be 1
+        $branch.Environments[1].LatestDeployment.DisplayName | Should -Be 'deploy-42'
+    }
+
+    It 'filters Azure DevOps deployment history to the DEPLOY pipeline and later failures' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/distributedtask/environments?name=TEST*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 7; name = 'TEST' }) }
+            }
+            if ($Uri -like '*environmentdeploymentrecords*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 42 }; result = 'failed'; finishTime = '2026-01-04T00:00:00Z'; owner = [pscustomobject]@{ name = 'unrelated-pipeline-failure' } }
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 41 }; result = 'failed'; finishTime = '2026-01-03T00:00:00Z'; owner = [pscustomobject]@{ name = 'old-failure' } }
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 41 }; result = 'succeeded'; finishTime = '2026-01-05T00:00:00Z'; owner = [pscustomobject]@{ name = 'latest-success' } }
+                        [pscustomobject]@{ definition = [pscustomobject]@{ id = 41 }; result = 'failed'; finishTime = '2026-01-06T00:00:00Z'; owner = [pscustomobject]@{ name = 'subsequent-failure' } }
+                    )
+                }
+            }
+        }
+
+        $environment = Get-AzDoDashboardEnvironment `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -BranchName 'main' `
+            -BranchConfiguration @{ deploymentEnvironments = @('TEST') } `
+            -DeploymentDefinitionId '41' `
+            -AccessToken 'token'
+
+        $environment.LatestDeployment.DisplayName | Should -Be 'latest-success'
+        $environment.SubsequentFailures.Count | Should -Be 1
+        $environment.SubsequentFailures[0].DisplayName | Should -Be 'subsequent-failure'
+        $environment.PendingApproval | Should -BeFalse
     }
 
     It 'shows failed deployments after the latest successful deployment' {
         Mock Invoke-GhApi {
             param($Endpoint)
             if ($Endpoint -like '*/compare/*') { return [pscustomobject]@{ ahead_by = 0; behind_by = 0; commits = @() } }
+            if ($Endpoint -like '*/pending_deployments') {
+                return @([pscustomobject]@{ environment = [pscustomobject]@{ id = 91; name = 'DEV' } })
+            }
             if ($Endpoint -like '*/actions/runs*') {
                 return [pscustomobject]@{
                     workflow_runs = @(
-                        [pscustomobject]@{ status = 'waiting'; head_sha = 'pending-one'; html_url = 'https://github.com/contoso/app/actions/runs/10' }
-                        [pscustomobject]@{ status = 'pending'; head_sha = 'pending-two'; html_url = 'https://github.com/contoso/app/actions/runs/11' }
+                        [pscustomobject]@{ id = 10; status = 'waiting'; head_sha = 'pending-one'; html_url = 'https://github.com/contoso/app/actions/runs/10' }
+                        [pscustomobject]@{ id = 11; status = 'pending'; head_sha = 'pending-two'; html_url = 'https://github.com/contoso/app/actions/runs/11' }
                     )
                 }
             }
@@ -195,6 +524,8 @@ Describe 'setup dashboard' {
         $snapshot.Branches[0].Environments[0].SubsequentFailures.Count | Should -Be 1
         $snapshot.Branches[0].Environments[0].PendingDeployments.Count | Should -Be 2
         $snapshot.Branches[0].Environments[0].PendingDeployments[1].Url | Should -Be 'https://github.com/contoso/app/actions/runs/11'
+        $snapshot.Branches[0].Environments[0].PendingDeployments[1].EnvironmentId | Should -Be '91'
+        $snapshot.Branches[0].Environments[0].PendingDeployments[1].RunId | Should -Be '11'
     }
 
     It 'renders deployment, failure and approval details' {
@@ -230,9 +561,10 @@ Describe 'setup dashboard' {
 
     It 'offers DEV and approval actions, refreshes, and returns to setup' {
         $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
-        foreach ($answer in @(0, 1, 2, 3, 4)) { $script:dashboardMenuAnswers.Enqueue($answer) }
+        foreach ($answer in @(0, 1, 0, 2, 3, 4)) { $script:dashboardMenuAnswers.Enqueue($answer) }
         $script:dashboardActions = [System.Collections.Generic.List[object]]::new()
         Mock Show-SetupDashboardConsole
+        Mock Read-YesNo { $true }
         Mock Select-FromMenu {
             if ($script:dashboardMenuAnswers.Count -eq 0) {
                 throw 'Unexpected dashboard menu.'
@@ -240,14 +572,14 @@ Describe 'setup dashboard' {
             $script:dashboardMenuAnswers.Dequeue()
         }
 
-        $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
+        $snapshot = Get-SetupDashboardSnapshotModel -Provider azDO -Repository 'contoso/app' -Branches @(
             [pscustomobject]@{
                 Name = 'main'
-                Commits = @()
+                Commits = @([pscustomobject]@{ Id = '0123456789abcdef0123456789abcdef01234567'; Message = 'Selected commit' })
                 RunningJobs = @()
                 Environments = @(
                     [pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false }
-                    [pscustomobject]@{ Name = 'PROD'; IsDevelopment = $false; PendingApproval = $true }
+                    [pscustomobject]@{ Name = 'PROD'; IsDevelopment = $false; PendingApproval = $true; ApprovalId = 'approval-42' }
                 )
             }
         )
@@ -259,8 +591,50 @@ Describe 'setup dashboard' {
         @($script:dashboardActions | ForEach-Object { $_.operation }) | Should -Be @('export', 'import', 'approve')
         $script:dashboardActions[2].branch | Should -Be 'main'
         $script:dashboardActions[2].environment | Should -Be 'PROD'
+        $script:dashboardActions[1].parameter | Should -Be '0123456789abcdef0123456789abcdef01234567'
         $script:dashboardMenuAnswers.Count | Should -Be 0
         Should -Invoke Show-SetupDashboardConsole -Times 5
+        Should -Invoke Read-YesNo -Times 3 -ParameterFilter { $DefaultNo }
+    }
+
+    It 'offers GitHub approval for a uniquely identified pending deployment and honors default no' {
+        $script:dashboardItems = @()
+        $script:dashboardActions = [System.Collections.Generic.List[object]]::new()
+        $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
+        foreach ($answer in @(0, 2, 4)) { $script:dashboardMenuAnswers.Enqueue($answer) }
+        Mock Show-SetupDashboardConsole
+        Mock Read-YesNo { $false }
+        Mock Select-FromMenu {
+            param($Items)
+            $script:dashboardItems = @($Items)
+            $script:dashboardMenuAnswers.Dequeue()
+        }
+
+        $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
+            [pscustomobject]@{
+                Name = 'main'
+                Commits = @()
+                RunningJobs = @()
+                Environments = @(
+                    [pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false }
+                    [pscustomobject]@{
+                        Name = 'PROD'
+                        IsDevelopment = $false
+                        PendingApproval = $true
+                        PendingDeployments = @([pscustomobject]@{ RunId = '42'; EnvironmentId = '99' })
+                    }
+                )
+            }
+        )
+
+        Invoke-SetupDashboardConsole -Title 'Test' -Refresh { $snapshot }.GetNewClosure() -ActionHandler {
+            param($action)
+            [void]$script:dashboardActions.Add($action)
+        }
+
+        $script:dashboardItems | Should -Contain 'APPROVE main/PROD'
+        $script:dashboardActions.Count | Should -Be 0
+        Should -Invoke Read-YesNo -Times 2 -ParameterFilter { $DefaultNo }
     }
 
     It 'calls the Azure DevOps dashboard API with bearer authentication' {
@@ -311,15 +685,77 @@ Describe 'setup dashboard' {
             -SelectedCommit '0123456789abcdef0123456789abcdef01234567'
 
         Should -Invoke Invoke-GhApi -ParameterFilter {
-            $Body.ref -eq '0123456789abcdef0123456789abcdef01234567'
+            $Body.ref -eq 'main' -and $Body.inputs.'source-commit' -eq '0123456789abcdef0123456789abcdef01234567'
         } -Times 1
+    }
+
+    It 'resolves a short GitHub IMPORT selection to a full commit SHA before dispatch' {
+        Mock Invoke-GhApi {
+            param($Endpoint)
+            if ($Endpoint -like '*/commits/01234567') {
+                return [pscustomobject]@{ sha = '0123456789abcdef0123456789abcdef01234567' }
+            }
+        }
+
+        Invoke-GitHubDashboardAction `
+            -Repository 'contoso/app' `
+            -Branch 'main' `
+            -Operation import `
+            -SelectedCommit '01234567'
+
+        Should -Invoke Invoke-GhApi -ParameterFilter {
+            $Endpoint -eq 'repos/contoso/app/actions/workflows/IMPORT.yml/dispatches' -and
+            $Body.ref -eq 'main' -and
+            $Body.inputs.'source-commit' -eq '0123456789abcdef0123456789abcdef01234567'
+        } -Times 1
+    }
+
+    It 'approves a specific GitHub pending deployment by run and environment ID' {
+        $script:dashboardGithubApprovalEndpoint = ''
+        $script:dashboardGithubApprovalMethod = ''
+        $script:dashboardGithubApprovalBody = $null
+        Mock Invoke-GhApi {
+            param($Endpoint, $Method, $Body)
+            $script:dashboardGithubApprovalEndpoint = $Endpoint
+            $script:dashboardGithubApprovalMethod = $Method
+            $script:dashboardGithubApprovalBody = $Body
+            [pscustomobject]@{ ok = $true }
+        }
+
+        Invoke-GitHubDashboardAction `
+            -Repository 'contoso/app' `
+            -Branch 'main' `
+            -Operation approve `
+            -RunId '123' `
+            -EnvironmentId '456'
+
+        $script:dashboardGithubApprovalEndpoint | Should -Be 'repos/contoso/app/actions/runs/123/pending_deployments'
+        $script:dashboardGithubApprovalMethod | Should -Be 'POST'
+        $script:dashboardGithubApprovalBody.environment_ids | Should -Be @(456)
+        $script:dashboardGithubApprovalBody.state | Should -Be 'approved'
+        $script:dashboardGithubApprovalBody.comment | Should -Be 'Approved from the ALM4Dataverse dashboard.'
+    }
+
+    It 'rejects invalid GitHub approval identifiers without calling the API' {
+        Mock Invoke-GhApi
+
+        {
+            Invoke-GitHubDashboardAction `
+                -Repository 'contoso/app' `
+                -Branch 'main' `
+                -Operation approve `
+                -RunId 'run-123' `
+                -EnvironmentId '456'
+        } | Should -Throw '*valid run and environment IDs*'
+
+        Should -Invoke Invoke-GhApi -Times 0
     }
 
     It 'builds an Azure DevOps IMPORT queue request without sending it to the service' {
         Mock Invoke-RestMethod {
             param($Uri)
             if ($Uri -like '*_apis/build/definitions*') {
-                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 42 }) }
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 42; name = 'repo-IMPORT' }) }
             }
             [pscustomobject]@{ id = 99 }
         }
@@ -330,13 +766,70 @@ Describe 'setup dashboard' {
             -RepositoryName 'repo' `
             -Branch 'main' `
             -AccessToken 'token' `
-            -Operation import
+            -Operation import `
+            -SelectedCommit '0123456789abcdef0123456789abcdef01234567'
 
         Should -Invoke Invoke-RestMethod -ParameterFilter {
             $Method -eq 'Get' -and $Uri -like '*_apis/build/definitions*'
         } -Times 1
         Should -Invoke Invoke-RestMethod -ParameterFilter {
-            $Method -eq 'Post' -and $Uri -like '*_apis/build/builds*' -and $Body -like '*"id":42*'
+            $Method -eq 'Post' -and $Uri -like '*_apis/build/builds*' -and
+            $Body -like '*"id":42*' -and
+            $Body -like '*"sourceVersion":"0123456789abcdef0123456789abcdef01234567"*'
         } -Times 1
+    }
+
+    It 'queues Azure DevOps EXPORT with the caller-supplied commit message' {
+        Mock Invoke-RestMethod {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 43; name = 'repo-EXPORT' }) }
+            }
+            [pscustomobject]@{ id = 99 }
+        }
+
+        Invoke-AzDoDashboardAction `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryName 'repo' `
+            -Branch 'main' `
+            -AccessToken 'token' `
+            -Operation export `
+            -CommitMessage 'Export selected solutions'
+
+        Should -Invoke Invoke-RestMethod -ParameterFilter {
+            $Method -eq 'Post' -and $Uri -like '*_apis/build/builds*' -and
+            $Body -like '*"templateParameters":{"commitMessage":"Export selected solutions"}*'
+        } -Times 1
+    }
+
+    It 'updates Azure DevOps approvals through the documented collection endpoint with an array body' {
+        $script:dashboardApprovalPatchUri = ''
+        $script:dashboardApprovalPatchMethod = ''
+        $script:dashboardApprovalPatchBody = ''
+        Mock Invoke-RestMethod {
+            param($Uri, $Method, $Body)
+            $script:dashboardApprovalPatchUri = $Uri
+            $script:dashboardApprovalPatchMethod = $Method
+            $script:dashboardApprovalPatchBody = $Body
+            [pscustomobject]@{ value = @() }
+        }
+
+        Invoke-AzDoDashboardAction `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryName 'repo' `
+            -Branch 'main' `
+            -AccessToken 'token' `
+            -Operation approve `
+            -ApprovalId '00000000-0000-0000-0000-000000000042'
+
+        $script:dashboardApprovalPatchUri | Should -Be 'https://dev.azure.com/contoso/app/_apis/pipelines/approvals?api-version=7.1'
+        $script:dashboardApprovalPatchMethod | Should -Be 'Patch'
+        $script:dashboardApprovalPatchBody.TrimStart().StartsWith('[') | Should -BeTrue
+        $approvalBody = ConvertFrom-Json -InputObject $script:dashboardApprovalPatchBody
+        $approvalBody | Should -HaveCount 1
+        $approvalBody[0].approvalId | Should -Be '00000000-0000-0000-0000-000000000042'
+        $approvalBody[0].status | Should -Be 'approved'
     }
 }

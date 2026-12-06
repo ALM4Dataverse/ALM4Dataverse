@@ -1913,6 +1913,12 @@ h3 {
   padding: 16px;
 }
 
+.dashboard-branch-jobs {
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+}
+
 .dashboard-development-environment {
   padding: 12px 16px 4px;
 }
@@ -4387,6 +4393,9 @@ $script:SetupWebUiJavaScript = @'
   function renderDashboard(prompt) {
     var snapshot = prompt.snapshot || {};
     var branches = asArray(snapshot.Branches || snapshot.branches);
+    var provider = String(snapshot.Provider || snapshot.provider || '').toLowerCase();
+    var isAzureDevOps = provider === 'azdo' || provider === 'azure devops';
+    var isGitHub = provider === 'github';
     dashboardBranches = branches;
     var approvals = asArray(snapshot.PendingApprovals || snapshot.pendingApprovals);
     var branchHtml = branches.map(function (branch) {
@@ -4394,6 +4403,22 @@ $script:SetupWebUiJavaScript = @'
       var commits = asArray(branch.Commits || branch.commits);
       var environments = asArray(branch.Environments || branch.environments);
       var jobs = asArray(branch.RunningJobs || branch.runningJobs);
+      var renderJob = function (job) {
+        var jobStatus = String(job.Status || job.status || 'running');
+        var jobIcon = jobStatus.toLowerCase() === 'waiting'
+          ? icon('clock', 'dashboard-status-icon')
+          : ['queued', 'in_progress', 'notStarted', 'inProgress'].indexOf(jobStatus) >= 0
+          ? '<span class="dashboard-status-spinner" aria-hidden="true"></span>'
+          : ['failed', 'failure', 'canceled'].indexOf(jobStatus.toLowerCase()) >= 0
+            ? icon('dismiss', 'dashboard-status-icon')
+            : icon('check', 'dashboard-status-icon');
+        var jobLabel = jobStatus.toLowerCase() === 'waiting' ? 'pending approval' : jobStatus;
+        return '<span class="dashboard-job dashboard-job-inline">' + jobIcon + escapeHtml(job.Name || job.name || 'Job') + ' · ' + escapeHtml(jobLabel) + '</span>';
+      };
+      var branchJobsHtml = jobs.filter(function (job) {
+        return !(job.Environment || job.environment);
+      }).map(renderJob).join('');
+      var branchJobs = branchJobsHtml ? '<div class="dashboard-environment-flow dashboard-branch-jobs">' + branchJobsHtml + '</div>' : '';
       var ahead = Number(branch.AheadBy || branch.aheadBy || 0);
       var behind = Number(branch.BehindBy || branch.behindBy || 0);
       var compareUrl = branch.CompareUrl || branch.compareUrl;
@@ -4428,7 +4453,7 @@ $script:SetupWebUiJavaScript = @'
         return '<div class="dashboard-commit" title="' + escapeAttribute(commit.Message || commit.message || '') + '">' +
           commitDetails + '</div>';
       }).join('');
-      var renderEnvironment = function (environment, environmentIndex) {
+      var renderEnvironment = function (environment) {
         var latest = environment.LatestDeployment || environment.latestDeployment;
         var failures = asArray(environment.SubsequentFailures || environment.subsequentFailures);
         var pending = environment.PendingApproval || environment.pendingApproval;
@@ -4439,23 +4464,28 @@ $script:SetupWebUiJavaScript = @'
         var environmentName = environment.Name || environment.name || '';
         var isDevelopment = environment.IsDevelopment || environment.isDevelopment;
         var environmentJobs = jobs.filter(function (job) { return (job.Environment || job.environment) === environmentName; });
-        if (!environmentJobs.length && environmentIndex === 0) {
-          environmentJobs = jobs.filter(function (job) { return !(job.Environment || job.environment); });
-        }
-        var stateClass = failures.length ? 'is-failed' : latest ? 'is-healthy' : 'is-empty';
-        var stateLabel = failures.length ? 'Last DEPLOY failed' : latest ? 'Last DEPLOY ok' : 'No deployment yet';
-        var stateIcon = failures.length ? icon('dismiss', 'dashboard-status-icon') : latest ? icon('check', 'dashboard-status-icon') : icon('info', 'dashboard-status-icon');
+        var stateClass = failures.length ? 'is-failed' : pending ? 'is-pending' : latest ? 'is-healthy' : 'is-empty';
+        var stateLabel = failures.length ? 'Last DEPLOY failed' : pending ? 'Pending approval' : latest ? 'Last DEPLOY ok' : 'No deployment yet';
+        var stateIcon = failures.length ? icon('dismiss', 'dashboard-status-icon') : pending ? icon('clock', 'dashboard-status-icon') : latest ? icon('check', 'dashboard-status-icon') : icon('info', 'dashboard-status-icon');
         var deploymentTag = latest && (latest.Tag || latest.tag);
         var deploymentText = latest ? ((latest.DisplayName || latest.displayName || '').slice(0, 8) + ' · ' + (latest.Status || latest.status || '')) : 'No successful deployment';
-        var approveButton = pending && (environment.ApprovalId || environment.approvalId)
+        var approveButton = pending && isAzureDevOps && (environment.ApprovalId || environment.approvalId)
           ? '<button class="btn btn-secondary dashboard-approve-button" type="button" title="Approve deployment" aria-label="Approve deployment" data-dashboard-action="approve" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '">' + icon('check') + 'Approve</button>'
           : '';
         var pendingDeploymentHtml = pendingDeployments.map(function (pendingDeployment) {
           var pendingTag = pendingDeployment.Tag || pendingDeployment.tag || (pendingDeployment.DisplayName || pendingDeployment.displayName || '').slice(0, 8);
           var pendingDate = shortDate(pendingDeployment.CreatedAt || pendingDeployment.createdAt);
           var pendingLabel = 'DEPLOY ' + pendingTag + ' · pending approval';
-          return '<div class="dashboard-pending-deployment"><span class="dashboard-deployment-record">' + (pendingDate ? '<span class="dashboard-deployment-date">' + escapeHtml(pendingDate) + '</span>' : '') + '<span class="dashboard-build dashboard-build-pending">' + icon('clock', 'dashboard-status-icon') + ((pendingDeployment.Url || pendingDeployment.url) ? '<a href="' + escapeAttribute(safeUrl(pendingDeployment.Url || pendingDeployment.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(pendingLabel) + '</a>' : escapeHtml(pendingLabel)) + '</span></span>' + approveButton + '</div>';
+          var runId = pendingDeployment.RunId || pendingDeployment.runId || '';
+          var environmentId = pendingDeployment.EnvironmentId || pendingDeployment.environmentId || '';
+          var approvePendingDeployment = pending && isGitHub && runId && environmentId
+            ? '<button class="btn btn-secondary dashboard-approve-button" type="button" title="Approve deployment" aria-label="Approve deployment" data-dashboard-action="approve" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '" data-dashboard-run-id="' + escapeAttribute(runId) + '" data-dashboard-environment-id="' + escapeAttribute(environmentId) + '">' + icon('check') + 'Approve</button>'
+            : '';
+          return '<div class="dashboard-pending-deployment"><span class="dashboard-deployment-record">' + (pendingDate ? '<span class="dashboard-deployment-date">' + escapeHtml(pendingDate) + '</span>' : '') + '<span class="dashboard-build dashboard-build-pending">' + icon('clock', 'dashboard-status-icon') + ((pendingDeployment.Url || pendingDeployment.url) ? '<a href="' + escapeAttribute(safeUrl(pendingDeployment.Url || pendingDeployment.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(pendingLabel) + '</a>' : escapeHtml(pendingLabel)) + '</span></span>' + approvePendingDeployment + '</div>';
         }).join('');
+        if (approveButton) {
+          pendingDeploymentHtml += '<div class="dashboard-pending-deployment">' + approveButton + '</div>';
+        }
         var deploymentItems = [];
         if (latest) {
           var latestDate = shortDate(latest.CreatedAt || latest.createdAt);
@@ -4493,18 +4523,7 @@ $script:SetupWebUiJavaScript = @'
           var jobName = String(job.Name || job.name || '').toUpperCase();
           var jobStatus = String(job.Status || job.status || '').toLowerCase();
           return jobName !== 'EXPORT' && jobName !== 'IMPORT' && !(jobName === 'DEPLOY' && jobStatus === 'waiting');
-        }).map(function (job) {
-          var jobStatus = String(job.Status || job.status || 'running');
-          var jobIcon = jobStatus.toLowerCase() === 'waiting'
-            ? icon('clock', 'dashboard-status-icon')
-            : ['queued', 'in_progress', 'notStarted', 'inProgress'].indexOf(jobStatus) >= 0
-            ? '<span class="dashboard-status-spinner" aria-hidden="true"></span>'
-            : ['failed', 'failure', 'canceled'].indexOf(jobStatus.toLowerCase()) >= 0
-              ? icon('dismiss', 'dashboard-status-icon')
-              : icon('check', 'dashboard-status-icon');
-          var jobLabel = jobStatus.toLowerCase() === 'waiting' ? 'pending approval' : jobStatus;
-          return '<span class="dashboard-job dashboard-job-inline">' + jobIcon + escapeHtml(job.Name || job.name || 'Job') + ' · ' + escapeHtml(jobLabel) + '</span>';
-        }).join('');
+          }).map(renderJob).join('');
         return '<div class="dashboard-environment ' + stateClass + '">' +
           '<div class="dashboard-environment-header"><div class="dashboard-environment-title"><strong><span class="dashboard-environment-icon">' + icon('environment') + '</span>' + escapeHtml(environmentName) + '</strong>' + (isDevelopment ? '' : '<span class="dashboard-state ' + stateClass + '">' + stateIcon + escapeHtml(stateLabel) + '</span>') + '</div></div>' +
           '<div class="dashboard-environment-main">' +
@@ -4522,6 +4541,7 @@ $script:SetupWebUiJavaScript = @'
         (branch.Url || branch.url ? '<a class="dashboard-branch-link" href="' + escapeAttribute(safeUrl(branch.Url || branch.url)) + '" target="_blank" rel="noreferrer noopener"><h2>' + escapeHtml(branchName) + '</h2></a>' : '<h2>' + escapeHtml(branchName) + '</h2>') +
         divergenceHtml + '</div>' +
         '<div class="dashboard-branch-pr">' + prHtml + '</div></header>' +
+        branchJobs +
         (developmentEnvironmentHtml ? '<div class="dashboard-environment-flow dashboard-development-environment">' + developmentEnvironmentHtml + '</div>' : '') +
         '<div class="dashboard-commit-track">' + (commitHtml || '<span class="field-hint">No commits returned</span>') + '</div>' +
         '<div class="dashboard-environment-flow">' + (environmentHtml || '<span class="field-hint">No configured environments</span>') + '</div></article>';
@@ -4529,7 +4549,10 @@ $script:SetupWebUiJavaScript = @'
     var approvalHtml = approvals.length
       ? '<section class="notice is-warning" style="margin-top:16px"><strong>Pending deployment approvals</strong>' +
         approvals.map(function (approval) {
-          return '<div>' + escapeHtml(approval.Environment || approval.environment || '') + ' &middot; ' + escapeHtml(approval.Status || approval.status || '') + '</div>';
+          var approvalUrl = approval.Url || approval.url;
+          var approvalLocation = [approval.Branch || approval.branch, approval.Environment || approval.environment].filter(Boolean).join(' / ');
+          return '<div>' + escapeHtml(approvalLocation) + (approvalLocation ? ' &middot; ' : '') + escapeHtml(approval.Status || approval.status || '') +
+            (approvalUrl ? ' · <a href="' + escapeAttribute(safeUrl(approvalUrl)) + '" target="_blank" rel="noreferrer noopener">Open run</a>' : '') + '</div>';
         }).join('') + '</section>'
       : '';
     var actions = asArray(prompt.actions).map(function (action) {
@@ -4764,6 +4787,8 @@ $script:SetupWebUiJavaScript = @'
       var dashboardOperation = target.getAttribute('data-dashboard-action');
       var dashboardEnvironment = target.getAttribute('data-dashboard-environment');
       var dashboardBranch = target.getAttribute('data-dashboard-branch');
+      var dashboardRunId = target.getAttribute('data-dashboard-run-id');
+      var dashboardEnvironmentId = target.getAttribute('data-dashboard-environment-id');
       var dashboardParameter = '';
       if (dashboardOperation === 'export' || dashboardOperation === 'import') {
         var dashboardBranchData = dashboardBranches.filter(function (branch) {
@@ -4780,7 +4805,7 @@ $script:SetupWebUiJavaScript = @'
           return;
         }
       }
-      postAction({ action: 'dashboard', operation: dashboardOperation, environment: dashboardEnvironment, branch: dashboardBranch, parameter: dashboardParameter }, true);
+      postAction({ action: 'dashboard', operation: dashboardOperation, environment: dashboardEnvironment, branch: dashboardBranch, parameter: dashboardParameter, runId: dashboardRunId, environmentId: dashboardEnvironmentId }, true);
         return;
       }
       if (target.hasAttribute('data-browse-enter')) {

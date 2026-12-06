@@ -78,11 +78,10 @@
     PREVIEW: Show a disconnected dashboard example with realistic main, develop and hotfix
     branch state. No provider authentication or repository access is used.
 .PARAMETER AllowRemoteConnections
-    Retained for compatibility but rejected. Direct remote HTTP exposes the setup token
-    without transport encryption; use authenticated encrypted port forwarding.
+    Direct remote HTTP browser access is disabled because it exposes the setup token
+    without encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding.
 .PARAMETER RemoteAddress
-    IPv4 address previously advertised for direct remote access. Direct remote
-    connections are disabled, so this parameter is not supported.
+    Retained for compatibility; direct remote browser access is disabled.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -315,12 +314,17 @@ if ($webMode) {
 }
 
 if ($DashboardDemo) {
-    $demoRefresh = { Get-SetupDashboardDemoSnapshot }
-    if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+    try {
+        $demoRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+        }
     }
-    else {
-        Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+    finally {
+        Close-SetupWebHost
     }
     return
 }
@@ -756,17 +760,42 @@ $dashboardRefresh = {
 }
 $dashboardAction = {
     param($action)
-    if ([string]$action.operation -in @('export', 'import')) {
-        $actionParameter = [string]$action.parameter
+    $operation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+    if ($operation -in @('export', 'import')) {
+        $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
         Invoke-GitHubDashboardAction `
             -Repository $repoFullName `
-            -Branch ([string]$action.branch) `
-            -Operation ([string]$action.operation) `
-            -ExportCommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
-            -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null })
+            -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')) `
+            -Operation $operation `
+            -ExportCommitMessage $(if ($operation -eq 'export') { $actionParameter } else { $null }) `
+            -SelectedCommit $(if ($operation -eq 'import') { $actionParameter } else { $null })
+    }
+    elseif ($operation -eq 'approve') {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
+        $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
+        $requestedRunId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
+        $requestedEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environmentId')
+        $snapshot = & $dashboardRefresh
+        $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
+        $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingDeployments')
+        if (-not [string]::IsNullOrWhiteSpace($requestedRunId) -and -not [string]::IsNullOrWhiteSpace($requestedEnvironmentId)) {
+            $pendingDeployments = @($pendingDeployments | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RunId') -eq $requestedRunId -and
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'EnvironmentId') -eq $requestedEnvironmentId
+                })
+        }
+        if ($pendingDeployments.Count -ne 1) {
+            throw "Could not uniquely identify the pending GitHub deployment for '$branchName/$environmentName'. Refresh the dashboard and try again."
+        }
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch $branchName `
+            -Operation approve `
+            -RunId ([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'RunId')) `
+            -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'EnvironmentId'))
     }
     else {
-        throw "GitHub dashboard operation '$($action.operation)' is not supported."
+        throw "GitHub dashboard operation '$operation' is not supported."
     }
 }
 if ($Dashboard) {

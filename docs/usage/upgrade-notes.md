@@ -7,6 +7,25 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration
+
+**You'll see:** a shared template version error naming setup and the selected ref when
+an application repository still uses the previous caller template version.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in
+each affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md).
+
+### Direct Remote Browser Access Is Disabled
+
+**You'll see:** setup stops with an error if you use `-AllowRemoteConnections`; direct
+remote HTTP access could expose the session token to anyone able to observe the network.
+
+**Do this:** use Azure Cloud Shell Web preview or VS Code port forwarding to reach the
+loopback-only browser host through the platform's authenticated encrypted tunnel.
+
 ## v1.20.0
 
 ### Pipelines And Workflows Are Generated From `alm-config.psd1`

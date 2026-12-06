@@ -1291,20 +1291,14 @@ function Get-SetupRemoteBrowserHostName {
     [OutputType([string])]
     param()
 
-    $addresses = @(
-        Get-NetIPAddress -AddressFamily IPv4 -Type Unicast -ErrorAction SilentlyContinue |
-            Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
-            Sort-Object InterfaceIndex |
-            Select-Object -ExpandProperty IPAddress
-    )
-    if ($addresses.Count -gt 0) {
-        return [string]$addresses[0]
-    }
-
     try {
         $hostEntry = [System.Net.Dns]::GetHostEntry([System.Net.Dns]::GetHostName())
         $address = $hostEntry.AddressList |
-            Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and -not $_.ToString().StartsWith('127.') } |
+            Where-Object {
+                $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                -not $_.ToString().StartsWith('127.') -and
+                -not $_.ToString().StartsWith('169.254.')
+            } |
             Select-Object -First 1
         if ($address) {
             return [string]$address
@@ -1330,7 +1324,8 @@ function Initialize-SetupWebHost {
         In Azure Cloud Shell and development containers the browser is never launched,
         setup prints how to reach the forwarded port, and the host redirects the port
         root to the tokenized URL because the forwarded address starts without the
-        action token.
+        action token. Direct remote HTTP connections are disabled; use the platform's
+        authenticated encrypted port forwarding instead.
     .PARAMETER Provider
         Display name for the provider-specific setup flow.
     .PARAMETER ProductVersion
@@ -1350,11 +1345,11 @@ function Initialize-SetupWebHost {
     .PARAMETER NoBrowser
         Starts the host without launching a browser, for tests and remote sessions.
     .PARAMETER AllowRemoteConnections
-        Binds the listener to all local interfaces so a browser on another machine can
-        connect. The random action token remains required for every request.
+        Retained for compatibility but rejected. Direct remote HTTP exposes the setup
+        token without transport encryption; use authenticated encrypted port forwarding.
     .PARAMETER RemoteAddress
-        IPv4 address to advertise in the browser URL when remote connections are enabled.
-        When omitted, setup selects the first non-loopback local IPv4 address.
+        IPv4 address previously advertised for direct remote access. Direct remote
+        connections are disabled, so this parameter is not supported.
     .PARAMETER BrowserAccess
         How the operator reaches the page. Local launches or prints a local URL,
         CloudShell publishes Web preview instructions, and DevContainer publishes VS
@@ -1386,6 +1381,17 @@ function Initialize-SetupWebHost {
         [Parameter()][string]$RemoteAddress
     )
 
+    if ($AllowRemoteConnections) {
+        if (-not [string]::IsNullOrWhiteSpace($RemoteAddress)) {
+            $parsedAddress = $null
+            if (-not [System.Net.IPAddress]::TryParse($RemoteAddress.Trim(), [ref]$parsedAddress) -or
+                $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                throw "RemoteAddress '$RemoteAddress' must be a valid IPv4 address."
+            }
+        }
+        throw 'Direct remote HTTP browser setup is disabled because it exposes the setup token without encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding instead.'
+    }
+
     $existingWebHost = Get-SetupWebHost
     if ($null -ne $existingWebHost) {
         return $existingWebHost
@@ -1405,7 +1411,7 @@ function Initialize-SetupWebHost {
     $serverType = Get-SetupWebServerType
     $server = [System.Activator]::CreateInstance($serverType)
     try {
-        $server.Start($Port, [bool]$AllowRemoteConnections)
+        $server.Start($Port, $false)
     }
     catch {
         throw "Could not start the local setup web server on port $Port. $($_.Exception.Message)"
@@ -1421,16 +1427,7 @@ function Initialize-SetupWebHost {
     $server.SetAsset('/app.js', 'application/javascript; charset=utf-8', (Get-SetupWebUiAsset -Name 'app.js'))
     $server.SetBinaryAsset('/logo.png', 'image/png', (Get-SetupWebLogo))
 
-    $hostName = if ($AllowRemoteConnections) {
-        if ([string]::IsNullOrWhiteSpace($RemoteAddress)) { Get-SetupRemoteBrowserHostName } else { $RemoteAddress.Trim() }
-    }
-    else { '127.0.0.1' }
-    if ($AllowRemoteConnections) {
-        $parsedAddress = $null
-        if (-not [System.Net.IPAddress]::TryParse($hostName, [ref]$parsedAddress) -or $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
-            throw "RemoteAddress '$hostName' must be a valid IPv4 address."
-        }
-    }
+    $hostName = '127.0.0.1'
     $url = "http://$hostName`:$($server.Port)/?token=$token"
     $launcherDirectory = if (-not [string]::IsNullOrWhiteSpace($LauncherWorkingDirectory)) {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LauncherWorkingDirectory)
@@ -1492,9 +1489,6 @@ function Initialize-SetupWebHost {
     }
 
     Enable-SetupWebOverride
-    if ($AllowRemoteConnections) {
-        Microsoft.PowerShell.Utility\Write-Warning 'Remote browser access is enabled. Keep the tokenized URL private; anyone who has the URL can operate this setup session.'
-    }
     Add-SetupWebActivity -Text "Started $Provider setup in the browser." -Tone 'success'
     Publish-SetupWebState -Force
     Write-SetupLauncherHandshake -Force

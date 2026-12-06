@@ -81,10 +81,10 @@ JSON; the file is separate from the browser setup handshake.
 PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
 The dashboard can also be opened from the setup menu.
 .PARAMETER AllowRemoteConnections
-Allow browsers on other machines to connect to the setup web host. The tokenized URL
-must be kept private. Has no effect when Console is specified.
+Direct remote HTTP browser access is disabled because it exposes the setup token without
+encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding instead.
 .PARAMETER RemoteAddress
-IPv4 address to advertise when AllowRemoteConnections is enabled.
+Retained for compatibility; direct remote browser access is disabled.
 .EXAMPLE
 .\setup-azdo.ps1 -TenantId contoso.onmicrosoft.com -ALM4DataverseRef stable
 .EXAMPLE
@@ -329,8 +329,6 @@ if ($webMode) {
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
             -Port $Port `
-            -LauncherWorkingDirectory $LauncherWorkingDirectory `
-            -NoLauncherHandshake:$NoLauncherHandshake `
             -BrowserAccess $interfaceSelection.BrowserAccess `
             -AllowRemoteConnections:$AllowRemoteConnections `
             -RemoteAddress $RemoteAddress | Out-Null
@@ -780,8 +778,9 @@ $dashboardRefresh = {
 $dashboardAction = {
     param($action)
     $snapshot = & $dashboardRefresh
-    $branchName = [string]$action.branch
-    $environmentName = [string]$action.environment
+    $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
+    $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
+    $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
     $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
     Invoke-AzDoDashboardAction `
         -Organization $orgName `
@@ -790,6 +789,8 @@ $dashboardAction = {
         -Branch $branchName `
         -AccessToken $azDevOpsAccessToken `
         -Operation ([string]$action.operation) `
+        -CommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
+        -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null }) `
         -ApprovalId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ApprovalId'))
 }
 if ($Dashboard) {

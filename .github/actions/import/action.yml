@@ -8,6 +8,10 @@ inputs:
     description: Shared template version the caller workflow was generated for; a missing or stale value stops the workflow with a regeneration instruction.
     required: false
     default: ''
+  source-commit:
+    description: Full source commit SHA to import; empty checks out the selected workflow branch.
+    required: false
+    default: ''
   environment-name:
     description: GitHub environment used for credentials and prefixed values.
     required: false
@@ -35,12 +39,23 @@ runs:
       run: |
         & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
 
+    - name: Validate source commit
+      if: ${{ inputs['source-commit'] != '' }}
+      shell: pwsh
+      env:
+        ALM_IMPORT_SOURCE_COMMIT: ${{ inputs['source-commit'] }}
+      run: |
+        if ($env:ALM_IMPORT_SOURCE_COMMIT -notmatch '^[0-9a-fA-F]{40}$') {
+          throw 'source-commit must be a full 40-character commit SHA.'
+        }
+
     # self is the source/configuration tree; implementation is taken from this action.
     - name: Checkout source code
       uses: actions/checkout@v4
       with:
         path: self
         fetch-depth: 1
+        ref: ${{ inputs['source-commit'] || github.ref }}
 
     # Requested-version cache keys do not pin floating versions or replace install.
     - name: Resolve dependency cache keys
