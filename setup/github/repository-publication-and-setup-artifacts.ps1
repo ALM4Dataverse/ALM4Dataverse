@@ -974,14 +974,6 @@ function Get-GitHubSetupResourceChange {
                     Details  = $updateStatus
                 })
         }
-        elseif ($pendingUpdate -and $updateStrategy -eq 'LeaveUnchanged') {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Leave'
-                    Resource = 'Shared workflow repository'
-                    Target   = "$sharedRepository@$sharedReference"
-                    Details  = "$updateStatus The repository history is left unchanged."
-                })
-        }
         elseif ($pendingUpdate) {
             $strategyDescription = switch ($updateStrategy) {
                 'FastForward' { "Fast-forward to '$sharedReference' when you apply changes." }
@@ -1003,14 +995,6 @@ function Get-GitHubSetupResourceChange {
                     Details  = $strategyDescription
                 })
         }
-        else {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Verify'
-                    Resource = 'Shared workflow repository'
-                    Target   = "$sharedRepository@$sharedReference"
-                    Details  = "$updateStatus No repository update is required."
-                })
-        }
     }
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     if ($UseImmutableWifSubject -and $null -ne $currentImmutableSubject -and -not [bool]$currentImmutableSubject) {
@@ -1023,46 +1007,67 @@ function Get-GitHubSetupResourceChange {
     }
     elseif ($UseImmutableWifSubject -and $null -eq $currentImmutableSubject) {
         $changes.Add([pscustomobject]@{
-                Action   = 'Leave'
+                Action   = 'Review'
                 Resource = 'GitHub repository OIDC setting'
                 Target   = $RepoFullName
-                Details  = 'The current token cannot read this admin-only setting, so it stays unchanged and is assumed to match alm-config.psd1.'
+                Details  = 'The current token cannot verify this admin-only setting. No change is planned; confirm that the repository setting matches alm-config.psd1.'
             })
     }
 
     $environmentTargets = [System.Collections.Generic.List[object]]::new()
     $configuredBuildEnvironmentNames = @()
     foreach ($branchState in $BranchStates) {
-        if ($branchState.DevEnvironmentConfiguration) {
+        $existingDevEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDevEnvironment'
+        if (
+            $branchState.DevEnvironmentConfiguration -and
+            (Test-SetupEnvironmentConfigurationChanged `
+                -Configuration $branchState.DevEnvironmentConfiguration `
+                -ExistingConfiguration $existingDevEnvironment)
+        ) {
             $environmentTargets.Add([pscustomobject]@{
                     Role                       = 'DEV'
                     BranchName                 = [string]$branchState.BranchName
                     EnvironmentConfiguration   = $branchState.DevEnvironmentConfiguration
+                    ExistingConfiguration      = $existingDevEnvironment
                     EnableApprovals            = $false
                 })
         }
 
         if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
             $buildEnvironment = $branchState.BuildValidationEnvironmentConfiguration
+            $existingBuildEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingBuildValidationEnvironment'
             $buildEnvironmentName = [string]$buildEnvironment.ShortName
-            if ($configuredBuildEnvironmentNames -notcontains $buildEnvironmentName) {
+            if (
+                $configuredBuildEnvironmentNames -notcontains $buildEnvironmentName -and
+                (Test-SetupEnvironmentConfigurationChanged `
+                    -Configuration $buildEnvironment `
+                    -ExistingConfiguration $existingBuildEnvironment)
+            ) {
                 $configuredBuildEnvironmentNames += $buildEnvironmentName
                 $environmentTargets.Add([pscustomobject]@{
                         Role                     = 'BUILD'
                         BranchName               = [string]$branchState.BranchName
                         EnvironmentConfiguration = $buildEnvironment
+                        ExistingConfiguration    = $existingBuildEnvironment
                         EnableApprovals          = $false
                     })
             }
         }
 
         foreach ($environment in @($branchState.DeploymentEnvironments)) {
-            $environmentTargets.Add([pscustomobject]@{
-                    Role                     = 'Deployment'
-                    BranchName               = [string]$branchState.BranchName
-                    EnvironmentConfiguration = $environment
-                    EnableApprovals          = $EnableEnvironmentApprovals
-                })
+            $existingDeploymentEnvironment = @(
+                (Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDeploymentEnvironments') |
+                    Where-Object { [string]$_.ShortName -ieq [string]$environment.ShortName }
+            ) | Select-Object -First 1
+            if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
+                $environmentTargets.Add([pscustomobject]@{
+                        Role                     = 'Deployment'
+                        BranchName               = [string]$branchState.BranchName
+                        EnvironmentConfiguration = $environment
+                        ExistingConfiguration    = $existingDeploymentEnvironment
+                        EnableApprovals          = $EnableEnvironmentApprovals
+                    })
+            }
         }
     }
 
@@ -1092,7 +1097,11 @@ function Get-GitHubSetupResourceChange {
                     })
             }
         }
-        if ($authType -eq 'WIF' -and -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationObjectId'))) {
+        if (
+            $authType -eq 'WIF' -and
+            -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationObjectId')) -and
+            (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+        ) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create or update'
                     Resource = 'Entra federated identity credential'
@@ -1168,12 +1177,14 @@ function Get-GitHubSetupResourceChange {
                 })
         }
 
-        $changes.Add([pscustomobject]@{
-                Action   = 'Ensure'
-                Resource = 'Dataverse application and service-account users'
-                Target   = $environmentName
-                Details  = 'Ensure both configured users have the System Administrator role.'
-            })
+        if (Test-SetupDataversePrincipalsChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Ensure'
+                    Resource = 'Dataverse application and service-account users'
+                    Target   = $environmentName
+                    Details  = 'Ensure both configured users have the System Administrator role.'
+                })
+        }
     }
 
     return @($changes.ToArray())

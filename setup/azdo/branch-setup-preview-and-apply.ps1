@@ -490,7 +490,8 @@ function Get-AzDoSetupResourceChange {
         [Parameter(Mandatory)][object]$SelectedProject,
         [Parameter(Mandatory)][object]$MainRepo,
         [Parameter(Mandatory)][string]$SharedRepositoryName,
-        [Parameter()][System.Collections.IDictionary]$SharedRepositoryState
+        [Parameter()][System.Collections.IDictionary]$SharedRepositoryState,
+        [Parameter()][bool]$PipelineConfigurationChanged = $true
     )
 
     $changes = [System.Collections.Generic.List[object]]::new()
@@ -520,22 +521,6 @@ function Get-AzDoSetupResourceChange {
                     Details  = 'Checked and reconciled during setup before preview; Apply uses the updated template source.'
                 })
         }
-        elseif ($updateStrategy -eq 'LeaveUnchanged') {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Leave'
-                    Resource = 'Shared repository history'
-                    Target   = $sharedName
-                    Details  = "$updateStatus The repository history is left unchanged."
-                })
-        }
-        elseif (-not [string]::IsNullOrWhiteSpace($updateStatus)) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Verify'
-                    Resource = 'Shared repository history'
-                    Target   = $sharedName
-                    Details  = "$updateStatus No repository update is required."
-                })
-        }
     }
     $yamlFiles = @(
         'pipelines/BUILD.yml',
@@ -548,31 +533,40 @@ function Get-AzDoSetupResourceChange {
     $pipelineNames = @($yamlFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
 
     $projectRepositoryTarget = "$($SelectedProject.Name)/$($MainRepo.Name)"
-    $changes.Add([pscustomobject]@{
-            Action   = 'Create or retarget'
-            Resource = 'Azure DevOps YAML pipelines'
-            Target   = $projectRepositoryTarget
-            Details  = "Register $($pipelineNames -join ', ') from the generated YAML files."
-        })
-    $changes.Add([pscustomobject]@{
-            Action   = 'Ensure'
-            Resource = 'Azure DevOps Build Service permission'
-            Target   = $projectRepositoryTarget
-            Details  = "Grant the project's Build Service Contribute permission on the main repository."
-        })
-    $changes.Add([pscustomobject]@{
-            Action   = 'Authorize'
-            Resource = 'Azure DevOps pipeline repository permissions'
-            Target   = "$($MainRepo.Name) and $SharedRepositoryName"
-            Details  = "Allow the generated pipelines ($($pipelineNames -join ', ')) to access both repositories."
-        })
+    if ($PipelineConfigurationChanged) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Create or retarget'
+                Resource = 'Azure DevOps YAML pipelines'
+                Target   = $projectRepositoryTarget
+                Details  = "Register $($pipelineNames -join ', ') from the generated YAML files."
+            })
+        $changes.Add([pscustomobject]@{
+                Action   = 'Ensure'
+                Resource = 'Azure DevOps Build Service permission'
+                Target   = $projectRepositoryTarget
+                Details  = "Grant the project's Build Service Contribute permission on the main repository."
+            })
+        $changes.Add([pscustomobject]@{
+                Action   = 'Authorize'
+                Resource = 'Azure DevOps pipeline repository permissions'
+                Target   = "$($MainRepo.Name) and $SharedRepositoryName"
+                Details  = "Allow the generated pipelines ($($pipelineNames -join ', ')) to access both repositories."
+            })
+    }
 
     $environmentTargets = [System.Collections.Generic.List[object]]::new()
     foreach ($branchState in $BranchStates) {
-        if ($branchState.DevEnvironmentConfiguration) {
+        $existingDevEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDevEnvironment'
+        if (
+            $branchState.DevEnvironmentConfiguration -and
+            (Test-SetupEnvironmentConfigurationChanged `
+                -Configuration $branchState.DevEnvironmentConfiguration `
+                -ExistingConfiguration $existingDevEnvironment)
+        ) {
             $environmentTargets.Add([pscustomobject]@{
                     Role                     = 'DEV'
                     EnvironmentConfiguration = $branchState.DevEnvironmentConfiguration
+                    ExistingConfiguration    = $existingDevEnvironment
                     PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'EXPORT'
                     IsDevelopmentEnvironment = $true
                     IsBuildValidationEnvironment = $false
@@ -581,25 +575,38 @@ function Get-AzDoSetupResourceChange {
         }
 
         if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-            $environmentTargets.Add([pscustomobject]@{
-                    Role                     = 'BUILD validation'
-                    EnvironmentConfiguration = $branchState.BuildValidationEnvironmentConfiguration
-                    PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
-                    IsDevelopmentEnvironment = $false
-                    IsBuildValidationEnvironment = $true
-                    RequireDeploymentApproval = $false
-                })
+            $existingBuildEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingBuildValidationEnvironment'
+            if (Test-SetupEnvironmentConfigurationChanged `
+                    -Configuration $branchState.BuildValidationEnvironmentConfiguration `
+                    -ExistingConfiguration $existingBuildEnvironment) {
+                $environmentTargets.Add([pscustomobject]@{
+                        Role                     = 'BUILD validation'
+                        EnvironmentConfiguration = $branchState.BuildValidationEnvironmentConfiguration
+                        ExistingConfiguration    = $existingBuildEnvironment
+                        PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
+                        IsDevelopmentEnvironment = $false
+                        IsBuildValidationEnvironment = $true
+                        RequireDeploymentApproval = $false
+                    })
+            }
         }
 
         foreach ($environment in @($branchState.DeploymentEnvironments)) {
-            $environmentTargets.Add([pscustomobject]@{
-                    Role                     = 'Deployment'
-                    EnvironmentConfiguration = $environment
-                    PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName "DEPLOY-$($branchState.BranchName)"
-                    IsDevelopmentEnvironment = $false
-                    IsBuildValidationEnvironment = $false
-                    RequireDeploymentApproval = $true
-                })
+            $existingDeploymentEnvironment = @(
+                (Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDeploymentEnvironments') |
+                    Where-Object { [string]$_.ShortName -ieq [string]$environment.ShortName }
+            ) | Select-Object -First 1
+            if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
+                $environmentTargets.Add([pscustomobject]@{
+                        Role                     = 'Deployment'
+                        EnvironmentConfiguration = $environment
+                        ExistingConfiguration    = $existingDeploymentEnvironment
+                        PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName "DEPLOY-$($branchState.BranchName)"
+                        IsDevelopmentEnvironment = $false
+                        IsBuildValidationEnvironment = $false
+                        RequireDeploymentApproval = $true
+                    })
+            }
         }
     }
 
@@ -628,11 +635,10 @@ function Get-AzDoSetupResourceChange {
                     })
             }
         }
-        if ($isExistingServiceConnection) {
-            $connectionDetails = 'Reuse the selected existing service connection; do not replace its credentials.'
-            $connectionAction = 'Reuse'
-        }
-        else {
+        $credentialsChanged = Test-SetupEnvironmentCredentialsChanged `
+            -Credentials $credentials `
+            -ExistingCredentials (Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials')
+        if ($credentialsChanged -and -not $isExistingServiceConnection) {
             $connectionDetails = "Create or reconcile the Power Platform service connection using $authType authentication."
             if ($authType -eq 'Secret') {
                 if ($rotateSecret) {
@@ -643,16 +649,20 @@ function Get-AzDoSetupResourceChange {
                 }
             }
             $connectionAction = 'Create or reconcile'
+            $connectionDetails += " Authorize pipeline '$($environmentTarget.PipelineName)' to use it when that pipeline exists."
+            $changes.Add([pscustomobject]@{
+                    Action   = $connectionAction
+                    Resource = 'Azure DevOps service connection'
+                    Target   = "$($SelectedProject.Name)/$environmentName"
+                    Details  = $connectionDetails
+                })
         }
-        $connectionDetails += " Authorize pipeline '$($environmentTarget.PipelineName)' to use it when that pipeline exists."
-        $changes.Add([pscustomobject]@{
-                Action   = $connectionAction
-                Resource = 'Azure DevOps service connection'
-                Target   = "$($SelectedProject.Name)/$environmentName"
-                Details  = $connectionDetails
-            })
 
-        if (-not $isExistingServiceConnection -and $authType -eq 'WIF') {
+        if (
+            -not $isExistingServiceConnection -and
+            $authType -eq 'WIF' -and
+            (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+        ) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create or update'
                     Resource = 'Entra federated identity credential'
@@ -661,7 +671,7 @@ function Get-AzDoSetupResourceChange {
                 })
         }
 
-        if (-not $environmentTarget.IsDevelopmentEnvironment) {
+        if ($null -eq $environmentTarget.ExistingConfiguration -and -not $environmentTarget.IsDevelopmentEnvironment) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Ensure'
                     Resource = 'Azure DevOps environment'
@@ -684,12 +694,14 @@ function Get-AzDoSetupResourceChange {
                 Target   = "$($SelectedProject.Name)/$variableGroupName"
                 Details  = $variableGroupDetails
             })
-        $changes.Add([pscustomobject]@{
-                Action   = 'Ensure'
-                Resource = 'Dataverse application and service-account users'
-                Target   = $environmentName
-                Details  = 'Ensure both configured users have the System Administrator role.'
-            })
+        if (Test-SetupDataversePrincipalsChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Ensure'
+                    Resource = 'Dataverse application and service-account users'
+                    Target   = $environmentName
+                    Details  = 'Ensure both configured users have the System Administrator role.'
+                })
+        }
     }
 
     return @($changes.ToArray())

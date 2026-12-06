@@ -53,9 +53,16 @@ run unattended (used by the APPLY-CONFIG caller's preview option).
 Used by the application launcher with OrganizationName, ProjectName, RepositoryName
 and ALM4DataverseRef. Keeps the shared source fixed and checks it against committed configuration.
 .PARAMETER SharedRepository
-Optional Azure DevOps repository name to preselect as the shared workflow source.
+Optional Azure DevOps repository name to preselect as the shared workflow repository.
 .PARAMETER SharedRepositoryRef
 Optional branch, tag or commit to preselect for SharedRepository.
+.PARAMETER SharedSourceProvider
+Provider hosting the template source used to seed or update the Azure Repos shared repository.
+GitHub sources are mirrored into the selected Azure Repos shared repository.
+.PARAMETER SharedSourceRepository
+GitHub owner/repository to use as the template source. Requires SharedSourceProvider GitHub.
+.PARAMETER SharedSourceRef
+Branch, tag or commit to use from SharedSourceRepository.
 .PARAMETER OrganizationName
 Azure DevOps organization for the target project. Supplying it with ProjectName
 and RepositoryName without an apply/commit mode targets an existing repository in
@@ -157,6 +164,16 @@ param(
     [string]$SharedRepositoryRef,
 
     [Parameter()]
+    [ValidateSet('GitHub', 'AzureDevOps')]
+    [string]$SharedSourceProvider = 'AzureDevOps',
+
+    [Parameter()]
+    [string]$SharedSourceRepository,
+
+    [Parameter()]
+    [string]$SharedSourceRef,
+
+    [Parameter()]
     [ValidateSet('Full', 'SignIn', 'ListRepositories', 'ListSharedRefs', 'CheckPrerequisites')]
     [string]$LauncherMode = 'Full',
 
@@ -166,7 +183,35 @@ param(
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
-$usePreferredSharedSource = -not [string]::IsNullOrWhiteSpace($SharedRepository)
+$useGitHubSharedSource = $SharedSourceProvider -eq 'GitHub'
+$usePreferredSharedSource = -not $useGitHubSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepository)
+if ($useGitHubSharedSource) {
+    if ([string]::IsNullOrWhiteSpace($SharedSourceRepository) -or [string]::IsNullOrWhiteSpace($SharedSourceRef)) {
+        throw 'GitHub shared sources require SharedSourceRepository and SharedSourceRef.'
+    }
+    if ($SharedSourceRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+        throw 'SharedSourceRepository must use GitHub owner/repository format.'
+    }
+    if ($SharedSourceRepository.Length -gt 200 -or $SharedSourceRepository.Contains('..')) {
+        throw 'SharedSourceRepository is not a valid GitHub repository name.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($SharedRepository) -or -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef)) {
+        throw 'SharedSourceRepository cannot be combined with SharedRepository or SharedRepositoryRef.'
+    }
+    if (
+        $SharedSourceRef.Length -gt 200 -or
+        $SharedSourceRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/+-]*$' -or
+        $SharedSourceRef.Contains('..') -or
+        $SharedSourceRef.Contains('@{') -or
+        $SharedSourceRef.EndsWith('/') -or
+        $SharedSourceRef.EndsWith('.')
+    ) {
+        throw 'SharedSourceRef must be a valid branch, tag or commit.'
+    }
+}
+elseif (-not [string]::IsNullOrWhiteSpace($SharedSourceRepository) -or -not [string]::IsNullOrWhiteSpace($SharedSourceRef)) {
+    throw 'SharedSourceRepository and SharedSourceRef require SharedSourceProvider GitHub.'
+}
 if ($useConfiguredSource -and (-not $OrganizationName -or -not $ProjectName -or -not $RepositoryName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires OrganizationName, ProjectName, RepositoryName and ALM4DataverseRef and cannot be used with Commit.'
 }
@@ -437,6 +482,13 @@ Write-Host "Version: $(git --version)"
 if ($resolveDevRefAfterGitIsAvailable) {
     $ALM4DataverseRef = Resolve-DevelopmentDefaultAlm4DataverseRef -PrimaryRepositoryPath $upstreamRepo -FallbackRef $ALM4DataverseRef
     Write-Host "Development mode: Resolved ALM4DataverseRef to '$ALM4DataverseRef'" -ForegroundColor Yellow
+}
+
+$sharedTemplateGitSource = $upstreamRepo
+$sharedTemplateRef = $ALM4DataverseRef
+if ($useGitHubSharedSource) {
+    $sharedTemplateGitSource = "https://github.com/$SharedSourceRepository.git"
+    $sharedTemplateRef = $SharedSourceRef
 }
 
 if ($webMode) {
@@ -909,7 +961,10 @@ $script:sharedRepositoryState = [ordered]@{
     -RepositoryState $script:sharedRepositoryState `
     -Initialization $initialization `
     -AccessToken $azDevOpsAccessToken `
-    -UpstreamGitSource $upstreamRepo)
+    -UpstreamGitSource $upstreamRepo `
+    -SharedSourceProvider $SharedSourceProvider `
+    -SharedSourceRepository $SharedSourceRepository `
+    -SharedSourceRef $SharedSourceRef)
 $sharedRepoName = [string]$script:sharedRepositoryState.Name
 if ([string]::IsNullOrWhiteSpace($sharedRepoName)) {
     $sharedRepoName = 'ALM4Dataverse'
@@ -954,8 +1009,8 @@ $refreshSharedRepositoryUpdateState = {
         -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')) `
         -RepositoryName ([string]$script:sharedRepositoryState.Name) `
         -RepositoryRemoteUrl $repositoryRemoteUrl `
-        -UpstreamGitSource $upstreamRepo `
-        -Reference $ALM4DataverseRef `
+        -UpstreamGitSource $sharedTemplateGitSource `
+        -Reference $sharedTemplateRef `
         -AccessToken $azDevOpsAccessToken `
         -ContinueOnError
 
@@ -999,7 +1054,10 @@ $initialSetupSteps += [pscustomobject]@{
             -RepositoryState $script:sharedRepositoryState `
             -Initialization $updatedInitialization `
             -AccessToken $azDevOpsAccessToken `
-            -UpstreamGitSource $upstreamRepo)
+            -UpstreamGitSource $upstreamRepo `
+            -SharedSourceProvider $SharedSourceProvider `
+            -SharedSourceRepository $SharedSourceRepository `
+            -SharedSourceRef $SharedSourceRef)
         $script:sharedRepositoryState.CreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $script:sharedRepositoryState.Repository -PropertyName 'CreatedDuringSetup')
         & $refreshSharedRepositoryUpdateState
     }
@@ -1019,7 +1077,7 @@ $initialSetupSteps += [pscustomobject]@{
         else {
             Get-AzDoSharedRepositoryUpdateSummary `
                 -RepositoryState $script:sharedRepositoryState `
-                -Reference $ALM4DataverseRef
+                -Reference $sharedTemplateRef
         }
     }
     Action = {
@@ -1044,20 +1102,20 @@ $initialSetupSteps += [pscustomobject]@{
         $menuItems = switch ($updateKind) {
             'Seed' {
                 @(
-                    "Seed '$repositoryName' from '$ALM4DataverseRef'"
+                    "Seed '$repositoryName' from '$sharedTemplateRef'"
                     "Leave '$repositoryName' empty"
                 )
             }
             'FastForward' {
                 @(
-                    "Fast-forward '$repositoryName' to '$ALM4DataverseRef'"
+                    "Fast-forward '$repositoryName' to '$sharedTemplateRef'"
                     "Leave '$repositoryName' unchanged"
                 )
             }
             default {
                 @(
-                    "Rebase '$repositoryName' onto '$ALM4DataverseRef'"
-                    "Reset '$repositoryName' to '$ALM4DataverseRef' (force push)"
+                    "Rebase '$repositoryName' onto '$sharedTemplateRef'"
+                    "Reset '$repositoryName' to '$sharedTemplateRef' (force push)"
                     "Leave '$repositoryName' unchanged"
                 )
             }
@@ -1072,8 +1130,8 @@ $initialSetupSteps += [pscustomobject]@{
             -Title "Choose how to update shared repository '$repositoryName'" `
             -Items $menuItems `
             -PromptGuidanceLines @(
-                "The repository differs from the ALM4Dataverse ref '$ALM4DataverseRef'.",
-                'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
+                "The repository differs from the selected template source ref '$sharedTemplateRef'.",
+                'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
                 'The selected update runs now so the preview uses the updated template source.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
@@ -1090,8 +1148,8 @@ $initialSetupSteps += [pscustomobject]@{
             -RepositoryId ([string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')) `
             -RepositoryName $repositoryName `
             -RepositoryRemoteUrl $repositoryRemoteUrl `
-            -UpstreamGitSource $upstreamRepo `
-            -Reference $ALM4DataverseRef `
+            -UpstreamGitSource $sharedTemplateGitSource `
+            -Reference $sharedTemplateRef `
             -AccessToken $azDevOpsAccessToken `
             -UpdateStrategy $updateStrategy
 
@@ -1120,10 +1178,13 @@ $initialSetupSteps += [pscustomobject]@{
                 -RepositoryState $script:sharedRepositoryState `
                 -Initialization $updatedInitialization `
                 -AccessToken $azDevOpsAccessToken `
-                -UpstreamGitSource $upstreamRepo)
+                -UpstreamGitSource $upstreamRepo `
+                -SharedSourceProvider $SharedSourceProvider `
+                -SharedSourceRepository $SharedSourceRepository `
+                -SharedSourceRef $SharedSourceRef)
         }
 
-        Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
+        Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $sharedTemplateRef)." -ForegroundColor Green
     }
     IsComplete = (
         $ApplyConfig -or $useConfiguredSource -or (

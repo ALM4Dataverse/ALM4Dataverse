@@ -1028,7 +1028,10 @@ function Set-AzDoSharedRepositoryState {
         [Parameter(Mandatory)][System.Collections.IDictionary]$RepositoryState,
         [Parameter(Mandatory)][object]$Initialization,
         [Parameter(Mandatory)][string]$AccessToken,
-        [Parameter(Mandatory)][string]$UpstreamGitSource
+        [Parameter(Mandatory)][string]$UpstreamGitSource,
+        [Parameter()][ValidateSet('GitHub', 'AzureDevOps')][string]$SharedSourceProvider = 'AzureDevOps',
+        [Parameter()][string]$SharedSourceRepository,
+        [Parameter()][string]$SharedSourceRef
     )
 
     $selectedSharedRepository = Get-OptionalObjectPropertyValue -InputObject $Initialization -PropertyName 'SharedRepo'
@@ -1055,7 +1058,47 @@ function Set-AzDoSharedRepositoryState {
 
     $newClonePath = $null
     $newCopyRoot = [string]$RepositoryState.CopyRoot
-    if ([bool]$RepositoryState.UsesLocalCopyRoot) {
+    if ($SharedSourceProvider -eq 'GitHub') {
+        if (
+            $SharedSourceRepository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or
+            [string]::IsNullOrWhiteSpace($SharedSourceRef)
+        ) {
+            throw 'GitHub shared sources require a valid owner/repository and ref.'
+        }
+
+        $githubSourceUrl = "https://github.com/$SharedSourceRepository.git"
+        $newClonePath = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-GitHubSharedSource-" + [guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $newClonePath -Force | Out-Null
+        try {
+            Invoke-WithErrorHandling -OperationName 'Cloning GitHub shared-source templates' -StatusMessage "Cloning $SharedSourceRepository at '$SharedSourceRef'..." -CaptureOutputInPanel -ScriptBlock {
+                & git clone $githubSourceUrl $newClonePath
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Git clone of GitHub shared source failed with exit code $LASTEXITCODE."
+                }
+                & git -C $newClonePath checkout --detach $SharedSourceRef
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Could not check out GitHub shared-source ref '$SharedSourceRef'."
+                }
+            } | Out-Null
+
+            $newCopyRoot = Join-Path $newClonePath 'copy-to-your-repo'
+            if (-not (Test-Path -LiteralPath $newCopyRoot -PathType Container)) {
+                throw "GitHub shared repository '$SharedSourceRepository' does not contain a copy-to-your-repo template directory at ref '$SharedSourceRef'."
+            }
+        }
+        catch {
+            if ($newClonePath -and (Test-Path -LiteralPath $newClonePath)) {
+                try {
+                    Remove-Item -LiteralPath $newClonePath -Recurse -Force -ErrorAction Stop
+                }
+                catch {
+                    Write-Verbose 'Could not remove the failed GitHub shared-source clone; continuing cleanup.'
+                }
+            }
+            throw
+        }
+    }
+    elseif ([bool]$RepositoryState.UsesLocalCopyRoot) {
         if (-not (Test-Path -LiteralPath $newCopyRoot -PathType Container)) {
             throw "Local shared-repository template source was not found: $newCopyRoot"
         }

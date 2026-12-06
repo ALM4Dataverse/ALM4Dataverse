@@ -33,6 +33,34 @@ function Copy-ApplyConfigArtifactFile {
     return $artifactDirectory
 }
 
+function Copy-SetupEnvironmentConfiguration {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration
+    )
+
+    if ($null -eq $Configuration) {
+        return $null
+    }
+
+    $copy = [ordered]@{}
+    foreach ($property in $Configuration.PSObject.Properties) {
+        if ($property.Name -eq 'Credentials' -and $null -ne $property.Value) {
+            $credentials = [ordered]@{}
+            foreach ($credentialProperty in $property.Value.PSObject.Properties) {
+                $credentials[$credentialProperty.Name] = $credentialProperty.Value
+            }
+            $copy[$property.Name] = [pscustomobject]$credentials
+        }
+        else {
+            $copy[$property.Name] = $property.Value
+        }
+    }
+
+    return [pscustomobject]$copy
+}
+
 function Get-DefaultSetupBranchName {
     # Sanitization can erase a name, so use setup/main fallbacks. UTC seconds make
     # readable suggestions, not collision-proof branch reservations.
@@ -55,6 +83,134 @@ function Get-DefaultSetupBranchName {
 
     $timestamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss')
     return "alm4dataverse/$safeContext-$safeBaseBranch-$timestamp"
+}
+
+function Test-SetupEnvironmentConfigurationChanged {
+    <#
+    .SYNOPSIS
+        Checks whether a selected environment differs from discovered provider state.
+    .DESCRIPTION
+        Provider state normally omits secret values. When an in-memory baseline does
+        include one, compare it without exposing either value in the change plan.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration,
+        [Parameter()][AllowNull()][object]$ExistingConfiguration
+    )
+
+    if ($null -eq $Configuration) {
+        return $false
+    }
+    if ($null -eq $ExistingConfiguration) {
+        return $true
+    }
+
+    foreach ($propertyName in @('ShortName', 'Url', 'ServiceAccountUPN')) {
+        $selectedValue = [string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName $propertyName)
+        $existingValue = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName $propertyName)
+        if (-not [string]::Equals($selectedValue.TrimEnd('/'), $existingValue.TrimEnd('/'), [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    return Test-SetupEnvironmentCredentialsChanged `
+        -Credentials (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials') `
+        -ExistingCredentials (Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials')
+}
+
+function Test-SetupEnvironmentCredentialsChanged {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Credentials,
+        [Parameter()][AllowNull()][object]$ExistingCredentials
+    )
+
+    if ($null -eq $Credentials -or $null -eq $ExistingCredentials) {
+        return ($null -ne $Credentials) -or ($null -ne $ExistingCredentials)
+    }
+
+    foreach ($propertyName in @('ApplicationId', 'TenantId', 'AuthType', 'IsExistingServiceConnection')) {
+        $selectedValue = [string](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName $propertyName)
+        $existingValue = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCredentials -PropertyName $propertyName)
+        if (-not [string]::Equals($selectedValue, $existingValue, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    $selectedSecret = [string](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName 'ClientSecret')
+    $existingSecret = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCredentials -PropertyName 'ClientSecret')
+    return (
+        (-not [string]::IsNullOrWhiteSpace($selectedSecret) -and
+            -not [string]::Equals($selectedSecret, $existingSecret, [System.StringComparison]::Ordinal)) -or
+        [bool](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName 'RotateSecret')
+    )
+}
+
+function Test-SetupFederationChanged {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration,
+        [Parameter()][AllowNull()][object]$ExistingConfiguration
+    )
+
+    if ($null -eq $Configuration) {
+        return $false
+    }
+    if ($null -eq $ExistingConfiguration) {
+        return $true
+    }
+
+    $credentials = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials'
+    $existingCredentials = Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials'
+    foreach ($propertyName in @('ShortName', 'ApplicationId')) {
+        $selectedValue = if ($propertyName -eq 'ShortName') {
+            Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName $propertyName
+        }
+        else {
+            Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName $propertyName
+        }
+        $existingValue = if ($propertyName -eq 'ShortName') {
+            Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName $propertyName
+        }
+        else {
+            Get-OptionalObjectPropertyValue -InputObject $existingCredentials -PropertyName $propertyName
+        }
+        if (-not [string]::Equals([string]$selectedValue, [string]$existingValue, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Test-SetupDataversePrincipalsChanged {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration,
+        [Parameter()][AllowNull()][object]$ExistingConfiguration
+    )
+
+    if ($null -eq $Configuration) {
+        return $false
+    }
+    if ($null -eq $ExistingConfiguration) {
+        return $true
+    }
+
+    $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials') -PropertyName 'ApplicationId')
+    $existingApplicationId = [string](Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials') -PropertyName 'ApplicationId')
+    $serviceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'ServiceAccountUPN')
+    $existingServiceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'ServiceAccountUPN')
+
+    return (
+        -not [string]::Equals($applicationId, $existingApplicationId, [System.StringComparison]::OrdinalIgnoreCase) -or
+        -not [string]::Equals($serviceAccount, $existingServiceAccount, [System.StringComparison]::OrdinalIgnoreCase)
+    )
 }
 
 function Get-RepoChangePublishPlan {
