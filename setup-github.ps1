@@ -852,7 +852,10 @@ else {
     }
 
     $sharedWorkflowRepository = $sharedWorkflowRepo.nameWithOwner
-    $sharedWorkflowReference = if (
+    $sharedWorkflowReference = if ($sharedWorkflowRepository -ieq $upstreamWorkflowRepoFullName) {
+        $ALM4DataverseRef
+    }
+    elseif (
         $sharedWorkflowRepository -ieq [string]$existingSetupState.SharedWorkflowRepository
     ) {
         [string]$existingSetupState.SharedWorkflowReference
@@ -861,10 +864,14 @@ else {
         $null
     }
     if ([string]::IsNullOrWhiteSpace($sharedWorkflowReference)) {
-        $sharedWorkflowReference = 'main'
-        if ($sharedWorkflowRepo.defaultBranchRef -and $sharedWorkflowRepo.defaultBranchRef.name) {
-            $sharedWorkflowReference = $sharedWorkflowRepo.defaultBranchRef.name
-        }
+        $sharedWorkflowDefaultBranch = [string](Get-OptionalObjectPropertyValue `
+                -InputObject (Get-OptionalObjectPropertyValue -InputObject $sharedWorkflowRepo -PropertyName 'defaultBranchRef') `
+                -PropertyName 'name')
+        $sharedWorkflowReference = Get-GitHubSharedWorkflowRepositoryReference `
+            -Repository $sharedWorkflowRepository `
+            -UpstreamRepository $upstreamWorkflowRepoFullName `
+            -DefaultBranch $sharedWorkflowDefaultBranch `
+            -UpstreamReference $ALM4DataverseRef
     }
 }
 

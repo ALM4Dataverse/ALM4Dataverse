@@ -11,6 +11,10 @@ shared repository to the running ref and can discard divergent history. GitHub p
 the selected update at Apply; Azure DevOps performs it immediately so preview uses the
 updated templates. Creation of a shared repository also happens before preview.
 
+GitHub setup can use the ALM4Dataverse source repository directly at the ref being run.
+This option is read-only and needs no update strategy. Enterprise teams should use a fork
+they control when they need change control and release management.
+
 To receive a pull request for each new upstream release, enable
 [upstream release tracking](../usage/updating.md#track-upstream-releases).
 

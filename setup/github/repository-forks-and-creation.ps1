@@ -789,6 +789,8 @@ function Initialize-GitHubSharedWorkflowFork {
     .DESCRIPTION
         Offers accessible repositories, public-fork creation or private-repository
         creation. The owner prompt for a new repository defaults to DefaultOwner.
+        The upstream repository is offered directly before other choices when no
+        configured repository is available; it is never modified by setup.
         Duplicate fork entries are shown only once, matched case-insensitively by
         owner and repository name.
         Newly created repositories and canonical-default matches are force-aligned
@@ -848,17 +850,26 @@ function Initialize-GitHubSharedWorkflowFork {
 
     $menuItems = @()
     $menuActions = @()
+    $upstreamRepositoryOffered = $false
 
     if (-not [string]::IsNullOrWhiteSpace($PreferredRepositoryFullName)) {
         $preferredRepo = $accessibleRepos | Where-Object { $_.full_name -ieq $PreferredRepositoryFullName } | Select-Object -First 1
         if ($preferredRepo) {
             $menuItems += "Use current shared workflow repository: $($preferredRepo.full_name)"
             $menuActions += @{ Type = 'UseExisting'; FullName = $preferredRepo.full_name }
+            $upstreamRepositoryOffered = $preferredRepo.full_name -ieq $UpstreamFullName
 
             $existingForks = @($existingForks | Where-Object { $_.full_name -ine $preferredRepo.full_name })
             $accessibleRepos = @($accessibleRepos | Where-Object { $_.full_name -ine $preferredRepo.full_name })
         }
     }
+
+    if (-not $upstreamRepositoryOffered) {
+        $menuItems += "Use the shared ALM4Dataverse repository directly: $UpstreamFullName"
+        $menuActions += @{ Type = 'UseExisting'; FullName = $UpstreamFullName }
+    }
+    $existingForks = @($existingForks | Where-Object { $_.full_name -ine $UpstreamFullName })
+    $accessibleRepos = @($accessibleRepos | Where-Object { $_.full_name -ine $UpstreamFullName })
 
     $forkFullNameMap = @{}
     foreach ($fork in $existingForks) {
@@ -907,7 +918,8 @@ function Initialize-GitHubSharedWorkflowFork {
             -Title "Select shared workflow repository" `
             -Items $menuItems `
             -PromptGuidanceLines @(
-                'Choose or create a repository that will host the reusable ALM4Dataverse workflow templates.'
+                'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.',
+                'Enterprise teams should use a fork they control for change control and release management.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $ALM4DataverseRef
@@ -1020,6 +1032,10 @@ function Initialize-GitHubSharedWorkflowFork {
     $defaultBranch = 'main'
     if ($sharedRepo.defaultBranchRef -and $sharedRepo.defaultBranchRef.name) {
         $defaultBranch = $sharedRepo.defaultBranchRef.name
+    }
+
+    if ($selectedSharedRepositoryFullName -ieq $UpstreamFullName) {
+        return $sharedRepo
     }
 
     if ($SelectOnly -and -not $createdNewSharedRepository) {

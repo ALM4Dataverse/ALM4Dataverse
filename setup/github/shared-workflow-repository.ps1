@@ -4,12 +4,13 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
     Checks whether the configured shared workflow repository is accessible.
     .DESCRIPTION
     Does not open the repository selector. Missing or inaccessible configuration is
-    returned with a reason so the guided menu can leave selection incomplete.
-    User interrupts are rethrown.
+    returned with a reason so the guided menu can leave selection incomplete. A configured
+    upstream repository uses the current setup ref, while other configured repositories
+    preserve their ref. User interrupts are rethrown.
     .PARAMETER Repository
     Configured shared workflow repository in owner/repository form, if present.
     .PARAMETER Reference
-    Configured workflow ref to preserve when the repository remains selected.
+    Configured workflow ref to preserve when a non-upstream repository remains selected.
     .PARAMETER UpstreamFullName
     Canonical upstream repository used to resolve the configured repository.
     .PARAMETER DefaultOwner
@@ -54,7 +55,15 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
         }
 
         $lookupError = ([string]$_.Exception.Message -replace '\s+', ' ').Trim()
-        $referenceToPreserve = if ([string]::IsNullOrWhiteSpace($Reference)) { 'main' } else { $Reference }
+        $referenceToPreserve = if ($Repository -ieq $UpstreamFullName) {
+            $ALM4DataverseRef
+        }
+        elseif ([string]::IsNullOrWhiteSpace($Reference)) {
+            'main'
+        }
+        else {
+            $Reference
+        }
         return [ordered]@{
             Repository      = $Repository
             Reference       = $referenceToPreserve
@@ -67,14 +76,16 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
         throw 'Configured shared workflow repository lookup returned no owner/repository name.'
     }
 
-    $resolvedReference = $Reference
-    if ([string]::IsNullOrWhiteSpace($resolvedReference)) {
-        $resolvedReference = if ($sharedWorkflowRepository.defaultBranchRef -and $sharedWorkflowRepository.defaultBranchRef.name) {
-            [string]$sharedWorkflowRepository.defaultBranchRef.name
-        }
-        else {
-            'main'
-        }
+    $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+            -InputObject (Get-OptionalObjectPropertyValue -InputObject $sharedWorkflowRepository -PropertyName 'defaultBranchRef') `
+            -PropertyName 'name')
+    $resolvedReference = Get-GitHubSharedWorkflowRepositoryReference `
+        -Repository $resolvedRepository `
+        -UpstreamRepository $UpstreamFullName `
+        -DefaultBranch $defaultBranch `
+        -UpstreamReference $ALM4DataverseRef
+    if ($resolvedRepository -ine $UpstreamFullName -and -not [string]::IsNullOrWhiteSpace($Reference)) {
+        $resolvedReference = $Reference
     }
 
     return [ordered]@{
@@ -84,16 +95,42 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
     }
 }
 
+function Get-GitHubSharedWorkflowRepositoryReference {
+    <#
+    .SYNOPSIS
+    Gets the ref used for a selected shared workflow repository.
+    .DESCRIPTION
+    Direct use of the upstream repository stays pinned to the ref setup is running;
+    other repositories use their default branch, falling back to main.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$UpstreamRepository,
+        [Parameter()][AllowEmptyString()][string]$DefaultBranch,
+        [Parameter(Mandatory)][string]$UpstreamReference
+    )
+
+    if ($Repository -ieq $UpstreamRepository) {
+        return $UpstreamReference
+    }
+    if (-not [string]::IsNullOrWhiteSpace($DefaultBranch)) {
+        return $DefaultBranch
+    }
+    return 'main'
+}
+
 function Select-GitHubSharedWorkflowRepositoryState {
     <#
     .SYNOPSIS
     Selects a shared workflow repository without checking or changing its version.
     .DESCRIPTION
     Re-selecting the current repository preserves its configured ref. A different repository
-    uses its default branch, falling back to main when the provider returns no default. An
-    empty current repository opens the selector without a preferred choice. A repository
-    created during selection is recorded as newly created so the update-strategy step can
-    complete without asking for a strategy.
+    uses its default branch, falling back to main when the provider returns no default; direct
+    use of the upstream repository uses the setup ref. An empty current repository opens the
+    selector without a preferred choice. A repository created during selection is recorded as
+    newly created so the update-strategy step can complete without asking for a strategy.
     .PARAMETER RepositoryState
     Mutable repository/ref state shared with setup previews and publication.
     #>
@@ -129,12 +166,17 @@ function Select-GitHubSharedWorkflowRepositoryState {
         throw 'Shared workflow repository selection did not return a valid owner/repository name.'
     }
 
-    $selectedReference = 'main'
-    if ($selectedSharedWorkflowRepo.defaultBranchRef -and $selectedSharedWorkflowRepo.defaultBranchRef.name) {
-        $selectedReference = [string]$selectedSharedWorkflowRepo.defaultBranchRef.name
-    }
+    $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+            -InputObject (Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'defaultBranchRef') `
+            -PropertyName 'name')
+    $selectedReference = Get-GitHubSharedWorkflowRepositoryReference `
+        -Repository $selectedRepository `
+        -UpstreamRepository $UpstreamFullName `
+        -DefaultBranch $defaultBranch `
+        -UpstreamReference $Reference
     if (
         $selectedRepository -ieq $previousRepository -and
+        $selectedRepository -ine $UpstreamFullName -and
         -not [string]::IsNullOrWhiteSpace([string]$RepositoryState.Reference)
     ) {
         $selectedReference = [string]$RepositoryState.Reference
@@ -154,7 +196,8 @@ function Update-GitHubSharedWorkflowRepositoryState {
     .DESCRIPTION
     Uses the selected repository without reopening the selection menu. Its configured ref is
     preserved for generated workflows while the repository is reconciled to Reference.
-    Repository reconciliation and the Actions access-policy update are gated by ShouldProcess.
+    The upstream repository itself is read-only and is never reconciled or modified. Repository
+    reconciliation and the Actions access-policy update are gated by ShouldProcess.
     CheckOnly performs only the read-only comparison and never changes the repository;
     ContinueOnCheckError records a failed comparison on the state instead of throwing.
     .PARAMETER RepositoryState
@@ -198,6 +241,18 @@ function Update-GitHubSharedWorkflowRepositoryState {
             return $RepositoryState
         }
         throw $message
+    }
+    if ($currentRepository -ieq $UpstreamFullName) {
+        $RepositoryState.Reference = $Reference
+        $RepositoryState.UpdateKind = 'UpToDate'
+        $RepositoryState.PendingUpdate = $false
+        $RepositoryState.UpdateStatus = "Using the upstream repository directly at '$Reference'; the source repository will not be modified."
+        $RepositoryState.UpdateStrategy = 'None'
+        $RepositoryState.CanFastForward = $false
+        $RepositoryState.IsAhead = $false
+        $RepositoryState.MatchesCanonicalUpstreamDefault = $false
+        $RepositoryState.Changed = $false
+        return $RepositoryState
     }
     if (-not $CheckOnly -and [string]::IsNullOrWhiteSpace($UpdateStrategy)) {
         throw 'UpdateStrategy is required when not using CheckOnly.'

@@ -642,6 +642,47 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Select-FromMenu -Times 0 -Exactly
     }
 
+    It 'offers the upstream repository first when no shared repository is configured' -Skip:($Provider -ne 'GitHub') {
+        $script:repositorySelection = 0
+
+        $result = Initialize-GitHubSharedWorkflowFork `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -SelectOnly
+
+        $result.nameWithOwner | Should -Be 'upstream/shared'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Items[0] -eq 'Use the shared ALM4Dataverse repository directly: upstream/shared' -and
+            @($PromptGuidanceLines) -contains 'Enterprise teams should use a fork they control for change control and release management.'
+        }
+        Should -Invoke Get-GitHubRepo -Times 1 -Exactly -ParameterFilter {
+            $Owner -eq 'upstream' -and $Repo -eq 'shared'
+        }
+        Should -Invoke Get-GitHubForkSyncState -Times 0 -Exactly
+        Should -Invoke git -Times 0 -Exactly
+        Should -Invoke gh -Times 0 -Exactly
+    }
+
+    It 'keeps the configured GitHub repository first while offering the upstream directly' -Skip:($Provider -ne 'GitHub') {
+        $script:repositorySelection = 0
+
+        $result = Initialize-GitHubSharedWorkflowFork `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -PreferredRepositoryFullName owner/shared `
+            -SelectOnly
+
+        $result.nameWithOwner | Should -Be 'owner/shared'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Items[0] -eq 'Use current shared workflow repository: owner/shared' -and
+            $Items[1] -eq 'Use the shared ALM4Dataverse repository directly: upstream/shared'
+        }
+    }
+
     It 'reports a missing configured GitHub shared repository without prompting' -Skip:($Provider -ne 'GitHub') {
         Mock Initialize-GitHubSharedWorkflowFork { throw 'Unexpected shared repository lookup.' }
 
@@ -704,6 +745,29 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
     }
 
+    It 'uses the current setup ref when validating an upstream repository with ref <ConfiguredReference>' -ForEach @(
+        @{ ConfiguredReference = ''; ExpectedReference = 'stable' }
+        @{ ConfiguredReference = 'older'; ExpectedReference = 'stable' }
+    ) -Skip:($Provider -ne 'GitHub') {
+        $script:validationSharedWorkflowRepo = [pscustomobject]@{
+            nameWithOwner = 'upstream/shared'
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { $script:validationSharedWorkflowRepo }
+
+        $result = Get-GitHubSharedWorkflowRepositoryValidationState `
+            -Repository upstream/shared `
+            -Reference $ConfiguredReference `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -ALM4DataverseRef stable
+
+        $result.Repository | Should -Be upstream/shared
+        $result.Reference | Should -Be $ExpectedReference
+        $result.ValidationError | Should -Be ''
+    }
+
     It 'allows selecting a GitHub shared repository when none is configured' -Skip:($Provider -ne 'GitHub') {
         $script:selectedSharedWorkflowRepo = [pscustomobject]@{
             nameWithOwner = 'owner/shared'
@@ -729,6 +793,32 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Initialize-GitHubSharedWorkflowFork -Times 1 -Exactly -ParameterFilter {
             [string]::IsNullOrWhiteSpace($PreferredRepositoryFullName) -and $SelectOnly
         }
+    }
+
+    It 'uses the setup ref when selecting the upstream repository directly' -ForEach @(
+        @{ PreviousRepository = ''; PreviousReference = '' }
+        @{ PreviousRepository = 'upstream/shared'; PreviousReference = 'older' }
+    ) -Skip:($Provider -ne 'GitHub') {
+        $script:selectedSharedWorkflowRepo = [pscustomobject]@{
+            nameWithOwner = 'upstream/shared'
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        $script:sharedWorkflowRepositoryStateForTest = [ordered]@{
+            Repository = $PreviousRepository
+            Reference = $PreviousReference
+            ValidationError = ''
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
+
+        $result = Select-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable
+
+        $result.Repository | Should -Be 'upstream/shared'
+        $result.Reference | Should -Be 'stable'
     }
 
     It 'selects a GitHub shared repository without checking its version and preserves or defaults its ref' -ForEach @(
@@ -876,6 +966,52 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $PreferredRepositoryFullName -eq 'owner/current' -and $SelectOnly -and $UsePreferredRepository
         }
         Should -Invoke Initialize-GitHubSharedWorkflowAccessPolicy -Times 0 -Exactly
+    }
+
+    It 'never checks or changes the upstream shared workflow repository directly' -ForEach @(
+        @{ CheckOnly = $true }
+        @{ CheckOnly = $false }
+    ) -Skip:($Provider -ne 'GitHub') {
+        $state = [ordered]@{
+            Repository = 'upstream/shared'
+            Reference = 'older'
+            UpdateKind = ''
+            PendingUpdate = $true
+            UpdateStatus = ''
+            UpdateStrategy = ''
+            Changed = $true
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { throw 'The upstream repository must not be reloaded.' }
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { throw 'The upstream repository must not be modified.' }
+
+        if ($CheckOnly) {
+            $result = Update-GitHubSharedWorkflowRepositoryState `
+                -RepositoryState $state `
+                -UpstreamFullName upstream/shared `
+                -DefaultOwner owner `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -CheckOnly
+        }
+        else {
+            $result = Update-GitHubSharedWorkflowRepositoryState `
+                -RepositoryState $state `
+                -UpstreamFullName upstream/shared `
+                -DefaultOwner owner `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -UpdateStrategy Reset
+        }
+
+        $result.UpdateKind | Should -Be 'UpToDate'
+        $result.PendingUpdate | Should -BeFalse
+        $result.UpdateStrategy | Should -Be 'None'
+        $result.Changed | Should -BeFalse
+        $result.Reference | Should -Be 'stable'
+        $result.UpdateStatus | Should -Be "Using the upstream repository directly at 'stable'; the source repository will not be modified."
+        Should -Invoke Initialize-GitHubSharedWorkflowFork -Times 0 -Exactly
+        Should -Invoke Initialize-GitHubSharedWorkflowAccessPolicy -Times 0 -Exactly
+        Should -Invoke git -Times 0 -Exactly
     }
 
     It 'reselects and reconciles only the shared repository when given existing Azure DevOps context' -Skip:($Provider -ne 'Azure DevOps') {
@@ -1093,7 +1229,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             [pscustomobject]@{ full_name = 'second-org/shared' }
             [pscustomobject]@{ full_name = 'third-org/other' }
         }
-        $script:repositorySelection = 1
+        $script:repositorySelection = 2
 
         $result = Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable
 
@@ -1113,7 +1249,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     ) -Skip:($Provider -ne 'GitHub') {
         Mock Get-GitHubAccessibleForksOfRepository { @() }
         Mock Get-GitHubAccessibleRepository { @() }
-        $script:repositorySelection = 0
+        $script:repositorySelection = 1
         $script:ownerPromptDefault = $null
         $script:sharedRepoCreateArgs = @()
         Mock Read-TextWithDefault {
@@ -1125,7 +1261,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Mock Select-FromMenu {
             if ($Title -like 'How should*') { $CreationSelection }
-            else { 0 }
+            else { 1 }
         }
         Mock gh {
             $script:sharedRepoCreateArgs = @($args)
@@ -1160,7 +1296,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Mock Select-FromMenu {
             if ($Title -like 'How should*') { 1 }
-            else { 0 }
+            else { 1 }
         }
         $script:creationConfirmed = $false
         Mock Read-YesNo { $script:creationConfirmed = $true; $true }
@@ -1182,7 +1318,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Mock Select-FromMenu {
             if ($Title -like 'How should*') { 1 }
-            else { 0 }
+            else { 1 }
         }
         Mock Read-YesNo { $false }
 
@@ -1194,7 +1330,10 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     It 'fast-forwards only after approval and restores command state' {
         $script:sync.UpstreamHash = 'two'
         $script:sync.CanFastForward = $true
-        if ($Provider -eq 'GitHub') { Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null }
+        if ($Provider -eq 'GitHub') {
+            $script:repositorySelection = 1
+            Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null
+        }
         else { Initialize-AzDoProjectAndRepository | Out-Null }
         Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains '--ff-only' }
         Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
@@ -1207,7 +1346,10 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     ) {
         $script:sync.UpstreamHash = 'two'
         $script:divergenceSelection = $Selection
-        if ($Provider -eq 'GitHub') { Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null }
+        if ($Provider -eq 'GitHub') {
+            $script:repositorySelection = 1
+            Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null
+        }
         else { Initialize-AzDoProjectAndRepository | Out-Null }
         if ($ExpectedCommand) {
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains $ExpectedCommand }
@@ -1220,7 +1362,11 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:sync.UpstreamHash = 'two'
         $script:sync.CanFastForward = $true
         Mock git { $global:LASTEXITCODE = 1 }
-        if ($Provider -eq 'GitHub') { { Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable } | Should -Throw '*merge failed*' }
+        if ($Provider -eq 'GitHub') {
+            $script:repositorySelection = 1
+            { Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable } |
+                Should -Throw '*merge failed*'
+        }
         else { { Initialize-AzDoProjectAndRepository } | Should -Throw '*merge failed*' }
         @(Get-ChildItem $TestDrive -Directory -Filter 'ALM4Dataverse-*').Count | Should -Be 0
     }
@@ -1516,7 +1662,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     It 'initializes an empty shared repository from the requested upstream ref' {
         $script:sync.UpstreamHash = 'two'
         if ($Provider -eq 'GitHub') {
-            $script:repositorySelection = 1
+            $script:repositorySelection = 2
             Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null
             Should -Invoke gh -Times 1 -Exactly -ParameterFilter { $args -contains 'create' }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'reset' }

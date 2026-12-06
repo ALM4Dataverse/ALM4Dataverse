@@ -99,7 +99,12 @@ and revisit them later. The terminal and browser show the activity log.
 2. Select or create the application repository. For Azure DevOps, also select the
    organization and project. Keep the ALM4Dataverse extension enabled unless you must
    use Microsoft tooling only; WIF requires it.
-3. Select or create the shared repository containing the ALM4Dataverse automation.
+3. Select or create the shared repository containing the ALM4Dataverse automation. On
+   GitHub, when no shared repository is already configured, the first choice uses the
+   repository setup is running from at the current ALM4Dataverse ref; setup does not
+   modify that source repository. This avoids maintaining a separate copy. Enterprise
+   teams should use a fork they control for change control and release management.
+   When a shared repository is already configured, setup keeps it as the first choice.
    If setup asks for an update strategy, choose the offered fast-forward when appropriate
    or review the [strategy details](shared-repository-updates.md). An
    existing empty shared repository is seeded from the selected ref when you apply;
@@ -108,6 +113,8 @@ and revisit them later. The terminal and browser show the activity log.
    Use a pull request when review is required or the branch is protected.
 
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)
+
+![Selecting a shared workflow repository when one is already configured](./screenshots/github-shared-workflow-repository-existing.png)
 
 > [!IMPORTANT]
 > Creating repositories or an Azure DevOps project happens immediately, before preview.
