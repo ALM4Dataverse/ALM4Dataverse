@@ -153,12 +153,17 @@ function Set-AzDoEnvironmentConfiguration {
         -RequireDeploymentApproval (-not $isDevelopmentEnvironment -and -not $isBuildValidationEnvironment)
 
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $EnvironmentConfiguration
-    if ($runtimeValueWriteSet.Variables.Count -gt 0 -or $runtimeValueWriteSet.SecretVariables.Count -gt 0) {
+    if (
+        $runtimeValueWriteSet.Variables.Count -gt 0 -or
+        $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
+        $runtimeValueWriteSet.VariablesToDelete.Count -gt 0
+    ) {
         $updatedVariableGroup = Update-AzDoVariableGroup `
             -ProjectName $ProjectName `
             -GroupName $groupName `
             -Variables $runtimeValueWriteSet.Variables `
             -SecretVariables $runtimeValueWriteSet.SecretVariables `
+            -VariablesToDelete $runtimeValueWriteSet.VariablesToDelete `
             -Confirm:$false
         if ($null -eq $updatedVariableGroup) {
             throw "Could not save Dataverse runtime values to variable group '$groupName'."

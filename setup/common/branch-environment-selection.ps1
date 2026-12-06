@@ -1353,7 +1353,11 @@ function Copy-SetupDataverseRuntimeValueState {
         $sourceUrl -ieq $destinationUrl -and
         $runtimeValues -is [System.Collections.IDictionary]
     ) {
-        $Destination | Add-Member -MemberType NoteProperty -Name 'DataverseRuntimeValues' -Value $runtimeValues -Force
+        $runtimeValuesCopy = @{}
+        foreach ($runtimeName in $runtimeValues.Keys) {
+            $runtimeValuesCopy[$runtimeName] = $runtimeValues[$runtimeName]
+        }
+        $Destination | Add-Member -MemberType NoteProperty -Name 'DataverseRuntimeValues' -Value $runtimeValuesCopy -Force
     }
 
     return $Destination
@@ -1427,15 +1431,25 @@ function Get-SetupDataverseRuntimeValueWriteSet {
 
     $variables = @{}
     $secretVariables = @{}
+    $variablesToDelete = @()
+    $sensitiveVariableNames = @()
     $values = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'DataverseRuntimeValues'
     if ($values -is [System.Collections.IDictionary]) {
         foreach ($runtimeName in $values.Keys) {
             $state = $values[$runtimeName]
-            if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+            $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
+            $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')
+            if ($isSensitive) {
+                $sensitiveVariableNames += [string]$runtimeName
+            }
+            if (-not $isConfigured) {
+                if (-not $isSensitive) {
+                    $variablesToDelete += [string]$runtimeName
+                }
                 continue
             }
             $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
-            if ([bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')) {
+            if ($isSensitive) {
                 if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) {
                     $secretVariables[[string]$runtimeName] = [string]$value
                 }
@@ -1449,6 +1463,8 @@ function Get-SetupDataverseRuntimeValueWriteSet {
     return [pscustomobject]@{
         Variables = $variables
         SecretVariables = $secretVariables
+        VariablesToDelete = @($variablesToDelete | Sort-Object -Unique)
+        SensitiveVariableNames = @($sensitiveVariableNames | Sort-Object -Unique)
     }
 }
 
@@ -1554,17 +1570,18 @@ function Invoke-SetupDataverseRuntimeValueEditor {
                 -Prompt "Value for '$($requirement.DisplayName)' ($runtimeName)" `
                 -DefaultValue $currentValue `
                 -AllowEmpty `
-                -PromptGuidanceLines @('Enter the value for this target environment. Leave empty only when the solution default is suitable.') `
+                -PromptGuidanceLines @('Enter the value for this target environment. Leave empty to remove this override and use the solution default.') `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
             if ($null -eq $value) {
                 Request-SetupWizardBack
             }
+            $isConfigured = -not [string]::IsNullOrWhiteSpace($value)
             Update-SetupDataverseRuntimeValueState `
                 -EnvironmentConfiguration $EnvironmentConfiguration `
                 -RuntimeName $runtimeName `
                 -Value $value `
-                -IsConfigured:(-not [string]::IsNullOrWhiteSpace($value)) `
+                -IsConfigured:$isConfigured `
                 -IsSensitive:$false
         }
     }

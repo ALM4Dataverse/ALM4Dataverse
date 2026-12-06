@@ -1797,6 +1797,51 @@ Describe 'Setup selector state transitions' {
         $writeSet.Variables['DataverseConnRef_contoso_sharedsharepointonline'] | Should -Be '00000000-0000-0000-0000-000000000001'
         $writeSet.Variables.ContainsKey('DataverseEnvVar_contoso_APIKey') | Should -BeFalse
         $writeSet.SecretVariables['DataverseEnvVar_contoso_APIKey'] | Should -Be 'example-secret-value'
+        $writeSet.SensitiveVariableNames | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.VariablesToDelete | Should -BeNullOrEmpty
+    }
+
+    It 'clones runtime-value state when copying it to an environment with the same URL' {
+        $source = [pscustomobject]@{
+            Url = 'https://test.example.invalid'
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+            }
+        }
+        $destination = [pscustomobject]@{ Url = 'https://test.example.invalid' }
+
+        Copy-SetupDataverseRuntimeValueState -Source $source -Destination $destination | Out-Null
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $destination `
+            -RuntimeName 'DataverseEnvVar_contoso_APIEndpoint' `
+            -Value 'https://other.example.invalid' `
+            -IsConfigured:$true `
+            -IsSensitive:$false
+
+        $source.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://api.example.invalid'
+        $destination.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://other.example.invalid'
+        [object]::ReferenceEquals($source.DataverseRuntimeValues, $destination.DataverseRuntimeValues) | Should -BeFalse
+    }
+
+    It 'lists cleared non-sensitive overrides for provider deletion' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = ''
+                    IsConfigured = $false
+                    IsSensitive = $false
+                }
+            }
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment
+
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIEndpoint'
+        $writeSet.Variables.Count | Should -Be 0
     }
 
     It 'edits a sensitive Dataverse value through masked input and marks it configured' {

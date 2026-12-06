@@ -481,15 +481,23 @@ function Initialize-GitHubDataverseRuntimeValueState {
         $environmentName = [string]$EnvironmentConfiguration.ShortName
         if (-not $UseGitHubEnvironments) {
             $environmentName = ''
-            if ($UseRepositoryVariablePrefix) {
-                $variableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName ([string]$EnvironmentConfiguration.ShortName))$runtimeName"
-            }
+            $variableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName ([string]$EnvironmentConfiguration.ShortName))$runtimeName"
         }
         $value = Get-GitHubActionsVariableValue `
             -Owner $Owner `
             -Repo $Repo `
             -VariableName $variableName `
             -EnvironmentName $environmentName
+        if (
+            $null -eq $value -and
+            -not $UseGitHubEnvironments -and
+            -not $UseRepositoryVariablePrefix
+        ) {
+            $value = Get-GitHubActionsVariableValue `
+                -Owner $Owner `
+                -Repo $Repo `
+                -VariableName $runtimeName
+        }
         Update-SetupDataverseRuntimeValueState `
             -EnvironmentConfiguration $EnvironmentConfiguration `
             -RuntimeName $runtimeName `

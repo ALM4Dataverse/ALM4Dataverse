@@ -19,7 +19,8 @@ required by the selected solutions.
 Connection references always need a target connection ID. An environment variable with
 a default value is optional; setup still lets you override it for a target. Values are
 independent for each environment. When you change the selected solutions, setup refreshes
-the list of values to manage.
+the list of values to manage. Clear a non-sensitive override to remove it from provider
+storage and use the solution default.
 
 ![Environment menu with a missing Dataverse value](./screenshots/dataverse-runtime-values-menu.png)
 
@@ -33,6 +34,8 @@ pipeline files.
 
 - **GitHub:** values are saved to the target GitHub environment. Setup generates the
   explicit `secrets-json` mappings needed to pass sensitive values to the actions.
+  When GitHub environments are disabled, non-sensitive Dataverse values use an
+  environment-specific repository-variable prefix so targets remain independent.
 - **Azure DevOps:** values are saved to the target `Environment-<name>` variable group.
   Setup adds selected sensitive variable names to the generated callers' `secretVariables`
   lists so Azure DevOps exposes them to the deployment tasks.

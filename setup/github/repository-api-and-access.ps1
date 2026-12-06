@@ -210,6 +210,38 @@ function Set-GitHubEnvironmentVariable {
     Write-Host "Set variable '$VariableName'." -ForegroundColor DarkGray
 }
 
+function Remove-GitHubActionsVariable {
+    <#
+    .SYNOPSIS
+        Removes an Actions variable from repository or environment scope.
+    .DESCRIPTION
+        A blank EnvironmentName selects repository scope. Missing variables are
+        ignored; other API failures propagate.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$VariableName,
+        [Parameter()][string]$EnvironmentName
+    )
+
+    $encodedVariableName = [Uri]::EscapeDataString($VariableName)
+    $endpoint = if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
+        "repos/$Owner/$Repo/actions/variables/$encodedVariableName"
+    }
+    else {
+        $encodedEnvironmentName = [Uri]::EscapeDataString($EnvironmentName)
+        "repos/$Owner/$Repo/environments/$encodedEnvironmentName/variables/$encodedVariableName"
+    }
+
+    if (-not $PSCmdlet.ShouldProcess("$Owner/$Repo/$VariableName", 'Remove GitHub Actions variable')) {
+        return
+    }
+
+    [void](Invoke-GhApi -Endpoint $endpoint -Method 'DELETE' -AllowNotFound)
+}
+
 function Set-GitHubRepoSecret {
     <#
     .SYNOPSIS

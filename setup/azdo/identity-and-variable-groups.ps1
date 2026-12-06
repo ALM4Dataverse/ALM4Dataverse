@@ -810,10 +810,9 @@ function Initialize-AzDoDataverseRuntimeValueState {
         $isConfigured = $false
         $value = $null
         if ($null -ne $variable) {
-            $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'isSecret')
             $storedValue = Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'value'
             if ($isSensitive) {
-                $isConfigured = $isConfigured -or $null -ne $storedValue
+                $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'isSecret')
             }
             else {
                 $value = $storedValue
@@ -931,7 +930,8 @@ function Update-AzDoVariableGroup {
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter(Mandatory)][string]$GroupName,
         [Parameter(Mandatory)][hashtable]$Variables,
-        [Parameter()][hashtable]$SecretVariables = @{}
+        [Parameter()][hashtable]$SecretVariables = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$VariablesToDelete = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess("$ProjectName/$GroupName", 'Update Azure DevOps variable group')) { return }
@@ -950,6 +950,9 @@ function Update-AzDoVariableGroup {
         # First, copy existing variables if the group has any
         if ($group.variables) {
             foreach ($key in $group.variables.PSObject.Properties.Name) {
+                if ($VariablesToDelete -contains $key) {
+                    continue
+                }
                 $existingVariable = $group.variables.$key
                 if ([bool](Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'isSecret')) {
                     $variablesPayload[$key] = @{ value = $null; isSecret = $true }

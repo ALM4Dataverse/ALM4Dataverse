@@ -479,6 +479,7 @@ Describe 'Azure DevOps lookup failure handling' {
                         variables = [pscustomobject]@{
                             Keep = [pscustomobject]@{ value = $null; isSecret = $true }
                             Replace = [pscustomobject]@{ value = 'old' }
+                            DeleteMe = [pscustomobject]@{ value = 'old-value' }
                         }
                     })
                 }
@@ -497,7 +498,7 @@ Describe 'Azure DevOps lookup failure handling' {
             Added = 'value'
         } -SecretVariables @{
             Sensitive = 'new-secret-value'
-        } -Confirm:$false
+        } -VariablesToDelete @('DeleteMe') -Confirm:$false
 
         $result.id | Should -Be 7
         $updatePayload = $script:variableGroupUpdateBody | ConvertFrom-Json -AsHashtable
@@ -509,6 +510,7 @@ Describe 'Azure DevOps lookup failure handling' {
         $updatePayload.variables.Added.value | Should -Be value
         $updatePayload.variables.Sensitive.value | Should -Be 'new-secret-value'
         $updatePayload.variables.Sensitive.isSecret | Should -BeTrue
+        $updatePayload.variables.ContainsKey('DeleteMe') | Should -BeFalse
         Should -Invoke Invoke-VSTeamRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'PUT' -and
             $Area -eq 'distributedtask' -and
@@ -544,6 +546,62 @@ Describe 'Azure DevOps lookup failure handling' {
         (Get-SetupDataverseRuntimeValueState `
                 -EnvironmentConfiguration $environment `
                 -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline').IsConfigured | Should -BeFalse
+    }
+
+    It 'does not treat a plaintext Azure variable as a configured sensitive requirement' {
+        Mock Get-AzDoVariableGroupByName {
+            [pscustomobject]@{
+                variables = [pscustomobject]@{
+                    DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                        value = 'plaintext-value'
+                        isSecret = $false
+                    }
+                }
+            }
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-AzDoDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                    IsSensitive = $true
+                }) `
+            -ProjectName project
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseEnvVar_contoso_APIKey'
+        $state.IsConfigured | Should -BeFalse
+        $state.Value | Should -BeNullOrEmpty
+    }
+
+    It 'counts a marked Azure secret as configured without reading its value' {
+        Mock Get-AzDoVariableGroupByName {
+            [pscustomobject]@{
+                variables = [pscustomobject]@{
+                    DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                        value = $null
+                        isSecret = $true
+                    }
+                }
+            }
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-AzDoDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                    IsSensitive = $true
+                }) `
+            -ProjectName project
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseEnvVar_contoso_APIKey'
+        $state.IsConfigured | Should -BeTrue
+        $state.Value | Should -BeNullOrEmpty
     }
 
     It 'retrieves variable groups without requiring non-null user metadata' {
@@ -1542,7 +1600,7 @@ Describe 'Generated GitHub workflow files' {
         if ($Enabled) {
             $content | Should -Match "name: 'Build''s'"
             $content | Should -Match 'AZURE_CLIENT_SECRET'
-            $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
+            $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         }
         else {
             $content | Should -Match "environment-name: ''"
@@ -1566,7 +1624,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'deploy-stage-3:'
         $content | Should -Match 'needs: deploy-qa-2'
         $content | Should -Match "environment: 'Prod''s'"
-        $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
+        $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $content | Should -Match "previous-environment-name: 'QA'"
         if ($Mode -eq 'environment-approval') {
             $content | Should -Match 'alm4dataverse-build-deploy-main'
@@ -1623,7 +1681,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
         $content | Should -Not -Match 'matrix\.'
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
-        $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
+        $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         $workflow.jobs['analyze_1'].environment.name | Should -Be 'TEST'
         $workflow.jobs['analyze_1'].environment.deployment | Should -BeFalse
@@ -1694,10 +1752,10 @@ Describe 'Generated GitHub workflow files' {
         $exportContent | Should -Match 'uses: owner/shared/.github/actions/export@stable'
         $exportContent | Should -Match "shared-template-version: '6'"
         $exportContent | Should -Match 'WORKFLOW_DISPATCH_TOKEN'
-        $exportContent | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
+        $exportContent | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $importContent | Should -Match 'uses: owner/shared/.github/actions/import@stable'
         $importContent | Should -Match "shared-template-version: '6'"
-        $importContent | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
+        $importContent | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
@@ -1960,7 +2018,12 @@ jobs:
 Describe 'GitHub Dataverse runtime value storage' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
-        foreach ($name in @('Initialize-GitHubDataverseRuntimeValueState', 'Set-GitHubEnvironmentConfiguration')) {
+        foreach ($name in @(
+                'Get-GitHubEnvironmentPrefix'
+                'Remove-GitHubActionsVariable'
+                'Initialize-GitHubDataverseRuntimeValueState'
+                'Set-GitHubEnvironmentConfiguration'
+            )) {
             $definition = $ast.Find({
                     param($node)
                     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1998,6 +2061,21 @@ Describe 'GitHub Dataverse runtime value storage' {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Owner, $Repo, $EnvironmentName, $SecretName, $SecretValue)
         }
+        function Set-GitHubRepoVariable {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock command signature; Pester owns the provider mutation.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $VariableName, $VariableValue)
+        }
+        function Set-GitHubPrefixedEnvironmentCredential {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock command signature; Pester owns the provider mutation.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Credentials', Justification = 'Mock command signature; Pester inspects these arguments without handling credential contents.')]
+            param($Owner, $Repo, $EnvironmentName, $Credentials, $DataverseUrl, $ServiceAccountUPN, $UseEnvironmentPrefix)
+        }
+        function Invoke-GhApi {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Endpoint, $Method, $Body, [switch]$AllowNotFound, [switch]$AllowForbidden)
+        }
         function Initialize-DataverseApplicationUser {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($EnvironmentUrl, $ApplicationId, $TenantId)
@@ -2014,6 +2092,9 @@ Describe 'GitHub Dataverse runtime value storage' {
         Mock Initialize-GitHubEnvironment {}
         Mock Set-GitHubEnvironmentVariable {}
         Mock Set-GitHubEnvironmentSecret {}
+        Mock Set-GitHubRepoVariable {}
+        Mock Set-GitHubPrefixedEnvironmentCredential {}
+        Mock Invoke-GhApi {}
         Mock Initialize-DataverseApplicationUser {}
         Mock Initialize-DataverseServiceAccountUser {}
     }
@@ -2108,6 +2189,106 @@ Describe 'GitHub Dataverse runtime value storage' {
         Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter {
             $SecretName -eq 'DataverseEnvVar_contoso_APIKey' -and
             $SecretValue -eq 'example-secret-value'
+        }
+        Should -Invoke Invoke-GhApi -Times 3 -Exactly -ParameterFilter {
+            $Method -eq 'DELETE' -and $AllowNotFound
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/environments/TEST/variables/DataverseEnvVar_contoso_APIKey'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/actions/variables/DataverseEnvVar_contoso_APIKey'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/actions/variables/TEST_DataverseEnvVar_contoso_APIKey'
+        }
+    }
+
+    It 'uses environment-prefixed repository variables when GitHub environments are disabled' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            Credentials = [pscustomobject]@{
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+                ApplicationObjectId = ''
+            }
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+            }
+        }
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId 'example-tenant-id' `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject:$false `
+            -UseGitHubEnvironments:$false `
+            -UseRepositoryVariablePrefix:$false `
+            -Confirm:$false
+
+        Should -Invoke Set-GitHubRepoVariable -Times 1 -Exactly -ParameterFilter {
+            $VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline' -and
+            $VariableValue -eq '00000000-0000-0000-0000-000000000001'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/actions/variables/DataverseConnRef_contoso_sharedsharepointonline' -and
+            $Method -eq 'DELETE'
+        }
+    }
+
+    It 'deletes an environment variable when a non-sensitive override is cleared' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            Credentials = [pscustomobject]@{
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+                ApplicationObjectId = ''
+            }
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = ''
+                    IsConfigured = $false
+                    IsSensitive = $false
+                }
+            }
+        }
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId 'example-tenant-id' `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject:$false `
+            -Confirm:$false
+
+        Should -Invoke Invoke-GhApi -Times 2 -Exactly -ParameterFilter {
+            $Method -eq 'DELETE' -and $AllowNotFound
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/environments/TEST/variables/DataverseEnvVar_contoso_APIEndpoint'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/actions/variables/DataverseEnvVar_contoso_APIEndpoint'
+        }
+        Should -Invoke Set-GitHubEnvironmentVariable -Times 0 -Exactly -ParameterFilter {
+            $VariableName -eq 'DataverseEnvVar_contoso_APIEndpoint'
         }
     }
 }

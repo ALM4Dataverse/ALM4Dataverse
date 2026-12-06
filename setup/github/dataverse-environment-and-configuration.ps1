@@ -824,6 +824,15 @@ function Set-GitHubEnvironmentConfiguration {
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
     }
 
+    foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
+        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
+        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        Remove-GitHubActionsVariable `
+            -Owner $RepoOwner `
+            -Repo $RepoName `
+            -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+    }
+
     foreach ($runtimeName in $runtimeValueWriteSet.Variables.Keys) {
         if ($UseGitHubEnvironments) {
             Set-GitHubEnvironmentVariable `
@@ -834,17 +843,31 @@ function Set-GitHubEnvironmentConfiguration {
                 -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
         }
         else {
-            $variableName = if ($UseRepositoryVariablePrefix) {
-                "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
-            }
-            else {
-                [string]$runtimeName
-            }
+            $variableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
             Set-GitHubRepoVariable `
                 -Owner $RepoOwner `
                 -Repo $RepoName `
                 -VariableName $variableName `
                 -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        }
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.VariablesToDelete) {
+        if ($UseGitHubEnvironments) {
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName ([string]$runtimeName) `
+                -EnvironmentName $EnvironmentConfiguration.ShortName
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        }
+        else {
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
         }
     }
 

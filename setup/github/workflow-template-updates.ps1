@@ -12,8 +12,7 @@ function Get-GitHubSecretsJsonBody {
         if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,99}$') {
             throw "Dataverse secret name '$secretName' cannot be represented as a GitHub secret."
         }
-        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-        $entries[$secretName] = "toJSON(secrets[$secretNameJson])"
+        $entries[$secretName] = "toJSON(secrets['$secretName'])"
     }
 
     foreach ($secretName in $BaseExpressions.Keys) {
@@ -339,8 +338,7 @@ function Update-BuildWorkflowInRepoClone {
     if (-not [string]::IsNullOrWhiteSpace($environmentInput)) {
         $buildSecretExpressions['AZURE_CLIENT_SECRET'] = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
         foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-            $buildSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+            $buildSecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
         }
     }
     $buildSecretsInput.Add((Get-GitHubSecretsJsonBody `
@@ -387,8 +385,7 @@ function Update-BuildWorkflowInRepoClone {
             'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
         }
         foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-            $branchSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+            $branchSecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
         }
         $branchSecretsInputLines.Add((Get-GitHubSecretsJsonBody `
                     -SecretNames @() `
@@ -545,8 +542,7 @@ function Update-ExportWorkflowInRepoClone {
         'WORKFLOW_DISPATCH_TOKEN' = 'toJSON(secrets.WORKFLOW_DISPATCH_TOKEN || secrets.GH_WORKFLOW_TOKEN)'
     }
     foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-        $exportSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        $exportSecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
     }
     $exportSecretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $exportSecretExpressions -Indent 12
     $newContent = @"
@@ -652,8 +648,7 @@ function Update-ImportWorkflowInRepoClone {
         'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
     }
     foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-        $importSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        $importSecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
     }
     $importSecretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $importSecretExpressions -Indent 12
     $newContent = @"
@@ -953,8 +948,7 @@ function Update-DeployWorkflowInRepoClone {
             'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
         }
         foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-            $deploySecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+            $deploySecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
         }
         $lines.Add((Get-GitHubSecretsJsonBody `
                     -SecretNames @() `
@@ -1117,8 +1111,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
             'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
         }
         foreach ($secretName in @($DataverseRuntimeSecretNames)) {
-            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
-            $analysisSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+            $analysisSecretExpressions[$secretName] = "toJSON(secrets['$secretName'])"
         }
         $lines.Add((Get-GitHubSecretsJsonBody `
                     -SecretNames @() `
