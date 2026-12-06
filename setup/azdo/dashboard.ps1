@@ -36,6 +36,29 @@ function Get-AzDoDashboardPipelineDefinition {
         } | Select-Object -First 1)
 }
 
+function Get-AzDoDashboardBuildUrl {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][object]$Build
+    )
+
+    $buildLinks = Get-OptionalObjectPropertyValue -InputObject $Build -PropertyName '_links'
+    $webLink = Get-OptionalObjectPropertyValue -InputObject $buildLinks -PropertyName 'web'
+    $webUrl = [string](Get-OptionalObjectPropertyValue -InputObject $webLink -PropertyName 'href')
+    if (-not [string]::IsNullOrWhiteSpace($webUrl)) {
+        return $webUrl
+    }
+
+    $buildId = [string](Get-OptionalObjectPropertyValue -InputObject $Build -PropertyName 'id')
+    if ($buildId -match '^\d+$') {
+        return "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_build/results?buildId=$buildId"
+    }
+    return ''
+}
+
 function Get-AzDoDashboardBuildStatus {
     [CmdletBinding()]
     [OutputType([string])]
@@ -544,9 +567,36 @@ function Get-AzDoDashboardSnapshot {
                 [pscustomobject]@{
                     Name = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'buildNumber')
                     Status = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status')
-                    Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'url')
+                    Url = Get-AzDoDashboardBuildUrl -Organization $Organization -Project $Project -Build $_
                 }
             })
+        $developmentEnvironment = [string](Get-OptionalObjectPropertyValue -InputObject $branchConfiguration -PropertyName 'developmentEnvironment')
+        $runningDevelopmentJobs = [System.Collections.Generic.List[object]]::new()
+        if (-not [string]::IsNullOrWhiteSpace($developmentEnvironment)) {
+            foreach ($operation in @('EXPORT', 'IMPORT')) {
+                $operationDefinition = @(Get-AzDoDashboardPipelineDefinition `
+                        -Organization $Organization `
+                        -Project $Project `
+                        -PipelineName "$repositoryName-$operation" `
+                        -AccessToken $AccessToken) | Select-Object -First 1
+                $operationDefinitionId = [string](Get-OptionalObjectPropertyValue -InputObject $operationDefinition -PropertyName 'id')
+                if ([string]::IsNullOrWhiteSpace($operationDefinitionId)) { continue }
+
+                $operationBuildUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/build/builds?definitions=$operationDefinitionId&repositoryId=$([uri]::EscapeDataString($repoId))&branchName=$branchPath&`$top=30&queryOrder=queueTimeDescending&api-version=7.1"
+                $operationBuildResponse = Invoke-AzDoDashboardApi -Uri $operationBuildUri -AccessToken $AccessToken
+                foreach ($operationBuild in @((Get-OptionalObjectPropertyValue -InputObject $operationBuildResponse -PropertyName 'value') | Where-Object {
+                            [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('notStarted', 'inProgress') -and
+                            [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'sourceBranch') -ieq "refs/heads/$branchName"
+                        })) {
+                    $runningDevelopmentJobs.Add([pscustomobject]@{
+                            Name = $operation
+                            Status = [string](Get-OptionalObjectPropertyValue -InputObject $operationBuild -PropertyName 'status')
+                            Environment = $developmentEnvironment
+                            Url = Get-AzDoDashboardBuildUrl -Organization $Organization -Project $Project -Build $operationBuild
+                        })
+                }
+            }
+        }
         $runningDeploymentJobs = @()
         if (-not [string]::IsNullOrWhiteSpace($deployDefinitionId)) {
             $runningDeploymentJobs = @(Get-AzDoDashboardRunningDeploymentJob `
@@ -575,7 +625,7 @@ function Get-AzDoDashboardSnapshot {
                 }
             }
         }
-        $runningJobs = @($runningBuildJobs) + @($runningDeploymentJobs)
+        $runningJobs = @($runningBuildJobs) + @($runningDevelopmentJobs.ToArray()) + @($runningDeploymentJobs)
 
         $branches.Add([pscustomobject]@{
                 Name = $branchName
@@ -622,6 +672,43 @@ function Get-AzDoDashboardSnapshot {
             }
         })
     Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches $branches -PendingApprovals $approvals
+}
+
+function Assert-AzDoDashboardApprovalIdentity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Snapshot,
+        [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$Environment,
+        [Parameter(Mandatory)][string]$ApprovalId,
+        [Parameter(Mandatory)][string]$RunId
+    )
+
+    $branchMatches = @((Get-OptionalObjectPropertyValue -InputObject $Snapshot -PropertyName 'Branches') | Where-Object {
+            [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') -ceq $Branch
+        })
+    $environmentMatches = if ($branchMatches.Count -eq 1) {
+        @((Get-OptionalObjectPropertyValue -InputObject $branchMatches[0] -PropertyName 'Environments') | Where-Object {
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') -ceq $Environment
+            })
+    } else { @() }
+    if ($environmentMatches.Count -ne 1) {
+        throw "The selected Azure DevOps approval for '$Branch/$Environment' is no longer uniquely pending. Refresh the dashboard and try again."
+    }
+
+    $currentEnvironment = $environmentMatches[0]
+    $currentApprovalId = [string](Get-OptionalObjectPropertyValue -InputObject $currentEnvironment -PropertyName 'ApprovalId')
+    $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $currentEnvironment -PropertyName 'PendingDeployments')
+    $currentRunIds = @($pendingDeployments | ForEach-Object {
+            [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RunId')
+        } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if (
+        $currentApprovalId -cne $ApprovalId -or
+        $currentRunIds.Count -ne 1 -or
+        $currentRunIds[0] -cne $RunId
+    ) {
+        throw "The selected Azure DevOps approval for '$Branch/$Environment' has changed or is no longer pending. Refresh the dashboard and try again."
+    }
 }
 
 function Invoke-AzDoDashboardAction {

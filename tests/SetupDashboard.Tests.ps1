@@ -107,7 +107,7 @@ Describe 'setup dashboard' {
             if ($Endpoint -like '*/releases?*') {
                 return @([pscustomobject]@{
                         tag_name = '1.0.42-main'
-                        body = "Build: 1.0.42-main`nSource commit: abcdef0123456789abcdef0123456789abcdef01"
+                        body = "Build: 1.0.42-main`nSource commit: abcdef0123456789abcdef0123456789abcdef01`nBUILD run: [42](https://github.com/contoso/app/actions/runs/42)"
                     })
             }
             if ($Endpoint -like '*/commits?*') {
@@ -119,6 +119,7 @@ Describe 'setup dashboard' {
             if ($Endpoint -like '*/actions/runs*') {
                 return [pscustomobject]@{
                     workflow_runs = @([pscustomobject]@{
+                            id = 42
                             name = 'BUILD'
                             path = '.github/workflows/BUILD.yml'
                             head_sha = 'abcdef0123456789abcdef0123456789abcdef01'
@@ -148,6 +149,92 @@ Describe 'setup dashboard' {
         $snapshot.Branches[0].Commits[0].Url | Should -Be 'https://github.com/contoso/app/commit/abcdef0123456789abcdef0123456789abcdef01'
         $snapshot.Branches[0].PullRequest.Number | Should -Be 42
         $snapshot.Branches[0].PullRequest.CheckStatus | Should -Be 'unknown'
+    }
+
+    It 'maps dispatched GitHub builds by source branch and run identity and associates DEV jobs' {
+        $sourceSha = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        $workflowBuilds = @(
+            [pscustomobject]@{
+                id = 77
+                name = 'BUILD'
+                path = '.github/workflows/BUILD.yml'
+                display_title = "ALM4Dataverse BUILD branch=feature sha=$sourceSha"
+                event = 'repository_dispatch'
+                head_sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+                status = 'completed'
+                conclusion = 'success'
+                created_at = '2026-01-01T00:00:00Z'
+            }
+            [pscustomobject]@{
+                id = 78
+                name = 'BUILD'
+                path = '.github/workflows/BUILD.yml'
+                display_title = "ALM4Dataverse BUILD branch=feature sha=$sourceSha"
+                event = 'repository_dispatch'
+                head_sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+                status = 'completed'
+                conclusion = 'success'
+                created_at = '2026-01-02T00:00:00Z'
+            }
+            [pscustomobject]@{
+                id = 90
+                name = 'DEPLOY-feature'
+                path = '.github/workflows/DEPLOY-feature.yml'
+                display_title = "ALM4Dataverse DEPLOY branch=feature sha=$sourceSha build=78"
+                event = 'repository_dispatch'
+                head_sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+                status = 'in_progress'
+                html_url = 'https://github.com/contoso/app/actions/runs/90'
+            }
+        )
+        Mock Invoke-GhApi {
+            param($Endpoint)
+            if ($Endpoint -like '*/releases?*') {
+                return @(
+                    [pscustomobject]@{ tag_name = 'release-old'; body = 'BUILD run: [77](https://github.com/contoso/app/actions/runs/77)' }
+                    [pscustomobject]@{ tag_name = 'release-new'; body = 'BUILD run: [78](https://github.com/contoso/app/actions/runs/78)' }
+                )
+            }
+            if ($Endpoint -like '*/actions/runs?event=repository_dispatch*') {
+                return [pscustomobject]@{ workflow_runs = $workflowBuilds }
+            }
+            if ($Endpoint -like '*/actions/runs?branch=feature*') {
+                return [pscustomobject]@{
+                    workflow_runs = @(
+                        [pscustomobject]@{ id = 81; name = 'Export'; path = '.github/workflows/EXPORT.yml'; head_branch = 'feature'; status = 'in_progress'; html_url = 'https://github.com/contoso/app/actions/runs/81' }
+                        [pscustomobject]@{ id = 82; name = 'Import'; path = '.github/workflows/IMPORT.yml'; head_branch = 'feature'; status = 'queued'; html_url = 'https://github.com/contoso/app/actions/runs/82' }
+                    )
+                }
+            }
+            if ($Endpoint -like '*/commits?sha=feature*') {
+                return @([pscustomobject]@{ sha = $sourceSha; commit = [pscustomobject]@{ message = 'Dispatched source commit' } })
+            }
+            if ($Endpoint -like '*/commits?*') { return @() }
+            if ($Endpoint -like '*/pulls?*') { return @() }
+            if ($Endpoint -like '*/compare/*') { return [pscustomobject]@{ ahead_by = 1; behind_by = 0 } }
+            if ($Endpoint -like '*/deployments?environment=TEST*') {
+                return @([pscustomobject]@{ id = 5; sha = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'; ref = 'main'; created_at = '2026-01-03T00:00:00Z' })
+            }
+            if ($Endpoint -like '*/deployments/*/statuses') { return @([pscustomobject]@{ state = 'success' }) }
+            if ($Endpoint -like '*/git/ref/tags/deployed*') {
+                return [pscustomobject]@{ object = [pscustomobject]@{ type = 'tag'; sha = 'cccccccccccccccccccccccccccccccccccccccc' } }
+            }
+            if ($Endpoint -like '*/git/tags/cccccccccccccccccccccccccccccccccccccccc') {
+                return [pscustomobject]@{ message = "ALM4Dataverse environment deployment pointer`nBUILD run: 78`nRelease tag: release-new`nSource commit: $sourceSha" }
+            }
+        }
+
+        $snapshot = Get-GitHubDashboardSnapshot -Repository 'contoso/app' -DefaultBranch 'main' -Configuration @{
+            branches = @{ feature = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @('TEST') } }
+        }
+
+        $branch = $snapshot.Branches[0]
+        $branch.Commits[0].Build.Tag | Should -Be 'release-new'
+        $branch.RunningJobs | Where-Object Name -eq 'EXPORT' | Select-Object -ExpandProperty Environment | Should -Be 'DEV'
+        $branch.RunningJobs | Where-Object Name -eq 'IMPORT' | Select-Object -ExpandProperty Environment | Should -Be 'DEV'
+        $branch.Environments.Where({ $_.Name -eq 'TEST' }).LatestDeployment.Tag | Should -Be 'release-new'
+        $branch.Environments.Where({ $_.Name -eq 'TEST' }).LatestDeployment.DisplayName | Should -Be 'release-new'
+        $branch.RunningJobs.Where({ $_.Name -eq 'DEPLOY' }).Count | Should -Be 1
     }
 
     It 'uses the current GitHub pull request head checks instead of historical branch failures' {
@@ -384,6 +471,59 @@ Describe 'setup dashboard' {
         $jobs | Should -BeNullOrEmpty
     }
 
+    It 'rejects stale Azure DevOps approval identifiers instead of substituting a new run' {
+        $snapshot = Get-SetupDashboardSnapshotModel -Provider azDO -Repository app -Branches @(
+            [pscustomobject]@{
+                Name = 'main'
+                Environments = @(
+                    [pscustomobject]@{
+                        Name = 'TEST'
+                        ApprovalId = 'approval-42'
+                        PendingDeployments = @([pscustomobject]@{ RunId = '99' })
+                    }
+                )
+            }
+        )
+
+        { Assert-AzDoDashboardApprovalIdentity -Snapshot $snapshot -Branch main -Environment TEST -ApprovalId approval-42 -RunId 99 } | Should -Not -Throw
+        { Assert-AzDoDashboardApprovalIdentity -Snapshot $snapshot -Branch main -Environment TEST -ApprovalId approval-43 -RunId 100 } |
+            Should -Throw '*has changed or is no longer pending*'
+    }
+
+    It 'shows running Azure DevOps EXPORT and IMPORT jobs in the configured DEV environment' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*_apis/build/definitions?name=app-BUILD*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 41; name = 'app-BUILD' }) } }
+            if ($Uri -like '*_apis/build/definitions?name=app-DEPLOY-feature*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 42; name = 'app-DEPLOY-feature' }) } }
+            if ($Uri -like '*_apis/build/definitions?name=app-EXPORT*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 43; name = 'app-EXPORT' }) } }
+            if ($Uri -like '*_apis/build/definitions?name=app-IMPORT*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 44; name = 'app-IMPORT' }) } }
+            if ($Uri -like '*_apis/build/builds?definitions=43*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 301; status = 'inProgress'; sourceBranch = 'refs/heads/feature'; buildNumber = 'export-1' }) }
+            }
+            if ($Uri -like '*_apis/build/builds?definitions=44*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 302; status = 'notStarted'; sourceBranch = 'refs/heads/feature'; buildNumber = 'import-1' }) }
+            }
+            if ($Uri -like '*_apis/distributedtask/environments?name=DEV*') { return [pscustomobject]@{ value = @([pscustomobject]@{ id = 1; name = 'DEV' }) } }
+            if ($Uri -like '*_apis/git/repositories/repo-id/pullrequests?*') { return [pscustomobject]@{ value = @() } }
+            if ($Uri -like '*_apis/git/repositories/repo-id/diffs/commits*') { return [pscustomobject]@{ aheadCount = 1; behindCount = 0 } }
+            [pscustomobject]@{ value = @() }
+        }
+
+        $snapshot = Get-AzDoDashboardSnapshot `
+            -Organization contoso `
+            -Project app `
+            -Repository ([pscustomobject]@{ id = 'repo-id'; name = 'app' }) `
+            -AccessToken token `
+            -DefaultBranch main `
+            -Configuration @{ branches = @{ feature = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @() } } }
+
+        $devJobs = @($snapshot.Branches[0].RunningJobs | Where-Object Environment -eq 'DEV')
+        $devJobs.Name | Should -Contain 'EXPORT'
+        $devJobs.Name | Should -Contain 'IMPORT'
+        ($devJobs | Where-Object Name -eq 'EXPORT').Url | Should -Be 'https://dev.azure.com/contoso/app/_build/results?buildId=301'
+        ($devJobs | Where-Object Name -eq 'IMPORT').Url | Should -Be 'https://dev.azure.com/contoso/app/_build/results?buildId=302'
+    }
+
     It 'builds Azure DevOps branch commits from Git history and matches the latest BUILD by full SHA' {
         $commitOne = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         $commitTwo = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
@@ -579,7 +719,13 @@ Describe 'setup dashboard' {
                 RunningJobs = @()
                 Environments = @(
                     [pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false }
-                    [pscustomobject]@{ Name = 'PROD'; IsDevelopment = $false; PendingApproval = $true; ApprovalId = 'approval-42' }
+                    [pscustomobject]@{
+                        Name = 'PROD'
+                        IsDevelopment = $false
+                        PendingApproval = $true
+                        ApprovalId = 'approval-42'
+                        PendingDeployments = @([pscustomobject]@{ RunId = '99' })
+                    }
                 )
             }
         )
@@ -591,6 +737,8 @@ Describe 'setup dashboard' {
         @($script:dashboardActions | ForEach-Object { $_.operation }) | Should -Be @('export', 'import', 'approve')
         $script:dashboardActions[2].branch | Should -Be 'main'
         $script:dashboardActions[2].environment | Should -Be 'PROD'
+        $script:dashboardActions[2].approvalId | Should -Be 'approval-42'
+        $script:dashboardActions[2].runId | Should -Be '99'
         $script:dashboardActions[1].parameter | Should -Be '0123456789abcdef0123456789abcdef01234567'
         $script:dashboardMenuAnswers.Count | Should -Be 0
         Should -Invoke Show-SetupDashboardConsole -Times 5

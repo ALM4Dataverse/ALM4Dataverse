@@ -3330,6 +3330,7 @@ $script:SetupWebUiJavaScript = @'
   var pollingTimer = null;
   var dashboardRefreshTimer = null;
   var dashboardActionPending = false;
+  var dashboardActionDialogOpen = false;
   var toastTimer = null;
   var completionAcknowledged = false;
 
@@ -3588,7 +3589,13 @@ $script:SetupWebUiJavaScript = @'
 
   async function postAction(payload, quiet) {
     var isDashboardAction = payload && payload.action === 'dashboard';
-    if (promptBusy || (isDashboardAction && dashboardActionPending)) {
+    if (promptBusy) {
+      return;
+    }
+    if (isDashboardAction && dashboardActionPending) {
+      if (payload.operation !== 'refresh') {
+        showToast('A dashboard update is already in progress. Try again when it finishes.');
+      }
       return;
     }
     var body = Object.assign({ id: currentPromptId }, payload);
@@ -3621,6 +3628,7 @@ $script:SetupWebUiJavaScript = @'
         dashboardActionPending = false;
         setDashboardInlineLoading(false);
         showToast(error && error.message ? error.message : 'Could not reach setup.');
+        scheduleDashboardRefresh();
       } else if (!quiet) {
         promptBusy = false;
         hideBusy();
@@ -4390,6 +4398,19 @@ $script:SetupWebUiJavaScript = @'
 
   var dashboardBranches = [];
 
+  function scheduleDashboardRefresh() {
+    if (dashboardRefreshTimer) {
+      window.clearTimeout(dashboardRefreshTimer);
+    }
+    if (dashboardActionDialogOpen) {
+      dashboardRefreshTimer = null;
+      return;
+    }
+    dashboardRefreshTimer = window.setTimeout(function () {
+      postAction({ action: 'dashboard', operation: 'refresh' });
+    }, 30000);
+  }
+
   function renderDashboard(prompt) {
     var snapshot = prompt.snapshot || {};
     var branches = asArray(snapshot.Branches || snapshot.branches);
@@ -4405,6 +4426,7 @@ $script:SetupWebUiJavaScript = @'
       var jobs = asArray(branch.RunningJobs || branch.runningJobs);
       var renderJob = function (job) {
         var jobStatus = String(job.Status || job.status || 'running');
+        var jobName = job.Name || job.name || 'Job';
         var jobIcon = jobStatus.toLowerCase() === 'waiting'
           ? icon('clock', 'dashboard-status-icon')
           : ['queued', 'in_progress', 'notStarted', 'inProgress'].indexOf(jobStatus) >= 0
@@ -4413,7 +4435,11 @@ $script:SetupWebUiJavaScript = @'
             ? icon('dismiss', 'dashboard-status-icon')
             : icon('check', 'dashboard-status-icon');
         var jobLabel = jobStatus.toLowerCase() === 'waiting' ? 'pending approval' : jobStatus;
-        return '<span class="dashboard-job dashboard-job-inline">' + jobIcon + escapeHtml(job.Name || job.name || 'Job') + ' · ' + escapeHtml(jobLabel) + '</span>';
+        var jobUrl = safeUrl(job.Url || job.url);
+        var jobText = escapeHtml(jobName + ' · ' + jobLabel);
+        return '<span class="dashboard-job dashboard-job-inline">' + jobIcon + (jobUrl
+          ? '<a href="' + escapeAttribute(jobUrl) + '" target="_blank" rel="noreferrer noopener">' + jobText + '</a>'
+          : jobText) + '</span>';
       };
       var branchJobsHtml = jobs.filter(function (job) {
         return !(job.Environment || job.environment);
@@ -4469,8 +4495,11 @@ $script:SetupWebUiJavaScript = @'
         var stateIcon = failures.length ? icon('dismiss', 'dashboard-status-icon') : pending ? icon('clock', 'dashboard-status-icon') : latest ? icon('check', 'dashboard-status-icon') : icon('info', 'dashboard-status-icon');
         var deploymentTag = latest && (latest.Tag || latest.tag);
         var deploymentText = latest ? ((latest.DisplayName || latest.displayName || '').slice(0, 8) + ' · ' + (latest.Status || latest.status || '')) : 'No successful deployment';
-        var approveButton = pending && isAzureDevOps && (environment.ApprovalId || environment.approvalId)
-          ? '<button class="btn btn-secondary dashboard-approve-button" type="button" title="Approve deployment" aria-label="Approve deployment" data-dashboard-action="approve" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '">' + icon('check') + 'Approve</button>'
+        var approvalId = environment.ApprovalId || environment.approvalId || '';
+        var azurePendingDeployment = pendingDeployments[0] || {};
+        var azureRunId = azurePendingDeployment.RunId || azurePendingDeployment.runId || '';
+        var approveButton = pending && isAzureDevOps && approvalId && azureRunId
+          ? '<button class="btn btn-secondary dashboard-approve-button" type="button" title="Approve deployment" aria-label="Approve deployment" data-dashboard-action="approve" data-dashboard-environment="' + escapeAttribute(environmentName) + '" data-dashboard-branch="' + escapeAttribute(branchName) + '" data-dashboard-approval-id="' + escapeAttribute(approvalId) + '" data-dashboard-run-id="' + escapeAttribute(azureRunId) + '">' + icon('check') + 'Approve</button>'
           : '';
         var pendingDeploymentHtml = pendingDeployments.map(function (pendingDeployment) {
           var pendingTag = pendingDeployment.Tag || pendingDeployment.tag || (pendingDeployment.DisplayName || pendingDeployment.displayName || '').slice(0, 8);
@@ -4562,13 +4591,12 @@ $script:SetupWebUiJavaScript = @'
       var actionIcon = isRefresh ? 'refresh' : 'arrow-left';
       return '<button class="' + classes + ' btn-icon-only" type="button" title="' + escapeAttribute(label) + '" aria-label="' + escapeAttribute(label) + '" data-dashboard-action="' + escapeAttribute(action.id) + '">' + icon(actionIcon) + '</button>';
     }).join('');
-    dashboardRefreshTimer = window.setTimeout(function () {
-      postAction({ action: 'dashboard', operation: 'refresh' });
-    }, 30000);
+    scheduleDashboardRefresh();
     return '<section class="card dashboard-shell">' +
       '<div class="dashboard-header"><h1>' + escapeHtml(prompt.title || 'Dashboard') + '</h1><div class="prompt-actions dashboard-toolbar">' + actions + '</div></div>' +
       '<div class="dashboard-inline-status" hidden>Refreshing branch and environment state...</div>' +
       '<div class="dashboard-board">' + (branchHtml || '<p class="field-hint">No configured branches were found.</p>') + '</div>' +
+      approvalHtml +
       '</section>';
   }
 
@@ -4706,6 +4734,11 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function openDashboardActionDialog(operation, branchName, branchCommits) {
+    if (dashboardRefreshTimer) {
+      window.clearTimeout(dashboardRefreshTimer);
+      dashboardRefreshTimer = null;
+    }
+    dashboardActionDialogOpen = true;
     return new Promise(function (resolve) {
       var dialog = document.createElement('dialog');
       var isImport = operation === 'import';
@@ -4737,6 +4770,10 @@ $script:SetupWebUiJavaScript = @'
         settled = true;
         dialog.close();
         dialog.remove();
+        dashboardActionDialogOpen = false;
+        if (value === null) {
+          scheduleDashboardRefresh();
+        }
         resolve(value);
       };
       dialog.querySelector('[data-dashboard-dialog-cancel]').addEventListener('click', function () {
@@ -4789,8 +4826,13 @@ $script:SetupWebUiJavaScript = @'
       var dashboardBranch = target.getAttribute('data-dashboard-branch');
       var dashboardRunId = target.getAttribute('data-dashboard-run-id');
       var dashboardEnvironmentId = target.getAttribute('data-dashboard-environment-id');
+      var dashboardApprovalId = target.getAttribute('data-dashboard-approval-id');
       var dashboardParameter = '';
       if (dashboardOperation === 'export' || dashboardOperation === 'import') {
+        if (dashboardActionPending) {
+          showToast('Wait for the current dashboard update to finish before starting an action.');
+          return;
+        }
         var dashboardBranchData = dashboardBranches.filter(function (branch) {
           return (branch.Name || branch.name || '') === dashboardBranch;
         })[0] || {};
@@ -4805,7 +4847,7 @@ $script:SetupWebUiJavaScript = @'
           return;
         }
       }
-      postAction({ action: 'dashboard', operation: dashboardOperation, environment: dashboardEnvironment, branch: dashboardBranch, parameter: dashboardParameter, runId: dashboardRunId, environmentId: dashboardEnvironmentId }, true);
+      postAction({ action: 'dashboard', operation: dashboardOperation, environment: dashboardEnvironment, branch: dashboardBranch, parameter: dashboardParameter, approvalId: dashboardApprovalId, runId: dashboardRunId, environmentId: dashboardEnvironmentId }, true);
         return;
       }
       if (target.hasAttribute('data-browse-enter')) {

@@ -84,6 +84,8 @@ current board visible and show progress inline rather than covering the whole
 browser page. Choose **Refresh dashboard** to reload provider state or
 **Return to setup** to continue. The dashboard
 uses the browser setup by default; add `-Console` to use the terminal view.
+Opening the Azure DevOps dashboard directly reads an existing repository without
+installing extensions or updating the shared workflow repository.
 For a disconnected preview, run `.\setup-github.ps1 -DashboardDemo`; it shows a
 realistic `main`, `develop` and `hotfix` board without signing in or contacting a
 repository.

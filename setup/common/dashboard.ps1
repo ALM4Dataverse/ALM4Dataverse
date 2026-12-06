@@ -255,7 +255,9 @@ function Invoke-SetupDashboardConsole {
                 $approvalId = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ApprovalId'
                 $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingDeployments')
                 $canApproveAzure = $snapshot.Provider -in @('Azure DevOps', 'azDO') -and
-                    -not [string]::IsNullOrWhiteSpace([string]$approvalId)
+                    $pendingDeployments.Count -eq 1 -and
+                    -not [string]::IsNullOrWhiteSpace([string]$approvalId) -and
+                    -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'RunId'))
                 $canApproveGitHub = $snapshot.Provider -eq 'GitHub' -and $pendingDeployments.Count -eq 1 -and
                     -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'RunId')) -and
                     -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'EnvironmentId'))
@@ -269,6 +271,7 @@ function Invoke-SetupDashboardConsole {
         $choice = Select-FromMenu `
             -Title "$Title dashboard" `
             -Items @($items) `
+            -PreserveExistingContent `
             -PromptGuidanceLines @('Actions require confirmation and use the configured provider pipeline.')
         if ($null -eq $choice -or $choice -eq ($items.Count - 1)) {
             return
@@ -281,9 +284,18 @@ function Invoke-SetupDashboardConsole {
             $branch = $parts[1]
             $environment = $null
             $parameter = $null
+            $approvalId = $null
+            $runId = $null
+            $environmentId = $null
+            $pendingDeployment = $null
             if ($operation -eq 'approve' -and $branch -match '^(.+)/(.+)$') {
                 $branch = $Matches[1]
                 $environment = $Matches[2]
+                $selectedEnvironment = @($snapshot.Branches | Where-Object Name -eq $branch | ForEach-Object Environments | Where-Object Name -eq $environment) | Select-Object -First 1
+                $approvalId = [string](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'ApprovalId')
+                $pendingDeployment = @(Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'PendingDeployments') | Select-Object -First 1
+                $runId = [string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployment -PropertyName 'RunId')
+                $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployment -PropertyName 'EnvironmentId')
             }
             if ($operation -eq 'import') {
                 $branchSnapshot = @($snapshot.Branches | Where-Object Name -eq $branch) | Select-Object -First 1
@@ -305,7 +317,15 @@ function Invoke-SetupDashboardConsole {
                 $parameter = [string](Get-OptionalObjectPropertyValue -InputObject $commits[[int]$commitChoice] -PropertyName 'Id')
             }
             if (-not (Read-YesNo -Prompt "Run ${selected}?" -DefaultNo)) { continue }
-            & $ActionHandler ([pscustomobject]@{ operation = $operation; branch = $branch; environment = $environment; parameter = $parameter })
+            & $ActionHandler ([pscustomobject]@{
+                    operation = $operation
+                    branch = $branch
+                    environment = $environment
+                    parameter = $parameter
+                    approvalId = $approvalId
+                    runId = $runId
+                    environmentId = $environmentId
+                })
         }
     }
 }

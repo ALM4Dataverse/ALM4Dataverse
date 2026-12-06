@@ -775,15 +775,16 @@ $dashboardAction = {
         $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
         $requestedRunId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
         $requestedEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environmentId')
+        if ([string]::IsNullOrWhiteSpace($requestedRunId) -or [string]::IsNullOrWhiteSpace($requestedEnvironmentId)) {
+            throw "The selected GitHub approval for '$branchName/$environmentName' did not include its run and environment IDs. Refresh the dashboard and try again."
+        }
         $snapshot = & $dashboardRefresh
         $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
         $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingDeployments')
-        if (-not [string]::IsNullOrWhiteSpace($requestedRunId) -and -not [string]::IsNullOrWhiteSpace($requestedEnvironmentId)) {
-            $pendingDeployments = @($pendingDeployments | Where-Object {
-                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RunId') -eq $requestedRunId -and
-                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'EnvironmentId') -eq $requestedEnvironmentId
-                })
-        }
+        $pendingDeployments = @($pendingDeployments | Where-Object {
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RunId') -eq $requestedRunId -and
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'EnvironmentId') -eq $requestedEnvironmentId
+            })
         if ($pendingDeployments.Count -ne 1) {
             throw "Could not uniquely identify the pending GitHub deployment for '$branchName/$environmentName'. Refresh the dashboard and try again."
         }

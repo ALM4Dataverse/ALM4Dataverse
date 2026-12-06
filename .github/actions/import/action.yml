@@ -54,8 +54,31 @@ runs:
       uses: actions/checkout@v4
       with:
         path: self
-        fetch-depth: 1
-        ref: ${{ inputs['source-commit'] || github.ref }}
+        fetch-depth: 0
+        ref: ${{ github.ref }}
+
+    - name: Verify source commit is on the selected branch
+      if: ${{ inputs['source-commit'] != '' }}
+      shell: pwsh
+      working-directory: ${{ github.workspace }}/self
+      env:
+        ALM_IMPORT_SOURCE_COMMIT: ${{ inputs['source-commit'] }}
+      run: |
+        $sourceCommit = $env:ALM_IMPORT_SOURCE_COMMIT
+        & git cat-file -e "$sourceCommit^{commit}" 2>$null
+        if ($LASTEXITCODE -ne 0) {
+          throw 'The selected source commit is not available in the selected workflow branch.'
+        }
+
+        & git merge-base --is-ancestor $sourceCommit HEAD
+        if ($LASTEXITCODE -ne 0) {
+          throw 'The selected source commit is not reachable from the selected workflow branch.'
+        }
+
+        & git checkout --detach $sourceCommit
+        if ($LASTEXITCODE -ne 0) {
+          throw 'Could not check out the selected source commit.'
+        }
 
     # Requested-version cache keys do not pin floating versions or replace install.
     - name: Resolve dependency cache keys

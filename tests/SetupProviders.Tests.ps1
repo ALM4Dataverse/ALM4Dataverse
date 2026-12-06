@@ -1666,7 +1666,8 @@ Describe 'Generated GitHub workflow files' {
         Assert-GeneratedWorkflowActionlint -Content $content
         $content | Should -Match 'uses: owner/shared/.github/actions/build@stable'
         $content | Should -Match 'alm4dataverse-export-build'
-        $content | Should -Match "shared-template-version: '7'"
+        $content | Should -Match "shared-template-version: '8'"
+        $content | Should -Match 'ALM4Dataverse BUILD branch=\{0\} sha=\{1\}'
         # The run name has four placeholders; the fourth argument keeps GitHub's
         # format() from rejecting the workflow before any job starts.
         $buildNameLine = @($content -split "`n" | Where-Object { $_ -match '^\s+build-name:' }) | Select-Object -First 1
@@ -1698,6 +1699,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'deploy-stage-3:'
         $content | Should -Match 'needs: deploy-qa-2'
         $content | Should -Match "environment: 'Prod''s'"
+        $content | Should -Match 'ALM4Dataverse DEPLOY branch=\{0\} sha=\{1\} build=\{2\}'
         $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $content | Should -Match "previous-environment-name: 'QA'"
         if ($Mode -eq 'environment-approval') {
@@ -1834,6 +1836,10 @@ Describe 'Generated GitHub workflow files' {
         $importContent | Should -Match '(?ms)workflow_dispatch:\s+inputs:\s+source-commit:.*?required: false'
         $importContent | Should -Match "source-commit: .*inputs\['source-commit'\]"
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
+        $importActionContent = Get-Content (Join-Path $repoRoot '.github/actions/import/action.yml') -Raw
+        $importActionContent | Should -Match 'Verify source commit is on the selected branch'
+        $importActionContent | Should -Match 'merge-base --is-ancestor'
+        $importActionContent | Should -Match 'ref: \$\{\{ github.ref \}\}'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
         Get-Content (Join-Path $workingRoot '.github/workflows/EXPORT.yml') -Raw | Should -Be $exportContent
@@ -2580,7 +2586,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
-        $content | Should -Match "sharedTemplateVersion: '7'"
+        $content | Should -Match "sharedTemplateVersion: '8'"
         $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
         Update-DeployPipelineInWorkingTree `
@@ -2599,7 +2605,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
         $deployContent | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
-        $deployContent | Should -Match "sharedTemplateVersion: '7'"
+        $deployContent | Should -Match "sharedTemplateVersion: '8'"
         $deployContent | Should -Match "environmentName: QA[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
@@ -2696,7 +2702,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "eq\(false, true\).*and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'main\|PROD'\)\)"
         $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
-        $content | Should -Match "sharedTemplateVersion: '7'"
+        $content | Should -Match "sharedTemplateVersion: '8'"
         $content | Should -Match "environmentName: 'TEST'[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
@@ -2705,7 +2711,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        environmentName: 'UAT'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
-            "        sharedTemplateVersion: '7'"
+            "        sharedTemplateVersion: '8'"
         ) -join "`n"
         $customizedContent = $normalizedContent.Replace(
             $quotedBranchParameters,
@@ -2715,7 +2721,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        environmentName: 'TEST'"
             "        buildPipelineName: 'Example - BUILD'"
             '        useAlm4DataverseExtension: true'
-            "        sharedTemplateVersion: '7'"
+            "        sharedTemplateVersion: '8'"
         ) -join "`n"
         $customizedContent = $customizedContent.Replace(
             $testParameters,
@@ -2773,8 +2779,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             "        targetBranch: 'main'",
             "        targetBranch: 'Main'"
         ).Replace(
-            "        sharedTemplateVersion: '7'",
-            "        sharedTemplateVersion: '7'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
+            "        sharedTemplateVersion: '8'",
+            "        sharedTemplateVersion: '8'`n        secretVariables:`n          - 'CASE_DISTINCT_SECRET'"
         )
         Set-Content -LiteralPath $path -Value $customizedContent -NoNewline
 

@@ -79,7 +79,8 @@ Required with LauncherMode SignIn or ListRepositories. Receives the operation re
 JSON; the file is separate from the browser setup handshake.
 .PARAMETER Dashboard
 PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
-The dashboard can also be opened from the setup menu.
+This read-only path does not provision setup resources. The dashboard can also be opened
+from the setup menu.
 .PARAMETER AllowRemoteConnections
 Direct remote HTTP browser access is disabled because it exposes the setup token without
 encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding instead.
@@ -671,8 +672,9 @@ $startupSteps = @(
         Action = {
             $script:initialization = Initialize-AzDoProjectAndRepository `
                 -ApplyConfig:$ApplyConfig `
-                -ExistingSetupMode:$existingSetupMode `
-                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource) `
+                -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+                -DashboardOnly:$Dashboard `
+                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource -and -not $Dashboard) `
                 -PreferredSharedRepositoryName $SharedRepository `
                 -PreferredSharedRepositoryRef $SharedRepositoryRef `
                 -ProjectName $(if ($useConfiguredSource -or $guidedExistingRepository) { $ProjectName }) `
@@ -701,7 +703,8 @@ try {
         $script:orgUri = $organization.Uri
         $script:initialization = Initialize-AzDoProjectAndRepository `
             -ApplyConfig:$ApplyConfig `
-            -ExistingSetupMode:$existingSetupMode `
+            -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+            -DashboardOnly:$Dashboard `
             -SkipSharedRepositoryVersionUpdate `
             -PreferredSharedRepositoryName $SharedRepository `
             -PreferredSharedRepositoryRef $SharedRepositoryRef `
@@ -781,7 +784,16 @@ $dashboardAction = {
     $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
     $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
     $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
-    $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
+    $approvalId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'approvalId')
+    $runId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
+    if ([string]$action.operation -eq 'approve') {
+        Assert-AzDoDashboardApprovalIdentity `
+            -Snapshot $snapshot `
+            -Branch $branchName `
+            -Environment $environmentName `
+            -ApprovalId $approvalId `
+            -RunId $runId
+    }
     Invoke-AzDoDashboardAction `
         -Organization $orgName `
         -Project ([string]$selectedProject.Name) `
@@ -791,7 +803,7 @@ $dashboardAction = {
         -Operation ([string]$action.operation) `
         -CommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
         -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null }) `
-        -ApprovalId ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ApprovalId'))
+        -ApprovalId $approvalId
 }
 if ($Dashboard) {
     if ($webMode) {

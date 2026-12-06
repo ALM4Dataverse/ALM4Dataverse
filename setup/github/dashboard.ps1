@@ -97,6 +97,64 @@ function Get-GitHubDashboardCheckStatus {
     return 'success'
 }
 
+function Get-GitHubDashboardRunIdentity {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][object]$Run)
+
+    $displayTitle = [string](Get-OptionalObjectPropertyValue -InputObject $Run -PropertyName 'display_title')
+    if ([string]::IsNullOrWhiteSpace($displayTitle)) {
+        $displayTitle = [string](Get-OptionalObjectPropertyValue -InputObject $Run -PropertyName 'run_name')
+    }
+    $match = [regex]::Match($displayTitle, '(?i)^ALM4Dataverse (?:BUILD|DEPLOY) branch=(?<branch>.+) sha=(?<sha>[0-9a-f]{40})(?: build=(?<build>\d+))?$')
+    if (-not $match.Success) {
+        return $null
+    }
+
+    [pscustomobject]@{
+        Branch = $match.Groups['branch'].Value
+        SourceCommit = $match.Groups['sha'].Value
+        BuildRunId = $match.Groups['build'].Value
+    }
+}
+
+function Get-GitHubDashboardEnvironmentPointer {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Environment
+    )
+
+    $pointerTag = "deployed/$Environment"
+    $reference = Invoke-GitHubDashboardApi `
+        -Endpoint "repos/$Repository/git/ref/tags/$([uri]::EscapeDataString($pointerTag))" `
+        -AllowNotFound
+    $pointerObject = Get-OptionalObjectPropertyValue -InputObject $reference -PropertyName 'object'
+    if ([string](Get-OptionalObjectPropertyValue -InputObject $pointerObject -PropertyName 'type') -ne 'tag') {
+        return $null
+    }
+
+    $tagObjectSha = [string](Get-OptionalObjectPropertyValue -InputObject $pointerObject -PropertyName 'sha')
+    if ($tagObjectSha -notmatch '^[0-9a-fA-F]{40}$') {
+        return $null
+    }
+    $tagObject = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/git/tags/$tagObjectSha" -AllowNotFound
+    $message = [string](Get-OptionalObjectPropertyValue -InputObject $tagObject -PropertyName 'message')
+    if ([string]::IsNullOrWhiteSpace($message)) {
+        return $null
+    }
+
+    $runMatch = [regex]::Match($message, '(?im)^BUILD run:\s*(?<id>\d+)\s*$')
+    $releaseMatch = [regex]::Match($message, '(?im)^Release tag:\s*(?<tag>.+?)\s*$')
+    $sourceMatch = [regex]::Match($message, '(?im)^Source commit:\s*(?<sha>[0-9a-f]{40})\s*$')
+    [pscustomobject]@{
+        BuildRunId = if ($runMatch.Success) { $runMatch.Groups['id'].Value } else { '' }
+        ReleaseTag = if ($releaseMatch.Success) { $releaseMatch.Groups['tag'].Value } else { '' }
+        SourceCommit = if ($sourceMatch.Success) { $sourceMatch.Groups['sha'].Value } else { '' }
+    }
+}
+
 function Get-GitHubDashboardSnapshot {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -113,16 +171,20 @@ function Get-GitHubDashboardSnapshot {
 
     $branches = [System.Collections.Generic.List[object]]::new()
     $releaseResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/releases?per_page=100" -AllowNotFound
-    $releaseByCommit = @{}
+    $releaseByBuildRun = @{}
     foreach ($release in @($releaseResponse)) {
-        $sourceCommitMatch = [regex]::Match([string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'body'), '(?im)^Source commit:\s*(?<value>[0-9a-f]{40})\s*$')
-        if ($sourceCommitMatch.Success) {
-            $releaseByCommit[$sourceCommitMatch.Groups['value'].Value.ToLowerInvariant()] = [string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'tag_name')
+        $runMatch = [regex]::Match([string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'body'), '(?im)^BUILD run:\s*(?:\[(?<linkedId>\d+)\]\([^)]+\)|(?<id>\d+))\s*$')
+        $buildRunId = if ($runMatch.Groups['linkedId'].Success) { $runMatch.Groups['linkedId'].Value } else { $runMatch.Groups['id'].Value }
+        if ($runMatch.Success -and -not $releaseByBuildRun.ContainsKey($buildRunId)) {
+            $releaseByBuildRun[$buildRunId] = [string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'tag_name')
         }
     }
+    $dispatchRunResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/actions/runs?event=repository_dispatch&per_page=100" -AllowNotFound
+    $dispatchRuns = @((Get-OptionalObjectPropertyValue -InputObject $dispatchRunResponse -PropertyName 'workflow_runs') | Where-Object { $null -ne $_ })
     $environmentHistoryCache = @{}
     $deploymentStatusCache = @{}
     $pendingDeploymentCache = @{}
+    $deploymentPointerCache = @{}
     foreach ($configuredName in $branchConfigurationMap.Keys) {
         $branchName = [string]$configuredName
         $comparison = if ($branchName -eq $DefaultBranch) {
@@ -134,8 +196,30 @@ function Get-GitHubDashboardSnapshot {
         $pullRequestResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/pulls?head=$([uri]::EscapeDataString(($Repository.Split('/')[0] + ':' + $branchName)))&state=open&per_page=1" -AllowNotFound
         $pullRequest = @($pullRequestResponse | Where-Object { $null -ne $_ }) | Select-Object -First 1
         $commitResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/commits?sha=$([uri]::EscapeDataString($branchName))&per_page=8" -AllowNotFound
-        $runResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/actions/runs?branch=$([uri]::EscapeDataString($branchName))&per_page=30" -AllowNotFound
-        $branchRuns = @((Get-OptionalObjectPropertyValue -InputObject $runResponse -PropertyName 'workflow_runs') | Where-Object { $null -ne $_ })
+        $runResponse = Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/actions/runs?branch=$([uri]::EscapeDataString($branchName))&per_page=100" -AllowNotFound
+        $branchRunsList = [System.Collections.Generic.List[object]]::new()
+        $seenRunIds = @{}
+        foreach ($run in @((Get-OptionalObjectPropertyValue -InputObject $runResponse -PropertyName 'workflow_runs') | Where-Object { $null -ne $_ })) {
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'event') -eq 'repository_dispatch') {
+                $identity = Get-GitHubDashboardRunIdentity -Run $run
+                if (-not $identity -or $identity.Branch -cne $branchName) { continue }
+            }
+            $runId = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'id')
+            if ([string]::IsNullOrWhiteSpace($runId) -or -not $seenRunIds.ContainsKey($runId)) {
+                $branchRunsList.Add($run)
+                if (-not [string]::IsNullOrWhiteSpace($runId)) { $seenRunIds[$runId] = $true }
+            }
+        }
+        foreach ($run in $dispatchRuns) {
+            $identity = Get-GitHubDashboardRunIdentity -Run $run
+            if (-not $identity -or $identity.Branch -cne $branchName) { continue }
+            $runId = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'id')
+            if ([string]::IsNullOrWhiteSpace($runId) -or -not $seenRunIds.ContainsKey($runId)) {
+                $branchRunsList.Add($run)
+                if (-not [string]::IsNullOrWhiteSpace($runId)) { $seenRunIds[$runId] = $true }
+            }
+        }
+        $branchRuns = @($branchRunsList.ToArray())
         $buildRuns = @($branchRuns | Where-Object {
                 [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -match '(?i)build' -or
                 [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'path') -match '(?i)(^|/)BUILD\.yml$'
@@ -143,7 +227,9 @@ function Get-GitHubDashboardSnapshot {
         $commits = @($commitResponse | ForEach-Object {
                 $sha = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'sha')
                 $buildRun = $buildRuns | Where-Object {
-                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'head_sha') -ieq $sha
+                    $identity = Get-GitHubDashboardRunIdentity -Run $_
+                    $sourceSha = if ($identity) { [string]$identity.SourceCommit } else { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'head_sha') }
+                    $sourceSha -ieq $sha
                 } | Sort-Object { Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'created_at' } -Descending | Select-Object -First 1
                 $build = if ($buildRun) {
                     $buildStatus = if ([string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'status') -ne 'completed') {
@@ -154,7 +240,9 @@ function Get-GitHubDashboardSnapshot {
                     [pscustomobject]@{
                         Status = $buildStatus
                         Name = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'name')
-                        Tag = if ($buildStatus -eq 'success') { [string]$releaseByCommit[$sha.ToLowerInvariant()] } else { '' }
+                        Tag = if ($buildStatus -eq 'success') {
+                            [string]$releaseByBuildRun[[string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'id')]
+                        } else { '' }
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'html_url')
                     }
                 }
@@ -191,10 +279,11 @@ function Get-GitHubDashboardSnapshot {
             -Repository $Repository `
             -BranchConfiguration $branchConfigurationMap[$configuredName] `
             -Runs $branchRuns `
-            -ReleaseByCommit $releaseByCommit `
+            -ReleaseByBuildRun $releaseByBuildRun `
             -EnvironmentHistoryCache $environmentHistoryCache `
             -DeploymentStatusCache $deploymentStatusCache `
-            -PendingDeploymentCache $pendingDeploymentCache
+            -PendingDeploymentCache $pendingDeploymentCache `
+            -DeploymentPointerCache $deploymentPointerCache
 
         $branches.Add([pscustomobject]@{
                 Name = $branchName
@@ -209,10 +298,23 @@ function Get-GitHubDashboardSnapshot {
                 RunningJobs = @($branchRuns | Where-Object {
                         [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('queued', 'in_progress', 'waiting')
                     } | ForEach-Object {
+                        $runPath = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'path')
+                        $runName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name')
+                        $jobName = if ($runPath -match '(?i)(^|/)EXPORT\.yml$' -or $runName -match '(?i)export') {
+                            'EXPORT'
+                        } elseif ($runPath -match '(?i)(^|/)IMPORT\.yml$' -or $runName -match '(?i)import') {
+                            'IMPORT'
+                        } elseif ($runPath -match '(?i)(^|/)DEPLOY-[^/]+\.yml$' -or $runName -match '(?i)deploy') {
+                            'DEPLOY'
+                        } else {
+                            $runName
+                        }
+                        $developmentEnvironment = [string](Get-OptionalObjectPropertyValue -InputObject $branchConfigurationMap[$configuredName] -PropertyName 'developmentEnvironment')
                         [pscustomobject]@{
-                            Name = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name')
+                            Name = $jobName
                             Status = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status')
                             Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'html_url')
+                            Environment = if ($jobName -in @('EXPORT', 'IMPORT') -and $developmentEnvironment) { $developmentEnvironment } else { $null }
                         }
                     })
             })
@@ -240,10 +342,11 @@ function Get-GitHubDashboardEnvironment {
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][System.Collections.IDictionary]$BranchConfiguration,
         [Parameter()][object[]]$Runs = @(),
-        [Parameter()][System.Collections.IDictionary]$ReleaseByCommit = @{},
+        [Parameter()][System.Collections.IDictionary]$ReleaseByBuildRun = @{},
         [Parameter()][System.Collections.IDictionary]$EnvironmentHistoryCache = @{},
         [Parameter()][System.Collections.IDictionary]$DeploymentStatusCache = @{},
-        [Parameter()][System.Collections.IDictionary]$PendingDeploymentCache = @{}
+        [Parameter()][System.Collections.IDictionary]$PendingDeploymentCache = @{},
+        [Parameter()][System.Collections.IDictionary]$DeploymentPointerCache = @{}
     )
 
     $names = @()
@@ -282,7 +385,7 @@ function Get-GitHubDashboardEnvironment {
             $item = [pscustomobject]@{
                 Status = if ($status) { [string](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'state') } else { 'unknown' }
                 DisplayName = $deploymentSha
-                Tag = if ($deploymentSha) { [string]$ReleaseByCommit[$deploymentSha.ToLowerInvariant()] } else { '' }
+                Tag = ''
                 CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'created_at')
                 Branch = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'ref')
                 Url = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'html_url')
@@ -319,15 +422,43 @@ function Get-GitHubDashboardEnvironment {
                 }
                 if ($pendingEnvironmentName -ine [string]$name) { continue }
 
-                $pendingSha = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'head_sha')
+                $runIdentity = Get-GitHubDashboardRunIdentity -Run $run
+                $pendingSha = if ($runIdentity) { [string]$runIdentity.SourceCommit } else { [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'head_sha') }
+                $buildRunId = if ($runIdentity) { [string]$runIdentity.BuildRunId } else { '' }
                 $pendingDeployments.Add([pscustomobject]@{
-                        Tag = if ($pendingSha) { [string]$ReleaseByCommit[$pendingSha.ToLowerInvariant()] } else { '' }
+                        Tag = if ($buildRunId) { [string]$ReleaseByBuildRun[$buildRunId] } else { '' }
                         DisplayName = $pendingSha
                         CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'created_at')
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'html_url')
                         RunId = $runId
                         EnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $pendingEnvironment -PropertyName 'id')
+                        Branch = if ($runIdentity) { [string]$runIdentity.Branch } else { [string](Get-OptionalObjectPropertyValue -InputObject $run -PropertyName 'head_branch') }
                     })
+            }
+        }
+        if ($latest) {
+            $pointerCacheKey = $environmentCacheKey
+            if ($DeploymentPointerCache.Contains($pointerCacheKey)) {
+                $deploymentPointer = $DeploymentPointerCache[$pointerCacheKey]
+            }
+            else {
+                $deploymentPointer = Get-GitHubDashboardEnvironmentPointer -Repository $Repository -Environment $name
+                $DeploymentPointerCache[$pointerCacheKey] = $deploymentPointer
+            }
+            if ($deploymentPointer) {
+                $pointerBuildRunId = [string](Get-OptionalObjectPropertyValue -InputObject $deploymentPointer -PropertyName 'BuildRunId')
+                $latest.Tag = [string](Get-OptionalObjectPropertyValue -InputObject $deploymentPointer -PropertyName 'ReleaseTag')
+                if ([string]::IsNullOrWhiteSpace($latest.Tag) -and $pointerBuildRunId) {
+                    $latest.Tag = [string]$ReleaseByBuildRun[$pointerBuildRunId]
+                }
+                $latest.DisplayName = if ($pointerBuildRunId) {
+                    [string]$ReleaseByBuildRun[$pointerBuildRunId]
+                } else {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $deploymentPointer -PropertyName 'SourceCommit')
+                }
+                if ([string]::IsNullOrWhiteSpace($latest.DisplayName)) {
+                    $latest.DisplayName = [string](Get-OptionalObjectPropertyValue -InputObject $deploymentPointer -PropertyName 'SourceCommit')
+                }
             }
         }
         [pscustomobject]@{

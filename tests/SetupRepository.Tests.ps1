@@ -625,6 +625,21 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         @(Get-ChildItem $TestDrive -Directory -Filter 'ALM4Dataverse-*').Count | Should -Be 0
     }
 
+    It 'selects an existing Azure DevOps repository for the dashboard without provisioning extensions' -Skip:($Provider -ne 'Azure DevOps') {
+        $result = Initialize-AzDoProjectAndRepository `
+            -DashboardOnly `
+            -ExistingSetupMode `
+            -ProjectName project `
+            -RepositoryName mainrepo
+
+        $result.SelectedProject.Name | Should -Be project
+        $result.MainRepo.Name | Should -Be mainrepo
+        $result.SharedRepo | Should -BeNullOrEmpty
+        Should -Invoke Get-AzDoExtensionModeFromWorkingTree -Times 0 -Exactly
+        Should -Invoke Get-VSTeamExtension -Times 0 -Exactly
+        Should -Invoke Select-AzDoSharedRepository -Times 0 -Exactly
+    }
+
     It 'uses the preferred GitHub repository without prompting or checking its version' -Skip:($Provider -ne 'GitHub') {
         $result = Initialize-GitHubSharedWorkflowFork `
             -UpstreamFullName upstream/shared `
@@ -2168,7 +2183,7 @@ stages:
 
         $content = Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/EXPORT.yml') -Raw
         $content | Should -Match '(?m)^\s+name: shared\s*$'
-        $content | Should -Match "sharedTemplateVersion: '7'"
+        $content | Should -Match "sharedTemplateVersion: '8'"
         $content | Should -Match '(?m)^    secretVariables:\r?\n    - DataverseEnvVar_contoso_APIKey\r?\n      # nested comment\r?\n    - DataverseEnvVar_contoso_Other\s*$'
     }
 
