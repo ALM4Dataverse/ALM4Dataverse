@@ -4,12 +4,13 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
     Checks whether the configured shared workflow repository is accessible.
     .DESCRIPTION
     Does not open the repository selector. Missing or inaccessible configuration is
-    returned with a reason so the guided menu can leave selection incomplete.
-    User interrupts are rethrown.
+    returned with a reason so the guided menu can leave selection incomplete. A configured
+    upstream repository uses the current setup ref, while other configured repositories
+    preserve their ref. User interrupts are rethrown.
     .PARAMETER Repository
     Configured shared workflow repository in owner/repository form, if present.
     .PARAMETER Reference
-    Configured workflow ref to preserve when the repository remains selected.
+    Configured workflow ref to preserve when a non-upstream repository remains selected.
     .PARAMETER UpstreamFullName
     Canonical upstream repository used to resolve the configured repository.
     .PARAMETER DefaultOwner
@@ -54,7 +55,15 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
         }
 
         $lookupError = ([string]$_.Exception.Message -replace '\s+', ' ').Trim()
-        $referenceToPreserve = if ([string]::IsNullOrWhiteSpace($Reference)) { 'main' } else { $Reference }
+        $referenceToPreserve = if ($Repository -ieq $UpstreamFullName) {
+            $ALM4DataverseRef
+        }
+        elseif ([string]::IsNullOrWhiteSpace($Reference)) {
+            'main'
+        }
+        else {
+            $Reference
+        }
         return [ordered]@{
             Repository      = $Repository
             Reference       = $referenceToPreserve
@@ -67,14 +76,16 @@ function Get-GitHubSharedWorkflowRepositoryValidationState {
         throw 'Configured shared workflow repository lookup returned no owner/repository name.'
     }
 
-    $resolvedReference = $Reference
-    if ([string]::IsNullOrWhiteSpace($resolvedReference)) {
-        $resolvedReference = if ($sharedWorkflowRepository.defaultBranchRef -and $sharedWorkflowRepository.defaultBranchRef.name) {
-            [string]$sharedWorkflowRepository.defaultBranchRef.name
-        }
-        else {
-            'main'
-        }
+    $defaultBranch = [string](Get-OptionalObjectPropertyValue `
+            -InputObject (Get-OptionalObjectPropertyValue -InputObject $sharedWorkflowRepository -PropertyName 'defaultBranchRef') `
+            -PropertyName 'name')
+    $resolvedReference = Get-GitHubSharedWorkflowRepositoryReference `
+        -Repository $resolvedRepository `
+        -UpstreamRepository $UpstreamFullName `
+        -DefaultBranch $defaultBranch `
+        -UpstreamReference $ALM4DataverseRef
+    if ($resolvedRepository -ine $UpstreamFullName -and -not [string]::IsNullOrWhiteSpace($Reference)) {
+        $resolvedReference = $Reference
     }
 
     return [ordered]@{
@@ -165,6 +176,7 @@ function Select-GitHubSharedWorkflowRepositoryState {
         -UpstreamReference $Reference
     if (
         $selectedRepository -ieq $previousRepository -and
+        $selectedRepository -ine $UpstreamFullName -and
         -not [string]::IsNullOrWhiteSpace([string]$RepositoryState.Reference)
     ) {
         $selectedReference = [string]$RepositoryState.Reference
@@ -231,6 +243,7 @@ function Update-GitHubSharedWorkflowRepositoryState {
         throw $message
     }
     if ($currentRepository -ieq $UpstreamFullName) {
+        $RepositoryState.Reference = $Reference
         $RepositoryState.UpdateKind = 'UpToDate'
         $RepositoryState.PendingUpdate = $false
         $RepositoryState.UpdateStatus = "Using the upstream repository directly at '$Reference'; the source repository will not be modified."

@@ -745,6 +745,29 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
     }
 
+    It 'uses the current setup ref when validating an upstream repository with ref <ConfiguredReference>' -ForEach @(
+        @{ ConfiguredReference = ''; ExpectedReference = 'stable' }
+        @{ ConfiguredReference = 'older'; ExpectedReference = 'stable' }
+    ) -Skip:($Provider -ne 'GitHub') {
+        $script:validationSharedWorkflowRepo = [pscustomobject]@{
+            nameWithOwner = 'upstream/shared'
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { $script:validationSharedWorkflowRepo }
+
+        $result = Get-GitHubSharedWorkflowRepositoryValidationState `
+            -Repository upstream/shared `
+            -Reference $ConfiguredReference `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -ALM4DataverseRef stable
+
+        $result.Repository | Should -Be upstream/shared
+        $result.Reference | Should -Be $ExpectedReference
+        $result.ValidationError | Should -Be ''
+    }
+
     It 'allows selecting a GitHub shared repository when none is configured' -Skip:($Provider -ne 'GitHub') {
         $script:selectedSharedWorkflowRepo = [pscustomobject]@{
             nameWithOwner = 'owner/shared'
@@ -772,14 +795,17 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
     }
 
-    It 'uses the setup ref when selecting the upstream repository directly' -Skip:($Provider -ne 'GitHub') {
+    It 'uses the setup ref when selecting the upstream repository directly' -ForEach @(
+        @{ PreviousRepository = ''; PreviousReference = '' }
+        @{ PreviousRepository = 'upstream/shared'; PreviousReference = 'older' }
+    ) -Skip:($Provider -ne 'GitHub') {
         $script:selectedSharedWorkflowRepo = [pscustomobject]@{
             nameWithOwner = 'upstream/shared'
             defaultBranchRef = [pscustomobject]@{ name = 'main' }
         }
         $script:sharedWorkflowRepositoryStateForTest = [ordered]@{
-            Repository = ''
-            Reference = ''
+            Repository = $PreviousRepository
+            Reference = $PreviousReference
             ValidationError = ''
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
@@ -948,7 +974,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     ) -Skip:($Provider -ne 'GitHub') {
         $state = [ordered]@{
             Repository = 'upstream/shared'
-            Reference = 'stable'
+            Reference = 'older'
             UpdateKind = ''
             PendingUpdate = $true
             UpdateStatus = ''
@@ -981,6 +1007,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $result.PendingUpdate | Should -BeFalse
         $result.UpdateStrategy | Should -Be 'None'
         $result.Changed | Should -BeFalse
+        $result.Reference | Should -Be 'stable'
         $result.UpdateStatus | Should -Be "Using the upstream repository directly at 'stable'; the source repository will not be modified."
         Should -Invoke Initialize-GitHubSharedWorkflowFork -Times 0 -Exactly
         Should -Invoke Initialize-GitHubSharedWorkflowAccessPolicy -Times 0 -Exactly

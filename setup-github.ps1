@@ -852,7 +852,10 @@ else {
     }
 
     $sharedWorkflowRepository = $sharedWorkflowRepo.nameWithOwner
-    $sharedWorkflowReference = if (
+    $sharedWorkflowReference = if ($sharedWorkflowRepository -ieq $upstreamWorkflowRepoFullName) {
+        $ALM4DataverseRef
+    }
+    elseif (
         $sharedWorkflowRepository -ieq [string]$existingSetupState.SharedWorkflowRepository
     ) {
         [string]$existingSetupState.SharedWorkflowReference
