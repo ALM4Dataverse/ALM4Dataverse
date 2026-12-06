@@ -843,13 +843,19 @@ function Set-GitHubEnvironmentConfiguration {
                 -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
         }
         else {
-            $variableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+            $environmentPrefixedVariableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+            $variableName = if ($UseRepositoryVariablePrefix) { $environmentPrefixedVariableName } else { [string]$runtimeName }
             Set-GitHubRepoVariable `
                 -Owner $RepoOwner `
                 -Repo $RepoName `
                 -VariableName $variableName `
                 -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
-            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+            if ($UseRepositoryVariablePrefix) {
+                Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+            }
+            else {
+                Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName $environmentPrefixedVariableName
+            }
         }
     }
 

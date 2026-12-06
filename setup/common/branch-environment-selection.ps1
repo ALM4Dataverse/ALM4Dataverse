@@ -1355,7 +1355,22 @@ function Copy-SetupDataverseRuntimeValueState {
     ) {
         $runtimeValuesCopy = @{}
         foreach ($runtimeName in $runtimeValues.Keys) {
-            $runtimeValuesCopy[$runtimeName] = $runtimeValues[$runtimeName]
+            $state = $runtimeValues[$runtimeName]
+            if ($null -eq $state) {
+                continue
+            }
+
+            $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
+            $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
+            if ($isSensitive -and [string]::IsNullOrWhiteSpace([string]$value)) {
+                continue
+            }
+
+            $runtimeValuesCopy[$runtimeName] = [pscustomobject]@{
+                Value        = $value
+                IsConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')
+                IsSensitive  = $isSensitive
+            }
         }
         $Destination | Add-Member -MemberType NoteProperty -Name 'DataverseRuntimeValues' -Value $runtimeValuesCopy -Force
     }

@@ -34,8 +34,9 @@ pipeline files.
 
 - **GitHub:** values are saved to the target GitHub environment. Setup generates the
   explicit `secrets-json` mappings needed to pass sensitive values to the actions.
-  When GitHub environments are disabled, non-sensitive Dataverse values use an
-  environment-specific repository-variable prefix so targets remain independent.
+  Without GitHub environments, the repository-variable prefix setting controls
+  whether non-sensitive Dataverse values are target-specific or shared across targets.
+  Enable the prefix when targets need independent values.
 - **Azure DevOps:** values are saved to the target `Environment-<name>` variable group.
   Setup adds selected sensitive variable names to the generated callers' `secretVariables`
   lists so Azure DevOps exposes them to the deployment tasks.

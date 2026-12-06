@@ -1810,6 +1810,11 @@ Describe 'Setup selector state transitions' {
                     IsConfigured = $true
                     IsSensitive = $false
                 }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = $null
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
             }
         }
         $destination = [pscustomobject]@{ Url = 'https://test.example.invalid' }
@@ -1825,6 +1830,11 @@ Describe 'Setup selector state transitions' {
         $source.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://api.example.invalid'
         $destination.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://other.example.invalid'
         [object]::ReferenceEquals($source.DataverseRuntimeValues, $destination.DataverseRuntimeValues) | Should -BeFalse
+        [object]::ReferenceEquals(
+            $source.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint,
+            $destination.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint
+        ) | Should -BeFalse
+        $destination.DataverseRuntimeValues.Contains('DataverseEnvVar_contoso_APIKey') | Should -BeFalse
     }
 
     It 'lists cleared non-sensitive overrides for provider deletion' {

@@ -2116,6 +2116,34 @@ Describe 'GitHub Dataverse runtime value storage' {
                 -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline').IsConfigured | Should -BeFalse
     }
 
+    It 'reads an unprefixed repository variable when repository prefixes are disabled' {
+        Mock Get-GitHubActionsVariableValue { return '00000000-0000-0000-0000-000000000001' } -ParameterFilter {
+            $VariableName -eq 'DataverseConnRef_contoso_sharedsharepointonline' -and
+            [string]::IsNullOrWhiteSpace([string]$EnvironmentName)
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$false `
+            -UseRepositoryVariablePrefix:$false
+
+        (Get-SetupDataverseRuntimeValueState `
+                -EnvironmentConfiguration $environment `
+                -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline').Value |
+            Should -Be '00000000-0000-0000-0000-000000000001'
+        Should -Invoke Get-GitHubActionsVariableValue -Times 1 -Exactly -ParameterFilter {
+            $VariableName -eq 'DataverseConnRef_contoso_sharedsharepointonline' -and
+            [string]::IsNullOrWhiteSpace([string]$EnvironmentName)
+        }
+    }
+
     It 'retains a configured GitHub secret without asking to replace it' {
         $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
         $script:runtimeValueEditorSelections.Enqueue(0)
@@ -2204,7 +2232,50 @@ Describe 'GitHub Dataverse runtime value storage' {
         }
     }
 
-    It 'uses environment-prefixed repository variables when GitHub environments are disabled' {
+    It 'uses environment-prefixed repository variables when prefixes are enabled' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            Credentials = [pscustomobject]@{
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+                ApplicationObjectId = ''
+            }
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+            }
+        }
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId 'example-tenant-id' `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject:$false `
+            -UseGitHubEnvironments:$false `
+            -UseRepositoryVariablePrefix:$true `
+            -Confirm:$false
+
+        Should -Invoke Set-GitHubRepoVariable -Times 1 -Exactly -ParameterFilter {
+            $VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline' -and
+            $VariableValue -eq '00000000-0000-0000-0000-000000000001'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/actions/variables/DataverseConnRef_contoso_sharedsharepointonline' -and
+            $Method -eq 'DELETE'
+        }
+    }
+
+    It 'uses unprefixed repository variables when prefixes are disabled' {
         $environment = [pscustomobject]@{
             ShortName = 'TEST'
             Url = 'https://test.example.invalid'
@@ -2238,10 +2309,10 @@ Describe 'GitHub Dataverse runtime value storage' {
             -Confirm:$false
 
         Should -Invoke Set-GitHubRepoVariable -Times 1 -Exactly -ParameterFilter {
-            $VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline' -and
+            $VariableName -eq 'DataverseConnRef_contoso_sharedsharepointonline' -and
             $VariableValue -eq '00000000-0000-0000-0000-000000000001'
         }
-        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-GhApi -Times 0 -Exactly -ParameterFilter {
             $Endpoint -eq 'repos/owner/repo/actions/variables/DataverseConnRef_contoso_sharedsharepointonline' -and
             $Method -eq 'DELETE'
         }
@@ -2383,6 +2454,14 @@ Describe 'Generated Azure DevOps pipeline files' {
             -RepoRoot $workingRoot `
             -SharedRepositoryName shared `
             -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
+        Update-AzDoExportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
+        Update-AzDoImportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
 
         foreach ($pipelineName in @('EXPORT', 'IMPORT')) {
             $path = Join-Path $workingRoot "pipelines/$pipelineName.yml"
@@ -2390,6 +2469,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
             Assert-GeneratedAzurePipelineSchema -Path $path
             $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+            $content | Should -Match 'group: Environment-Dev-\$\{\{ variables\[''Build.SourceBranchName''\] \}\}'
+            @([regex]::Matches($content, '(?m)^\s*-\s*''DataverseEnvVar_contoso_APIKey''\s*$')).Count | Should -Be 1
         }
     }
 

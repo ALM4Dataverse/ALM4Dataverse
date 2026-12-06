@@ -540,8 +540,9 @@ function Get-AzDoCallerSecretVariableBlock {
         }
         elseif ($inSecretVariables -and ($existingLine -match '^\s{5,}\S' -or $existingLine -match '^\s{4}-\s')) {
             $secretVariableLines.Add($existingLine)
-            if ($existingLine -match '^\s*-\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*$') {
-                [void]$secretVariableNames.Add($Matches['name'])
+            if ($existingLine -match '^\s*-\s*(?:''(?<singleQuoted>[A-Za-z_][A-Za-z0-9_]*)''|"(?<doubleQuoted>[A-Za-z_][A-Za-z0-9_]*)"|(?<unquoted>[A-Za-z_][A-Za-z0-9_]*))\s*$') {
+                $name = if ($Matches['singleQuoted']) { $Matches['singleQuoted'] } elseif ($Matches['doubleQuoted']) { $Matches['doubleQuoted'] } else { $Matches['unquoted'] }
+                [void]$secretVariableNames.Add($name)
             }
         }
         else {
