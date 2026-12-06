@@ -31,41 +31,61 @@ function Get-AzDoDashboardSnapshot {
         [Parameter()][string]$DefaultBranch = 'main'
     )
 
-    $repoId = [string]$Repository.id
+    $repoId = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'id')
+    $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'name')
     $branchConfigurationMap = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'branches'
     if ($branchConfigurationMap -isnot [System.Collections.IDictionary]) {
-        return Get-SetupDashboardSnapshotModel -Provider azDO -Repository ([string]$Repository.name) -Branches @()
+        return Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches @()
     }
 
     $branches = [System.Collections.Generic.List[object]]::new()
     foreach ($configuredName in $branchConfigurationMap.Keys) {
         $branchName = [string]$configuredName
         $buildUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/build/builds?repositoryId=$repoId&branchName=$([uri]::EscapeDataString("refs/heads/$branchName"))&`$top=30&queryOrder=finishTimeDescending&api-version=7.1"
-        $builds = @(Invoke-AzDoDashboardApi -Uri $buildUri -AccessToken $AccessToken).value
+        $buildResponse = Invoke-AzDoDashboardApi -Uri $buildUri -AccessToken $AccessToken
+        $builds = @(Get-OptionalObjectPropertyValue -InputObject $buildResponse -PropertyName 'value')
         $pullRequestUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/git/repositories/$repoId/pullrequests?searchCriteria.sourceRefName=$([uri]::EscapeDataString("refs/heads/$branchName"))&searchCriteria.targetRefName=$([uri]::EscapeDataString("refs/heads/$DefaultBranch"))&searchCriteria.status=active&`$top=1&api-version=7.1"
-        $pullRequest = @((Invoke-AzDoDashboardApi -Uri $pullRequestUri -AccessToken $AccessToken).value | Where-Object { $null -ne $_.pullRequestId }) | Select-Object -First 1
-        $checkStatus = if (@($builds | Where-Object { [string]$_.result -in @('failed', 'canceled', 'partiallySucceeded') }).Count) { 'failed' } elseif (@($builds | Where-Object { [string]$_.status -in @('notStarted', 'inProgress') }).Count) { 'pending' } else { 'success' }
+        $pullRequestResponse = Invoke-AzDoDashboardApi -Uri $pullRequestUri -AccessToken $AccessToken
+        $pullRequestValues = Get-OptionalObjectPropertyValue -InputObject $pullRequestResponse -PropertyName 'value'
+        $pullRequest = @($pullRequestValues | Where-Object {
+                $null -ne (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'pullRequestId')
+            }) | Select-Object -First 1
+        $checkStatus = if (@($builds | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'result') -in @('failed', 'canceled', 'partiallySucceeded')
+                }).Count) {
+            'failed'
+        } elseif (@($builds | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('notStarted', 'inProgress')
+                }).Count) {
+            'pending'
+        } else { 'success' }
         $commits = @($builds | Select-Object -First 8 | ForEach-Object {
-                $buildStatus = if ([string]$_.status -in @('notStarted', 'inProgress')) { 'running' } elseif ([string]$_.result -eq 'succeeded') { 'success' } else { 'failed' }
+                $buildStatus = if ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('notStarted', 'inProgress')) {
+                    'running'
+                } elseif ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'result') -eq 'succeeded') {
+                    'success'
+                } else { 'failed' }
+                $sourceVersion = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'sourceVersion')
+                $buildNumber = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'buildNumber')
                 [pscustomobject]@{
-                    Id = [string]$_.sourceVersion.Substring(0, [Math]::Min(8, ([string]$_.sourceVersion).Length))
-                    Message = [string]$_.buildNumber
-                    CreatedAt = [string]$_.startTime
-                    Url = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString([string]$Repository.name))/commit/$([string]$_.sourceVersion)"
+                    Id = if ($sourceVersion) { $sourceVersion.Substring(0, [Math]::Min(8, $sourceVersion.Length)) } else { '' }
+                    Message = $buildNumber
+                    CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'startTime')
+                    Url = if ($sourceVersion) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))/commit/$sourceVersion" } else { $null }
                     Build = [pscustomobject]@{
                         Status = $buildStatus
-                        Name = [string]$_.buildNumber
-                        Tag = if ($buildStatus -eq 'success') { [string]$_.buildNumber } else { '' }
-                        Url = [string]$_.url
+                        Name = $buildNumber
+                        Tag = if ($buildStatus -eq 'success') { $buildNumber } else { '' }
+                        Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'url')
                     }
                 }
             })
         $pullRequestState = if ($pullRequest) {
             [pscustomobject]@{
-                Number = [int]$pullRequest.pullRequestId
-                Title = [string]$pullRequest.title
-                Url = [string]$pullRequest.url
-                Draft = [bool]$pullRequest.isDraft
+                Number = [int](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'pullRequestId')
+                Title = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'title')
+                Url = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'url')
+                Draft = [bool](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'isDraft')
                 CheckStatus = $checkStatus
             }
         } else { $null }
@@ -73,23 +93,38 @@ function Get-AzDoDashboardSnapshot {
             -BranchName $branchName -BranchConfiguration $branchConfigurationMap[$configuredName] -Builds $builds
         $branches.Add([pscustomobject]@{
                 Name = $branchName
-                Url = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString([string]$Repository.name))?version=GB$([uri]::EscapeDataString($branchName))"
-                CompareUrl = if ($branchName -ne $DefaultBranch) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString([string]$Repository.name))/compare?baseVersion=GB$([uri]::EscapeDataString($DefaultBranch))&targetVersion=GB$([uri]::EscapeDataString($branchName))" } else { $null }
+                Url = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))?version=GB$([uri]::EscapeDataString($branchName))"
+                CompareUrl = if ($branchName -ne $DefaultBranch) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))/compare?baseVersion=GB$([uri]::EscapeDataString($DefaultBranch))&targetVersion=GB$([uri]::EscapeDataString($branchName))" } else { $null }
                 AheadBy = 0
                 BehindBy = 0
                 PullRequest = $pullRequestState
-                CreatePullRequestUrl = if (-not $pullRequestState) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString([string]$Repository.name))/pullrequestcreate?sourceRef=$([uri]::EscapeDataString("refs/heads/$branchName"))&targetRef=$([uri]::EscapeDataString("refs/heads/$DefaultBranch"))" } else { $null }
+                CreatePullRequestUrl = if (-not $pullRequestState) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))/pullrequestcreate?sourceRef=$([uri]::EscapeDataString("refs/heads/$branchName"))&targetRef=$([uri]::EscapeDataString("refs/heads/$DefaultBranch"))" } else { $null }
                 Commits = $commits
                 Environments = $environments
-                RunningJobs = @($builds | Where-Object { [string]$_.status -in @('notStarted', 'inProgress') } | ForEach-Object {
-                        [pscustomobject]@{ Name = [string]$_.buildNumber; Status = [string]$_.status; Url = [string]$_.url }
+                RunningJobs = @($builds | Where-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('notStarted', 'inProgress')
+                    } | ForEach-Object {
+                        [pscustomobject]@{
+                            Name = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'buildNumber')
+                            Status = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status')
+                            Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'url')
+                        }
                     })
             })
     }
 
     $approvalUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/pipelines/approvals?state=pending&api-version=7.1"
-    $approvals = @((Invoke-AzDoDashboardApi -Uri $approvalUri -AccessToken $AccessToken).value | ForEach-Object {
-            [pscustomobject]@{ Id = [string]$_.id; Environment = [string]$_.environment.name; Status = 'Pending approval'; Branch = [string]$_.pipeline.name }
+    $approvalResponse = Invoke-AzDoDashboardApi -Uri $approvalUri -AccessToken $AccessToken
+    $approvalValues = Get-OptionalObjectPropertyValue -InputObject $approvalResponse -PropertyName 'value'
+    $approvals = @($approvalValues | ForEach-Object {
+            $approvalEnvironment = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'environment'
+            $approvalPipeline = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'pipeline'
+            [pscustomobject]@{
+                Id = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'id')
+                Environment = [string](Get-OptionalObjectPropertyValue -InputObject $approvalEnvironment -PropertyName 'name')
+                Status = 'Pending approval'
+                Branch = [string](Get-OptionalObjectPropertyValue -InputObject $approvalPipeline -PropertyName 'name')
+            }
         })
     foreach ($branch in $branches) {
         foreach ($environment in $branch.Environments) {
@@ -100,7 +135,7 @@ function Get-AzDoDashboardSnapshot {
             }
         }
     }
-    Get-SetupDashboardSnapshotModel -Provider azDO -Repository ([string]$Repository.name) -Branches $branches -PendingApprovals $approvals
+    Get-SetupDashboardSnapshotModel -Provider azDO -Repository $repositoryName -Branches $branches -PendingApprovals $approvals
 }
 
 function Get-AzDoDashboardEnvironment {
@@ -117,16 +152,34 @@ function Get-AzDoDashboardEnvironment {
     $deployment = Get-OptionalObjectPropertyValue -InputObject $BranchConfiguration -PropertyName 'deploymentEnvironments'
     $names += @($deployment | ForEach-Object { [string]$_ } | Where-Object { $_ })
     foreach ($name in $names) {
-        $latest = $Builds | Where-Object { [string]$_.result -eq 'succeeded' } | Select-Object -First 1
-        $failures = @($Builds | Where-Object { [string]$_.result -in @('failed', 'partiallySucceeded') })
+        $latest = $Builds | Where-Object {
+            [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'result') -eq 'succeeded'
+        } | Select-Object -First 1
+        $failures = @($Builds | Where-Object {
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'result') -in @('failed', 'partiallySucceeded')
+            })
         [pscustomobject]@{
             Name = $name
             IsDevelopment = ([string]$name -eq [string]$development)
             LatestDeployment = if ($latest) {
-                [pscustomobject]@{ Status = 'success'; DisplayName = [string]$latest.buildNumber; Tag = [string]$latest.buildNumber; CreatedAt = [string]$latest.finishTime; Branch = $BranchName; Url = [string]$latest._links.web.href }
+                $latestLinks = Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName '_links'
+                $webLink = Get-OptionalObjectPropertyValue -InputObject $latestLinks -PropertyName 'web'
+                [pscustomobject]@{
+                    Status = 'success'
+                    DisplayName = [string](Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'buildNumber')
+                    Tag = [string](Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'buildNumber')
+                    CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'finishTime')
+                    Branch = $BranchName
+                    Url = [string](Get-OptionalObjectPropertyValue -InputObject $webLink -PropertyName 'href')
+                }
             } else { $null }
             SubsequentFailures = @($failures | ForEach-Object {
-                    [pscustomobject]@{ Status = 'failure'; DisplayName = [string]$_.buildNumber; CreatedAt = [string]$_.finishTime; Branch = $BranchName }
+                    [pscustomobject]@{
+                        Status = 'failure'
+                        DisplayName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'buildNumber')
+                        CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'finishTime')
+                        Branch = $BranchName
+                    }
                 })
             PendingApproval = $false
             ApprovalId = $null

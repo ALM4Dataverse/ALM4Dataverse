@@ -172,13 +172,14 @@ function Format-SetupDashboardCommitGraph {
 
     $lines = [System.Collections.Generic.List[string]]::new()
     foreach ($branch in $Branches) {
-        $name = [string]$branch.Name
+        $name = [string](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'Name')
         $ahead = [int](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'AheadBy')
         $behind = [int](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'BehindBy')
         $suffix = if ($ahead -or $behind) { " (+$ahead/-$behind)" } else { '' }
         [void]$lines.Add("* $name$suffix")
-        foreach ($commit in @($branch.Commits | Select-Object -First 8)) {
-            [void]$lines.Add(("  |-- {0} {1}" -f [string]$commit.Id, [string]$commit.Message))
+        $commits = Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'Commits'
+        foreach ($commit in @($commits | Select-Object -First 8)) {
+            [void]$lines.Add(("  |-- {0} {1}" -f [string](Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'Id'), [string](Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'Message')))
         }
     }
     return @($lines)
@@ -197,28 +198,35 @@ function Show-SetupDashboardConsole {
     Write-Host ''
 
     foreach ($branch in $Snapshot.Branches) {
-        Write-Host "[$($branch.Name)]" -ForegroundColor Green
-        foreach ($job in @($branch.RunningJobs)) {
-            Write-Host ("  RUNNING: {0} ({1})" -f [string]$job.Name, [string]$job.Status) -ForegroundColor Magenta
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'Name')
+        Write-Host "[$branchName]" -ForegroundColor Green
+        $runningJobs = Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'RunningJobs'
+        foreach ($job in @($runningJobs)) {
+            Write-Host ("  RUNNING: {0} ({1})" -f [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'Name'), [string](Get-OptionalObjectPropertyValue -InputObject $job -PropertyName 'Status')) -ForegroundColor Magenta
         }
-        foreach ($environment in @($branch.Environments)) {
-            $latest = $environment.LatestDeployment
-            $status = if ($null -eq $latest) { 'no deployment found' } else { "$($latest.Status) - $($latest.DisplayName)" }
-            if ($environment.SubsequentFailures.Count -gt 0) {
-                $status += "; subsequent failures: $($environment.SubsequentFailures.Count)"
+        $environments = Get-OptionalObjectPropertyValue -InputObject $branch -PropertyName 'Environments'
+        foreach ($environment in @($environments)) {
+            $latest = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'LatestDeployment'
+            $latestStatus = Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'Status'
+            $latestName = Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'DisplayName'
+            $status = if ($null -eq $latest) { 'no deployment found' } else { "$latestStatus - $latestName" }
+            $subsequentFailures = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'SubsequentFailures')
+            if ($subsequentFailures.Count -gt 0) {
+                $status += "; subsequent failures: $($subsequentFailures.Count)"
             }
-            if ($environment.PendingApproval) {
+            if (Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingApproval') {
                 $status += '; PENDING APPROVAL'
             }
-            Write-Host ("  {0}: {1}" -f [string]$environment.Name, $status)
+            Write-Host ("  {0}: {1}" -f [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Name'), $status)
         }
     }
 
-    if ($Snapshot.PendingApprovals.Count -gt 0) {
+    $pendingApprovals = @(Get-OptionalObjectPropertyValue -InputObject $Snapshot -PropertyName 'PendingApprovals')
+    if ($pendingApprovals.Count -gt 0) {
         Write-Host ''
         Write-Host 'Pending deployment approvals (read-only)' -ForegroundColor Yellow
-        foreach ($approval in $Snapshot.PendingApprovals) {
-            Write-Host ("  {0} - {1}" -f [string]$approval.Environment, [string]$approval.Status)
+        foreach ($approval in $pendingApprovals) {
+            Write-Host ("  {0} - {1}" -f [string](Get-OptionalObjectPropertyValue -InputObject $approval -PropertyName 'Environment'), [string](Get-OptionalObjectPropertyValue -InputObject $approval -PropertyName 'Status'))
         }
     }
 }

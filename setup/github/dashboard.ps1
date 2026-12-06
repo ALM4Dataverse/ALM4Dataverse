@@ -16,9 +16,9 @@ function Get-GitHubDashboardSnapshot {
     $releaseResponse = Invoke-GhApi -Endpoint "repos/$Repository/releases?per_page=100" -AllowNotFound
     $releaseByCommit = @{}
     foreach ($release in @($releaseResponse)) {
-        $sourceCommitMatch = [regex]::Match([string]$release.body, '(?im)^Source commit:\s*(?<value>[0-9a-f]{40})\s*$')
+        $sourceCommitMatch = [regex]::Match([string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'body'), '(?im)^Source commit:\s*(?<value>[0-9a-f]{40})\s*$')
         if ($sourceCommitMatch.Success) {
-            $releaseByCommit[$sourceCommitMatch.Groups['value'].Value.ToLowerInvariant()] = [string]$release.tag_name
+            $releaseByCommit[$sourceCommitMatch.Groups['value'].Value.ToLowerInvariant()] = [string](Get-OptionalObjectPropertyValue -InputObject $release -PropertyName 'tag_name')
         }
     }
     foreach ($configuredName in $branchConfigurationMap.Keys) {
@@ -40,33 +40,46 @@ function Get-GitHubDashboardSnapshot {
         $runResponse = Invoke-GhApi -Endpoint "repos/$Repository/actions/runs?branch=$([uri]::EscapeDataString($branchName))&per_page=30" -AllowNotFound
         $branchRuns = @((Get-OptionalObjectPropertyValue -InputObject $runResponse -PropertyName 'workflow_runs') | Where-Object { $null -ne $_ })
         $buildRuns = @($branchRuns | Where-Object {
-                [string]$_.name -match '(?i)build' -or [string]$_.path -match '(?i)(^|/)BUILD\.yml$'
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -match '(?i)build' -or
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'path') -match '(?i)(^|/)BUILD\.yml$'
             })
         $commits = @($commitResponse | ForEach-Object {
-                $sha = [string]$_.sha
-                $buildRun = $buildRuns | Where-Object { [string]$_.head_sha -ieq $sha } | Sort-Object created_at -Descending | Select-Object -First 1
+                $sha = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'sha')
+                $buildRun = $buildRuns | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'head_sha') -ieq $sha
+                } | Sort-Object { Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'created_at' } -Descending | Select-Object -First 1
                 $build = if ($buildRun) {
-                    $buildStatus = if ([string]$buildRun.status -ne 'completed') { 'running' } elseif ([string]$buildRun.conclusion -eq 'success') { 'success' } else { 'failed' }
+                    $buildStatus = if ([string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'status') -ne 'completed') {
+                        'running'
+                    } elseif ([string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'conclusion') -eq 'success') {
+                        'success'
+                    } else { 'failed' }
                     [pscustomobject]@{
                         Status = $buildStatus
-                        Name = [string]$buildRun.name
+                        Name = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'name')
                         Tag = if ($buildStatus -eq 'success') { [string]$releaseByCommit[$sha.ToLowerInvariant()] } else { '' }
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $buildRun -PropertyName 'html_url')
                     }
                 }
+                $commit = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'commit'
+                $author = Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'author'
                 [pscustomobject]@{
                     Id      = $sha.Substring(0, [Math]::Min(8, $sha.Length))
-                    Message = (([string]$_.commit.message) -split "`r?`n")[0]
-                    CreatedAt = [string]$_.commit.author.date
+                    Message = (([string](Get-OptionalObjectPropertyValue -InputObject $commit -PropertyName 'message')) -split "`r?`n")[0]
+                    CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $author -PropertyName 'date')
                     Url     = "https://github.com/$Repository/commit/$sha"
                     Build   = $build
                 }
             })
 
-        $checkStatus = if (@($branchRuns | Where-Object { [string]$_.conclusion -in @('failure', 'cancelled', 'timed_out', 'action_required') }).Count) {
+        $checkStatus = if (@($branchRuns | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'conclusion') -in @('failure', 'cancelled', 'timed_out', 'action_required')
+                }).Count) {
             'failed'
         }
-        elseif (@($branchRuns | Where-Object { [string]$_.status -in @('queued', 'in_progress', 'waiting') }).Count) {
+        elseif (@($branchRuns | Where-Object {
+                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('queued', 'in_progress', 'waiting')
+                }).Count) {
             'pending'
         }
         else {
@@ -100,8 +113,14 @@ function Get-GitHubDashboardSnapshot {
                 CreatePullRequestUrl = if (-not $pullRequestState -and ([int](Get-OptionalObjectPropertyValue -InputObject $comparison -PropertyName 'ahead_by') -gt 0)) { "https://github.com/$Repository/compare/$DefaultBranch...$([uri]::EscapeDataString($branchName))?expand=1" } else { $null }
                 Commits = $commits
                 Environments = $environments
-                RunningJobs = @($branchRuns | Where-Object { [string]$_.status -in @('queued', 'in_progress', 'waiting') } | ForEach-Object {
-                        [pscustomobject]@{ Name = [string]$_.name; Status = [string]$_.status; Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'html_url') }
+                RunningJobs = @($branchRuns | Where-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -in @('queued', 'in_progress', 'waiting')
+                    } | ForEach-Object {
+                        [pscustomobject]@{
+                            Name = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name')
+                            Status = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status')
+                            Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'html_url')
+                        }
                     })
             })
     }
@@ -136,15 +155,17 @@ function Get-GitHubDashboardEnvironment {
         $latest = $null
         $failures = [System.Collections.Generic.List[object]]::new()
         $latestSuccessfulDeploymentFound = $false
-        foreach ($deployment in $deployments | Sort-Object created_at -Descending) {
-            $statuses = @(Invoke-GhApi -Endpoint "repos/$Repository/deployments/$($deployment.id)/statuses" -AllowNotFound)
+        foreach ($deployment in $deployments | Sort-Object { Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'created_at' } -Descending) {
+            $deploymentId = Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'id'
+            $deploymentSha = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'sha')
+            $statuses = @(Invoke-GhApi -Endpoint "repos/$Repository/deployments/$deploymentId/statuses" -AllowNotFound)
             $status = $statuses | Select-Object -First 1
             $item = [pscustomobject]@{
-                Status = if ($status) { [string]$status.state } else { 'unknown' }
-                DisplayName = [string]$deployment.sha
-                Tag = [string]$ReleaseByCommit[[string]$deployment.sha.ToLowerInvariant()]
-                CreatedAt = [string]$deployment.created_at
-                Branch = [string]$deployment.ref
+                Status = if ($status) { [string](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'state') } else { 'unknown' }
+                DisplayName = $deploymentSha
+                Tag = if ($deploymentSha) { [string]$ReleaseByCommit[$deploymentSha.ToLowerInvariant()] } else { '' }
+                CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'created_at')
+                Branch = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'ref')
                 Url = [string](Get-OptionalObjectPropertyValue -InputObject $deployment -PropertyName 'html_url')
             }
             if ($item.Status -eq 'success') {
@@ -157,7 +178,8 @@ function Get-GitHubDashboardEnvironment {
             }
         }
         $pendingRuns = @($Runs | Where-Object {
-                [string]$_.status -eq 'waiting' -or [string]$_.status -eq 'pending'
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -eq 'waiting' -or
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'status') -eq 'pending'
             })
         [pscustomobject]@{
             Name = $name
@@ -167,11 +189,11 @@ function Get-GitHubDashboardEnvironment {
             PendingApproval = $pendingRuns.Count -gt 0
             ApprovalId = $null
             PendingDeployments = @($pendingRuns | ForEach-Object {
-                    $pendingSha = [string]$_.head_sha
+                    $pendingSha = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'head_sha')
                     [pscustomobject]@{
                         Tag = if ($pendingSha) { [string]$ReleaseByCommit[$pendingSha.ToLowerInvariant()] } else { '' }
                         DisplayName = $pendingSha
-                        CreatedAt = [string]$_.created_at
+                        CreatedAt = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'created_at')
                         Url = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'html_url')
                     }
                 })

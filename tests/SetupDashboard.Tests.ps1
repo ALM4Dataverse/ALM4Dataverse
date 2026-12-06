@@ -7,6 +7,18 @@ BeforeAll {
 }
 
 Describe 'setup dashboard' {
+    It 'provides representative PREVIEW dashboard demo data' {
+        $snapshot = Get-SetupDashboardDemoSnapshot
+
+        $snapshot.Provider | Should -Be 'GitHub'
+        $snapshot.Repository | Should -Be 'demo/Contoso-ALM'
+        $snapshot.Branches.Count | Should -Be 3
+        $snapshot.Branches[1].RunningJobs[0].Name | Should -Be 'EXPORT'
+        $snapshot.Branches[1].Environments[1].SubsequentFailures.Count | Should -Be 1
+        $snapshot.Branches[2].Environments[2].PendingApproval | Should -BeTrue
+        $snapshot.Branches[2].Environments[2].PendingDeployments.Count | Should -Be 2
+    }
+
     It 'renders configured branches and their commits' {
         $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
             [pscustomobject]@{
@@ -206,7 +218,7 @@ Describe 'setup dashboard' {
         { Show-SetupDashboardConsole -Snapshot $snapshot } | Should -Not -Throw
     }
 
-    It 'refreshes once and returns from the dashboard menu' {
+    It 'returns from the dashboard menu after loading its snapshot' {
         Mock Show-SetupDashboardConsole
         Mock Select-FromMenu { 1 }
         Invoke-SetupDashboardConsole -Title 'Test' -Refresh {
@@ -214,6 +226,41 @@ Describe 'setup dashboard' {
         }
 
         Should -Invoke Show-SetupDashboardConsole -Times 1
+    }
+
+    It 'offers DEV and approval actions, refreshes, and returns to setup' {
+        $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
+        foreach ($answer in @(0, 1, 2, 3, 4)) { $script:dashboardMenuAnswers.Enqueue($answer) }
+        $script:dashboardActions = [System.Collections.Generic.List[object]]::new()
+        Mock Show-SetupDashboardConsole
+        Mock Select-FromMenu {
+            if ($script:dashboardMenuAnswers.Count -eq 0) {
+                throw 'Unexpected dashboard menu.'
+            }
+            $script:dashboardMenuAnswers.Dequeue()
+        }
+
+        $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
+            [pscustomobject]@{
+                Name = 'main'
+                Commits = @()
+                RunningJobs = @()
+                Environments = @(
+                    [pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false }
+                    [pscustomobject]@{ Name = 'PROD'; IsDevelopment = $false; PendingApproval = $true }
+                )
+            }
+        )
+        $refresh = { $snapshot }.GetNewClosure()
+        $actionHandler = { param($action) [void]$script:dashboardActions.Add($action) }
+
+        Invoke-SetupDashboardConsole -Title 'Test' -Refresh $refresh -ActionHandler $actionHandler
+
+        @($script:dashboardActions | ForEach-Object { $_.operation }) | Should -Be @('export', 'import', 'approve')
+        $script:dashboardActions[2].branch | Should -Be 'main'
+        $script:dashboardActions[2].environment | Should -Be 'PROD'
+        $script:dashboardMenuAnswers.Count | Should -Be 0
+        Should -Invoke Show-SetupDashboardConsole -Times 5
     }
 
     It 'calls the Azure DevOps dashboard API with bearer authentication' {
