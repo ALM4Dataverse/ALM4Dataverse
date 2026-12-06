@@ -290,6 +290,18 @@ Describe 'setup dashboard' {
         $script:dashboardGithubRequests | Should -Contain 'repos/contoso/app/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status'
     }
 
+    It 'ignores an empty combined GitHub status reported as pending' {
+        $checkRuns = @([pscustomobject]@{ status = 'completed'; conclusion = 'success' })
+        $emptyCombinedStatus = [pscustomobject]@{ state = 'pending'; total_count = 0 }
+
+        Get-GitHubDashboardCheckStatus -CheckRuns $checkRuns -CombinedStatus $emptyCombinedStatus |
+            Should -Be 'success'
+        Get-GitHubDashboardCheckStatus -CheckRuns $checkRuns -CombinedStatus @{
+            state = 'pending'
+            total_count = 1
+        } | Should -Be 'pending'
+    }
+
     It 'caches shared GitHub environment history and scopes pending deployments to the returned environment' {
         $script:dashboardGithubRequests = [System.Collections.Generic.List[string]]::new()
         Mock Invoke-GhApi {
@@ -715,10 +727,11 @@ Describe 'setup dashboard' {
         $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
         foreach ($answer in @(0, 3)) { $script:dashboardMenuAnswers.Enqueue($answer) }
         $script:dashboardRefreshCount = 0
-        Mock Show-SetupDashboardConsole
+        $script:dashboardConsoleEvents = [System.Collections.Generic.List[string]]::new()
+        Mock Show-SetupDashboardConsole { [void]$script:dashboardConsoleEvents.Add('screen') }
         Mock Read-YesNo { $true }
         Mock Select-FromMenu { $script:dashboardMenuAnswers.Dequeue() }
-        Mock Write-Warning
+        Mock Write-Warning { [void]$script:dashboardConsoleEvents.Add([string]$Message) }
 
         $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
             [pscustomobject]@{
@@ -735,7 +748,10 @@ Describe 'setup dashboard' {
         } -ActionHandler { throw 'Export could not be started.' }
 
         $script:dashboardRefreshCount | Should -Be 2
-        Should -Invoke Write-Warning -Times 1 -ParameterFilter { $Message -like '*Export could not be started.*' }
+        $script:dashboardConsoleEvents.Count | Should -Be 3
+        $script:dashboardConsoleEvents[0] | Should -Be 'screen'
+        $script:dashboardConsoleEvents[1] | Should -Be 'screen'
+        $script:dashboardConsoleEvents[2] | Should -Be 'Dashboard action failed: Export could not be started.'
     }
 
     It 'offers DEV and approval actions, refreshes, and returns to setup' {

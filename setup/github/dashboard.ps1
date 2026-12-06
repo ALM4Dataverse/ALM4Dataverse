@@ -97,11 +97,14 @@ function Get-GitHubDashboardCheckStatus {
     }
 
     $combinedState = [string](Get-OptionalObjectPropertyValue -InputObject $CombinedStatus -PropertyName 'state')
-    switch ($combinedState) {
-        'success' { [void]$states.Add('success') }
-        'pending' { [void]$states.Add('pending') }
-        { $_ -in @('failure', 'error') } { [void]$states.Add('failed') }
-        { -not [string]::IsNullOrWhiteSpace($_) } { [void]$states.Add('unknown') }
+    $totalStatusCount = Get-OptionalObjectPropertyValue -InputObject $CombinedStatus -PropertyName 'total_count'
+    if ($null -eq $totalStatusCount -or [int]$totalStatusCount -gt 0) {
+        switch ($combinedState) {
+            'success' { [void]$states.Add('success') }
+            'pending' { [void]$states.Add('pending') }
+            { $_ -in @('failure', 'error') } { [void]$states.Add('failed') }
+            { -not [string]::IsNullOrWhiteSpace($_) } { [void]$states.Add('unknown') }
+        }
     }
 
     if ($states.Count -eq 0) { return 'unknown' }

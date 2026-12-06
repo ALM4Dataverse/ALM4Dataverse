@@ -239,12 +239,16 @@ function Invoke-SetupDashboardConsole {
         [Parameter()][scriptblock]$ActionHandler
     )
 
+    $actionError = $null
     while ($true) {
         $snapshot = & $Refresh
         if ($null -eq $snapshot) {
             throw "Could not load the $Title dashboard."
         }
         Show-SetupDashboardConsole -Snapshot $snapshot
+        if (-not [string]::IsNullOrWhiteSpace($actionError)) {
+            Write-Warning "Dashboard action failed: $actionError"
+        }
         $items = [System.Collections.Generic.List[string]]::new()
         $menuActions = [System.Collections.Generic.List[object]]::new()
         foreach ($branch in $snapshot.Branches) {
@@ -333,12 +337,13 @@ function Invoke-SetupDashboardConsole {
                         runId = $runId
                         environmentId = $environmentId
                     })
+                $actionError = $null
             }
             catch {
                 if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
                     throw
                 }
-                Write-Warning "Dashboard action failed: $($_.Exception.Message)"
+                $actionError = $_.Exception.Message
             }
         }
     }
