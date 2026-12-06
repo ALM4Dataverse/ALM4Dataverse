@@ -161,6 +161,11 @@ recommended for a first solution deployment.
 
 Per-solution options and Solution Checker are covered in
 [solutions and Solution Checker](solutions-and-solution-checker.md).
+Setup discovers the selected solutions' connection references and environment variables.
+Use the environment's nested **Environment variable and connection reference values**
+item to enter target values; missing
+required values remain in the setup warning until saved. See
+[Dataverse environment values](dataverse-runtime-values.md).
 
 ### 4. Review optional configuration
 

@@ -121,6 +121,80 @@ function Get-SetupCodeSiteRecord {
     return $sites
 }
 
+function Get-SetupDataverseRuntimeValueRequirement {
+    <#
+    .SYNOPSIS
+        Lists connection references and environment variables in selected solutions.
+    .DESCRIPTION
+        Resolves solution component types 371 and 380 from the selected DEV
+        environment. Environment variables with a default value are editable but
+        do not block setup; secret-type variables are marked for provider secret
+        storage. Values themselves are never read from Dataverse.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter()][AllowEmptyCollection()][object[]]$SolutionRecords = @()
+    )
+
+    $requirementsByName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($solution in @($SolutionRecords)) {
+        $solutionId = Get-SetupComponentSolutionId -Solution $solution
+        if ([string]::IsNullOrWhiteSpace($solutionId)) {
+            continue
+        }
+
+        foreach ($component in @(Get-DataverseRecord -Connection $Connection -TableName 'solutioncomponent' -Columns @('componenttype', 'objectid') -FilterValues @{ solutionid = $solutionId })) {
+            $componentTypeValue = Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'componenttype'
+            $objectId = [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'objectid')
+            if ($null -eq $componentTypeValue -or [string]::IsNullOrWhiteSpace($objectId)) {
+                continue
+            }
+
+            $componentType = [int]$componentTypeValue
+            $requirement = $null
+            if ($componentType -eq 371) {
+                $record = Get-DataverseRecord -Connection $Connection -TableName 'connectionreference' -Columns @('connectionreferenceid', 'connectionreferencelogicalname', 'connectionreferencedisplayname') -FilterValues @{ connectionreferenceid = $objectId } | Select-Object -First 1
+                $name = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'connectionreferencelogicalname')
+                if (-not [string]::IsNullOrWhiteSpace($name)) {
+                    $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'connectionreferencedisplayname')
+                    $requirement = [pscustomobject]@{
+                        Kind = 'Connection reference'
+                        Name = $name
+                        RuntimeName = "DataverseConnRef_$name"
+                        DisplayName = $(if ([string]::IsNullOrWhiteSpace($displayName)) { $name } else { $displayName })
+                        IsSensitive = $false
+                        HasDefaultValue = $false
+                    }
+                }
+            }
+            elseif ($componentType -eq 380) {
+                $record = Get-DataverseRecord -Connection $Connection -TableName 'environmentvariabledefinition' -Columns @('environmentvariabledefinitionid', 'schemaname', 'displayname', 'defaultvalue', 'type') -FilterValues @{ environmentvariabledefinitionid = $objectId } | Select-Object -First 1
+                $name = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'schemaname')
+                if (-not [string]::IsNullOrWhiteSpace($name)) {
+                    $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'displayname')
+                    $defaultValue = Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'defaultvalue'
+                    $requirement = [pscustomobject]@{
+                        Kind = 'Environment variable'
+                        Name = $name
+                        RuntimeName = "DataverseEnvVar_$name"
+                        DisplayName = $(if ([string]::IsNullOrWhiteSpace($displayName)) { $name } else { $displayName })
+                        IsSensitive = [int](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'type') -eq 100000005
+                        HasDefaultValue = -not [string]::IsNullOrWhiteSpace([string]$defaultValue)
+                    }
+                }
+            }
+
+            if ($null -ne $requirement -and -not $requirementsByName.ContainsKey($requirement.RuntimeName)) {
+                $requirementsByName.Add($requirement.RuntimeName, $requirement)
+            }
+        }
+    }
+
+    return @($requirementsByName.Values | Sort-Object RuntimeName)
+}
+
 function Get-SetupSolutionComponentCandidate {
     <#
     .SYNOPSIS

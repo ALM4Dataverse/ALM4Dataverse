@@ -18,7 +18,8 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter(Mandatory)][string]$SharedRepositoryRef,
         [Parameter(Mandatory)][string]$BuildPipelineName,
-        [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension
+        [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
+        [Parameter()][System.Collections.IDictionary]$SecretVariablesByTarget = @{}
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps environment analysis pipeline')) { return $false }
@@ -177,9 +178,20 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         $lines.Add("        buildPipelineName: '$buildName'")
         $lines.Add("        useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())")
         $lines.Add("        sharedTemplateVersion: '$templateVersion'")
+        $secretNames = [System.Collections.Generic.List[string]]::new()
         if ($preservedSecretsByTarget.ContainsKey([string]$target.Key)) {
+            $secretNames.AddRange([string[]]$preservedSecretsByTarget[[string]$target.Key])
+        }
+        if ($SecretVariablesByTarget.Contains([string]$target.Key)) {
+            $secretNames.AddRange([string[]]@($SecretVariablesByTarget[[string]$target.Key]))
+        }
+        $uniqueSecretNames = @($secretNames | Sort-Object -Unique)
+        if ($uniqueSecretNames.Count -gt 0) {
             $lines.Add('        secretVariables:')
-            foreach ($secretName in $preservedSecretsByTarget[[string]$target.Key]) {
+            foreach ($secretName in $uniqueSecretNames) {
+                if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                    throw "Secret variable name '$secretName' cannot be exposed to an Azure DevOps analysis pipeline."
+                }
                 $lines.Add("          - '$secretName'")
             }
         }
@@ -224,6 +236,7 @@ function Update-DeployPipelineInWorkingTree {
         [Parameter()][string]$SharedRepositoryRef = 'main',
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
         [Parameter()][string]$BuildPipelineName = 'BUILD',
+        [Parameter()][System.Collections.IDictionary]$SecretVariablesByEnvironment = @{},
         [Parameter()][switch]$PreserveBuildPipelineSource
     )
 
@@ -315,6 +328,7 @@ stages:
     $contentLines = Get-Content -LiteralPath $deployYamlPath
     $cleanedContent = @()
     $preservedParameterLines = @{}
+    $preservedSecretVariables = @{}
     $i = 0
     while ($i -lt $contentLines.Count) {
         $line = $contentLines[$i]
@@ -324,22 +338,35 @@ stages:
                 $i++
                 $existingEnvironmentName = $null
                 $extraLines = [System.Collections.Generic.List[string]]::new()
+                $secretNames = [System.Collections.Generic.List[string]]::new()
                 $inExtraParameter = $false
+                $inSecretVariables = $false
                 # Deeper lines belong to the preceding parameter, such as list items.
                 while ($i -lt $contentLines.Count -and $contentLines[$i] -match '^\s{6,}\S') {
                     $parameterLine = $contentLines[$i]
                     if ($parameterLine -match '^\s{6}environmentName:\s*(.*?)\s*$') {
                         $existingEnvironmentName = $Matches[1].Trim("'", '"')
                         $inExtraParameter = $false
+                        $inSecretVariables = $false
                     }
                     elseif ($parameterLine -match '^\s{6}useAlm4DataverseExtension:') {
                         $inExtraParameter = $false
+                        $inSecretVariables = $false
                     }
                     elseif ($parameterLine -match '^\s{6}(runner|sharedTemplateVersion):') {
                         $inExtraParameter = $false
+                        $inSecretVariables = $false
+                    }
+                    elseif ($parameterLine -match '^\s{6}secretVariables:\s*$') {
+                        $inExtraParameter = $false
+                        $inSecretVariables = $true
+                    }
+                    elseif ($inSecretVariables -and $parameterLine -match '^\s{8,}-\s*[''"]?(?<name>[A-Za-z_][A-Za-z0-9_]*)[''"]?\s*$') {
+                        $secretNames.Add($Matches['name'])
                     }
                     elseif ($parameterLine -match '^\s{6}\S') {
                         $inExtraParameter = $true
+                        $inSecretVariables = $false
                         $extraLines.Add($parameterLine)
                     }
                     elseif ($inExtraParameter) {
@@ -349,6 +376,9 @@ stages:
                 }
                 if (-not [string]::IsNullOrWhiteSpace($existingEnvironmentName) -and $extraLines.Count -gt 0) {
                     $preservedParameterLines[$existingEnvironmentName] = @($extraLines)
+                }
+                if (-not [string]::IsNullOrWhiteSpace($existingEnvironmentName) -and $secretNames.Count -gt 0) {
+                    $preservedSecretVariables[$existingEnvironmentName] = @($secretNames.ToArray() | Select-Object -Unique)
                 }
             }
         }
@@ -366,6 +396,23 @@ stages:
         $newStages += "      useAlm4DataverseExtension: $($UseAlm4DataverseExtension.ToString().ToLowerInvariant())`n"
         $newStages += "      runner: $runnerJson`n"
         $newStages += "      sharedTemplateVersion: '$templateVersion'`n"
+        $secretNames = [System.Collections.Generic.List[string]]::new()
+        if ($preservedSecretVariables.ContainsKey([string]$env.ShortName)) {
+            $secretNames.AddRange([string[]]$preservedSecretVariables[[string]$env.ShortName])
+        }
+        if ($SecretVariablesByEnvironment.Contains([string]$env.ShortName)) {
+            $secretNames.AddRange([string[]]@($SecretVariablesByEnvironment[[string]$env.ShortName]))
+        }
+        $uniqueSecretNames = @($secretNames | Sort-Object -Unique)
+        if ($uniqueSecretNames.Count -gt 0) {
+            $newStages += "      secretVariables:`n"
+            foreach ($secretName in $uniqueSecretNames) {
+                if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+                    throw "Secret variable name '$secretName' cannot be exposed to an Azure DevOps deployment pipeline."
+                }
+                $newStages += "        - '$secretName'`n"
+            }
+        }
         if ($preservedParameterLines.ContainsKey([string]$env.ShortName)) {
             foreach ($preservedLine in $preservedParameterLines[[string]$env.ShortName]) {
                 $newStages += "$preservedLine`n"
@@ -547,6 +594,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @(),
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -569,6 +617,29 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef | Out-Null
 
+    $runtimeSecretVariablesByEnvironment = @{}
+    $runtimeSecretVariablesByTarget = @{}
+    $deployBranchDefinitions = @($DeployWorkflowBranchDefinitions)
+    if ($deployBranchDefinitions.Count -eq 0) {
+        $deployBranchDefinitions = @([pscustomobject]@{
+                BranchName             = $Branch
+                DeploymentEnvironments = @($DeploymentEnvironments)
+            })
+    }
+    foreach ($definition in $deployBranchDefinitions) {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'BranchName')
+        foreach ($environment in @(Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'DeploymentEnvironments')) {
+            $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+            if ([string]::IsNullOrWhiteSpace($environmentName)) {
+                continue
+            }
+            $runtimeSecretVariablesByEnvironment[$environmentName] = @($DataverseRuntimeSecretNames)
+            if (-not [string]::IsNullOrWhiteSpace($branchName)) {
+                $runtimeSecretVariablesByTarget["$branchName|$environmentName"] = @($DataverseRuntimeSecretNames)
+            }
+        }
+    }
+
     Update-AlmConfigInWorkingTree `
         -Solutions $Solutions `
         -Data $Data `
@@ -590,27 +661,23 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryRef $SharedRepositoryRef `
         -BuildEnvironmentName $(if ($BuildValidationEnabled) { $BuildValidationEnvironmentName } else { '' }) `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
-        -BuildValidationEnvironments $BuildValidationEnvironments | Out-Null
+        -BuildValidationEnvironments $BuildValidationEnvironments `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     Update-AzDoExportPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef `
-        -UseAlm4DataverseExtension $UseAlm4DataverseExtension | Out-Null
+        -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     Update-AzDoImportPipelineInWorkingTree `
         -RepoRoot $RepoRoot `
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef `
-        -UseAlm4DataverseExtension $UseAlm4DataverseExtension | Out-Null
+        -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
-    $deployBranchDefinitions = @($DeployWorkflowBranchDefinitions)
-    if ($deployBranchDefinitions.Count -eq 0) {
-        $deployBranchDefinitions = @([pscustomobject]@{
-                BranchName             = $Branch
-                DeploymentEnvironments = @($DeploymentEnvironments)
-            })
-    }
     foreach ($deployDefinition in $deployBranchDefinitions) {
         Update-DeployPipelineInWorkingTree `
             -Environments @($deployDefinition.DeploymentEnvironments) `
@@ -620,6 +687,7 @@ function Invoke-AzDoSetupArtifactGeneration {
             -SharedRepositoryRef $SharedRepositoryRef `
             -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
             -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
+            -SecretVariablesByEnvironment $runtimeSecretVariablesByEnvironment `
             -PreserveBuildPipelineSource:$PreserveDeployBuildPipelineSource | Out-Null
     }
 
@@ -640,7 +708,8 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef `
         -BuildPipelineName (Get-AzDoPipelineDefinitionName -RepositoryName ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'Name')) -PipelineName 'BUILD') `
-        -UseAlm4DataverseExtension $UseAlm4DataverseExtension | Out-Null
+        -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
+        -SecretVariablesByTarget $runtimeSecretVariablesByTarget | Out-Null
 }
 
 function Publish-AzDoBranchSetupChange {
@@ -680,6 +749,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @(),
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -821,6 +891,7 @@ function Publish-AzDoBranchSetupChange {
             -BuildValidationEnabled $BuildValidationEnabled `
             -BuildValidationEnvironmentName $BuildValidationEnvironmentName `
             -BuildValidationEnvironments $BuildValidationEnvironments `
+            -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames `
             -SetupSettings $SetupSettings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `

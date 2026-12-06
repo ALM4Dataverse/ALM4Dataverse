@@ -305,6 +305,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @(),
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -349,17 +350,20 @@ function Invoke-GitHubSetupArtifactGeneration {
         -SharedWorkflowReference $SharedWorkflowReference `
         -BuildEnvironmentName $buildEnvironmentName `
         -BuildValidationEnabled $BuildValidationEnabled `
-        -BuildValidationEnvironments $BuildValidationEnvironments | Out-Null
+        -BuildValidationEnvironments $BuildValidationEnvironments `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     Update-ExportWorkflowInRepoClone `
         -RepoRoot $RepoRoot `
         -SharedWorkflowRepository $SharedWorkflowRepository `
-        -SharedWorkflowRef $SharedWorkflowReference | Out-Null
+        -SharedWorkflowRef $SharedWorkflowReference `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     Update-ImportWorkflowInRepoClone `
         -RepoRoot $RepoRoot `
         -SharedWorkflowRepository $SharedWorkflowRepository `
-        -SharedWorkflowRef $SharedWorkflowReference | Out-Null
+        -SharedWorkflowRef $SharedWorkflowReference `
+        -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
 
     if (-not $SkipDeployWorkflow) {
         $effectiveDeployWorkflowDefinitions = @()
@@ -389,14 +393,16 @@ function Invoke-GitHubSetupArtifactGeneration {
                 -DeploymentEnvironments $workflowDeploymentEnvironments `
                 -SharedWorkflowRepository $SharedWorkflowRepository `
                 -SharedWorkflowRef $SharedWorkflowReference `
-                -PromotionMode $PromotionMode | Out-Null
+                -PromotionMode $PromotionMode `
+                -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
         }
 
         Update-EnvironmentAnalysisWorkflowInRepoClone `
             -RepoRoot $RepoRoot `
             -BranchDefinitions $effectiveDeployWorkflowDefinitions `
             -SharedWorkflowRepository $SharedWorkflowRepository `
-            -SharedWorkflowRef $SharedWorkflowReference | Out-Null
+            -SharedWorkflowRef $SharedWorkflowReference `
+            -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
     }
 }
 
@@ -432,6 +438,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][bool]$BuildValidationEnabled = $false,
         [Parameter()][AllowEmptyString()][string]$BuildValidationEnvironmentName = '',
         [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @(),
         [Parameter()][System.Collections.IDictionary]$SetupSettings,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
@@ -549,6 +556,7 @@ function Publish-GitHubBranchSetupChange {
             -BuildValidationEnabled $BuildValidationEnabled `
             -BuildValidationEnvironmentName $BuildValidationEnvironmentName `
             -BuildValidationEnvironments $BuildValidationEnvironments `
+            -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames `
             -SetupSettings $SetupSettings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
@@ -667,6 +675,7 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter(Mandatory)][array]$BranchStates,
         [Parameter()][System.Collections.IDictionary]$ProviderOptions = @{},
         [Parameter()][System.Collections.IDictionary]$ConfigurationSettings = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @(),
         [Parameter()][AllowNull()][object]$SolutionResult,
         [Parameter()][AllowNull()][array]$Data,
         [Parameter()][AllowNull()]$DataJobSettings,
@@ -720,6 +729,7 @@ function Get-GitHubSetupArtifactsPreview {
             -DeployWorkflowBranchDefinitions $deployDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
+            -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames `
             -SetupSettings $settings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
@@ -799,6 +809,9 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
+        ))
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
@@ -888,6 +901,7 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -BuildValidationEnabled $buildValidationEnabled `
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
+                -DataverseRuntimeSecretNames $dataverseRuntimeSecretNames `
                 -SetupSettings $setupSettings `
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `

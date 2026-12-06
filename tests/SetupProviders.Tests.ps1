@@ -384,7 +384,7 @@ Describe 'Dataverse setup authentication callbacks in <ScriptName>' -ForEach @(
 Describe 'Azure DevOps lookup failure handling' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
-        foreach ($name in @('Get-PowerPlatformSCCredential', 'Get-AzDoVariableGroupByName', 'Initialize-AzDoVariableGroup', 'Update-AzDoVariableGroup')) {
+        foreach ($name in @('Get-PowerPlatformSCCredential', 'Get-AzDoVariableGroupByName', 'Initialize-AzDoVariableGroup', 'Initialize-AzDoDataverseRuntimeValueState', 'Update-AzDoVariableGroup')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -477,7 +477,7 @@ Describe 'Azure DevOps lookup failure handling' {
                         createdBy = $null
                         modifiedBy = $null
                         variables = [pscustomobject]@{
-                            Keep = [pscustomobject]@{ value = 'keep'; isSecret = $true }
+                            Keep = [pscustomobject]@{ value = $null; isSecret = $true }
                             Replace = [pscustomobject]@{ value = 'old' }
                         }
                     })
@@ -495,16 +495,20 @@ Describe 'Azure DevOps lookup failure handling' {
         $result = Update-AzDoVariableGroup -ProjectName project -GroupName Environment-TEST -Variables @{
             Replace = 'new'
             Added = 'value'
+        } -SecretVariables @{
+            Sensitive = 'new-secret-value'
         } -Confirm:$false
 
         $result.id | Should -Be 7
         $updatePayload = $script:variableGroupUpdateBody | ConvertFrom-Json -AsHashtable
         $updatePayload.name | Should -Be Environment-TEST
         $updatePayload.type | Should -Be Vsts
-        $updatePayload.variables.Keep.value | Should -Be keep
-        $updatePayload.variables.Keep.ContainsKey('isSecret') | Should -BeFalse
+        $updatePayload.variables.Keep.value | Should -BeNull
+        $updatePayload.variables.Keep.isSecret | Should -BeTrue
         $updatePayload.variables.Replace.value | Should -Be new
         $updatePayload.variables.Added.value | Should -Be value
+        $updatePayload.variables.Sensitive.value | Should -Be 'new-secret-value'
+        $updatePayload.variables.Sensitive.isSecret | Should -BeTrue
         Should -Invoke Invoke-VSTeamRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'PUT' -and
             $Area -eq 'distributedtask' -and
@@ -514,6 +518,32 @@ Describe 'Azure DevOps lookup failure handling' {
             $ContentType -eq 'application/json'
         }
         Should -Invoke Update-VSTeamVariableGroup -Times 0 -Exactly
+    }
+
+    It 'treats a blank Azure variable-group value as missing' {
+        Mock Get-AzDoVariableGroupByName {
+            [pscustomobject]@{
+                variables = [pscustomobject]@{
+                    DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                        value = ''
+                        isSecret = $false
+                    }
+                }
+            }
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-AzDoDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -ProjectName project
+
+        (Get-SetupDataverseRuntimeValueState `
+                -EnvironmentConfiguration $environment `
+                -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline').IsConfigured | Should -BeFalse
     }
 
     It 'retrieves variable groups without requiring non-null user metadata' {
@@ -1479,7 +1509,7 @@ Describe 'Generated GitHub workflow files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
-        foreach ($name in @('Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-EnvironmentAnalysisWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
+        foreach ($name in @('Get-GitHubSecretsJsonBody', 'Update-BuildWorkflowInRepoClone', 'Update-DeployWorkflowInRepoClone', 'Update-EnvironmentAnalysisWorkflowInRepoClone', 'Update-ExportWorkflowInRepoClone', 'Update-ImportWorkflowInRepoClone', 'Get-SecretJsonInputBlock', 'Get-SecretJsonBlockContent', 'Merge-SecretJsonInput')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1497,7 +1527,8 @@ Describe 'Generated GitHub workflow files' {
         @{ Enabled = $true }
         @{ Enabled = $false }
     ) {
-        Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled
+        $runtimeSecretNames = if ($Enabled) { @('DataverseEnvVar_contoso_APIKey') } else { @() }
+        Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled -DataverseRuntimeSecretNames $runtimeSecretNames
         $content = Get-Content (Join-Path $workingRoot '.github/workflows/BUILD.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedWorkflowActionlint -Content $content
@@ -1511,12 +1542,13 @@ Describe 'Generated GitHub workflow files' {
         if ($Enabled) {
             $content | Should -Match "name: 'Build''s'"
             $content | Should -Match 'AZURE_CLIENT_SECRET'
+            $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
         }
         else {
             $content | Should -Match "environment-name: ''"
             $content | Should -Not -Match 'AZURE_CLIENT_SECRET'
         }
-        Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled
+        Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled -DataverseRuntimeSecretNames $runtimeSecretNames
         Get-Content (Join-Path $workingRoot '.github/workflows/BUILD.yml') -Raw | Should -Be $content
     }
 
@@ -1525,7 +1557,7 @@ Describe 'Generated GitHub workflow files' {
         @{ Mode = 'environment-approval' }
     ) {
         $environments = @('QA', 'qa!', '!!!', "Prod's") | ForEach-Object { [pscustomobject]@{ ShortName = $_ } }
-        Update-DeployWorkflowInRepoClone -RepoRoot $workingRoot -Branch main -DeploymentEnvironments @($environments) -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable -PromotionMode $Mode
+        Update-DeployWorkflowInRepoClone -RepoRoot $workingRoot -Branch main -DeploymentEnvironments @($environments) -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable -PromotionMode $Mode -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
         $content = Get-Content (Join-Path $workingRoot '.github/workflows/DEPLOY-main.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedWorkflowActionlint -Content $content
@@ -1534,6 +1566,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match 'deploy-stage-3:'
         $content | Should -Match 'needs: deploy-qa-2'
         $content | Should -Match "environment: 'Prod''s'"
+        $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
         $content | Should -Match "previous-environment-name: 'QA'"
         if ($Mode -eq 'environment-approval') {
             $content | Should -Match 'alm4dataverse-build-deploy-main'
@@ -1568,7 +1601,8 @@ Describe 'Generated GitHub workflow files' {
             -RepoRoot $workingRoot `
             -BranchDefinitions $definitions `
             -SharedWorkflowRepository owner/shared `
-            -SharedWorkflowRef stable
+            -SharedWorkflowRef stable `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
 
         $path = Join-Path $workingRoot '.github/workflows/COMPARE.yml'
         $content = Get-Content -LiteralPath $path -Raw
@@ -1589,6 +1623,7 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
         $content | Should -Not -Match 'matrix\.'
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
+        $content | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
         $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         $workflow.jobs['analyze_1'].environment.name | Should -Be 'TEST'
         $workflow.jobs['analyze_1'].environment.deployment | Should -BeFalse
@@ -1646,8 +1681,8 @@ Describe 'Generated GitHub workflow files' {
     }
 
     It 'regenerates EXPORT and IMPORT with the shared ref and template version' {
-        Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
-        Update-ImportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
+        Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
+        Update-ImportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
 
         $exportContent = Get-Content (Join-Path $workingRoot '.github/workflows/EXPORT.yml') -Raw
         $importContent = Get-Content (Join-Path $workingRoot '.github/workflows/IMPORT.yml') -Raw
@@ -1659,8 +1694,10 @@ Describe 'Generated GitHub workflow files' {
         $exportContent | Should -Match 'uses: owner/shared/.github/actions/export@stable'
         $exportContent | Should -Match "shared-template-version: '6'"
         $exportContent | Should -Match 'WORKFLOW_DISPATCH_TOKEN'
+        $exportContent | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
         $importContent | Should -Match 'uses: owner/shared/.github/actions/import@stable'
         $importContent | Should -Match "shared-template-version: '6'"
+        $importContent | Should -Match 'toJSON\(secrets\["DataverseEnvVar_contoso_APIKey"\]\)'
         $importContent | Should -Not -Match 'WORKFLOW_DISPATCH_TOKEN'
 
         Update-ExportWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowRef stable
@@ -1920,6 +1957,161 @@ jobs:
     }
 }
 
+Describe 'GitHub Dataverse runtime value storage' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
+        foreach ($name in @('Initialize-GitHubDataverseRuntimeValueState', 'Set-GitHubEnvironmentConfiguration')) {
+            $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+                }, $false)
+            if ($null -eq $definition) {
+                throw "Could not load setup function '$name' for provider runtime value tests."
+            }
+            Set-Item -Path "Function:$name" -Value $definition.Body.GetScriptBlock()
+        }
+
+        function Get-GitHubActionsVariableValue {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $VariableName, $EnvironmentName)
+        }
+        function Get-GitHubCredentialSecretForApply {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Credentials', Justification = 'Mock command signature; Pester inspects these arguments without handling credential contents.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Credentials)
+        }
+        function Test-GitHubActionSecretExistence {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $EnvironmentName, $SecretName)
+        }
+        function Initialize-GitHubEnvironment {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $EnvironmentName, $EnableApprovals, $RequiredReviewerIds)
+        }
+        function Set-GitHubEnvironmentVariable {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock command signature; Pester owns the provider mutation.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $EnvironmentName, $VariableName, $VariableValue)
+        }
+        function Set-GitHubEnvironmentSecret {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock command signature; Pester owns the provider mutation.')]
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Owner, $Repo, $EnvironmentName, $SecretName, $SecretValue)
+        }
+        function Initialize-DataverseApplicationUser {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($EnvironmentUrl, $ApplicationId, $TenantId)
+        }
+        function Initialize-DataverseServiceAccountUser {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($EnvironmentUrl, $ServiceAccountUPN, $TenantId)
+        }
+    }
+
+    BeforeEach {
+        Mock Get-GitHubActionsVariableValue { return '' }
+        Mock Test-GitHubActionSecretExistence { return $false }
+        Mock Initialize-GitHubEnvironment {}
+        Mock Set-GitHubEnvironmentVariable {}
+        Mock Set-GitHubEnvironmentSecret {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+    }
+
+    It 'treats a blank GitHub variable as missing' {
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -Owner owner `
+            -Repo repo
+
+        (Get-SetupDataverseRuntimeValueState `
+                -EnvironmentConfiguration $environment `
+                -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline').IsConfigured | Should -BeFalse
+    }
+
+    It 'retains a configured GitHub secret without asking to replace it' {
+        $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
+        $script:runtimeValueEditorSelections.Enqueue(0)
+        $script:runtimeValueEditorSelections.Enqueue(1)
+        Mock Test-GitHubActionSecretExistence { return $true }
+        Mock Select-FromMenu { return $script:runtimeValueEditorSelections.Dequeue() }
+        Mock Read-YesNo { return $false }
+        Mock Read-SecretText { throw 'The existing secret should be kept.' }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+        $requirements = @([pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                DisplayName = 'API key'
+                IsSensitive = $true
+                HasDefaultValue = $false
+            })
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements $requirements `
+            -Owner owner `
+            -Repo repo
+        Invoke-SetupDataverseRuntimeValueEditor -EnvironmentConfiguration $environment -Requirements $requirements
+
+        $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'DataverseEnvVar_contoso_APIKey'
+        $state.IsConfigured | Should -BeTrue
+        $state.Value | Should -BeNull
+        Should -Invoke Read-SecretText -Times 0 -Exactly
+    }
+
+    It 'writes runtime variables as variables and sensitive values as secrets' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            Credentials = [pscustomobject]@{
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+                ApplicationObjectId = ''
+            }
+        }
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline' `
+            -Value '00000000-0000-0000-0000-000000000001' `
+            -IsConfigured:$true `
+            -IsSensitive:$false
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseEnvVar_contoso_APIKey' `
+            -Value 'example-secret-value' `
+            -IsConfigured:$true `
+            -IsSensitive:$true
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId 'example-tenant-id' `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject:$false `
+            -Confirm:$false
+
+        Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter {
+            $VariableName -eq 'DataverseConnRef_contoso_sharedsharepointonline' -and
+            $VariableValue -eq '00000000-0000-0000-0000-000000000001'
+        }
+        Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter {
+            $SecretName -eq 'DataverseEnvVar_contoso_APIKey' -and
+            $SecretValue -eq 'example-secret-value'
+        }
+    }
+}
+
 Describe 'Generated Azure DevOps pipeline files' {
     BeforeAll {
         $script:azurePipelineSchemaPath = $env:AZURE_PIPELINES_SCHEMA
@@ -1949,7 +2141,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
-        foreach ($name in @('Get-AzDoCallerSecretVariableBlock', 'Update-AzDoBuildPipelineInWorkingTree', 'Update-DeployPipelineInWorkingTree', 'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree')) {
+        foreach ($name in @('Get-AzDoCallerSecretVariableBlock', 'Update-AzDoBuildPipelineInWorkingTree', 'Update-AzDoExportPipelineInWorkingTree', 'Update-AzDoImportPipelineInWorkingTree', 'Update-DeployPipelineInWorkingTree', 'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1967,23 +2159,57 @@ Describe 'Generated Azure DevOps pipeline files' {
         @{ Enabled = $true }
         @{ Enabled = $false }
     ) {
-        Update-AzDoBuildPipelineInWorkingTree -RepoRoot $workingRoot -SharedRepositoryName shared -BuildEnvironmentName "Build's" -UseAlm4DataverseExtension $Enabled
+        Update-AzDoBuildPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -BuildEnvironmentName "Build's" `
+            -UseAlm4DataverseExtension $Enabled `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
         $content = Get-Content (Join-Path $workingRoot 'pipelines/BUILD.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/BUILD.yml')
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
         $content | Should -Match "sharedTemplateVersion: '6'"
+        $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
-        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
+        Update-DeployPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -Branch main `
+            -SharedRepositoryName shared `
+            -Environments $environments `
+            -UseAlm4DataverseExtension $Enabled `
+            -SecretVariablesByEnvironment @{
+                QA = @('DataverseEnvVar_contoso_APIKey')
+            } | Should -BeTrue
         $deployContent = Get-Content (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $deployContent -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml')
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
         $deployContent | Should -Match "sharedTemplateVersion: '6'"
+        $deployContent | Should -Match "environmentName: QA[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
+    }
+
+    It 'forwards sensitive runtime values to the generated Azure DevOps EXPORT and IMPORT callers' {
+        Update-AzDoExportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
+        Update-AzDoImportPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -DataverseRuntimeSecretNames @('DataverseEnvVar_contoso_APIKey')
+
+        foreach ($pipelineName in @('EXPORT', 'IMPORT')) {
+            $path = Join-Path $workingRoot "pipelines/$pipelineName.yml"
+            $content = Get-Content -LiteralPath $path -Raw
+            $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+            Assert-GeneratedAzurePipelineSchema -Path $path
+            $content | Should -Match "secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
+        }
     }
 
     It 'generates scheduled analysis stages for all targets and a manual target selector' {
@@ -2011,7 +2237,8 @@ Describe 'Generated Azure DevOps pipeline files' {
             -SharedRepositoryName project/shared `
             -SharedRepositoryRef stable `
             -BuildPipelineName 'Example - BUILD' `
-            -UseAlm4DataverseExtension $true | Should -BeTrue
+            -UseAlm4DataverseExtension $true `
+            -SecretVariablesByTarget @{ 'main|TEST' = @('DataverseEnvVar_contoso_APIKey') } | Should -BeTrue
 
         $path = Join-Path $workingRoot 'pipelines/COMPARE.yml'
         $content = Get-Content -LiteralPath $path -Raw
@@ -2026,6 +2253,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $content | Should -Match "and\(eq\(variables\['Build.Reason'\], 'Manual'\), eq\(parameters.analysisTarget, 'release/1.0\|QA'\)\)"
         $content | Should -Match "buildPipelineName: 'Example - BUILD'"
         $content | Should -Match "sharedTemplateVersion: '6'"
+        $content | Should -Match "environmentName: 'TEST'[\s\S]*secretVariables:`r?`n\s+- 'DataverseEnvVar_contoso_APIKey'"
 
         $normalizedContent = $content.Replace("`r`n", "`n")
         $quotedBranchParameters = @(

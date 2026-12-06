@@ -1,3 +1,44 @@
+function Get-GitHubSecretsJsonBody {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyCollection()][string[]]$SecretNames = @(),
+        [Parameter()][System.Collections.IDictionary]$BaseExpressions = @{},
+        [Parameter()][ValidateRange(0, 40)][int]$Indent = 12
+    )
+
+    $entries = [ordered]@{}
+    foreach ($secretName in @($SecretNames | Sort-Object -Unique)) {
+        if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,99}$') {
+            throw "Dataverse secret name '$secretName' cannot be represented as a GitHub secret."
+        }
+        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+        $entries[$secretName] = "toJSON(secrets[$secretNameJson])"
+    }
+
+    foreach ($secretName in $BaseExpressions.Keys) {
+        $entries[$secretName] = [string]$BaseExpressions[$secretName]
+    }
+
+    $indentText = ' ' * $Indent
+    $propertyIndent = ' ' * ($Indent + 2)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("$indentText{")
+    $entryNames = @($entries.Keys)
+    for ($index = 0; $index -lt $entryNames.Count; $index++) {
+        $secretName = [string]$entryNames[$index]
+        if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]{0,99}$') {
+            throw "Secret name '$secretName' cannot be represented as a GitHub secret."
+        }
+        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+        $comma = if ($index -lt $entryNames.Count - 1) { ',' } else { '' }
+        $lines.Add($propertyIndent + $secretNameJson + ': ${{ ' + [string]$entries[$secretName] + ' }}' + $comma)
+    }
+    $lines.Add("$indentText}")
+
+    return $lines -join [Environment]::NewLine
+}
+
 function Copy-WorkflowTemplatesToRepo {
     <#
     .SYNOPSIS
@@ -262,7 +303,8 @@ function Update-BuildWorkflowInRepoClone {
         [Parameter(Mandatory)][string]$SharedWorkflowReference,
         [Parameter(Mandatory)][AllowEmptyString()][string]$BuildEnvironmentName,
         [Parameter(Mandatory)][bool]$BuildValidationEnabled,
-        [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments
+        [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub BUILD workflow')) { return $false }
@@ -290,23 +332,22 @@ function Update-BuildWorkflowInRepoClone {
 
     # GitHub evaluates toJSON at workflow runtime, not while this installer builds
     # text. Without validation there is no default secret to pass to the build action.
-    $secretsInput = if ([string]::IsNullOrWhiteSpace($environmentInput)) {
-        @'
-                # Add any custom secrets explicitly to this JSON object.
-                secrets-json: >-
-                    {
-                    }
-'@
+    $buildSecretsInput = [System.Collections.Generic.List[string]]::new()
+    $buildSecretsInput.Add('                # Add any custom secrets explicitly to this JSON object.')
+    $buildSecretsInput.Add('                secrets-json: >-')
+    $buildSecretExpressions = [ordered]@{}
+    if (-not [string]::IsNullOrWhiteSpace($environmentInput)) {
+        $buildSecretExpressions['AZURE_CLIENT_SECRET'] = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+        foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+            $buildSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        }
     }
-    else {
-        @"
-                # Add any custom secrets explicitly to this JSON object.
-                secrets-json: >-
-                                        {
-                                            "AZURE_CLIENT_SECRET": `${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
-                                        }
-"@
-    }
+    $buildSecretsInput.Add((Get-GitHubSecretsJsonBody `
+                -SecretNames @() `
+                -BaseExpressions $buildSecretExpressions `
+                -Indent 20))
+    $secretsInput = $buildSecretsInput -join [Environment]::NewLine
 
     $environmentBlock = ''
     if ($BuildValidationEnabled -and -not [string]::IsNullOrWhiteSpace($BuildEnvironmentName)) {
@@ -339,13 +380,21 @@ function Update-BuildWorkflowInRepoClone {
         $branchValidationCondition = '${{ contains(fromJSON(' + "'" + $branchNamesLiteral + "'" + '), ' + $sourceBranchExpression + ') }}'
         $branchNoValidationCondition = '${{ !contains(fromJSON(' + "'" + $branchNamesLiteral + "'" + '), ' + $sourceBranchExpression + ') }}'
         $branchEnvironmentExpression = '${{ fromJSON(' + "'" + $environmentMapLiteral + "'" + ')[' + $sourceBranchExpression + '] }}'
-        $branchSecretsInput = @'
-                # Add any custom secrets explicitly to this JSON object.
-                secrets-json: >-
-                    {
-                        "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
-                    }
-'@
+        $branchSecretsInputLines = [System.Collections.Generic.List[string]]::new()
+        $branchSecretsInputLines.Add('                # Add any custom secrets explicitly to this JSON object.')
+        $branchSecretsInputLines.Add('                secrets-json: >-')
+        $branchSecretExpressions = [ordered]@{
+            'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+        }
+        foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+            $branchSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        }
+        $branchSecretsInputLines.Add((Get-GitHubSecretsJsonBody `
+                    -SecretNames @() `
+                    -BaseExpressions $branchSecretExpressions `
+                    -Indent 20))
+        $branchSecretsInput = $branchSecretsInputLines -join [Environment]::NewLine
         $buildJobs = @"
 jobs:
     build-validation:
@@ -473,7 +522,8 @@ function Update-ExportWorkflowInRepoClone {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
-        [Parameter(Mandatory)][string]$SharedWorkflowRef
+        [Parameter(Mandatory)][string]$SharedWorkflowRef,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub EXPORT workflow')) { return $false }
@@ -490,6 +540,15 @@ function Update-ExportWorkflowInRepoClone {
     }
 
     $templateVersion = Get-AlmSharedTemplateVersion
+    $exportSecretExpressions = [ordered]@{
+        'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+        'WORKFLOW_DISPATCH_TOKEN' = 'toJSON(secrets.WORKFLOW_DISPATCH_TOKEN || secrets.GH_WORKFLOW_TOKEN)'
+    }
+    foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+        $exportSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+    }
+    $exportSecretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $exportSecretExpressions -Indent 12
     $newContent = @"
 # Setup generates this file from alm-config.psd1: direct edits are not supported.
 # Change alm-config.psd1, commit it, and apply it again (the APPLY-CONFIG workflow
@@ -544,10 +603,7 @@ jobs:
           vars-json: `${{ toJSON(vars) }}
           # Add any custom secrets explicitly to this JSON object.
           secrets-json: >-
-            {
-              "AZURE_CLIENT_SECRET": `${{ toJSON(secrets.AZURE_CLIENT_SECRET) }},
-              "WORKFLOW_DISPATCH_TOKEN": `${{ toJSON(secrets.WORKFLOW_DISPATCH_TOKEN || secrets.GH_WORKFLOW_TOKEN) }}
-            }
+$exportSecretsJsonBody
 "@
 
     $newContent = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $newContent
@@ -574,7 +630,8 @@ function Update-ImportWorkflowInRepoClone {
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
-        [Parameter(Mandatory)][string]$SharedWorkflowRef
+        [Parameter(Mandatory)][string]$SharedWorkflowRef,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub IMPORT workflow')) { return $false }
@@ -591,6 +648,14 @@ function Update-ImportWorkflowInRepoClone {
     }
 
     $templateVersion = Get-AlmSharedTemplateVersion
+    $importSecretExpressions = [ordered]@{
+        'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+    }
+    foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+        $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+        $importSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+    }
+    $importSecretsJsonBody = Get-GitHubSecretsJsonBody -BaseExpressions $importSecretExpressions -Indent 12
     $newContent = @"
 # Setup generates this file from alm-config.psd1: direct edits are not supported.
 # Change alm-config.psd1, commit it, and apply it again (the APPLY-CONFIG workflow
@@ -633,9 +698,7 @@ jobs:
           vars-json: `${{ toJSON(vars) }}
           # Add any custom secrets explicitly to this JSON object.
           secrets-json: >-
-            {
-              "AZURE_CLIENT_SECRET": `${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}
-            }
+$importSecretsJsonBody
 "@
 
     $newContent = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $newContent
@@ -666,7 +729,8 @@ function Update-DeployWorkflowInRepoClone {
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$DeploymentEnvironments,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
         [Parameter(Mandatory)][string]$SharedWorkflowRef,
-        [Parameter()][ValidateSet('manual-gate-tag','environment-approval')][string]$PromotionMode = 'manual-gate-tag'
+        [Parameter()][ValidateSet('manual-gate-tag','environment-approval')][string]$PromotionMode = 'manual-gate-tag',
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub DEPLOY workflow')) { return $false }
@@ -885,9 +949,17 @@ function Update-DeployWorkflowInRepoClone {
         $lines.Add('          vars-json: ${{ toJSON(vars) }}')
         $lines.Add('          # Add any custom secrets explicitly to this JSON object.')
         $lines.Add('          secrets-json: >-')
-        $lines.Add('            {')
-        $lines.Add('              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}')
-        $lines.Add('            }')
+        $deploySecretExpressions = [ordered]@{
+            'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+        }
+        foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+            $deploySecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        }
+        $lines.Add((Get-GitHubSecretsJsonBody `
+                    -SecretNames @() `
+                    -BaseExpressions $deploySecretExpressions `
+                    -Indent 12))
         $lines.Add('')
 
         $previousJobId = $jobId
@@ -917,7 +989,8 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$BranchDefinitions,
         [Parameter(Mandatory)][string]$SharedWorkflowRepository,
-        [Parameter(Mandatory)][string]$SharedWorkflowRef
+        [Parameter(Mandatory)][string]$SharedWorkflowRef,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update GitHub environment analysis workflow')) { return $false }
@@ -1040,9 +1113,17 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         $lines.Add('          vars-json: ${{ toJSON(vars) }}')
         $lines.Add('          # Add selected authentication and Dataverse runtime-value secrets explicitly to this JSON object.')
         $lines.Add('          secrets-json: >-')
-        $lines.Add('            {')
-        $lines.Add('              "AZURE_CLIENT_SECRET": ${{ toJSON(secrets.AZURE_CLIENT_SECRET) }}')
-        $lines.Add('            }')
+        $analysisSecretExpressions = [ordered]@{
+            'AZURE_CLIENT_SECRET' = 'toJSON(secrets.AZURE_CLIENT_SECRET)'
+        }
+        foreach ($secretName in @($DataverseRuntimeSecretNames)) {
+            $secretNameJson = ConvertTo-Json -InputObject $secretName -Compress
+            $analysisSecretExpressions[$secretName] = "toJSON(secrets[$secretNameJson])"
+        }
+        $lines.Add((Get-GitHubSecretsJsonBody `
+                    -SecretNames @() `
+                    -BaseExpressions $analysisSecretExpressions `
+                    -Indent 12))
         $lines.Add('')
         $lines.Add("      - name: 'Upload environment analysis report'")
         $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")

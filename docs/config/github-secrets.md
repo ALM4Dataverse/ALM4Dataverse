@@ -300,6 +300,10 @@ For each non-sensitive Dataverse environment variable, add a GitHub environment
 | --- | --- |
 | `DataverseEnvVar_<schema_name>` | Value for the named Dataverse environment variable |
 
+Guided setup can discover selected solutions' connection references and environment
+variables, edit values per environment, and generate the required explicit secret
+mappings. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
+
 For each sensitive value, add its target name such as `DataverseEnvVar_contoso_APIKey`
 to the `secrets-json` object with the corresponding individual GitHub secret reference.
 Only entries explicitly listed there are passed. The generated analysis workflow

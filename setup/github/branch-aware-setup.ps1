@@ -228,17 +228,50 @@ function Invoke-GitHubBranchAwareSetup {
                 HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 IsComplete = $branchStepIsComplete
                 SubItems = {
-                    Get-SetupBranchMenuItem -BranchStates @($wizardState.BranchStates)
+                    $runtimeValueRequirements = @(
+                        Get-OptionalObjectPropertyValue `
+                            -InputObject $wizardState.SolutionResult `
+                            -PropertyName 'RuntimeValueRequirements'
+                    )
+                    foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                        Initialize-GitHubDataverseRuntimeValueState `
+                            -EnvironmentConfiguration $environmentConfiguration `
+                            -Requirements $runtimeValueRequirements `
+                            -Owner $RepoOwner `
+                            -Repo $RepoName `
+                            -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                            -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                    }
+                    Get-SetupBranchMenuItem `
+                        -BranchStates @($wizardState.BranchStates) `
+                        -DataverseRuntimeValueRequirements $runtimeValueRequirements
                 }
                 Warning = {
                     # Also registers the environment list the per-environment wizard compares against.
                     $branchWizardState = $wizardState
                     $getBranchStateEnvironmentConfigurationCommand = Get-SetupCommandBinding -Name Get-SetupBranchStateEnvironmentConfiguration
                     Set-SetupEnvironmentPeerProvider -Provider { & $getBranchStateEnvironmentConfigurationCommand -BranchStates @($branchWizardState.BranchStates) }.GetNewClosure()
+                    $runtimeValueRequirements = @(
+                        Get-OptionalObjectPropertyValue `
+                            -InputObject $wizardState.SolutionResult `
+                            -PropertyName 'RuntimeValueRequirements'
+                    )
+                    foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                        Initialize-GitHubDataverseRuntimeValueState `
+                            -EnvironmentConfiguration $environmentConfiguration `
+                            -Requirements $runtimeValueRequirements `
+                            -Owner $RepoOwner `
+                            -Repo $RepoName `
+                            -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                            -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                    }
                     @(
-                        @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)))
-                        @(Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired)
-                    ) -join ' '
+                        Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
+                        Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired
+                        Get-SetupDataverseRuntimeValueWarning `
+                            -BranchStates @($wizardState.BranchStates) `
+                            -Requirements $runtimeValueRequirements
+                    ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
                 }
                 Action = {
                     param($menuTarget)
@@ -319,6 +352,11 @@ function Invoke-GitHubBranchAwareSetup {
                                     -PromptGuidanceRef $ALM4DataverseRef `
                                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                     -HelpRef $ALM4DataverseRef
+                                if ($updatedDevConfiguration -and $initialConfiguration) {
+                                    $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                        -Source $initialConfiguration `
+                                        -Destination $updatedDevConfiguration
+                                }
                                 if ($null -eq $updatedDevConfiguration) {
                                     return $currentDevConfiguration
                                 }
@@ -493,6 +531,11 @@ function Invoke-GitHubBranchAwareSetup {
                                             -PromptGuidanceRef $ALM4DataverseRef `
                                             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                             -HelpRef $ALM4DataverseRef
+                                        if ($environmentConfiguration) {
+                                            $environmentConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                                -Source $environmentToEdit `
+                                                -Destination $environmentConfiguration
+                                        }
                                         if ($environmentConfiguration -and $environmentConfiguration.Credentials -and -not ($cachedCredentials | Where-Object { $_.ApplicationId -eq $environmentConfiguration.Credentials.ApplicationId -and $_.TenantId -eq $environmentConfiguration.Credentials.TenantId })) {
                                             $cachedCredentials += $environmentConfiguration.Credentials
                                         }
@@ -616,6 +659,11 @@ function Invoke-GitHubBranchAwareSetup {
                                     -PromptGuidanceRef $ALM4DataverseRef `
                                     -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                     -HelpRef $ALM4DataverseRef
+                                if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
+                                    $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                        -Source $existingBuildValidationEnvironment `
+                                        -Destination $buildValidationConfiguration
+                                }
                                 if ($null -eq $buildValidationConfiguration) {
                                     if ([bool]$mappingToEdit.BuildValidationEnabled) {
                                         return [pscustomobject]@{
@@ -649,6 +697,49 @@ function Invoke-GitHubBranchAwareSetup {
                                     BuildValidationEnvironmentConfiguration = $buildValidationConfiguration
                                     ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
                                 }
+                            } `
+                            -EditDataverseRuntimeValuesScriptBlock {
+                                param($allMappings, $mappingToEdit, $environmentKind, $environmentName)
+
+                                $environmentConfiguration = switch ($environmentKind) {
+                                    'Dev' { $mappingToEdit.DevEnvironmentConfiguration }
+                                    'BuildValidation' {
+                                        if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
+                                            $mappingToEdit.BuildValidationEnvironmentConfiguration
+                                        }
+                                        else {
+                                            $mappingToEdit.ExistingBuildValidationEnvironment
+                                        }
+                                    }
+                                    'Deployment' {
+                                        @($mappingToEdit.Environments | Where-Object { [string]$_.ShortName -ieq $environmentName } | Select-Object -First 1)
+                                    }
+                                    default { $null }
+                                }
+                                if ($environmentConfiguration -is [array]) {
+                                    $environmentConfiguration = $environmentConfiguration | Select-Object -First 1
+                                }
+                                if ($null -eq $environmentConfiguration) {
+                                    throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
+                                }
+
+                                $runtimeValueRequirements = @(
+                                    Get-OptionalObjectPropertyValue `
+                                        -InputObject $wizardState.SolutionResult `
+                                        -PropertyName 'RuntimeValueRequirements'
+                                )
+                                Initialize-GitHubDataverseRuntimeValueState `
+                                    -EnvironmentConfiguration $environmentConfiguration `
+                                    -Requirements $runtimeValueRequirements `
+                                    -Owner $RepoOwner `
+                                    -Repo $RepoName `
+                                    -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                                    -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                                Invoke-SetupDataverseRuntimeValueEditor `
+                                    -EnvironmentConfiguration $environmentConfiguration `
+                                    -Requirements $runtimeValueRequirements `
+                                    -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
+                                    -HelpRef $ALM4DataverseRef
                             }
                     })
 
@@ -1370,6 +1461,11 @@ function Invoke-GitHubBranchAwareSetup {
                         -BranchStates @($wizardState.BranchStates) `
                         -ProviderOptions $ProviderOptions `
                         -ConfigurationSettings $wizardState.ConfigurationSettings `
+                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(
+                                Get-OptionalObjectPropertyValue `
+                                    -InputObject $wizardState.SolutionResult `
+                                    -PropertyName 'RuntimeValueRequirements'
+                            )) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `

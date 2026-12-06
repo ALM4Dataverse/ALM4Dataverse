@@ -1081,9 +1081,11 @@ function Get-SetupBranchMenuItem {
     .DESCRIPTION
         Emits each configured branch followed by its DEV environment, BUILD validation
         and deployment targets, in that order, as indented menu entries with targets for
-        focused editing. A branch without DEV gets a selectable 'DEV: Not configured' row
-        that opens the enable step. Each branch ends with an Add a deployment environment
-        row, and the list ends with Add a branch mapping. ExistingDevEnvironment is
+        focused editing. Each configured environment can have a nested Dataverse values
+        item when selected solutions expose runtime-value requirements. A branch without
+        DEV gets a selectable 'DEV: Not configured' row that opens the enable step. Each
+        branch ends with an Add a deployment environment row, and the list ends with Add
+        a branch mapping. ExistingDevEnvironment is
         discovery metadata and is used only when a record omits
         DevEnvironmentConfiguration, so a saved decision to have no DEV environment is
         not shown as configured. Deployment targets keep configured order.
@@ -1091,10 +1093,41 @@ function Get-SetupBranchMenuItem {
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
-        [Parameter()][AllowNull()][object[]]$BranchStates
+        [Parameter()][AllowNull()][object[]]$BranchStates,
+        [Parameter()][AllowEmptyCollection()][object[]]$DataverseRuntimeValueRequirements = @()
     )
 
+    $getMissingRuntimeValueNameCommand = Get-SetupCommandBinding -Name Get-SetupMissingDataverseRuntimeValueName
+    $getOptionalObjectPropertyValueCommand = Get-SetupCommandBinding -Name Get-OptionalObjectPropertyValue
     $menuItems = @()
+    $addRuntimeValueMenuItem = {
+        param($EnvironmentConfiguration, $BranchName, $EnvironmentKind, $Requirements)
+        if ($null -eq $EnvironmentConfiguration -or @($Requirements).Count -eq 0) {
+            return $null
+        }
+
+        $missingNames = @(& $getMissingRuntimeValueNameCommand `
+                -EnvironmentConfiguration $EnvironmentConfiguration `
+                -Requirements $Requirements)
+        $label = if ($missingNames.Count -gt 0) {
+            "Environment variable and connection reference values: action needed ($($missingNames.Count) missing)"
+        }
+        else {
+            'Environment variable and connection reference values: configured'
+        }
+        return [pscustomobject]@{
+            Label = $label
+            Depth = 3
+            Icon = if ($missingNames.Count -gt 0) { 'warning' } else { 'runtimevalues' }
+            Target = [pscustomobject]@{
+                Kind = 'DataverseRuntimeValues'
+                BranchName = $BranchName
+                EnvironmentName = [string](& $getOptionalObjectPropertyValueCommand -InputObject $EnvironmentConfiguration -PropertyName 'ShortName')
+                EnvironmentKind = $EnvironmentKind
+            }
+        }
+    }.GetNewClosure()
+
     foreach ($branchState in @($BranchStates)) {
         if ($null -eq $branchState) {
             continue
@@ -1133,6 +1166,10 @@ function Get-SetupBranchMenuItem {
                     BranchName      = $branchName
                     EnvironmentName = $devName
                 }
+            }
+            $runtimeValueMenuItem = & $addRuntimeValueMenuItem $devEnvironment $branchName 'Dev' $DataverseRuntimeValueRequirements
+            if ($null -ne $runtimeValueMenuItem) {
+                $menuItems += $runtimeValueMenuItem
             }
         }
         else {
@@ -1178,6 +1215,10 @@ function Get-SetupBranchMenuItem {
                     EnvironmentName = $buildValidationName
                 }
             }
+            $runtimeValueMenuItem = & $addRuntimeValueMenuItem $buildValidationEnvironment $branchName 'BuildValidation' $DataverseRuntimeValueRequirements
+            if ($null -ne $runtimeValueMenuItem) {
+                $menuItems += $runtimeValueMenuItem
+            }
         }
         else {
             # An empty target name opens the BUILD editor's enable prompt rather than the environment editor.
@@ -1221,6 +1262,10 @@ function Get-SetupBranchMenuItem {
                     EnvironmentName = $environmentName
                 }
             }
+            $runtimeValueMenuItem = & $addRuntimeValueMenuItem $environment $branchName 'Deployment' $DataverseRuntimeValueRequirements
+            if ($null -ne $runtimeValueMenuItem) {
+                $menuItems += $runtimeValueMenuItem
+            }
         }
 
         $menuItems += [pscustomobject]@{
@@ -1244,6 +1289,285 @@ function Get-SetupBranchMenuItem {
     }
 
     return @($menuItems)
+}
+
+function Get-SetupDataverseRuntimeValueState {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter(Mandatory)][string]$RuntimeName
+    )
+
+    $values = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'DataverseRuntimeValues'
+    if ($values -isnot [System.Collections.IDictionary]) {
+        return $null
+    }
+
+    foreach ($key in $values.Keys) {
+        if ([string]$key -ieq $RuntimeName) {
+            return $values[$key]
+        }
+    }
+    return $null
+}
+
+function Update-SetupDataverseRuntimeValueState {
+    [CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'Low')]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter(Mandatory)][string]$RuntimeName,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value,
+        [Parameter()][bool]$IsConfigured,
+        [Parameter()][bool]$IsSensitive
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($RuntimeName, 'Update Dataverse runtime value state')) {
+        return
+    }
+
+    $values = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'DataverseRuntimeValues'
+    if ($values -isnot [System.Collections.IDictionary]) {
+        $values = @{}
+    }
+    $values[$RuntimeName] = [pscustomobject]@{
+        Value = $Value
+        IsConfigured = $IsConfigured
+        IsSensitive = $IsSensitive
+    }
+    $EnvironmentConfiguration | Add-Member -MemberType NoteProperty -Name 'DataverseRuntimeValues' -Value $values -Force
+}
+
+function Copy-SetupDataverseRuntimeValueState {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][object]$Source,
+        [Parameter(Mandatory)][object]$Destination
+    )
+
+    $sourceUrl = [string](Get-OptionalObjectPropertyValue -InputObject $Source -PropertyName 'Url')
+    $destinationUrl = [string](Get-OptionalObjectPropertyValue -InputObject $Destination -PropertyName 'Url')
+    $runtimeValues = Get-OptionalObjectPropertyValue -InputObject $Source -PropertyName 'DataverseRuntimeValues'
+    if (
+        $sourceUrl -ieq $destinationUrl -and
+        $runtimeValues -is [System.Collections.IDictionary]
+    ) {
+        $Destination | Add-Member -MemberType NoteProperty -Name 'DataverseRuntimeValues' -Value $runtimeValues -Force
+    }
+
+    return $Destination
+}
+
+function Get-SetupMissingDataverseRuntimeValueName {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @()
+    )
+
+    return [string[]]@(
+        foreach ($requirement in @($Requirements)) {
+            if ([bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'HasDefaultValue')) {
+                continue
+            }
+            $runtimeName = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RuntimeName')
+            if ([string]::IsNullOrWhiteSpace($runtimeName)) {
+                continue
+            }
+            $valueState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
+            if ($null -eq $valueState -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $valueState -PropertyName 'IsConfigured')) {
+                $runtimeName
+            }
+        }
+    )
+}
+
+function Get-SetupDataverseRuntimeValueWarning {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object[]]$BranchStates,
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @()
+    )
+
+    if (@($Requirements).Count -eq 0) {
+        return ''
+    }
+
+    $missingByEnvironment = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($environment in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates $BranchStates)) {
+        $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+        if ([string]::IsNullOrWhiteSpace($shortName)) {
+            continue
+        }
+        $missingNames = @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environment -Requirements $Requirements)
+        if ($missingNames.Count -gt 0 -and -not $missingByEnvironment.ContainsKey($shortName)) {
+            $missingByEnvironment.Add($shortName, $missingNames)
+        }
+    }
+
+    if ($missingByEnvironment.Count -eq 0) {
+        return ''
+    }
+
+    $summaries = @(
+        foreach ($entry in $missingByEnvironment.GetEnumerator() | Sort-Object Key) {
+            "$($entry.Key): $($entry.Value -join ', ')"
+        }
+    )
+    return "Required environment variable and connection reference values are missing from provider storage ($($summaries -join '; ')). Select each environment's values item to edit them."
+}
+
+function Get-SetupDataverseRuntimeValueWriteSet {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][object]$EnvironmentConfiguration)
+
+    $variables = @{}
+    $secretVariables = @{}
+    $values = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'DataverseRuntimeValues'
+    if ($values -is [System.Collections.IDictionary]) {
+        foreach ($runtimeName in $values.Keys) {
+            $state = $values[$runtimeName]
+            if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+                continue
+            }
+            $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
+            if ([bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')) {
+                if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) {
+                    $secretVariables[[string]$runtimeName] = [string]$value
+                }
+            }
+            elseif ($null -ne $value) {
+                $variables[[string]$runtimeName] = [string]$value
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Variables = $variables
+        SecretVariables = $secretVariables
+    }
+}
+
+function Get-SetupDataverseSecretVariableName {
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][AllowEmptyCollection()][object[]]$Requirements = @())
+
+    return [string[]]@(
+        @($Requirements |
+            Where-Object { [bool](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'IsSensitive') } |
+            ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RuntimeName') } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) |
+            Sort-Object -Unique
+    )
+}
+
+function Invoke-SetupDataverseRuntimeValueEditor {
+    <#
+    .SYNOPSIS
+        Edits selected solutions' values for one deployment environment.
+    .DESCRIPTION
+        Values remain in the provider's environment or variable group, not
+        alm-config.psd1. Existing sensitive values are represented only by presence
+        metadata and can be retained or replaced; their contents are never displayed.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @(),
+        [Parameter()][string]$HelpDocRelativePath = 'docs/setup/automated-setup.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    if (@($Requirements).Count -eq 0) {
+        Write-Host 'Select solutions first so setup can identify their Dataverse values.' -ForegroundColor Yellow
+        return
+    }
+
+    while ($true) {
+        $itemRequirements = @()
+        $items = @(
+            foreach ($requirement in @($Requirements)) {
+                $runtimeName = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RuntimeName')
+                if ([string]::IsNullOrWhiteSpace($runtimeName)) {
+                    continue
+                }
+                $itemRequirements += $requirement
+                $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
+                $status = if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+                    if ([bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')) { 'secret configured' } else { 'configured' }
+                }
+                else {
+                    'missing'
+                }
+                "$($requirement.Kind): $($requirement.DisplayName) ($runtimeName) - $status"
+            }
+        )
+        $items += 'Done'
+        $selection = Select-FromMenu `
+            -Title "Dataverse values for '$($EnvironmentConfiguration.ShortName)'" `
+            -Items $items `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PreserveExistingContent `
+            -PromptGuidanceLines @(
+                'Values are saved to this provider environment or variable group, never to alm-config.psd1.'
+                'Required values that are missing remain listed in the setup warning until configured.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection -or $selection -eq $items.Count - 1) {
+            return
+        }
+
+        $requirement = $itemRequirements[$selection]
+        $runtimeName = [string]$requirement.RuntimeName
+        $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
+        $isSensitive = [bool]$requirement.IsSensitive
+        $currentValue = [string](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value')
+
+        if ($isSensitive) {
+            if ($null -ne $state -and [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
+                $replaceSecret = Read-YesNo `
+                    -Prompt "Replace the configured secret for '$($requirement.DisplayName)'?" `
+                    -DefaultNo `
+                    -PromptGuidanceLines @('The existing secret cannot be displayed. Choose No to keep it unchanged.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if (-not $replaceSecret) {
+                    continue
+                }
+            }
+            $value = Read-SecretText `
+                -Prompt "Enter the sensitive value for '$($requirement.DisplayName)'" `
+                -PromptGuidanceLines @('This value is masked and saved as a provider secret.') `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName -Value $value -IsConfigured:$true -IsSensitive:$true
+        }
+        else {
+            $value = Read-TextWithDefault `
+                -Prompt "Value for '$($requirement.DisplayName)' ($runtimeName)" `
+                -DefaultValue $currentValue `
+                -AllowEmpty `
+                -PromptGuidanceLines @('Enter the value for this target environment. Leave empty only when the solution default is suitable.') `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            if ($null -eq $value) {
+                Request-SetupWizardBack
+            }
+            Update-SetupDataverseRuntimeValueState `
+                -EnvironmentConfiguration $EnvironmentConfiguration `
+                -RuntimeName $runtimeName `
+                -Value $value `
+                -IsConfigured:(-not [string]::IsNullOrWhiteSpace($value)) `
+                -IsSensitive:$false
+        }
+    }
 }
 
 function Get-SetupSinglePublishPlanSummary {

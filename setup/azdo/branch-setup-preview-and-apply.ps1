@@ -152,6 +152,19 @@ function Set-AzDoEnvironmentConfiguration {
         -Variables $variables `
         -RequireDeploymentApproval (-not $isDevelopmentEnvironment -and -not $isBuildValidationEnvironment)
 
+    $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $EnvironmentConfiguration
+    if ($runtimeValueWriteSet.Variables.Count -gt 0 -or $runtimeValueWriteSet.SecretVariables.Count -gt 0) {
+        $updatedVariableGroup = Update-AzDoVariableGroup `
+            -ProjectName $ProjectName `
+            -GroupName $groupName `
+            -Variables $runtimeValueWriteSet.Variables `
+            -SecretVariables $runtimeValueWriteSet.SecretVariables `
+            -Confirm:$false
+        if ($null -eq $updatedVariableGroup) {
+            throw "Could not save Dataverse runtime values to variable group '$groupName'."
+        }
+    }
+
     if ($varGroup -and $varGroup.id) {
         foreach ($pipeline in $authorizedPipelines) {
             Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'variablegroup' -ResourceId $varGroup.id -PipelineId $pipeline.id
@@ -200,6 +213,9 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+            Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
+        ))
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -237,6 +253,7 @@ function Get-AzDoSetupArtifactsPreview {
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
+            -DataverseRuntimeSecretNames $dataverseRuntimeSecretNames `
             -SetupSettings $settings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
@@ -380,6 +397,9 @@ function Invoke-AzDoBranchAwareSetupApply {
             DeploymentEnvironments = @($_.DeploymentEnvironments)
         }
     })
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
+        ))
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -407,6 +427,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -BuildValidationEnabled $buildValidationEnabled `
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
+                -DataverseRuntimeSecretNames $dataverseRuntimeSecretNames `
                 -SetupSettings $setupSettings `
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `
