@@ -1336,6 +1336,7 @@ function Invoke-GitHubBranchAwareSetup {
                         $wizardState.UseImmutableWifSubjectChosen = $true
                     }
 
+                    $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
                     $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
                     $advancedSteps = @(
                         [pscustomobject]@{
@@ -1343,7 +1344,7 @@ function Invoke-GitHubBranchAwareSetup {
                             IsComplete = $true
                             IsOptional = $true
                             Summary = {
-                                Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
+                                & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
                             }.GetNewClosure()
                             Action = {
                                 $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `

@@ -119,6 +119,12 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
         Mock Invoke-SetupWizard {
+            if ($ReturnToCaller -and $script:captureRunnerConfigurationSummary) {
+                $runnerStep = $Steps | Where-Object Name -eq 'Configure job runners' | Select-Object -First 1
+                if ($runnerStep) {
+                    $script:runnerConfigurationSummary = & $runnerStep.Summary
+                }
+            }
             if ($null -eq $script:allSetupWizardSteps) {
                 $script:allSetupWizardSteps = @($Steps | ForEach-Object { $_.Name })
             }
@@ -317,6 +323,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardStepSubItems = @{}
         $script:setupWizardStepSummary = @{}
         $script:allSetupWizardSteps = $null
+        $script:captureRunnerConfigurationSummary = $false
+        $script:runnerConfigurationSummary = $null
         $script:dataEditorChanged = $false
         $script:dataJobSettingsChanged = $false
         $script:assetsAndHooksEditorChanged = $false
@@ -923,6 +931,14 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardStepSummary['Advanced'] | Should -Match 'runtime dependencies'
         $script:setupWizardStepSummary['Advanced'] | Should -Match 'Bicep/Terraform modules'
         $script:setupWizardStepByName['Advanced'].IsOptional | Should -BeTrue
+    }
+
+    It 'evaluates the runner configuration summary inside the Advanced submenu' {
+        $script:captureRunnerConfigurationSummary = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $script:runnerConfigurationSummary | Should -Not -BeNullOrEmpty
     }
 
     It 'preserves committed runtime dependencies when the editor is unchanged' {
