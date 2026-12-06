@@ -239,6 +239,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'github-shared-workflow-repository-existing'
+            Provider = 'github'
+            ExpectedText = 'Use current shared workflow repository: example-org/ALM4Dataverse'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'azdo-apply-changes'
             Provider = 'azdo'
             ExpectedText = 'Apply changes - Ready'
@@ -2405,6 +2412,22 @@ switch ($scene) {
             ) `
             -PromptGuidanceLines @(
                 'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.'
+                'Enterprise teams should use a fork they control for change control and release management.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'github-shared-workflow-repository-existing' {
+        Select-FromMenu `
+            -Title 'Select shared workflow repository' `
+            -Items @(
+                'Use current shared workflow repository: example-org/ALM4Dataverse'
+                'Use the shared ALM4Dataverse repository directly: ALM4Dataverse/ALM4Dataverse'
+                'Create a new repository'
+                'Use existing repository: example-org/alm-templates'
+            ) `
+            -PromptGuidanceLines @(
+                'Your configured repository remains the first choice.'
                 'Enterprise teams should use a fork they control for change control and release management.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `

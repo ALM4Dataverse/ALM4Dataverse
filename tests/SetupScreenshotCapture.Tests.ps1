@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 164
+        $scenes.Count | Should -Be 165
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -112,6 +112,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'github-authentication'
         $scenes.Name | Should -Contain 'github-application-repository'
         $scenes.Name | Should -Contain 'github-shared-workflow-repository'
+        $scenes.Name | Should -Contain 'github-shared-workflow-repository-existing'
         $scenes.Name | Should -Contain 'solutions-configuration'
         $scenes.Name | Should -Contain 'github-oidc-identity'
         $scenes.Name | Should -Contain 'github-advanced-settings'
@@ -168,6 +169,8 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be 'Unavailable:'
         ($scenes | Where-Object Name -eq 'github-shared-workflow-repository').ExpectedText |
             Should -Be 'Use the shared ALM4Dataverse repository directly: ALM4Dataverse/ALM4Dataverse'
+        ($scenes | Where-Object Name -eq 'github-shared-workflow-repository-existing').ExpectedText |
+            Should -Be 'Use current shared workflow repository: example-org/ALM4Dataverse'
         ($scenes | Where-Object Name -eq 'setup-mode-choice').ExpectedText |
             Should -Be 'Configure an existing repository'
         ($scenes | Where-Object Name -eq 'azdo-project-selection').ExpectedText |
@@ -603,7 +606,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 164
+        $listedScenes.Count | Should -Be 165
         $listedScenes | Should -Contain 'branch-mapping'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
@@ -628,6 +631,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'github-authentication'
         $listedScenes | Should -Contain 'github-application-repository'
         $listedScenes | Should -Contain 'github-shared-workflow-repository'
+        $listedScenes | Should -Contain 'github-shared-workflow-repository-existing'
         $listedScenes | Should -Contain 'solutions-dev-environment'
         $listedScenes | Should -Contain 'solutions-add-solution'
         $listedScenes | Should -Contain 'github-solutions-discovery-branch'
