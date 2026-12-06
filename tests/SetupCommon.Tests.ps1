@@ -1854,6 +1854,30 @@ Describe 'Setup selector state transitions' {
         $writeSet.Variables.Count | Should -Be 0
     }
 
+    It 'schedules unconfigured sensitive runtime values for provider deletion' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'plaintext-value'
+                    IsConfigured = $false
+                    IsSensitive = $true
+                }
+            }
+        }
+        $requirements = @([pscustomobject]@{
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                IsSensitive = $true
+            })
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements $requirements
+
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.SecretVariables.Count | Should -Be 0
+        $writeSet.SensitiveVariableNames | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+    }
+
     It 'excludes values for deselected solutions and schedules provider cleanup' {
         $environment = [pscustomobject]@{
             DataverseRuntimeValues = @{

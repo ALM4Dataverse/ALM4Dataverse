@@ -1481,9 +1481,7 @@ function Get-SetupDataverseRuntimeValueWriteSet {
                 continue
             }
             if (-not $isConfigured) {
-                if (-not $isSensitive) {
-                    $variablesToDelete += $runtimeNameString
-                }
+                $variablesToDelete += $runtimeNameString
                 continue
             }
             $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
