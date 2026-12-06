@@ -511,8 +511,6 @@ function Get-AzDoSetupResourceChange {
                 })
         }
         $versionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'VersionUpdatedDuringSetup')
-        $updateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStatus')
-        $updateStrategy = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStrategy')
         if ($versionUpdatedDuringSetup) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Already applied'
@@ -594,7 +592,10 @@ function Get-AzDoSetupResourceChange {
         foreach ($environment in @($branchState.DeploymentEnvironments)) {
             $existingDeploymentEnvironment = @(
                 (Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDeploymentEnvironments') |
-                    Where-Object { [string]$_.ShortName -ieq [string]$environment.ShortName }
+                    Where-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') -ieq
+                        [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+                    }
             ) | Select-Object -First 1
             if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
                 $environmentTargets.Add([pscustomobject]@{
@@ -636,8 +637,8 @@ function Get-AzDoSetupResourceChange {
             }
         }
         $credentialsChanged = Test-SetupEnvironmentCredentialsChanged `
-            -Credentials $credentials `
-            -ExistingCredentials (Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials')
+            -SelectedAuthConfig $credentials `
+            -ExistingAuthConfig (Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials')
         if ($credentialsChanged -and -not $isExistingServiceConnection) {
             $connectionDetails = "Create or reconcile the Power Platform service connection using $authType authentication."
             if ($authType -eq 'Secret') {

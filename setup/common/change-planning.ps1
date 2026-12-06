@@ -116,36 +116,36 @@ function Test-SetupEnvironmentConfigurationChanged {
     }
 
     return Test-SetupEnvironmentCredentialsChanged `
-        -Credentials (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials') `
-        -ExistingCredentials (Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials')
+        -SelectedAuthConfig (Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials') `
+        -ExistingAuthConfig (Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials')
 }
 
 function Test-SetupEnvironmentCredentialsChanged {
     [CmdletBinding()]
     [OutputType([bool])]
     param(
-        [Parameter()][AllowNull()][object]$Credentials,
-        [Parameter()][AllowNull()][object]$ExistingCredentials
+        [Parameter()][AllowNull()][object]$SelectedAuthConfig,
+        [Parameter()][AllowNull()][object]$ExistingAuthConfig
     )
 
-    if ($null -eq $Credentials -or $null -eq $ExistingCredentials) {
-        return ($null -ne $Credentials) -or ($null -ne $ExistingCredentials)
+    if ($null -eq $SelectedAuthConfig -or $null -eq $ExistingAuthConfig) {
+        return ($null -ne $SelectedAuthConfig) -or ($null -ne $ExistingAuthConfig)
     }
 
     foreach ($propertyName in @('ApplicationId', 'TenantId', 'AuthType', 'IsExistingServiceConnection')) {
-        $selectedValue = [string](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName $propertyName)
-        $existingValue = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCredentials -PropertyName $propertyName)
+        $selectedValue = [string](Get-OptionalObjectPropertyValue -InputObject $SelectedAuthConfig -PropertyName $propertyName)
+        $existingValue = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingAuthConfig -PropertyName $propertyName)
         if (-not [string]::Equals($selectedValue, $existingValue, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
     }
 
-    $selectedSecret = [string](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName 'ClientSecret')
-    $existingSecret = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingCredentials -PropertyName 'ClientSecret')
+    $selectedSecret = [string](Get-OptionalObjectPropertyValue -InputObject $SelectedAuthConfig -PropertyName 'ClientSecret')
+    $existingSecret = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingAuthConfig -PropertyName 'ClientSecret')
     return (
         (-not [string]::IsNullOrWhiteSpace($selectedSecret) -and
             -not [string]::Equals($selectedSecret, $existingSecret, [System.StringComparison]::Ordinal)) -or
-        [bool](Get-OptionalObjectPropertyValue -InputObject $Credentials -PropertyName 'RotateSecret')
+        [bool](Get-OptionalObjectPropertyValue -InputObject $SelectedAuthConfig -PropertyName 'RotateSecret')
     )
 }
 

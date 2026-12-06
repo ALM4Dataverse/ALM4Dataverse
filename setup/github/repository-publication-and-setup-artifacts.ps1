@@ -1057,7 +1057,10 @@ function Get-GitHubSetupResourceChange {
         foreach ($environment in @($branchState.DeploymentEnvironments)) {
             $existingDeploymentEnvironment = @(
                 (Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDeploymentEnvironments') |
-                    Where-Object { [string]$_.ShortName -ieq [string]$environment.ShortName }
+                    Where-Object {
+                        [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') -ieq
+                        [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+                    }
             ) | Select-Object -First 1
             if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
                 $environmentTargets.Add([pscustomobject]@{
