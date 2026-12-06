@@ -78,7 +78,7 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'defines all documented setup scenes and waits for visible content' {
         $scenes = @(Get-CaptureScene)
 
-        $scenes.Count | Should -Be 165
+        $scenes.Count | Should -Be 167
         @($scenes.Name | Sort-Object -Unique).Count | Should -Be $scenes.Count
         $scenes.Name | Should -Contain 'azdo-setup-mode-choice'
         $scenes.Name | Should -Contain 'azdo-branch-strategy'
@@ -95,6 +95,8 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'azdo-deployment-environment-plan'
         $scenes.Name | Should -Contain 'scheduled-analysis-opt-in'
         $scenes.Name | Should -Contain 'environment-detail-menu'
+        $scenes.Name | Should -Contain 'dataverse-runtime-values-menu'
+        $scenes.Name | Should -Contain 'dataverse-runtime-values-editor'
         $scenes.Name | Should -Contain 'github-menu-new-repository'
         $scenes.Name | Should -Contain 'github-menu-existing-repository'
         $scenes.Name | Should -Contain 'github-menu-unavailable-shared-repository'
@@ -606,8 +608,10 @@ Describe 'Setup screenshot capture infrastructure' {
     It 'runs scene listing without installing or loading the capture runtime' {
         $listedScenes = @(& (Join-Path $repositoryRoot 'tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1') -ListScenes)
 
-        $listedScenes.Count | Should -Be 165
+        $listedScenes.Count | Should -Be 167
         $listedScenes | Should -Contain 'branch-mapping'
+        $listedScenes | Should -Contain 'dataverse-runtime-values-menu'
+        $listedScenes | Should -Contain 'dataverse-runtime-values-editor'
         $listedScenes | Should -Contain 'environment-detail-menu'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
         $listedScenes | Should -Contain 'setup-mode-choice'

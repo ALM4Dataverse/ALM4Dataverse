@@ -524,22 +524,41 @@ function Get-AzDoCallerSecretVariableBlock {
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)][string]$Path)
-
-    if (-not (Test-Path -LiteralPath $Path)) { return '' }
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter()][AllowEmptyCollection()][string[]]$RequiredSecretVariableNames = @()
+    )
 
     $secretVariableLines = [System.Collections.Generic.List[string]]::new()
+    $secretVariableNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $inSecretVariables = $false
-    foreach ($existingLine in @(Get-Content -LiteralPath $Path)) {
+    $existingLines = if (Test-Path -LiteralPath $Path) { @(Get-Content -LiteralPath $Path) } else { @() }
+    foreach ($existingLine in $existingLines) {
         if ($existingLine -match '^\s{4}secretVariables:') {
             $inSecretVariables = $true
             $secretVariableLines.Add($existingLine)
         }
         elseif ($inSecretVariables -and ($existingLine -match '^\s{5,}\S' -or $existingLine -match '^\s{4}-\s')) {
             $secretVariableLines.Add($existingLine)
+            if ($existingLine -match '^\s*-\s*(?:''(?<singleQuoted>[A-Za-z_][A-Za-z0-9_]*)''|"(?<doubleQuoted>[A-Za-z_][A-Za-z0-9_]*)"|(?<unquoted>[A-Za-z_][A-Za-z0-9_]*))\s*$') {
+                $name = if ($Matches['singleQuoted']) { $Matches['singleQuoted'] } elseif ($Matches['doubleQuoted']) { $Matches['doubleQuoted'] } else { $Matches['unquoted'] }
+                [void]$secretVariableNames.Add($name)
+            }
         }
         else {
             $inSecretVariables = $false
+        }
+    }
+
+    foreach ($secretName in @($RequiredSecretVariableNames | Sort-Object -Unique)) {
+        if ($secretName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            throw "Secret variable name '$secretName' cannot be exposed to an Azure DevOps pipeline."
+        }
+        if ($secretVariableNames.Add($secretName)) {
+            if ($secretVariableLines.Count -eq 0) {
+                $secretVariableLines.Add('    secretVariables:')
+            }
+            $secretVariableLines.Add("      - '$secretName'")
         }
     }
 

@@ -161,7 +161,13 @@ function Get-DataverseSolutionsSelection {
 
         if ($selectedSolutions.Count -eq 0) {
             Write-Host "No solutions selected." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
+            return [pscustomobject]@{
+                Solutions = @()
+                SolutionRecords = @()
+                RuntimeValueRequirements = @()
+                EnvironmentUrl = $devEnvUrl
+                EnvironmentFriendlyName = $selectedEnv.FriendlyName
+            }
         }
 
         Write-Host "Final selection:"
@@ -169,13 +175,23 @@ function Get-DataverseSolutionsSelection {
             Write-Host "  - $(Get-SetupSolutionLabel -Solution $sol)"
         }
 
+        $runtimeValueRequirements = @(Get-SetupDataverseRuntimeValueRequirement `
+                -Connection $connection `
+                -SolutionRecords $selectedSolutions)
+
         # Convert to the format needed for alm-config.psd1, retaining settings the
         # action menu edited and the transient IDs used by component discovery.
         $configSolutions = @(ConvertTo-SetupSolutionConfigEntry `
                 -SelectedSolutions $selectedSolutions `
                 -ExistingSolutions @($solutionSettings.Values))
 
-        return [pscustomobject]@{ Solutions = $configSolutions; SolutionRecords = @($selectedSolutions); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName }
+        return [pscustomobject]@{
+            Solutions = $configSolutions
+            SolutionRecords = @($selectedSolutions)
+            RuntimeValueRequirements = $runtimeValueRequirements
+            EnvironmentUrl = $devEnvUrl
+            EnvironmentFriendlyName = $selectedEnv.FriendlyName
+        }
 
     }
     catch {
@@ -283,9 +299,9 @@ function Update-AzDoBuildPipelineInWorkingTree {
     branch to its validation environment; BuildEnvironmentName remains a compatibility
     input when no map is supplied. This is a whole-file replacement, not a merge of
     custom YAML, except that an existing template-level secretVariables parameter block
-    is carried over unchanged. The generated file starts with a notice that direct
-    edits are unsupported, points at alm-config.psd1 plus setup, and passes the current
-    shared template version.
+    is preserved and merged with selected solutions' sensitive runtime-value names.
+    The generated file starts with a notice that direct edits are unsupported, points
+    at alm-config.psd1 plus setup, and passes the current shared template version.
     WhatIf skips the write.
     #>
         [CmdletBinding(SupportsShouldProcess = $true)]
@@ -296,7 +312,8 @@ function Update-AzDoBuildPipelineInWorkingTree {
                 [Parameter()][string]$SharedRepositoryRef = 'main',
                 [Parameter(Mandatory)][AllowEmptyString()][string]$BuildEnvironmentName,
                 [Parameter(Mandatory)][bool]$UseAlm4DataverseExtension,
-                [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{}
+                [Parameter()][System.Collections.IDictionary]$BuildValidationEnvironments = @{},
+                [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
         )
 
         if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps BUILD pipeline')) { return $false }
@@ -310,7 +327,9 @@ function Update-AzDoBuildPipelineInWorkingTree {
         $validationEnvironmentsJson = ConvertTo-Json -InputObject $BuildValidationEnvironments -Depth 5 -Compress
         $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope build -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
-        $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $buildPipelinePath
+        $secretVariableBlock = Get-AzDoCallerSecretVariableBlock `
+            -Path $buildPipelinePath `
+            -RequiredSecretVariableNames $DataverseRuntimeSecretNames
         if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
 
         $newContent = @"
@@ -354,9 +373,10 @@ function Update-AzDoExportPipelineInWorkingTree {
     .NOTES
     Creates the file when the repository has no existing EXPORT caller. This is a
     whole-file replacement, not a merge of custom YAML, except that an existing
-    template-level secretVariables parameter block is carried over unchanged. The
-    generated file starts with a notice that direct edits are unsupported, points at
-    alm-config.psd1 plus setup, and passes the current shared template version.
+    template-level secretVariables parameter block is preserved and merged with
+    selected solutions' sensitive runtime-value names. The generated file starts with
+    a notice that direct edits are unsupported, points at alm-config.psd1 plus setup,
+    and passes the current shared template version.
     WhatIf skips the write.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
@@ -365,7 +385,8 @@ function Update-AzDoExportPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
-        [Parameter()][bool]$UseAlm4DataverseExtension = $true
+        [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps EXPORT pipeline')) { return $false }
@@ -377,7 +398,9 @@ function Update-AzDoExportPipelineInWorkingTree {
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
-    $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $exportPipelinePath
+    $secretVariableBlock = Get-AzDoCallerSecretVariableBlock `
+        -Path $exportPipelinePath `
+        -RequiredSecretVariableNames $DataverseRuntimeSecretNames
     if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
 
     $newContent = @"
@@ -429,9 +452,10 @@ function Update-AzDoImportPipelineInWorkingTree {
     .NOTES
     Creates the file when the repository has no existing IMPORT caller. This is a
     whole-file replacement, not a merge of custom YAML, except that an existing
-    template-level secretVariables parameter block is carried over unchanged. The
-    generated file starts with a notice that direct edits are unsupported, points at
-    alm-config.psd1 plus setup, and passes the current shared template version.
+    template-level secretVariables parameter block is preserved and merged with
+    selected solutions' sensitive runtime-value names. The generated file starts with
+    a notice that direct edits are unsupported, points at alm-config.psd1 plus setup,
+    and passes the current shared template version.
     WhatIf skips the write.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
@@ -440,7 +464,8 @@ function Update-AzDoImportPipelineInWorkingTree {
         [Parameter(Mandatory)][string]$RepoRoot,
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][string]$SharedRepositoryRef = 'main',
-        [Parameter()][bool]$UseAlm4DataverseExtension = $true
+        [Parameter()][bool]$UseAlm4DataverseExtension = $true,
+        [Parameter()][AllowEmptyCollection()][string[]]$DataverseRuntimeSecretNames = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess($RepoRoot, 'Update Azure DevOps IMPORT pipeline')) { return $false }
@@ -452,7 +477,9 @@ function Update-AzDoImportPipelineInWorkingTree {
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope import -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
-    $secretVariableBlock = Get-AzDoCallerSecretVariableBlock -Path $importPipelinePath
+    $secretVariableBlock = Get-AzDoCallerSecretVariableBlock `
+        -Path $importPipelinePath `
+        -RequiredSecretVariableNames $DataverseRuntimeSecretNames
     if ($secretVariableBlock) { $secretVariableBlock = [Environment]::NewLine + $secretVariableBlock }
 
     $newContent = @"

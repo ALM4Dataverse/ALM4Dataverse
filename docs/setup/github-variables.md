@@ -4,6 +4,8 @@ Use this checklist when adding or changing a development, validation, or deploym
 environment. The [GitHub secrets and variables reference](../config/github-secrets.md)
 contains the complete names, formats, aliases, precedence, and OIDC subjects.
 For initial installation, start with [GitHub setup](automated-setup.md).
+To enter or edit selected solutions' Dataverse values in guided setup, see
+[Dataverse environment values](dataverse-runtime-values.md).
 
 ## 1. Choose The Environment Name
 

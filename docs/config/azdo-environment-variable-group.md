@@ -41,6 +41,9 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. |
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
 
+Guided setup can discover these requirements from selected solutions and manage the
+values per environment. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
+
 > [!IMPORTANT]
 > The service account is **not** the service principal/application user used for
 > authentication. It needs appropriate licenses, roles, and connection access for the

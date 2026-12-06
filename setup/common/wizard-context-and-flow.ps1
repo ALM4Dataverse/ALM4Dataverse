@@ -616,16 +616,24 @@ function Invoke-SetupWizard {
                         $summaryText = if ($completedSteps[$stepIndex]) { 'Complete' } else { 'Not configured' }
                     }
 
-                    $warningText = ''
+                    $warningTexts = @()
                     if ($stepProperties -contains 'Warning' -and $Steps[$stepIndex].Warning) {
                         $warningValue = $Steps[$stepIndex].Warning
                         if ($warningValue -is [scriptblock]) {
                             $warningValue = & $warningValue
                         }
-                        $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
+                        $warningTexts = @(
+                            foreach ($warningItem in @($warningValue)) {
+                                $normalizedWarning = ([string]$warningItem -replace '\s+', ' ').Trim()
+                                if (-not [string]::IsNullOrWhiteSpace($normalizedWarning)) {
+                                    $normalizedWarning
+                                }
+                            }
+                        )
                     }
-                    if (-not [string]::IsNullOrWhiteSpace($warningText)) {
-                        $warningNotices += $warningText
+                    $warningText = $warningTexts -join ' '
+                    if ($warningTexts.Count -gt 0) {
+                        $warningNotices += $warningTexts
                     }
                     $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
                     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($isOptionalStep) { '' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }

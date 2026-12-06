@@ -31,6 +31,83 @@ Describe 'Component mapping discovery and repository browser' {
         Mock Wait-ForUserAcknowledgement {}
     }
 
+    It 'discovers selected solutions connection references and environment variable requirements' {
+        $script:runtimeValueDataverseCalls = [System.Collections.Generic.List[object]]::new()
+        Mock Get-DataverseRecord {
+            $script:runtimeValueDataverseCalls.Add([pscustomobject]@{
+                    TableName = $TableName
+                    FilterValues = $FilterValues
+                    Columns = $Columns
+                })
+            switch ($TableName) {
+                'solutioncomponent' {
+                    if ($FilterValues.solutionid -eq 'solution-one') {
+                        return @(
+                            [pscustomobject]@{ componenttype = 371; objectid = 'connection-id' }
+                            [pscustomobject]@{ componenttype = 380; objectid = 'secret-definition-id' }
+                            [pscustomobject]@{ componenttype = 380; objectid = 'default-definition-id' }
+                            [pscustomobject]@{ componenttype = 381; objectid = 'value-id' }
+                        )
+                    }
+                    return @(
+                        [pscustomobject]@{ componenttype = 371; objectid = 'connection-id' }
+                        [pscustomobject]@{ componenttype = 380; objectid = 'secret-definition-id' }
+                    )
+                }
+                'connectionreference' {
+                    return [pscustomobject]@{
+                        connectionreferenceid = 'connection-id'
+                        connectionreferencelogicalname = 'contoso_sharedsharepointonline'
+                        connectionreferencedisplayname = 'SharePoint'
+                    }
+                }
+                'environmentvariabledefinition' {
+                    if ($FilterValues.environmentvariabledefinitionid -eq 'secret-definition-id') {
+                        return [pscustomobject]@{
+                            environmentvariabledefinitionid = 'secret-definition-id'
+                            schemaname = 'contoso_APIKey'
+                            displayname = 'API key'
+                            defaultvalue = ''
+                            type = 100000005
+                        }
+                    }
+                    return [pscustomobject]@{
+                        environmentvariabledefinitionid = 'default-definition-id'
+                        schemaname = 'contoso_APIEndpoint'
+                        displayname = 'API endpoint'
+                        defaultvalue = 'https://api.example.invalid'
+                        type = 100000000
+                    }
+                }
+            }
+        }
+
+        $requirements = @(Get-SetupDataverseRuntimeValueRequirement `
+                -Connection ([pscustomobject]@{ Url = 'https://dev.example.invalid' }) `
+                -SolutionRecords @(
+                    [pscustomobject]@{ solutionid = 'solution-one' }
+                    [pscustomobject]@{ solutionid = 'solution-two' }
+                ))
+
+        $requirements.Count | Should -Be 3
+        $connectionReference = $requirements | Where-Object RuntimeName -eq 'DataverseConnRef_contoso_sharedsharepointonline'
+        $connectionReference.DisplayName | Should -Be 'SharePoint'
+        $connectionReference.IsSensitive | Should -BeFalse
+        $connectionReference.HasDefaultValue | Should -BeFalse
+        $secretVariable = $requirements | Where-Object RuntimeName -eq 'DataverseEnvVar_contoso_APIKey'
+        $secretVariable.DisplayName | Should -Be 'API key'
+        $secretVariable.IsSensitive | Should -BeTrue
+        $secretVariable.HasDefaultValue | Should -BeFalse
+        $defaultVariable = $requirements | Where-Object RuntimeName -eq 'DataverseEnvVar_contoso_APIEndpoint'
+        $defaultVariable.IsSensitive | Should -BeFalse
+        $defaultVariable.HasDefaultValue | Should -BeTrue
+        @($script:runtimeValueDataverseCalls.TableName) | Should -Not -Contain 'environmentvariablevalue'
+        Should -Invoke Get-DataverseRecord -Times 2 -Exactly -ParameterFilter {
+            $TableName -eq 'connectionreference' -and
+            $Columns -contains 'connectionreferencedisplayname'
+        }
+    }
+
     It 'normalizes repository-relative paths and rejects traversal' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path (Join-Path $root 'plugins') -Force | Out-Null

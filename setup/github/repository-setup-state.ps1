@@ -442,6 +442,71 @@ function Get-GitHubActionsVariableValue {
     return $null
 }
 
+function Initialize-GitHubDataverseRuntimeValueState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @(),
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter()][bool]$UseGitHubEnvironments = $true,
+        [Parameter()][bool]$UseRepositoryVariablePrefix = $true
+    )
+
+    foreach ($requirement in @($Requirements)) {
+        $runtimeName = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RuntimeName')
+        if ([string]::IsNullOrWhiteSpace($runtimeName)) {
+            continue
+        }
+        $existingState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName
+        if ($null -ne $existingState) {
+            continue
+        }
+
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')) {
+            $isConfigured = Test-GitHubActionSecretExistence `
+                -Owner $Owner `
+                -Repo $Repo `
+                -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
+                -SecretName $runtimeName
+            Update-SetupDataverseRuntimeValueState `
+                -EnvironmentConfiguration $EnvironmentConfiguration `
+                -RuntimeName $runtimeName `
+                -IsConfigured:$isConfigured `
+                -IsSensitive:$true
+            continue
+        }
+
+        $environmentPrefixedVariableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName ([string]$EnvironmentConfiguration.ShortName))$runtimeName"
+        $variableName = if ($UseRepositoryVariablePrefix) { $environmentPrefixedVariableName } else { $runtimeName }
+        $environmentName = [string]$EnvironmentConfiguration.ShortName
+        if (-not $UseGitHubEnvironments) {
+            $environmentName = ''
+        }
+        $value = Get-GitHubActionsVariableValue `
+            -Owner $Owner `
+            -Repo $Repo `
+            -VariableName $variableName `
+            -EnvironmentName $environmentName
+        if (
+            [string]::IsNullOrWhiteSpace([string]$value) -and
+            -not $UseGitHubEnvironments -and
+            -not $UseRepositoryVariablePrefix
+        ) {
+            $value = Get-GitHubActionsVariableValue `
+                -Owner $Owner `
+                -Repo $Repo `
+                -VariableName $environmentPrefixedVariableName
+        }
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $EnvironmentConfiguration `
+            -RuntimeName $runtimeName `
+            -Value $value `
+            -IsConfigured:(-not [string]::IsNullOrWhiteSpace([string]$value)) `
+            -IsSensitive:$false
+    }
+}
+
 function Test-GitHubActionSecretExistence {
     # Query metadata only: GitHub cannot return a secret's value. A blank environment
     # selects repository scope; not-found is false while other API failures propagate.

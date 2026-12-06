@@ -108,6 +108,9 @@ function Select-BranchEnvironmentMapping {
         with BUILD-validation settings for the current branch. A focused edit also
         receives the target environment name as a third argument; a null result from
         that edit leaves the current settings unchanged.
+    .PARAMETER EditDataverseRuntimeValuesScriptBlock
+        Receives the mapping array, current mapping, environment kind, and environment
+        name when a main-menu Dataverse-values subitem is selected.
     .PARAMETER InitialEditTarget
         Opens a branch editor or one of its environment editors directly before returning
         the updated mappings.
@@ -146,6 +149,7 @@ function Select-BranchEnvironmentMapping {
         [Parameter()][scriptblock]$EditDevEnvironmentScriptBlock,
         [Parameter()][scriptblock]$EditDeploymentEnvironmentsScriptBlock,
         [Parameter()][scriptblock]$EditBuildValidationScriptBlock,
+        [Parameter()][scriptblock]$EditDataverseRuntimeValuesScriptBlock,
         [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
@@ -253,6 +257,7 @@ function Select-BranchEnvironmentMapping {
     $focusedBranchIndex = -1
     $focusedEditAction = ''
     $focusedEnvironmentName = ''
+    $focusedEnvironmentKind = ''
     $focusedDeploymentMode = ''
     $targetKind = ''
     if ($null -ne $InitialEditTarget) {
@@ -260,6 +265,7 @@ function Select-BranchEnvironmentMapping {
         if ($targetKind -ne 'AddBranch') {
             $targetBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'BranchName')
             $focusedEnvironmentName = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'EnvironmentName')
+            $focusedEnvironmentKind = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'EnvironmentKind')
             for ($branchIndex = 0; $branchIndex -lt $branchMappings.Count; $branchIndex++) {
                 if ([string]$branchMappings[$branchIndex].BranchName -ieq $targetBranchName) {
                     $focusedBranchIndex = $branchIndex
@@ -277,6 +283,7 @@ function Select-BranchEnvironmentMapping {
                 'DeploymentEnvironment' { 'Edit deployment environments' }
                 'AddDeploymentEnvironment' { 'Edit deployment environments' }
                 'BuildValidation' { 'Edit BUILD validation' }
+                'DataverseRuntimeValues' { 'Edit Dataverse runtime values' }
                 default { throw "Unsupported branch configuration target '$targetKind'." }
             }
             if ($targetKind -eq 'AddDeploymentEnvironment') {
@@ -423,6 +430,9 @@ function Select-BranchEnvironmentMapping {
                         $mappingMenuItems += 'Disable BUILD validation'
                     }
                 }
+                if ($EditDataverseRuntimeValuesScriptBlock -and $targetKind -eq 'DataverseRuntimeValues') {
+                    $mappingMenuItems += 'Edit Dataverse runtime values'
+                }
                 if (-not $BranchOnly) {
                     $mappingMenuItems += 'Assign environments'
                     $mappingMenuItems += 'Clear all assigned environments'
@@ -520,6 +530,16 @@ function Select-BranchEnvironmentMapping {
                                 [void](Set-BranchBuildValidationMapping -BranchMapping $currentMapping -BuildValidationSettings $buildValidationSettings)
                                 $branchMappings[$editIndex] = $currentMapping
                             }
+                        }
+                        'Edit Dataverse runtime values' {
+                            if (-not $EditDataverseRuntimeValuesScriptBlock) {
+                                throw 'Dataverse runtime values were selected but no editor callback is available.'
+                            }
+                            & $EditDataverseRuntimeValuesScriptBlock `
+                                @($branchMappings) `
+                                $currentMapping `
+                                $focusedEnvironmentKind `
+                                $focusedEnvironmentName
                         }
                         'Disable BUILD validation' {
                             [void](Set-BranchBuildValidationMapping -BranchMapping $currentMapping -BuildValidationSettings ([pscustomobject]@{

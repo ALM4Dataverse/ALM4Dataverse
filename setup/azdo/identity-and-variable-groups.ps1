@@ -761,6 +761,74 @@ function Get-AzDoVariableGroupByName {
     return $response.value
 }
 
+function Initialize-AzDoDataverseRuntimeValueState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter()][AllowEmptyCollection()][object[]]$Requirements = @(),
+        [Parameter(Mandatory)][string]$ProjectName
+    )
+
+    $requirementsToLoad = @($Requirements | Where-Object {
+            $runtimeName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RuntimeName')
+            -not [string]::IsNullOrWhiteSpace($runtimeName) -and
+            $null -eq (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $runtimeName)
+        })
+    if ($requirementsToLoad.Count -eq 0) {
+        return
+    }
+
+    $groupName = "Environment-$($EnvironmentConfiguration.ShortName)"
+    $group = @(Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName $groupName -ErrorAction Stop | Select-Object -First 1)
+    $variables = if ($group.Count -gt 0) { Get-OptionalObjectPropertyValue -InputObject $group[0] -PropertyName 'variables' } else { $null }
+
+    foreach ($requirement in $requirementsToLoad) {
+        $runtimeName = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RuntimeName')
+        if ([string]::IsNullOrWhiteSpace($runtimeName)) {
+            continue
+        }
+
+        $variable = $null
+        if ($variables -is [System.Collections.IDictionary]) {
+            foreach ($key in $variables.Keys) {
+                if ([string]$key -ieq $runtimeName) {
+                    $variable = $variables[$key]
+                    break
+                }
+            }
+        }
+        elseif ($null -ne $variables) {
+            $variableProperty = $variables.PSObject.Properties |
+                Where-Object { $_.Name -ieq $runtimeName } |
+                Select-Object -First 1
+            if ($variableProperty) {
+                $variable = $variableProperty.Value
+            }
+        }
+
+        $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')
+        $isConfigured = $false
+        $value = $null
+        if ($null -ne $variable) {
+            $storedValue = Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'value'
+            if ($isSensitive) {
+                $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'isSecret')
+            }
+            else {
+                $value = $storedValue
+                $isConfigured = -not [string]::IsNullOrWhiteSpace([string]$storedValue)
+            }
+        }
+
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $EnvironmentConfiguration `
+            -RuntimeName $runtimeName `
+            -Value $value `
+            -IsConfigured:$isConfigured `
+            -IsSensitive:$isSensitive
+    }
+}
+
 function Initialize-AzDoVariableGroup {
     <#
     .SYNOPSIS
@@ -854,14 +922,16 @@ function Update-AzDoVariableGroup {
     Merges supplied string values over the existing group's values and submits an update.
     .NOTES
     Returns the pre-update group object on success, null on missing group or failure.
-    Copies values only, not secret metadata; this helper is for setup's nonsecret
-    environment variables. WhatIf skips lookup and mutation.
+    Existing secret markers are retained without copying their unreadable values.
+    Supplied SecretVariables are written as secrets. WhatIf skips lookup and mutation.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter(Mandatory)][string]$GroupName,
-        [Parameter(Mandatory)][hashtable]$Variables
+        [Parameter(Mandatory)][hashtable]$Variables,
+        [Parameter()][hashtable]$SecretVariables = @{},
+        [Parameter()][AllowEmptyCollection()][string[]]$VariablesToDelete = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess("$ProjectName/$GroupName", 'Update Azure DevOps variable group')) { return }
@@ -880,13 +950,25 @@ function Update-AzDoVariableGroup {
         # First, copy existing variables if the group has any
         if ($group.variables) {
             foreach ($key in $group.variables.PSObject.Properties.Name) {
-                $variablesPayload[$key] = @{ value = $group.variables.$key.value }
+                if ($VariablesToDelete -contains $key) {
+                    continue
+                }
+                $existingVariable = $group.variables.$key
+                if ([bool](Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'isSecret')) {
+                    $variablesPayload[$key] = @{ value = $null; isSecret = $true }
+                }
+                else {
+                    $variablesPayload[$key] = @{ value = $existingVariable.value }
+                }
             }
         }
 
         # Then add/update with new variables
         foreach ($k in $Variables.Keys) {
             $variablesPayload[$k] = @{ value = [string]$Variables[$k] }
+        }
+        foreach ($k in $SecretVariables.Keys) {
+            $variablesPayload[$k] = @{ value = [string]$SecretVariables[$k]; isSecret = $true }
         }
 
         $updatePayload = @{

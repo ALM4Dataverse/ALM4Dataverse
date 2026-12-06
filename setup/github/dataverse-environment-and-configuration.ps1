@@ -507,13 +507,24 @@ function Get-DataverseSolutionsSelection {
             -RepositoryRoot $RepositoryRoot `
             -HelpRef $ALM4DataverseRef)
 
+    $runtimeValueRequirements = @(Get-SetupDataverseRuntimeValueRequirement `
+            -Connection $connection `
+            -SolutionRecords $selectedSolutions)
+
     # Convert to alm-config.psd1 format, retaining advanced settings edited in the
     # solution action menu and the transient IDs used by component discovery.
     $configSolutions = @(ConvertTo-SetupSolutionConfigEntry `
             -SelectedSolutions $selectedSolutions `
             -ExistingSolutions @($solutionSettings.Values))
 
-    return [pscustomobject]@{ Solutions = $configSolutions; SolutionRecords = @($selectedSolutions); EnvironmentUrl = $devEnvUrl; EnvironmentFriendlyName = $selectedEnv.FriendlyName; ReuseExistingConfiguration = $reuseExistingConfiguration }
+    return [pscustomobject]@{
+        Solutions = $configSolutions
+        SolutionRecords = @($selectedSolutions)
+        RuntimeValueRequirements = $runtimeValueRequirements
+        EnvironmentUrl = $devEnvUrl
+        EnvironmentFriendlyName = $selectedEnv.FriendlyName
+        ReuseExistingConfiguration = $reuseExistingConfiguration
+    }
 }
 
 function Get-GitHubEnvironmentConfiguration {
@@ -729,11 +740,11 @@ function Set-GitHubEnvironmentConfiguration {
         After ShouldProcess, configures WIF when an application-object ID is available,
         writes either environment variables or repository variables, then ensures
         both Dataverse identities. UseImmutableWifSubject must match GitHub's effective
-        setting. Missing secret values preserve existing secrets rather than clearing
-        them. A rotation requested during environment configuration is generated here,
-        during Apply, before the secret is stored. Repository-variable mode can still
-        create an environment for a secret. Writes are ordered but not transactional; a
-        later failure leaves earlier changes.
+        setting. Missing active secret values preserve existing secrets; deselected
+        runtime secrets are removed. A rotation requested during environment
+        configuration is generated here, during Apply, before the secret is stored.
+        Repository-variable mode can still create an environment for a secret. Writes
+        are ordered but not transactional; a later failure leaves earlier changes.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -748,13 +759,23 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][bool]$UseGitHubEnvironments = $true,
         [Parameter()][bool]$UseRepositoryVariablePrefix = $true,
         [Parameter()][bool]$EnableApprovals = $false,
-        [Parameter()][array]$RequiredReviewerIds = @()
+        [Parameter()][array]$RequiredReviewerIds = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
     )
 
     if (-not $PSCmdlet.ShouldProcess("$RepoOwner/$RepoName", 'Configure GitHub deployment environment')) { return }
 
     $creds = $EnvironmentConfiguration.Credentials
     $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
+    if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
+        $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+    }
+    $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    $hasRuntimeValueSecrets = (
+        @($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0 -or
+        @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0
+    )
 
     if ($creds.AuthType -eq 'WIF' -and $creds.ApplicationObjectId) {
         $credName = ConvertTo-UrlSafeName -Name "gha-$RepoName-env-$($EnvironmentConfiguration.ShortName)"
@@ -773,14 +794,16 @@ function Set-GitHubEnvironmentConfiguration {
             -CredentialName $credName)
     }
 
-    if ($UseGitHubEnvironments) {
+    if ($UseGitHubEnvironments -or $hasRuntimeValueSecrets) {
         [void](Initialize-GitHubEnvironment `
             -Owner $RepoOwner `
             -Repo $RepoName `
             -EnvironmentName $EnvironmentConfiguration.ShortName `
             -EnableApprovals:$EnableApprovals `
             -RequiredReviewerIds $RequiredReviewerIds)
+    }
 
+    if ($UseGitHubEnvironments) {
         Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
             -VariableName 'AZURE_CLIENT_ID' -VariableValue $creds.ApplicationId
         Set-GitHubEnvironmentVariable -Owner $RepoOwner -Repo $RepoName -EnvironmentName $EnvironmentConfiguration.ShortName `
@@ -807,6 +830,79 @@ function Set-GitHubEnvironmentConfiguration {
             -DataverseUrl $EnvironmentConfiguration.Url `
             -ServiceAccountUPN $serviceAccountUPN `
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
+        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
+        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        Remove-GitHubActionsVariable `
+            -Owner $RepoOwner `
+            -Repo $RepoName `
+            -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.SecretsToDelete) {
+        Remove-GitHubActionsSecret `
+            -Owner $RepoOwner `
+            -Repo $RepoName `
+            -EnvironmentName $EnvironmentConfiguration.ShortName `
+            -SecretName ([string]$runtimeName)
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.Variables.Keys) {
+        if ($UseGitHubEnvironments) {
+            Set-GitHubEnvironmentVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -VariableName ([string]$runtimeName) `
+                -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
+        }
+        else {
+            $environmentPrefixedVariableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+            $variableName = if ($UseRepositoryVariablePrefix) { $environmentPrefixedVariableName } else { [string]$runtimeName }
+            Set-GitHubRepoVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName $variableName `
+                -VariableValue ([string]$runtimeValueWriteSet.Variables[$runtimeName])
+            if ($UseRepositoryVariablePrefix) {
+                Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+            }
+            else {
+                Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName $environmentPrefixedVariableName
+            }
+        }
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.VariablesToDelete) {
+        if ($runtimeValueWriteSet.SensitiveVariableNames -contains [string]$runtimeName) {
+            continue
+        }
+        if ($UseGitHubEnvironments) {
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName ([string]$runtimeName) `
+                -EnvironmentName $EnvironmentConfiguration.ShortName
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        }
+        else {
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+        }
+    }
+
+    foreach ($runtimeName in $runtimeValueWriteSet.SecretVariables.Keys) {
+        Set-GitHubEnvironmentSecret `
+            -Owner $RepoOwner `
+            -Repo $RepoName `
+            -EnvironmentName $EnvironmentConfiguration.ShortName `
+            -SecretName ([string]$runtimeName) `
+            -SecretValue ([string]$runtimeValueWriteSet.SecretVariables[$runtimeName])
     }
 
     Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $TenantId
