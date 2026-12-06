@@ -1951,6 +1951,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
         foreach ($name in @(
                 'ConvertTo-AzDoRepositoryResourceRef'
+                'ConvertTo-AzDoRepositoryCheckoutRef'
                 'Get-AzDoCallerSecretVariableBlock'
                 'Update-AzDoBuildPipelineInWorkingTree'
                 'Update-AzDoExportPipelineInWorkingTree'
@@ -2001,9 +2002,13 @@ Describe 'Generated Azure DevOps pipeline files' {
         ConvertTo-AzDoRepositoryResourceRef -Ref 'stable' | Should -Be 'refs/heads/stable'
         ConvertTo-AzDoRepositoryResourceRef -Ref 'refs/heads/release/1.x' | Should -Be 'refs/heads/release/1.x'
         ConvertTo-AzDoRepositoryResourceRef -Ref 'refs/tags/v1.2.3+build.7' | Should -Be 'refs/tags/v1.2.3+build.7'
+        ConvertTo-AzDoRepositoryCheckoutRef -Ref 'stable' | Should -Be 'refs/remotes/origin/stable'
+        ConvertTo-AzDoRepositoryCheckoutRef -Ref 'refs/heads/release/1.x' | Should -Be 'refs/remotes/origin/release/1.x'
+        ConvertTo-AzDoRepositoryCheckoutRef -Ref 'refs/tags/v1.2.3+build.7' | Should -Be 'refs/tags/v1.2.3+build.7'
 
         $commit = '0123456789abcdef0123456789abcdef01234567'
         ConvertTo-AzDoRepositoryResourceRef -Ref $commit | Should -Be $commit
+        ConvertTo-AzDoRepositoryCheckoutRef -Ref $commit | Should -Be $commit
         Update-AzDoBuildPipelineInWorkingTree `
             -RepoRoot $workingRoot `
             -SharedRepositoryName shared `

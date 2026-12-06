@@ -227,12 +227,16 @@ Describe 'Azure DevOps repository selection and working trees' {
         Should -Invoke git -Times 0 -Exactly
     }
 
-    It 'clones the selected repository as the template source when no local scaffold exists' {
+    It 'checks out the selected repository ref before using it as a template source' {
         Mock git {
             $global:LASTEXITCODE = 0
             if ($args -contains 'clone') {
                 $destination = [string]$args[-1]
                 New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
+            }
+            elseif ($args -contains 'for-each-ref') {
+                'refs/remotes/origin/main'
+                'refs/tags/v1.2.3+build.7'
             }
         }
         $state = [ordered]@{
@@ -246,7 +250,7 @@ Describe 'Azure DevOps repository selection and working trees' {
         $initialization = [pscustomobject]@{
             SharedRepo = $script:workingRepository
             SharedRepoName = 'shared'
-            SharedRepositoryRef = 'stable'
+            SharedRepositoryRef = 'refs/tags/v1.2.3+build.7'
         }
 
         try {
@@ -259,6 +263,11 @@ Describe 'Azure DevOps repository selection and working trees' {
             $result.CopyRoot | Should -Be (Join-Path $result.ClonePath 'copy-to-your-repo')
             (Test-Path -LiteralPath $result.CopyRoot -PathType Container) | Should -BeTrue
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'clone' }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '--detach' -and
+                $args -contains 'refs/tags/v1.2.3+build.7'
+            }
         }
         finally {
             if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) {

@@ -22,6 +22,21 @@ function ConvertTo-AzDoRepositoryResourceRef {
     return "refs/heads/$refValue"
 }
 
+function ConvertTo-AzDoRepositoryCheckoutRef {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Ref
+    )
+
+    $resourceRef = ConvertTo-AzDoRepositoryResourceRef -Ref $Ref
+    if ($resourceRef -match '^refs/heads/(.+)$') {
+        return "refs/remotes/origin/$($Matches[1])"
+    }
+
+    return $resourceRef
+}
+
 function Get-DataverseSolutionsSelection {
     <#
     .SYNOPSIS
