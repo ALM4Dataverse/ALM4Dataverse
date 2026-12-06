@@ -66,9 +66,11 @@
     Full runs the normal setup wizard. SignIn starts the browser host, signs in to
     GitHub only, writes LauncherResultPath and exits. ListRepositories reports cached
     sign-in state and accessible repositories without prompting or starting a wizard.
+    CheckPrerequisites reports Git and GitHub CLI availability without starting setup
+    or installing either prerequisite.
 .PARAMETER LauncherResultPath
-    Required with LauncherMode SignIn or ListRepositories. Receives the operation result
-    JSON; the file is separate from the browser setup handshake.
+    Required with launcher-only operations. Receives the operation result JSON; the file
+    is separate from the browser setup handshake.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -129,7 +131,7 @@ param(
     [string]$SharedRepositoryRef,
 
     [Parameter()]
-    [ValidateSet('Full', 'SignIn', 'ListRepositories')]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories', 'CheckPrerequisites')]
     [string]$LauncherMode = 'Full',
 
     [Parameter()]
@@ -211,10 +213,10 @@ if ($Commit -and [string]::IsNullOrWhiteSpace($RepositoryFullName)) {
 
 $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
-    throw 'LauncherMode SignIn and ListRepositories require LauncherResultPath.'
+    throw 'Launcher operations require LauncherResultPath.'
 }
 if ($launcherOperation -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
-    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
+    throw 'Launcher operations cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
 }
 
 # A repository supplied without an apply/commit mode targets that existing repository
@@ -244,6 +246,12 @@ if ($setupCommonPath -and (Test-Path -LiteralPath $setupCommonPath)) {
 }
 else {
     __SETUP_COMMON_LIB__
+}
+
+if ($LauncherMode -eq 'CheckPrerequisites') {
+    $result = Get-SetupLauncherPrerequisites -Provider github
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
 }
 
 $interfaceSelection = Resolve-SetupInterfaceMode -Console:$Console -Web:$Web -Unattended:$headlessMode

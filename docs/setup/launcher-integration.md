@@ -46,8 +46,8 @@ heartbeat as a dead host. Both files live only while setup is running.
 ## Launcher operations
 
 A launcher can ask setup to check sign-in state, return accessible repositories, or open only the
-sign-in flow. These modes return JSON to `LauncherResultPath` and are separate from the wizard
-handshake:
+sign-in flow. It can also request a version-specific prerequisite report. These modes return JSON
+to `LauncherResultPath` and are separate from the wizard handshake:
 
 ```powershell
 # Check cached sign-in and list accessible repositories. Never prompts.
@@ -61,14 +61,25 @@ handshake:
 # Open only the provider sign-in flow, then exit.
 .\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
+
+# Report required command availability without installing anything or starting setup.
+.\setup-github.ps1 -LauncherMode CheckPrerequisites -LauncherResultPath './prerequisites.json' -NoBrowser
+.\setup-azdo.ps1 -LauncherMode CheckPrerequisites -LauncherResultPath './prerequisites.json' -NoBrowser
 ```
 
-The result has `schemaVersion`, `product`, `operation`, `provider`, `signedIn`, `account`,
-`repositories` and `error`. GitHub repositories contain `id`, `name` and `defaultBranch`; Azure
-DevOps repositories also contain `organization`, `project` and `repository`. The result never
-contains access tokens. `ListSharedRefs` returns `refs` containing branch and tag names, with
-prerelease tags marked for clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
+Launcher results include `schemaVersion`, `product`, `operation` and `provider`.
+`ListRepositories` also returns `signedIn`, `account`, `repositories` and `error`. GitHub
+repositories contain `id`, `name` and `defaultBranch`; Azure DevOps repositories also contain
+`organization`, `project` and `repository`. The results never contain access tokens.
+`ListSharedRefs` returns `refs` containing branch and tag names, with prerelease tags marked for
+clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
 `signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
+
+`CheckPrerequisites` returns a `prerequisites` array. Each entry has an `id`, display `name`,
+required `command`, `present` boolean and `setupWillInstall` boolean. GitHub setup reports Git and
+the GitHub CLI; Azure DevOps setup reports Git. The operation only checks command availability and
+does not install tools. Requirements and installation behavior belong to the selected setup release,
+so launchers should treat the report as informational and let setup remain authoritative.
 
 Guided setup can target an existing remote repository without a checkout folder:
 

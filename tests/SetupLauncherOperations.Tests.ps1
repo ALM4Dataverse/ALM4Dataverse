@@ -66,6 +66,41 @@ Describe 'Launcher operation result files' {
     }
 }
 
+Describe 'Launcher prerequisite checks' {
+    It 'reports the GitHub prerequisites and whether setup will install a missing tool' {
+        Mock Get-Command {
+            param($Name, $CommandType, $ErrorAction)
+            if ($Name -eq 'git') {
+                return [pscustomobject]@{ Name = 'git'; Source = 'git.exe' }
+            }
+        }
+
+        $result = Get-SetupLauncherPrerequisites -Provider github
+
+        $result.operation | Should -Be 'CheckPrerequisites'
+        $result.provider | Should -Be 'github'
+        $result.prerequisites.Count | Should -Be 2
+        $result.prerequisites[0].id | Should -Be 'git'
+        $result.prerequisites[0].present | Should -BeTrue
+        $result.prerequisites[0].setupWillInstall | Should -BeFalse
+        $result.prerequisites[1].id | Should -Be 'gh'
+        $result.prerequisites[1].present | Should -BeFalse
+        $result.prerequisites[1].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+    }
+
+    It 'reports only Git for Azure DevOps' {
+        Mock Get-Command { $null }
+
+        $result = Get-SetupLauncherPrerequisites -Provider azdo
+
+        $result.provider | Should -Be 'azdo'
+        $result.prerequisites.Count | Should -Be 1
+        $result.prerequisites[0].id | Should -Be 'git'
+        $result.prerequisites[0].present | Should -BeFalse
+        $result.prerequisites[0].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+    }
+}
+
 Describe 'GitHub launcher repositories' {
     BeforeEach {
         $script:originalErrorActionPreference = $ErrorActionPreference
@@ -328,6 +363,9 @@ Describe 'Remote repository setup parameters' {
             $parameters | Should -Contain 'LauncherResultPath'
             $parameters | Should -Contain 'SharedRepository'
             $parameters | Should -Contain 'SharedRepositoryRef'
+            (Get-Command (Join-Path $repoRoot $name)).Parameters['LauncherMode'].Attributes |
+                Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] } |
+                ForEach-Object ValidValues | Should -Contain 'CheckPrerequisites'
             if ($name -eq 'setup-github.ps1') {
                 $parameters | Should -Contain 'RepositoryFullName'
             }

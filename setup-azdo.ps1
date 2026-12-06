@@ -72,6 +72,8 @@ Azure, writes LauncherResultPath and exits. ListRepositories reports cached sign
 state and accessible repositories without prompting or starting a wizard.
 ListSharedRefs lists branches and tags for SharedRepository in the supplied
 organization and project using cached sign-in.
+CheckPrerequisites reports Git availability without starting setup or installing the
+prerequisite.
 .PARAMETER LauncherResultPath
 Required with LauncherMode SignIn or ListRepositories. Receives the operation result
 JSON; the file is separate from the browser setup handshake.
@@ -137,7 +139,7 @@ param(
     [string]$SharedRepositoryRef,
 
     [Parameter()]
-    [ValidateSet('Full', 'SignIn', 'ListRepositories', 'ListSharedRefs')]
+    [ValidateSet('Full', 'SignIn', 'ListRepositories', 'ListSharedRefs', 'CheckPrerequisites')]
     [string]$LauncherMode = 'Full',
 
     [Parameter()]
@@ -228,8 +230,8 @@ $launcherOperation = $LauncherMode -ne 'Full'
 if ($launcherOperation -and [string]::IsNullOrWhiteSpace($LauncherResultPath)) {
     throw 'Launcher operations require LauncherResultPath.'
 }
-if ($LauncherMode -in @('SignIn', 'ListRepositories') -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
-    throw 'LauncherMode SignIn and ListRepositories cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
+if ($LauncherMode -in @('SignIn', 'ListRepositories', 'CheckPrerequisites') -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or $usePreferredSharedSource)) {
+    throw 'LauncherMode SignIn, ListRepositories and CheckPrerequisites cannot be combined with ApplyConfig, Commit, PreviewOnly, ConfiguredSharedRepository or SharedRepository.'
 }
 if ($LauncherMode -eq 'ListSharedRefs' -and ($ApplyConfig -or $Commit -or $PreviewOnly -or $useConfiguredSource -or
     [string]::IsNullOrWhiteSpace($OrganizationName) -or [string]::IsNullOrWhiteSpace($ProjectName) -or
@@ -242,6 +244,7 @@ if ($LauncherMode -eq 'ListSharedRefs' -and ($ApplyConfig -or $Commit -or $Previ
 # working tree, so the caller does not need a local checkout.
 $providedTargetParameters = @(@($OrganizationName, $ProjectName, $RepositoryName) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
 $guidedExistingRepository = (
+    -not $launcherOperation -and
     $providedTargetParameters.Count -gt 0 -and
     -not $ApplyConfig -and
     -not $Commit -and
@@ -270,6 +273,12 @@ if ($setupCommonPath -and (Test-Path -LiteralPath $setupCommonPath)) {
 }
 else {
     __SETUP_COMMON_LIB__
+}
+
+if ($LauncherMode -eq 'CheckPrerequisites') {
+    $result = Get-SetupLauncherPrerequisites -Provider azdo
+    Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
+    return
 }
 
 $setupAzDoBootstrapPath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'setup/setup-azdo-bootstrap.ps1' } else { $null }

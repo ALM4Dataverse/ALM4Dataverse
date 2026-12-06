@@ -75,6 +75,49 @@ function New-SetupLauncherOperationResult {
     }
 }
 
+function Get-SetupLauncherPrerequisites {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('github', 'azdo')][string]$Provider
+    )
+
+    $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $requirements = if ($Provider -eq 'github') {
+        @(
+            [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $false }
+            [ordered]@{ id = 'gh'; name = 'GitHub CLI'; command = 'gh'; installableOnWindows = $true }
+        )
+    }
+    else {
+        @(
+            [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $true }
+        )
+    }
+
+    $prerequisites = @(
+        foreach ($requirement in $requirements) {
+            $application = Get-Command -Name $requirement.command -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            [ordered]@{
+                id                 = $requirement.id
+                name               = $requirement.name
+                command            = $requirement.command
+                present            = $null -ne $application
+                setupWillInstall   = $null -eq $application -and $isWindowsHost -and $requirement.installableOnWindows
+            }
+        }
+    )
+
+    return [ordered]@{
+        schemaVersion = 1
+        product       = 'ALM4Dataverse'
+        operation     = 'CheckPrerequisites'
+        provider      = $Provider
+        prerequisites = $prerequisites
+    }
+}
+
 function Get-GitHubLauncherAccount {
     # Returns the authenticated GitHub login without prompting, or an empty string.
     [CmdletBinding()]
