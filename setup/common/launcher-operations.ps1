@@ -387,13 +387,27 @@ function Get-AzDoLauncherRepositoryRefs {
     $organizationSegment = [Uri]::EscapeDataString($OrganizationName)
     $projectSegment = [Uri]::EscapeDataString($ProjectName)
     $repositorySegment = [Uri]::EscapeDataString([string]$repository.Id)
-    $url = "https://dev.azure.com/$organizationSegment/$projectSegment/_apis/git/repositories/$repositorySegment/refs?api-version=7.1"
-    $response = Invoke-RestMethod -Method Get -Uri $url -Headers @{
-        Authorization = "Bearer $($authentication.AccessToken)"
-    }
+    $url = "https://dev.azure.com/$organizationSegment/$projectSegment/_apis/git/repositories/$repositorySegment/refs?`$top=1000&api-version=7.1"
+    $repositoryReferences = [System.Collections.Generic.List[object]]::new()
+    $continuationToken = ''
+    do {
+        $pageUrl = $url
+        if (-not [string]::IsNullOrWhiteSpace($continuationToken)) {
+            $pageUrl += "&continuationToken=$([Uri]::EscapeDataString($continuationToken))"
+        }
+
+        $response = Invoke-WebRequest -Method Get -Uri $pageUrl -Headers @{
+            Authorization = "Bearer $($authentication.AccessToken)"
+        } -UseBasicParsing
+        $page = ConvertFrom-Json -InputObject $response.Content
+        foreach ($reference in @($page.value)) {
+            $repositoryReferences.Add($reference)
+        }
+        $continuationToken = [string]$response.Headers['x-ms-continuationtoken']
+    } while (-not [string]::IsNullOrWhiteSpace($continuationToken))
 
     $refs = @(
-        foreach ($reference in @($response.value)) {
+        foreach ($reference in $repositoryReferences) {
             $fullName = [string]$reference.name
             if ($fullName.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) {
                 $kind = 'branch'

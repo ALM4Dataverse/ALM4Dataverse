@@ -413,15 +413,18 @@ Describe 'Azure DevOps launcher shared refs' {
         Mock Get-VSTeamGitRepository {
             [pscustomobject]@{ Id = 'shared-id'; Name = 'ALM4Dataverse' }
         }
-        Mock Invoke-RestMethod {
+        Mock Invoke-WebRequest {
             [pscustomobject]@{
-                value = @(
-                    [pscustomobject]@{ name = 'refs/heads/stable' }
-                    [pscustomobject]@{ name = 'refs/heads/v1.3.0-beta.1' }
-                    [pscustomobject]@{ name = 'refs/tags/v1.2.0' }
-                    [pscustomobject]@{ name = 'refs/tags/v1.3.0-beta.1' }
-                    [pscustomobject]@{ name = 'refs/pull/42/merge' }
-                )
+                Content = ConvertTo-Json -Compress -InputObject @{
+                    value = @(
+                        [pscustomobject]@{ name = 'refs/heads/stable' }
+                        [pscustomobject]@{ name = 'refs/heads/v1.3.0-beta.1' }
+                        [pscustomobject]@{ name = 'refs/tags/v1.2.0' }
+                        [pscustomobject]@{ name = 'refs/tags/v1.3.0-beta.1' }
+                        [pscustomobject]@{ name = 'refs/pull/42/merge' }
+                    )
+                }
+                Headers = @{}
             }
         }
 
@@ -441,16 +444,56 @@ Describe 'Azure DevOps launcher shared refs' {
         $result.refs[2].version | Should -Be '1.2.0'
         $result.refs[2].isPrerelease | Should -BeFalse
         $result.refs[3].isPrerelease | Should -BeTrue
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Get' -and
-            $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?api-version=7.1' -and
+            $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?$top=1000&api-version=7.1' -and
             $Headers.Authorization -eq 'Bearer example-token'
         }
     }
 
+    It 'follows Azure DevOps ref continuation tokens' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Set-VSTeamAccount {}
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'shared-id'; Name = 'ALM4Dataverse' }
+        }
+        Mock Invoke-WebRequest {
+            if ($Uri -like '*continuationToken=*') {
+                [pscustomobject]@{
+                    Content = '{"value":[{"name":"refs/tags/v1.2.0"}]}'
+                    Headers = @{}
+                }
+            }
+            else {
+                [pscustomobject]@{
+                    Content = '{"value":[{"name":"refs/heads/stable"}]}'
+                    Headers = @{ 'x-ms-continuationtoken' = 'next/page+1' }
+                }
+            }
+        }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.refs.Count | Should -Be 2
+        $result.refs[0].tag | Should -Be 'refs/heads/stable'
+        $result.refs[1].tag | Should -Be 'refs/tags/v1.2.0'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '*&continuationToken=next%2Fpage%2B1'
+        }
+        Should -Invoke Invoke-WebRequest -Times 2 -Exactly
+    }
+
     It 'does not query Azure DevOps when no cached sign-in is available' {
         Mock Get-AzDoLauncherAuthentication { $null }
-        Mock Invoke-RestMethod { throw 'Should not query Azure DevOps.' }
+        Mock Invoke-WebRequest { throw 'Should not query Azure DevOps.' }
 
         $result = Get-AzDoLauncherRepositoryRefs `
             -OrganizationName 'contoso' `
@@ -459,7 +502,7 @@ Describe 'Azure DevOps launcher shared refs' {
 
         $result.signedIn | Should -BeFalse
         $result.refs.Count | Should -Be 0
-        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
     }
 
     It 'reports an authentication failure as signed out' {
