@@ -1240,6 +1240,7 @@ function Initialize-GitHubApplicationRepositoryContext {
         [Parameter()][switch]$ApplyConfig,
         [Parameter()][switch]$ExistingSetupMode,
         [Parameter()][switch]$NewSetupMode,
+        [Parameter()][switch]$Dashboard,
         [Parameter()][string]$RepoFullName
     )
 
@@ -1331,7 +1332,7 @@ function Initialize-GitHubApplicationRepositoryContext {
     Write-Host "Selected: $repoFullName" -ForegroundColor Cyan
 
     $repoIdentity = Invoke-WithSpectreStatus -Status "Loading GitHub owner and repository IDs for '$repoFullName'..." -ScriptBlock {
-        Get-GitHubRepositoryIdentity -Owner $repoOwner -Repo $repoName -AllowUnavailableOidcSettings:$ApplyConfig
+        Get-GitHubRepositoryIdentity -Owner $repoOwner -Repo $repoName -AllowUnavailableOidcSettings:($ApplyConfig -or $Dashboard)
     }
     $repoOwnerId = [long]$repoIdentity.OwnerId
     $repoId = [long]$repoIdentity.RepositoryId
@@ -1352,6 +1353,45 @@ function Initialize-GitHubApplicationRepositoryContext {
         $defaultBranch = $selectedRepo.defaultBranchRef.name
     }
     Write-Host "Default branch: $defaultBranch"
+
+    if ($Dashboard) {
+        $dashboardRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('ALM4Dataverse-GH-dashboard-' + [guid]::NewGuid().ToString('n'))
+        try {
+            New-Item -ItemType Directory -Path $dashboardRoot -Force | Out-Null
+            $configResponse = Invoke-GhApi `
+                -Endpoint "repos/$repoFullName/contents/alm-config.psd1?ref=$([uri]::EscapeDataString($defaultBranch))" `
+                -AllowNotFound
+            if ($null -eq $configResponse -or [string]::IsNullOrWhiteSpace([string]$configResponse.content)) {
+                throw "Could not read alm-config.psd1 from '$repoFullName' on branch '$defaultBranch'."
+            }
+            $configContent = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string]$configResponse.content -replace '\s', '')))
+            Set-Content -LiteralPath (Join-Path $dashboardRoot 'alm-config.psd1') -Value $configContent -NoNewline
+            $dashboardConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $dashboardRoot 'alm-config.psd1')
+            return [pscustomobject]@{
+                SelectedRepo = $selectedRepo
+                RepoOwner = $repoOwner
+                RepoName = $repoName
+                RepoFullName = $repoFullName
+                RepoIdentity = $repoIdentity
+                RepoOwnerId = $repoOwnerId
+                RepoId = $repoId
+                UseImmutableWifSubject = $useImmutableWifSubject
+                DefaultBranch = $defaultBranch
+                CloneRoot = $dashboardRoot
+                ExistingSetupState = [pscustomobject]@{
+                    ExistingConfiguration = $dashboardConfiguration
+                    DeploymentBranchMappings = @()
+                }
+                IsNewRepository = $false
+            }
+        }
+        catch {
+            if (Test-Path -LiteralPath $dashboardRoot) {
+                try { Remove-Item -LiteralPath $dashboardRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the failed dashboard configuration directory; continuing cleanup.' }
+            }
+            throw
+        }
+    }
 
     Write-Section -Message 'Cloning Repository'
     $cloneRoot = Invoke-WithErrorHandling -OperationName 'Cloning repository' -ScriptBlock {
@@ -1374,35 +1414,37 @@ function Initialize-GitHubApplicationRepositoryContext {
             throw "gh repo clone failed. $cloneErrorMessage"
         }
 
-        Set-GitHubCloneCredentialHelper -RepoRoot $attemptCloneRoot
+        if (-not $Dashboard) {
+            Set-GitHubCloneCredentialHelper -RepoRoot $attemptCloneRoot
 
-        $previousErrorActionPreference = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            $fetchOutput = @(& git -C $attemptCloneRoot fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1)
-            $fetchExitCode = $LASTEXITCODE
-        }
-        finally {
-            $ErrorActionPreference = $previousErrorActionPreference
-        }
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $fetchOutput = @(& git -C $attemptCloneRoot fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1)
+                $fetchExitCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
 
-        if ($fetchExitCode -ne 0) {
-            $fetchErrorDetails = @($fetchOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-            $fetchErrorMessage = if ($fetchErrorDetails.Count -gt 0) { $fetchErrorDetails[-1] } else { "Exit code: $fetchExitCode" }
-            throw "git fetch failed while retrieving remote branches. $fetchErrorMessage"
-        }
+            if ($fetchExitCode -ne 0) {
+                $fetchErrorDetails = @($fetchOutput | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                $fetchErrorMessage = if ($fetchErrorDetails.Count -gt 0) { $fetchErrorDetails[-1] } else { "Exit code: $fetchExitCode" }
+                throw "git fetch failed while retrieving remote branches. $fetchErrorMessage"
+            }
 
-        $previousErrorActionPreference = $ErrorActionPreference
-        try {
-            $ErrorActionPreference = 'Continue'
-            [void](& git -C $attemptCloneRoot reset --hard HEAD 2>&1)
-            [void](& git -C $attemptCloneRoot clean -fd 2>&1)
-        }
-        finally {
-            $ErrorActionPreference = $previousErrorActionPreference
-        }
+            $previousErrorActionPreference = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                [void](& git -C $attemptCloneRoot reset --hard HEAD 2>&1)
+                [void](& git -C $attemptCloneRoot clean -fd 2>&1)
+            }
+            finally {
+                $ErrorActionPreference = $previousErrorActionPreference
+            }
 
-        Invoke-GitHubCloneBaseBranchCheckout -RepoRoot $attemptCloneRoot -DefaultBranch $defaultBranch
+            Invoke-GitHubCloneBaseBranchCheckout -RepoRoot $attemptCloneRoot -DefaultBranch $defaultBranch
+        }
 
         return [pscustomobject]@{
             CloneRoot = $attemptCloneRoot
@@ -1414,14 +1456,22 @@ function Initialize-GitHubApplicationRepositoryContext {
         throw 'Clone operation did not produce a working directory path.'
     }
 
-    $existingSetupState = Invoke-WithSpectreStatus -Status 'Inspecting the existing repository configuration...' -ScriptBlock {
-        Get-GitHubRepositoryExistingSetupState `
-            -RepoRoot $cloneRoot `
-            -RepoOwner $repoOwner `
-            -RepoName $repoName `
-            -DefaultBranch $defaultBranch `
-            -TenantId $TenantId `
-            -SkipProviderState:$ApplyConfig
+    $existingSetupState = if ($Dashboard) {
+        [pscustomobject]@{
+            ExistingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
+            DeploymentBranchMappings = @()
+        }
+    }
+    else {
+        Invoke-WithSpectreStatus -Status 'Inspecting the existing repository configuration...' -ScriptBlock {
+            Get-GitHubRepositoryExistingSetupState `
+                -RepoRoot $cloneRoot `
+                -RepoOwner $repoOwner `
+                -RepoName $repoName `
+                -DefaultBranch $defaultBranch `
+                -TenantId $TenantId `
+                -SkipProviderState:$ApplyConfig
+        }
     }
 
     return [pscustomobject]@{

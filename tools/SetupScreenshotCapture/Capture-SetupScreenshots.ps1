@@ -169,6 +169,14 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'github-dashboard'
+            Provider = 'common'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            Rows = 52
+            Interactions = @()
+            WebWaitText = 'PREVIEW: Demo Contoso-ALM dashboard'
+        },
+        [pscustomobject]@{
             Name = 'azdo-authentication'
             Provider = 'azdo'
             ExpectedText = 'Use existing Azure login: automation@example.invalid'
@@ -2400,6 +2408,19 @@ switch ($scene) {
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
+    }
+    'github-dashboard' {
+        $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($captureMode -eq 'Web') {
+            Invoke-SetupDashboardWeb `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+        else {
+            Invoke-SetupDashboardConsole `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
     }
     'github-application-repository' {
         Select-FromMenu `

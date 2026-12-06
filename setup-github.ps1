@@ -71,6 +71,17 @@
 .PARAMETER LauncherResultPath
     Required with launcher-only operations. Receives the operation result JSON; the file
     is separate from the browser setup handshake.
+.PARAMETER Dashboard
+    PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
+    The dashboard can also be opened from the setup menu.
+.PARAMETER DashboardDemo
+    PREVIEW: Show a disconnected dashboard example with realistic main, develop and hotfix
+    branch state. No provider authentication or repository access is used.
+.PARAMETER AllowRemoteConnections
+    Direct remote HTTP browser access is disabled because it exposes the setup token
+    without encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding.
+.PARAMETER RemoteAddress
+    Retained for compatibility; direct remote browser access is disabled.
 .EXAMPLE
     .\setup-github.ps1 -TenantId 'contoso.onmicrosoft.com' -ALM4DataverseRef 'stable'
     Starts interactive setup using the specified tenant and template ref.
@@ -113,6 +124,18 @@ param(
 
     [Parameter()]
     [switch]$PreviewOnly,
+
+    [Parameter()]
+    [switch]$Dashboard,
+
+    [Parameter()]
+    [switch]$DashboardDemo,
+
+    [Parameter()]
+    [switch]$AllowRemoteConnections,
+
+    [Parameter()]
+    [string]$RemoteAddress,
 
     [Parameter()]
     [switch]$Commit,
@@ -277,7 +300,9 @@ if ($webMode) {
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
             -Port $Port `
-            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
+            -BrowserAccess $interfaceSelection.BrowserAccess `
+            -AllowRemoteConnections:$AllowRemoteConnections `
+            -RemoteAddress $RemoteAddress | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the
@@ -288,8 +313,23 @@ if ($webMode) {
     }
 }
 
-try {
+if ($DashboardDemo) {
+    try {
+        $demoRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
+        }
+    }
+    finally {
+        Close-SetupWebHost
+    }
+    return
+}
 
+try {
 #region Initialization
 
 Write-Section `
@@ -621,7 +661,7 @@ if ($LauncherMode -eq 'SignIn') {
 if ($guidedExistingRepository) {
     $script:existingSetupMode = $true
 }
-elseif ($ApplyConfig -or $useConfiguredSource) {
+elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
     $script:existingSetupMode = $true
 }
 else {
@@ -659,7 +699,8 @@ $startupSteps = @(
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:$script:existingSetupMode `
                 -NewSetupMode:(-not $script:existingSetupMode) `
-                -RepoFullName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryFullName })
+                -RepoFullName $(if ($useConfiguredSource -or $guidedExistingRepository) { $RepositoryFullName }) `
+                -Dashboard:$Dashboard
         }
     }
 )
@@ -712,6 +753,84 @@ $defaultBranch = $script:githubRepositoryContext.DefaultBranch
 $cloneRoot = $script:githubRepositoryContext.CloneRoot
 $existingSetupState = $script:githubRepositoryContext.ExistingSetupState
 $isNewRepository = [bool]$script:githubRepositoryContext.IsNewRepository
+
+$dashboardRefresh = {
+    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1')
+    Get-GitHubDashboardSnapshot -Repository $repoFullName -DefaultBranch $defaultBranch -Configuration $dashboardConfig
+}
+$dashboardAction = {
+    param($action)
+    $operation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+    if ($operation -in @('export', 'import')) {
+        $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')) `
+            -Operation $operation `
+            -ExportCommitMessage $(if ($operation -eq 'export') { $actionParameter } else { $null }) `
+            -SelectedCommit $(if ($operation -eq 'import') { $actionParameter } else { $null })
+    }
+    elseif ($operation -eq 'approve') {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
+        $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
+        $requestedRunId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
+        $requestedEnvironmentId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environmentId')
+        if ([string]::IsNullOrWhiteSpace($requestedRunId) -or [string]::IsNullOrWhiteSpace($requestedEnvironmentId)) {
+            throw "The selected GitHub approval for '$branchName/$environmentName' did not include its run and environment IDs. Refresh the dashboard and try again."
+        }
+        $snapshot = & $dashboardRefresh
+        $environment = @($snapshot.Branches | Where-Object Name -eq $branchName | ForEach-Object Environments | Where-Object Name -eq $environmentName) | Select-Object -First 1
+        $pendingDeployments = @(Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'PendingDeployments')
+        $pendingDeployments = @($pendingDeployments | Where-Object {
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'RunId') -eq $requestedRunId -and
+                [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'EnvironmentId') -eq $requestedEnvironmentId
+            })
+        if ($pendingDeployments.Count -ne 1) {
+            throw "Could not uniquely identify the pending GitHub deployment for '$branchName/$environmentName'. Refresh the dashboard and try again."
+        }
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch $branchName `
+            -Operation approve `
+            -RunId ([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'RunId')) `
+            -EnvironmentId ([string](Get-OptionalObjectPropertyValue -InputObject $pendingDeployments[0] -PropertyName 'EnvironmentId'))
+    }
+    else {
+        throw "GitHub dashboard operation '$operation' is not supported."
+    }
+}
+if ($Dashboard) {
+    try {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+    }
+    finally {
+        if ($cloneRoot -and (Test-Path -LiteralPath $cloneRoot)) {
+            try { Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the repository clone; continuing cleanup.' }
+        }
+        if ($webMode) {
+            Close-SetupWebHost
+        }
+    }
+    return
+}
+$initialSetupSteps += [pscustomobject]@{
+    Name = 'PREVIEW: Show project dashboard'
+    IsOptional = $true
+    Summary = { 'PREVIEW feature: view branch, environment and deployment status' }
+    Action = {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+    }
+}
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
 if ($useConfiguredSource) {

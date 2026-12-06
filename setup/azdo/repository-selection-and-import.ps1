@@ -752,6 +752,9 @@ function Initialize-AzDoProjectAndRepository {
     System.Management.Automation.PSCustomObject. SelectedProject, MainRepo, MainRepoWorkingTree,
     MainRepoWorkingRoot, AzDevOpsAccessToken, SharedRepo, SharedRepoName and
     SharedRepositorySelectionError; null on project cancellation.
+    .PARAMETER DashboardOnly
+    Selects an existing project and application repository without provisioning extensions
+    or selecting/updating the shared workflow repository.
     .PARAMETER SharedRepositoryOnly
     Reuses supplied project and application-repository context for shared-repository operations;
     cannot be combined with ApplyConfig.
@@ -765,17 +768,19 @@ function Initialize-AzDoProjectAndRepository {
     Uses the preferred shared repository without prompting; requires SharedRepositoryOnly and
     fails if that repository is no longer accessible.
     .NOTES
-    Depends on authenticated script context. Sets branch, DEV-name and extension-mode
-    script state, may install extensions and push shared-repository history. Rebase/reset
+    Depends on authenticated script context. Sets branch and DEV-name script state.
+    Normal setup may install extensions and push shared-repository history. Rebase/reset
     require an explicit menu choice; main-clone cleanup belongs to the outer setup flow.
     ExistingSetupMode restricts project and application-repository selection to existing
-    resources. SharedRepositoryOnly reuses the selected project and application repository.
-    The shared-repository selection and version-update operations can be run separately.
+    resources. DashboardOnly returns after preparing the main repository and does not
+    provision extensions or select/update the shared repository. SharedRepositoryOnly
+    reuses the selected project and application repository.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][switch]$ApplyConfig,
         [Parameter()][switch]$ExistingSetupMode,
+        [Parameter()][switch]$DashboardOnly,
         [Parameter()][switch]$SharedRepositoryOnly,
         [Parameter()][switch]$SkipSharedRepositoryVersionUpdate,
         [Parameter()][switch]$DeferSharedRepositorySelection,
@@ -790,6 +795,10 @@ function Initialize-AzDoProjectAndRepository {
         [Parameter()][string]$ProjectName,
         [Parameter()][string]$RepositoryName
     )
+
+    if ($DashboardOnly -and ($ApplyConfig -or $SharedRepositoryOnly)) {
+        throw 'DashboardOnly cannot be combined with ApplyConfig or SharedRepositoryOnly.'
+    }
 
     if (
         $DeferSharedRepositorySelection -and
@@ -840,7 +849,7 @@ function Initialize-AzDoProjectAndRepository {
         $projectNames = @($projects | ForEach-Object { $_.Name })
     }
 
-    $existingResourcesOnly = $ApplyConfig -or $ExistingSetupMode
+    $existingResourcesOnly = $ApplyConfig -or $ExistingSetupMode -or $DashboardOnly
     if ($existingResourcesOnly -and $projectNames.Count -eq 0) {
         if ($ApplyConfig) {
             throw 'ApplyConfig requires an existing Azure DevOps project containing the application repository.'
@@ -967,6 +976,21 @@ function Initialize-AzDoProjectAndRepository {
         $applyConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
         [void](Assert-AlmSetupConfigurationForApply -Configuration $applyConfiguration -Provider azDO)
         Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
+    }
+
+    if ($DashboardOnly) {
+        return [pscustomobject]@{
+            SelectedProject = $selectedProject
+            MainRepo = $mainRepo
+            MainRepoWorkingTree = $mainRepoWorkingTree
+            MainRepoWorkingRoot = $mainRepoWorkingRoot
+            MainRepoIsNew = [bool](Get-OptionalObjectPropertyValue -InputObject $mainRepo -PropertyName 'IsNewRepository')
+            AzDevOpsAccessToken = $azDevOpsAccessToken
+            SharedRepo = $null
+            SharedRepoName = ''
+            SharedRepositoryRef = ''
+            SharedRepositorySelectionError = ''
+        }
     }
 
     if ($ApplyConfig) {

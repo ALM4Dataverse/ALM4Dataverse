@@ -84,6 +84,10 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'renderSubItemTree'
         $js | Should -Match 'interactiveVersion'
         $js | Should -Match 'asArray'
+        $js | Should -Match 'checkStatusLabel'
+        $js | Should -Match 'aria-label="PR #'
+        $js | Should -Match 'dashboardErrorHtml'
+        $js | Should -Match 'role="alert"'
         $js | Should -Match 'postToLauncher'
         $js | Should -Match 'publishEmbeddedState'
         $js | Should -Match 'alm4dataverse-setup'
@@ -1454,6 +1458,27 @@ Describe 'Browser status and error handling' {
 
         { Invoke-SetupWebStatus -Status 'Failure' -CaptureOutputInPanel -ScriptBlock { throw 'captured failure' } } |
             Should -Throw '*captured failure*'
+    }
+
+    It 'keeps the dashboard open and displays action failures' {
+        $script:dashboardWebActions = [System.Collections.Generic.Queue[object]]::new()
+        $script:dashboardWebActions.Enqueue([pscustomobject]@{ operation = 'export' })
+        $script:dashboardWebActions.Enqueue([pscustomobject]@{ operation = 'return' })
+        $script:dashboardRefreshCount = 0
+        Mock Read-SetupWebPromptAction {
+            $script:dashboardWebActions.Dequeue()
+        }
+
+        Invoke-SetupDashboardWeb -Title 'Test dashboard' -Refresh {
+            $script:dashboardRefreshCount++
+            [pscustomobject]@{ Provider = 'GitHub'; Branches = @() }
+        } -ActionHandler {
+            throw 'Export could not be started.'
+        }
+
+        $script:dashboardRefreshCount | Should -Be 2
+        $script:publishedPrompts.Count | Should -Be 2
+        $script:publishedPrompts[1].error | Should -Be 'Export could not be started.'
     }
 
     It 'falls back to direct execution without a host and keeps back navigation' {

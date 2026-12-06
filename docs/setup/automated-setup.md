@@ -63,6 +63,39 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 Use the released script: it embeds its helpers, unlike a raw source-repository download.
 For tenant and shared-ref options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
 
+### Project dashboard (PREVIEW)
+
+**PREVIEW:** After signing in and selecting an application repository, choose
+**PREVIEW: Show project dashboard** from the setup menu. To open it directly, run the
+provider script with `-Dashboard`, for example `.\setup-github.ps1 -Dashboard` or
+`.\setup-azdo.ps1 -Dashboard`. The dashboard uses the configured branches in the
+repository's `alm-config.psd1` and shows their commit summaries, configured
+environments, running jobs, recent successful deployments, subsequent failures and
+pending deployment approvals. Each branch is shown as an operations lane: commits
+lead into environments in deployment order, with active jobs displayed beside the
+environment they affect. Development environments provide confirmed EXPORT and
+IMPORT actions that dispatch the configured provider pipeline. A pending
+deployment can be approved after confirmation when the dashboard can uniquely
+identify its run and environment; ambiguous Azure DevOps approvals remain
+unmapped rather than being attached to the wrong deployment. EXPORT opens a
+browser dialog for its commit message, while IMPORT opens a dialog with the branch
+commits and defaults to the most recent commit. Dashboard refreshes and actions keep the
+current board visible and show progress inline rather than covering the whole
+browser page. Choose **Refresh dashboard** to reload provider state or
+**Return to setup** to continue. The dashboard
+uses the browser setup by default; add `-Console` to use the terminal view.
+Opening the Azure DevOps dashboard directly reads an existing repository without
+installing extensions or updating the shared workflow repository.
+For a disconnected preview, run `.\setup-github.ps1 -DashboardDemo`; it shows a
+realistic `main`, `develop` and `hotfix` board without signing in or contacting a
+repository.
+Direct remote HTTP access with `-AllowRemoteConnections` is disabled because it would
+expose the setup token without encryption. Use Azure Cloud Shell Web preview or VS Code
+port forwarding for access from another machine; these keep the local listener behind
+the platform's authenticated encrypted tunnel.
+
+![PREVIEW project dashboard showing branch, commit and environment status](./screenshots/github-dashboard.png)
+
 ### Run in Azure Cloud Shell
 
 <details>

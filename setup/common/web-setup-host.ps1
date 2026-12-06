@@ -81,12 +81,17 @@ namespace ALM4Dataverse
 
         public void Start(int preferredPort)
         {
+            Start(preferredPort, false);
+        }
+
+        public void Start(int preferredPort, bool allowRemoteConnections)
+        {
             if (running)
             {
                 return;
             }
 
-            listener = new TcpListener(IPAddress.Loopback, preferredPort < 0 ? 0 : preferredPort);
+            listener = new TcpListener(allowRemoteConnections ? IPAddress.Any : IPAddress.Loopback, preferredPort < 0 ? 0 : preferredPort);
             listener.Start();
             port = ((IPEndPoint)listener.LocalEndpoint).Port;
             running = true;
@@ -1281,12 +1286,37 @@ function Write-SetupLauncherHandshake {
     }
 }
 
+function Get-SetupRemoteBrowserHostName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    try {
+        $hostEntry = [System.Net.Dns]::GetHostEntry([System.Net.Dns]::GetHostName())
+        $address = $hostEntry.AddressList |
+            Where-Object {
+                $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                -not $_.ToString().StartsWith('127.') -and
+                -not $_.ToString().StartsWith('169.254.')
+            } |
+            Select-Object -First 1
+        if ($address) {
+            return [string]$address
+        }
+    }
+    catch {
+        Write-Verbose "Could not determine a non-loopback browser address: $($_.Exception.Message)"
+    }
+
+    return '127.0.0.1'
+}
+
 function Initialize-SetupWebHost {
     <#
     .SYNOPSIS
         Starts the local browser setup host and installs web UI overrides.
     .DESCRIPTION
-        The listener binds to loopback only and uses a random action token. Assets come
+        The listener binds to loopback only by default and uses a random action token. Assets come
         from the embedded copy so released single-file installers work without adjacent
         files. The browser is opened unless NoBrowser is set; failure to launch a browser
         leaves the printed URL available for manual entry. A second call returns the
@@ -1294,7 +1324,8 @@ function Initialize-SetupWebHost {
         In Azure Cloud Shell and development containers the browser is never launched,
         setup prints how to reach the forwarded port, and the host redirects the port
         root to the tokenized URL because the forwarded address starts without the
-        action token.
+        action token. Direct remote HTTP connections are disabled; use the platform's
+        authenticated encrypted port forwarding instead.
     .PARAMETER Provider
         Display name for the provider-specific setup flow.
     .PARAMETER ProductVersion
@@ -1313,6 +1344,12 @@ function Initialize-SetupWebHost {
         reject.
     .PARAMETER NoBrowser
         Starts the host without launching a browser, for tests and remote sessions.
+    .PARAMETER AllowRemoteConnections
+        Retained for compatibility but rejected. Direct remote HTTP exposes the setup
+        token without transport encryption; use authenticated encrypted port forwarding.
+    .PARAMETER RemoteAddress
+        IPv4 address previously advertised for direct remote access. Direct remote
+        connections are disabled, so this parameter is not supported.
     .PARAMETER BrowserAccess
         How the operator reaches the page. Local launches or prints a local URL,
         CloudShell publishes Web preview instructions, and DevContainer publishes VS
@@ -1339,8 +1376,21 @@ function Initialize-SetupWebHost {
         [Parameter()][switch]$NoBrowser,
         [Parameter()][ValidateSet('Local', 'CloudShell', 'DevContainer')][string]$BrowserAccess = 'Local',
         [Parameter()][string]$LauncherWorkingDirectory,
-        [Parameter()][switch]$NoLauncherHandshake
+        [Parameter()][switch]$NoLauncherHandshake,
+        [Parameter()][switch]$AllowRemoteConnections,
+        [Parameter()][string]$RemoteAddress
     )
+
+    if ($AllowRemoteConnections) {
+        if (-not [string]::IsNullOrWhiteSpace($RemoteAddress)) {
+            $parsedAddress = $null
+            if (-not [System.Net.IPAddress]::TryParse($RemoteAddress.Trim(), [ref]$parsedAddress) -or
+                $parsedAddress.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork) {
+                throw "RemoteAddress '$RemoteAddress' must be a valid IPv4 address."
+            }
+        }
+        throw 'Direct remote HTTP browser setup is disabled because it exposes the setup token without encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding instead.'
+    }
 
     $existingWebHost = Get-SetupWebHost
     if ($null -ne $existingWebHost) {
@@ -1361,7 +1411,7 @@ function Initialize-SetupWebHost {
     $serverType = Get-SetupWebServerType
     $server = [System.Activator]::CreateInstance($serverType)
     try {
-        $server.Start($Port)
+        $server.Start($Port, $false)
     }
     catch {
         throw "Could not start the local setup web server on port $Port. $($_.Exception.Message)"
@@ -1377,7 +1427,8 @@ function Initialize-SetupWebHost {
     $server.SetAsset('/app.js', 'application/javascript; charset=utf-8', (Get-SetupWebUiAsset -Name 'app.js'))
     $server.SetBinaryAsset('/logo.png', 'image/png', (Get-SetupWebLogo))
 
-    $url = "http://127.0.0.1:$($server.Port)/?token=$token"
+    $hostName = '127.0.0.1'
+    $url = "http://$hostName`:$($server.Port)/?token=$token"
     $launcherDirectory = if (-not [string]::IsNullOrWhiteSpace($LauncherWorkingDirectory)) {
         $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LauncherWorkingDirectory)
     }
@@ -1400,7 +1451,6 @@ function Initialize-SetupWebHost {
             Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
         }
     }
-
     $webHost = [pscustomobject]@{
         Server               = $server
         Port                 = [int]$server.Port
@@ -1451,6 +1501,7 @@ function Initialize-SetupWebHost {
         Microsoft.PowerShell.Utility\Write-Host 'Stop setup and run it with -Console to use the console menu instead.' -ForegroundColor DarkGray
         Microsoft.PowerShell.Utility\Write-Host 'Keep this window open while you complete setup. Press Ctrl+C to stop.' -ForegroundColor DarkGray
     }
+
     elseif ($BrowserAccess -eq 'DevContainer') {
         Microsoft.PowerShell.Utility\Write-Host "ALM4Dataverse setup is ready in the development container on port $($webHost.Port)." -ForegroundColor Green
         Microsoft.PowerShell.Utility\Write-Host "  1. In the VS Code Ports panel, check that port $($webHost.Port) is forwarded." -ForegroundColor Yellow
@@ -1946,6 +1997,52 @@ function Publish-SetupWebPrompt {
     $script:SetupWebInteractiveVersion = [long]$script:SetupWebInteractiveVersion + 1
     Publish-SetupWebState -Force
     return [string]$Prompt['id']
+}
+
+function Invoke-SetupDashboardWeb {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][scriptblock]$Refresh,
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter()][scriptblock]$ActionHandler
+    )
+
+    $actionError = $null
+    while ($true) {
+        $snapshot = & $Refresh
+        if ($null -eq $snapshot) {
+            throw "Could not load the $Title dashboard."
+        }
+
+        $prompt = Get-SetupWebPromptBase -Kind 'dashboard' -Title $Title -Eyebrow 'Project dashboard' -Blocks @()
+        $prompt['snapshot'] = $snapshot
+        $prompt['error'] = $actionError
+        $prompt['actions'] = @(
+            [ordered]@{ id = 'refresh'; label = 'Refresh dashboard'; kind = 'secondary'; enabled = $true }
+            [ordered]@{ id = 'return'; label = 'Return to setup'; kind = 'ghost'; enabled = $true }
+        )
+        $promptId = Publish-SetupWebPrompt -Prompt $prompt
+        $action = Read-SetupWebPromptAction -PromptId $promptId
+        if ($null -eq $action -or [string]$action.operation -eq 'return') {
+            return
+        }
+        if ([string]$action.operation -eq 'refresh') {
+            $actionError = $null
+            continue
+        }
+        if ($null -ne $ActionHandler -and [string]$action.operation -ne 'refresh') {
+            try {
+                & $ActionHandler $action
+                $actionError = $null
+            }
+            catch {
+                if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                    throw
+                }
+                $actionError = $_.Exception.Message
+            }
+        }
+    }
 }
 
 function Get-SetupWebPendingGuidance {

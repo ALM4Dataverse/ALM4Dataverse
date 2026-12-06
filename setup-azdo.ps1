@@ -77,6 +77,15 @@ prerequisite.
 .PARAMETER LauncherResultPath
 Required with LauncherMode SignIn or ListRepositories. Receives the operation result
 JSON; the file is separate from the browser setup handshake.
+.PARAMETER Dashboard
+PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
+This read-only path does not provision setup resources. The dashboard can also be opened
+from the setup menu.
+.PARAMETER AllowRemoteConnections
+Direct remote HTTP browser access is disabled because it exposes the setup token without
+encryption. Use Azure Cloud Shell Web preview or VS Code port forwarding instead.
+.PARAMETER RemoteAddress
+Retained for compatibility; direct remote browser access is disabled.
 .EXAMPLE
 .\setup-azdo.ps1 -TenantId contoso.onmicrosoft.com -ALM4DataverseRef stable
 .EXAMPLE
@@ -113,6 +122,15 @@ param(
 
     [Parameter()]
     [switch]$PreviewOnly,
+
+    [Parameter()]
+    [switch]$Dashboard,
+
+    [Parameter()]
+    [switch]$AllowRemoteConnections,
+
+    [Parameter()]
+    [string]$RemoteAddress,
 
     [Parameter()]
     [switch]$Commit,
@@ -312,7 +330,9 @@ if ($webMode) {
             -DefaultHelpDocRelativePath $script:SetupDefaultHelpDocRelativePath `
             -NoBrowser:$NoBrowser `
             -Port $Port `
-            -BrowserAccess $interfaceSelection.BrowserAccess | Out-Null
+            -BrowserAccess $interfaceSelection.BrowserAccess `
+            -AllowRemoteConnections:$AllowRemoteConnections `
+            -RemoteAddress $RemoteAddress | Out-Null
     }
     catch {
         # Setup must not lose the run because the browser page cannot start; the
@@ -504,7 +524,7 @@ if ($LauncherMode -eq 'SignIn') {
 if ($guidedExistingRepository) {
     $script:existingSetupMode = $true
 }
-elseif ($ApplyConfig -or $useConfiguredSource) {
+elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
     $script:existingSetupMode = $true
 }
 else {
@@ -652,8 +672,9 @@ $startupSteps = @(
         Action = {
             $script:initialization = Initialize-AzDoProjectAndRepository `
                 -ApplyConfig:$ApplyConfig `
-                -ExistingSetupMode:$existingSetupMode `
-                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource) `
+                -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+                -DashboardOnly:$Dashboard `
+                -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource -and -not $Dashboard) `
                 -PreferredSharedRepositoryName $SharedRepository `
                 -PreferredSharedRepositoryRef $SharedRepositoryRef `
                 -ProjectName $(if ($useConfiguredSource -or $guidedExistingRepository) { $ProjectName }) `
@@ -682,7 +703,8 @@ try {
         $script:orgUri = $organization.Uri
         $script:initialization = Initialize-AzDoProjectAndRepository `
             -ApplyConfig:$ApplyConfig `
-            -ExistingSetupMode:$existingSetupMode `
+            -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+            -DashboardOnly:$Dashboard `
             -SkipSharedRepositoryVersionUpdate `
             -PreferredSharedRepositoryName $SharedRepository `
             -PreferredSharedRepositoryRef $SharedRepositoryRef `
@@ -742,6 +764,78 @@ if ($useConfiguredSource) {
 if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
+}
+
+$dashboardRefresh = {
+    $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')
+    $dashboardDefaultBranch = [string]$mainRepo.defaultBranch -replace '^refs/heads/', ''
+    if ([string]::IsNullOrWhiteSpace($dashboardDefaultBranch)) { $dashboardDefaultBranch = 'main' }
+    Get-AzDoDashboardSnapshot `
+        -Organization $orgName `
+        -Project ([string]$selectedProject.Name) `
+        -Repository $mainRepo `
+        -AccessToken $azDevOpsAccessToken `
+        -Configuration $dashboardConfig `
+        -DefaultBranch $dashboardDefaultBranch
+}
+$dashboardAction = {
+    param($action)
+    $snapshot = & $dashboardRefresh
+    $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
+    $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
+    $actionParameter = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')
+    $approvalId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'approvalId')
+    $runId = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'runId')
+    if ([string]$action.operation -eq 'approve') {
+        Assert-AzDoDashboardApprovalIdentity `
+            -Snapshot $snapshot `
+            -Branch $branchName `
+            -Environment $environmentName `
+            -ApprovalId $approvalId `
+            -RunId $runId
+    }
+    Invoke-AzDoDashboardAction `
+        -Organization $orgName `
+        -Project ([string]$selectedProject.Name) `
+        -RepositoryName ([string]$mainRepo.Name) `
+        -Branch $branchName `
+        -AccessToken $azDevOpsAccessToken `
+        -Operation ([string]$action.operation) `
+        -CommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
+        -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null }) `
+        -ApprovalId $approvalId
+}
+if ($Dashboard) {
+    try {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+    }
+    finally {
+        if ($mainRepoWorkingRoot -and (Test-Path -LiteralPath $mainRepoWorkingRoot)) {
+            try { Remove-Item -LiteralPath $mainRepoWorkingRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the main repository clone; continuing cleanup.' }
+        }
+        if ($webMode) {
+            Close-SetupWebHost
+        }
+    }
+    return
+}
+$initialSetupSteps += [pscustomobject]@{
+    Name = 'PREVIEW: Show project dashboard'
+    IsOptional = $true
+    Summary = { 'PREVIEW feature: view branch, environment and deployment status' }
+    Action = {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+    }
 }
 
 if ($webMode) {
