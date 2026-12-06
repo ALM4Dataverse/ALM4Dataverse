@@ -90,6 +90,13 @@ function Get-SetupLauncherPrerequisite {
             'Git\bin\git.exe'
         $portableGitAvailable = Test-Path -LiteralPath $portableGitPath -PathType Leaf
     }
+    $portableGitHubCliAvailable = $false
+    if ($Provider -eq 'github' -and $isWindowsHost) {
+        $portableGitHubCliPath = Join-Path `
+            (Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\Modules') `
+            'GitHubCLI\bin\gh.exe'
+        $portableGitHubCliAvailable = Test-Path -LiteralPath $portableGitHubCliPath -PathType Leaf
+    }
     $requirements = if ($Provider -eq 'github') {
         @(
             [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $false }
@@ -106,14 +113,29 @@ function Get-SetupLauncherPrerequisite {
         foreach ($requirement in $requirements) {
             $application = Get-Command -Name $requirement.command -CommandType Application -ErrorAction SilentlyContinue |
                 Select-Object -First 1
+            $cachedApplicationAvailable = if ($requirement.id -eq 'git') {
+                $portableGitAvailable
+            }
+            elseif ($requirement.id -eq 'gh') {
+                $portableGitHubCliAvailable
+            }
+            else {
+                $false
+            }
+            $prerequisiteAvailable = $null -ne $application -or $cachedApplicationAvailable
+            $setupWillInstall = $isWindowsHost -and $requirement.installableOnWindows
+            if ($Provider -eq 'azdo' -and $requirement.id -eq 'git') {
+                $setupWillInstall = $setupWillInstall -and -not $portableGitAvailable
+            }
+            else {
+                $setupWillInstall = $setupWillInstall -and -not $prerequisiteAvailable
+            }
             [ordered]@{
                 id                 = $requirement.id
                 name               = $requirement.name
                 command            = $requirement.command
-                present            = $null -ne $application -or ($requirement.id -eq 'git' -and $portableGitAvailable)
-                setupWillInstall   = $isWindowsHost -and
-                    $requirement.installableOnWindows -and
-                    -not ($requirement.id -eq 'git' -and $portableGitAvailable)
+                present            = $prerequisiteAvailable
+                setupWillInstall   = $setupWillInstall
             }
         }
     )

@@ -68,24 +68,86 @@ Describe 'Launcher operation result files' {
 
 Describe 'Launcher prerequisite checks' {
     It 'reports the GitHub prerequisites and whether setup will install a missing tool' {
-        Mock Get-Command {
-            param($Name)
-            if ($Name -eq 'git') {
-                return [pscustomobject]@{ Name = 'git'; Source = 'git.exe' }
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -eq 'git') {
+                    return [pscustomobject]@{ Name = 'git'; Source = 'git.exe' }
+                }
             }
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.operation | Should -Be 'CheckPrerequisites'
+            $result.provider | Should -Be 'github'
+            $result.prerequisites.Count | Should -Be 2
+            $result.prerequisites[0].id | Should -Be 'git'
+            $result.prerequisites[0].present | Should -BeTrue
+            $result.prerequisites[0].setupWillInstall | Should -BeFalse
+            $result.prerequisites[1].id | Should -Be 'gh'
+            $result.prerequisites[1].present | Should -BeFalse
+            $result.prerequisites[1].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports a GitHub CLI on PATH without claiming setup will install it' {
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -eq 'gh') {
+                    return [pscustomobject]@{ Name = 'gh'; Source = 'gh.exe' }
+                }
+            }
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.prerequisites[1].present | Should -BeTrue
+            $result.prerequisites[1].setupWillInstall | Should -BeFalse
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports a cached GitHub CLI without claiming setup will install it' {
+        if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+            Set-ItResult -Skipped -Because 'The GitHub CLI cache is used only on Windows.'
+            return
         }
 
-        $result = Get-SetupLauncherPrerequisite -Provider github
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command { $null }
 
-        $result.operation | Should -Be 'CheckPrerequisites'
-        $result.provider | Should -Be 'github'
-        $result.prerequisites.Count | Should -Be 2
-        $result.prerequisites[0].id | Should -Be 'git'
-        $result.prerequisites[0].present | Should -BeTrue
-        $result.prerequisites[0].setupWillInstall | Should -BeFalse
-        $result.prerequisites[1].id | Should -Be 'gh'
-        $result.prerequisites[1].present | Should -BeFalse
-        $result.prerequisites[1].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+            $cachedGh = Join-Path $TestDrive 'ALM4Dataverse\Modules\GitHubCLI\bin\gh.exe'
+            New-Item -ItemType Directory -Path (Split-Path -Parent $cachedGh) -Force | Out-Null
+            New-Item -ItemType File -Path $cachedGh -Force | Out-Null
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.prerequisites[1].present | Should -BeTrue
+            $result.prerequisites[1].setupWillInstall | Should -BeFalse
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
     }
 
     It 'reports only Git for Azure DevOps' {
