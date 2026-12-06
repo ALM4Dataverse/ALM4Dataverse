@@ -1,3 +1,27 @@
+function ConvertTo-AzDoRepositoryResourceRef {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Ref
+    )
+
+    $refValue = $Ref.Trim()
+    if ([string]::IsNullOrWhiteSpace($refValue)) {
+        throw 'The Azure DevOps shared repository ref cannot be empty.'
+    }
+    if ($refValue -match '^refs/(heads|tags)/') {
+        return $refValue
+    }
+    if ($refValue -match '^refs/') {
+        throw 'The Azure DevOps shared repository ref must be a branch, tag or commit.'
+    }
+    if ($refValue -match '^[0-9a-f]{40}$') {
+        return $refValue
+    }
+
+    return "refs/heads/$refValue"
+}
+
 function Get-DataverseSolutionsSelection {
     <#
     .SYNOPSIS
@@ -266,7 +290,7 @@ function Update-AzDoBuildPipelineInWorkingTree {
 
         $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
         $escapedBuildEnvironmentName = ([string]$BuildEnvironmentName).Replace("'", "''")
-        $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+        $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
         $templateVersion = Get-AlmSharedTemplateVersion
         $validationEnvironmentsJson = ConvertTo-Json -InputObject $BuildValidationEnvironments -Depth 5 -Compress
         $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope build -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
@@ -289,7 +313,7 @@ resources:
   - repository: ALM4Dataverse
     type: git
     name: $SharedRepositoryName
-    ref: 'refs/heads/$escapedSharedRepositoryRef'
+    ref: '$escapedSharedRepositoryRef'
 
 stages:
 - template: pipelines/templates/build.yml@ALM4Dataverse
@@ -334,7 +358,7 @@ function Update-AzDoExportPipelineInWorkingTree {
     $exportPipelinePath = Join-Path $RepoRoot 'pipelines/EXPORT.yml'
 
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
-    $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+    $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
@@ -355,7 +379,7 @@ resources:
     - repository: ALM4Dataverse
       type: git
       name: $SharedRepositoryName
-      ref: 'refs/heads/$escapedSharedRepositoryRef'
+      ref: '$escapedSharedRepositoryRef'
 
 parameters:
 - name: commitMessage
@@ -409,7 +433,7 @@ function Update-AzDoImportPipelineInWorkingTree {
     $importPipelinePath = Join-Path $RepoRoot 'pipelines/IMPORT.yml'
 
     $extensionLiteral = if ($UseAlm4DataverseExtension) { 'true' } else { 'false' }
-    $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+    $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope import -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
 
@@ -430,7 +454,7 @@ resources:
     - repository: ALM4Dataverse
       type: git
       name: $SharedRepositoryName
-      ref: 'refs/heads/$escapedSharedRepositoryRef'
+      ref: '$escapedSharedRepositoryRef'
 
 variables:
 # Supplies branch-specific hook/settings values; the shared template chooses the

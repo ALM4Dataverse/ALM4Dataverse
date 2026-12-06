@@ -2161,11 +2161,15 @@ resources:
       ref: 'refs/heads/main'
 "@
 
-        Sync-CopyToYourRepoIntoGitRepo -SourceRoot $script:scaffoldSource -TargetRoot $script:scaffoldTarget -SharedRepositoryName shared -SharedRepositoryRef stable
+        Sync-CopyToYourRepoIntoGitRepo `
+            -SourceRoot $script:scaffoldSource `
+            -TargetRoot $script:scaffoldTarget `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef 'refs/tags/v1.2.3+build.7'
 
         $content = Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/APPLY-CONFIG.yml') -Raw
         $content | Should -Match '(?m)^\s+name: shared\s*$'
-        $content | Should -Match "ref: 'refs/heads/stable'"
+        $content | Should -Match "ref: 'refs/tags/v1.2.3\+build.7'"
     }
 
     It 'copies the static APPLY-CONFIG workflow and rewrites the shared action reference' {

@@ -75,7 +75,7 @@ function New-SetupLauncherOperationResult {
     }
 }
 
-function Get-SetupLauncherPrerequisites {
+function Get-SetupLauncherPrerequisite {
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
@@ -83,6 +83,13 @@ function Get-SetupLauncherPrerequisites {
     )
 
     $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $portableGitAvailable = $false
+    if ($Provider -eq 'azdo' -and $isWindowsHost) {
+        $portableGitPath = Join-Path `
+            (Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\Modules') `
+            'Git\bin\git.exe'
+        $portableGitAvailable = Test-Path -LiteralPath $portableGitPath -PathType Leaf
+    }
     $requirements = if ($Provider -eq 'github') {
         @(
             [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $false }
@@ -103,8 +110,10 @@ function Get-SetupLauncherPrerequisites {
                 id                 = $requirement.id
                 name               = $requirement.name
                 command            = $requirement.command
-                present            = $null -ne $application
-                setupWillInstall   = $null -eq $application -and $isWindowsHost -and $requirement.installableOnWindows
+                present            = $null -ne $application -or ($requirement.id -eq 'git' -and $portableGitAvailable)
+                setupWillInstall   = $isWindowsHost -and
+                    $requirement.installableOnWindows -and
+                    -not ($requirement.id -eq 'git' -and $portableGitAvailable)
             }
         }
     )
@@ -316,7 +325,21 @@ function Get-AzDoLauncherRepositoryRefs {
         [Parameter(Mandatory)][string]$SharedRepository
     )
 
-    $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+    try {
+        $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+    }
+    catch {
+        return [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $false
+            account       = $null
+            refs          = @()
+            error         = $_.Exception.Message
+        }
+    }
     if (-not $authentication -or [string]::IsNullOrWhiteSpace([string]$authentication.AccessToken)) {
         return [ordered]@{
             schemaVersion = 1
@@ -365,11 +388,11 @@ function Get-AzDoLauncherRepositoryRefs {
             if ([string]::IsNullOrWhiteSpace($name)) {
                 continue
             }
-            $isPrerelease = $name -match '(?i)(^|/)[v]?\d+\.\d+\.\d+-[0-9a-z]'
+            $isPrerelease = $kind -eq 'tag' -and $name -match '(?i)(^|/)[v]?\d+\.\d+\.\d+-[0-9a-z]'
             $version = if ($kind -eq 'tag' -and $name -match '^v\d') { $name.Substring(1) } else { $name }
             [ordered]@{
                 version      = $version
-                tag          = $name
+                tag          = $fullName
                 kind         = $kind
                 isPrerelease = $isPrerelease
                 publishedAt  = $null

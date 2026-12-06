@@ -155,7 +155,7 @@ if (-not $usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($Share
 }
 if ($usePreferredSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepositoryRef) -and (
     $SharedRepositoryRef.Length -gt 200 -or
-    $SharedRepositoryRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]*$' -or
+    $SharedRepositoryRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/+-]*$' -or
     $SharedRepositoryRef.Contains('..') -or
     $SharedRepositoryRef.Contains('@{') -or
     $SharedRepositoryRef.EndsWith('/') -or
@@ -249,7 +249,7 @@ else {
 }
 
 if ($LauncherMode -eq 'CheckPrerequisites') {
-    $result = Get-SetupLauncherPrerequisites -Provider github
+    $result = Get-SetupLauncherPrerequisite -Provider github
     Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
     return
 }

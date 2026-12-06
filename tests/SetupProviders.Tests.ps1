@@ -1949,7 +1949,15 @@ Describe 'Generated Azure DevOps pipeline files' {
             }
         }
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
-        foreach ($name in @('Get-AzDoCallerSecretVariableBlock', 'Update-AzDoBuildPipelineInWorkingTree', 'Update-DeployPipelineInWorkingTree', 'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree')) {
+        foreach ($name in @(
+                'ConvertTo-AzDoRepositoryResourceRef'
+                'Get-AzDoCallerSecretVariableBlock'
+                'Update-AzDoBuildPipelineInWorkingTree'
+                'Update-AzDoExportPipelineInWorkingTree'
+                'Update-AzDoImportPipelineInWorkingTree'
+                'Update-DeployPipelineInWorkingTree'
+                'Update-AzDoEnvironmentAnalysisPipelineInWorkingTree'
+            )) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -1967,23 +1975,43 @@ Describe 'Generated Azure DevOps pipeline files' {
         @{ Enabled = $true }
         @{ Enabled = $false }
     ) {
-        Update-AzDoBuildPipelineInWorkingTree -RepoRoot $workingRoot -SharedRepositoryName shared -BuildEnvironmentName "Build's" -UseAlm4DataverseExtension $Enabled
+        $sharedRef = 'refs/tags/v1.2.3+build.7'
+        Update-AzDoBuildPipelineInWorkingTree -RepoRoot $workingRoot -SharedRepositoryName shared -SharedRepositoryRef $sharedRef -BuildEnvironmentName "Build's" -UseAlm4DataverseExtension $Enabled
         $content = Get-Content (Join-Path $workingRoot 'pipelines/BUILD.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/BUILD.yml')
         $content | Should -Match "buildEnvironmentName: 'Build''s'"
+        $content | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $content | Should -Match ('useAlm4DataverseExtension: ' + $Enabled.ToString().ToLowerInvariant())
         $content | Should -Match "sharedTemplateVersion: '6'"
         $environments = @([pscustomobject]@{ ShortName = 'QA' }, [pscustomobject]@{ ShortName = 'PROD' })
-        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
+        Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -SharedRepositoryRef $sharedRef -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeTrue
         $deployContent = Get-Content (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $deployContent -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path (Join-Path $workingRoot 'pipelines/DEPLOY-main.yml')
         $deployContent | Should -Match 'environmentName: QA'
         $deployContent | Should -Match 'environmentName: PROD'
+        $deployContent | Should -Match ([regex]::Escape("ref: '$sharedRef'"))
         $deployContent | Should -Match "sharedTemplateVersion: '6'"
         @([regex]::Matches($deployContent, '(?m)^\s+environmentName:')).Count | Should -Be 2
         Update-DeployPipelineInWorkingTree -RepoRoot $workingRoot -Branch main -SharedRepositoryName shared -Environments $environments -UseAlm4DataverseExtension $Enabled | Should -BeFalse
+    }
+
+    It 'formats Azure shared refs as branches, tags or commit SHAs' {
+        ConvertTo-AzDoRepositoryResourceRef -Ref 'stable' | Should -Be 'refs/heads/stable'
+        ConvertTo-AzDoRepositoryResourceRef -Ref 'refs/heads/release/1.x' | Should -Be 'refs/heads/release/1.x'
+        ConvertTo-AzDoRepositoryResourceRef -Ref 'refs/tags/v1.2.3+build.7' | Should -Be 'refs/tags/v1.2.3+build.7'
+
+        $commit = '0123456789abcdef0123456789abcdef01234567'
+        ConvertTo-AzDoRepositoryResourceRef -Ref $commit | Should -Be $commit
+        Update-AzDoBuildPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef $commit `
+            -BuildEnvironmentName Build `
+            -UseAlm4DataverseExtension $true
+        $content = Get-Content (Join-Path $workingRoot 'pipelines/BUILD.yml') -Raw
+        $content | Should -Match "ref: '$commit'"
     }
 
     It 'generates scheduled analysis stages for all targets and a manual target selector' {
@@ -2009,7 +2037,7 @@ Describe 'Generated Azure DevOps pipeline files' {
             -BranchDefinitions $definitions `
             -DefaultBranch main `
             -SharedRepositoryName project/shared `
-            -SharedRepositoryRef stable `
+            -SharedRepositoryRef 'refs/tags/v1.2.3+build.7' `
             -BuildPipelineName 'Example - BUILD' `
             -UseAlm4DataverseExtension $true | Should -BeTrue
 
@@ -2018,6 +2046,7 @@ Describe 'Generated Azure DevOps pipeline files' {
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         Assert-GeneratedAzurePipelineSchema -Path $path
         $content | Should -Match "cron: '17 3 \* \* \*'"
+        $content | Should -Match "ref: 'refs/tags/v1.2.3\+build.7'"
         $content | Should -Match "values:`r?`n\s+- 'main\|TEST'"
         $content | Should -Match "default: 'main\|TEST'"
         $content | Should -Match "eq\(variables\['Build.Reason'\], 'Schedule'\)"

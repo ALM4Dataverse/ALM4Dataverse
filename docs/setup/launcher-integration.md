@@ -71,8 +71,9 @@ Launcher results include `schemaVersion`, `product`, `operation` and `provider`.
 `ListRepositories` also returns `signedIn`, `account`, `repositories` and `error`. GitHub
 repositories contain `id`, `name` and `defaultBranch`; Azure DevOps repositories also contain
 `organization`, `project` and `repository`. The results never contain access tokens.
-`ListSharedRefs` returns `refs` containing branch and tag names, with prerelease tags marked for
-clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
+`ListSharedRefs` returns `refs` containing fully qualified Azure Repos refs (for example,
+`refs/heads/stable` or `refs/tags/v1.2.0`) in `tag`, along with a display `version` and `kind`.
+Only prerelease tags are marked for clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
 `signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
 
 `CheckPrerequisites` returns a `prerequisites` array. Each entry has an `id`, display `name`,
