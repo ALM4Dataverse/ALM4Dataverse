@@ -995,6 +995,25 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
     }
 
+    It 'uses the selected Azure shared repository default branch when no ref is supplied' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoSharedRepositoryNameFromWorkingTree { 'configured-shared' }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Name = $PreferredRepositoryName
+                Id = 'selected-shared-id'
+                remoteUrl = 'https://example.invalid/selected-shared'
+                defaultBranch = 'refs/heads/selected-default'
+            }
+        }
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value "@{ provider = 'azDO'; repository = 'configured-shared'; ref = 'old-app-ref' }"
+
+        $result = Initialize-AzDoProjectAndRepository `
+            -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName 'selected-shared'
+
+        $result.SharedRepositoryRef | Should -Be 'selected-default'
+    }
+
     It 'uses the configured Azure shared repository without checking its version at startup' -Skip:($Provider -ne 'Azure DevOps') {
         $result = Initialize-AzDoProjectAndRepository -SkipSharedRepositoryVersionUpdate
 

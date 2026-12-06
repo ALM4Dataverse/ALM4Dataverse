@@ -1146,6 +1146,7 @@ function Initialize-AzDoProjectAndRepository {
             $PreferredSharedRepositoryRef
         }
         elseif (
+            [string]::IsNullOrWhiteSpace($PreferredSharedRepositoryName) -and
             -not [string]::IsNullOrWhiteSpace($existingSharedRepoName) -and
             $sharedRepoName -ieq $existingSharedRepoName
         ) {
