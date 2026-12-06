@@ -800,11 +800,21 @@ $dashboardAction = {
     }
 }
 if ($Dashboard) {
-    if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+    try {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+        }
     }
-    else {
-        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
+    finally {
+        if ($cloneRoot -and (Test-Path -LiteralPath $cloneRoot)) {
+            try { Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the repository clone; continuing cleanup.' }
+        }
+        if ($webMode) {
+            Close-SetupWebHost
+        }
     }
     return
 }

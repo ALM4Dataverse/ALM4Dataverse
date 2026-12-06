@@ -2007,6 +2007,7 @@ function Invoke-SetupDashboardWeb {
         [Parameter()][scriptblock]$ActionHandler
     )
 
+    $actionError = $null
     while ($true) {
         $snapshot = & $Refresh
         if ($null -eq $snapshot) {
@@ -2015,6 +2016,7 @@ function Invoke-SetupDashboardWeb {
 
         $prompt = Get-SetupWebPromptBase -Kind 'dashboard' -Title $Title -Eyebrow 'Project dashboard' -Blocks @()
         $prompt['snapshot'] = $snapshot
+        $prompt['error'] = $actionError
         $prompt['actions'] = @(
             [ordered]@{ id = 'refresh'; label = 'Refresh dashboard'; kind = 'secondary'; enabled = $true }
             [ordered]@{ id = 'return'; label = 'Return to setup'; kind = 'ghost'; enabled = $true }
@@ -2024,8 +2026,21 @@ function Invoke-SetupDashboardWeb {
         if ($null -eq $action -or [string]$action.operation -eq 'return') {
             return
         }
+        if ([string]$action.operation -eq 'refresh') {
+            $actionError = $null
+            continue
+        }
         if ($null -ne $ActionHandler -and [string]$action.operation -ne 'refresh') {
-            & $ActionHandler $action
+            try {
+                & $ActionHandler $action
+                $actionError = $null
+            }
+            catch {
+                if ($_.Exception -is [System.OperationCanceledException] -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                    throw
+                }
+                $actionError = $_.Exception.Message
+            }
         }
     }
 }

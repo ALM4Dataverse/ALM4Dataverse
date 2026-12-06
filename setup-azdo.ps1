@@ -806,11 +806,21 @@ $dashboardAction = {
         -ApprovalId $approvalId
 }
 if ($Dashboard) {
-    if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+    try {
+        if ($webMode) {
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
+        else {
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        }
     }
-    else {
-        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+    finally {
+        if ($mainRepoWorkingRoot -and (Test-Path -LiteralPath $mainRepoWorkingRoot)) {
+            try { Remove-Item -LiteralPath $mainRepoWorkingRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the main repository clone; continuing cleanup.' }
+        }
+        if ($webMode) {
+            Close-SetupWebHost
+        }
     }
     return
 }

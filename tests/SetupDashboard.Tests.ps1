@@ -237,7 +237,7 @@ Describe 'setup dashboard' {
         $branch.RunningJobs.Where({ $_.Name -eq 'DEPLOY' }).Count | Should -Be 1
     }
 
-    It 'uses the current GitHub pull request head checks instead of historical branch failures' {
+    It 'combines GitHub checks with the combined commit status for the pull request head' {
         $script:dashboardGithubRequests = [System.Collections.Generic.List[string]]::new()
         Mock Invoke-GhApi {
             param($Endpoint)
@@ -255,6 +255,9 @@ Describe 'setup dashboard' {
                 return [pscustomobject]@{
                     check_runs = @([pscustomobject]@{ status = 'completed'; conclusion = 'success' })
                 }
+            }
+            if ($Endpoint -like '*/commits/*/status') {
+                return [pscustomobject]@{ state = 'failure' }
             }
             if ($Endpoint -like '*/commits?*') {
                 return @([pscustomobject]@{
@@ -282,8 +285,9 @@ Describe 'setup dashboard' {
 
         $snapshot.Branches[0].Commits.Count | Should -Be 1
         $snapshot.Branches[0].Commits[0].Id | Should -Be 'aaaaaaaa'
-        $snapshot.Branches[0].PullRequest.CheckStatus | Should -Be 'success'
+        $snapshot.Branches[0].PullRequest.CheckStatus | Should -Be 'failed'
         $script:dashboardGithubRequests | Should -Contain 'repos/contoso/app/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/check-runs?filter=latest&per_page=100'
+        $script:dashboardGithubRequests | Should -Contain 'repos/contoso/app/commits/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/status'
     }
 
     It 'caches shared GitHub environment history and scopes pending deployments to the returned environment' {
@@ -552,7 +556,14 @@ Describe 'setup dashboard' {
                 }
             }
             if ($Uri -like '*_apis/git/repositories/repo-id/pullrequests?*') {
-                return [pscustomobject]@{ value = @() }
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                            pullRequestId = 42
+                            title = 'Feature pull request'
+                            url = 'https://dev.azure.com/contoso/app/_apis/git/repositories/repo-id/pullRequests/42'
+                            isDraft = $false
+                        })
+                }
             }
             if ($Uri -like '*_apis/git/repositories/repo-id/diffs/commits?*') {
                 return [pscustomobject]@{ aheadCount = 2; behindCount = 1 }
@@ -594,6 +605,7 @@ Describe 'setup dashboard' {
         $branch.Commits[1].Build.Status | Should -Be 'failed'
         $branch.AheadBy | Should -Be 2
         $branch.BehindBy | Should -Be 1
+        $branch.PullRequest.Url | Should -Be 'https://dev.azure.com/contoso/app/_git/app/pullrequest/42'
         $branch.Environments[1].LatestDeployment.DisplayName | Should -Be 'deploy-42'
     }
 
@@ -699,6 +711,33 @@ Describe 'setup dashboard' {
         Should -Invoke Show-SetupDashboardConsole -Times 1
     }
 
+    It 'keeps the console dashboard open and reports a failed action' {
+        $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
+        foreach ($answer in @(0, 3)) { $script:dashboardMenuAnswers.Enqueue($answer) }
+        $script:dashboardRefreshCount = 0
+        Mock Show-SetupDashboardConsole
+        Mock Read-YesNo { $true }
+        Mock Select-FromMenu { $script:dashboardMenuAnswers.Dequeue() }
+        Mock Write-Warning
+
+        $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'contoso/app' -Branches @(
+            [pscustomobject]@{
+                Name = 'main'
+                Commits = @()
+                RunningJobs = @()
+                Environments = @([pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false })
+            }
+        )
+
+        Invoke-SetupDashboardConsole -Title 'Test' -Refresh {
+            $script:dashboardRefreshCount++
+            $snapshot
+        } -ActionHandler { throw 'Export could not be started.' }
+
+        $script:dashboardRefreshCount | Should -Be 2
+        Should -Invoke Write-Warning -Times 1 -ParameterFilter { $Message -like '*Export could not be started.*' }
+    }
+
     It 'offers DEV and approval actions, refreshes, and returns to setup' {
         $script:dashboardMenuAnswers = [System.Collections.Generic.Queue[int]]::new()
         foreach ($answer in @(0, 1, 0, 2, 3, 4)) { $script:dashboardMenuAnswers.Enqueue($answer) }
@@ -720,7 +759,7 @@ Describe 'setup dashboard' {
                 Environments = @(
                     [pscustomobject]@{ Name = 'DEV'; IsDevelopment = $true; PendingApproval = $false }
                     [pscustomobject]@{
-                        Name = 'PROD'
+                        Name = 'PROD/BLUE'
                         IsDevelopment = $false
                         PendingApproval = $true
                         ApprovalId = 'approval-42'
@@ -736,7 +775,7 @@ Describe 'setup dashboard' {
 
         @($script:dashboardActions | ForEach-Object { $_.operation }) | Should -Be @('export', 'import', 'approve')
         $script:dashboardActions[2].branch | Should -Be 'main'
-        $script:dashboardActions[2].environment | Should -Be 'PROD'
+        $script:dashboardActions[2].environment | Should -Be 'PROD/BLUE'
         $script:dashboardActions[2].approvalId | Should -Be 'approval-42'
         $script:dashboardActions[2].runId | Should -Be '99'
         $script:dashboardActions[1].parameter | Should -Be '0123456789abcdef0123456789abcdef01234567'
@@ -794,6 +833,61 @@ Describe 'setup dashboard' {
         Should -Invoke Invoke-RestMethod -ParameterFilter {
             $Headers.Authorization -eq 'Bearer token' -and $Method -eq 'Get'
         } -Times 1
+    }
+
+    It 'keeps Azure DevOps pull request checks unknown when a status source is unavailable' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*/iterations?*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 3 }) }
+            }
+            if ($Uri -like '*/statuses?*') {
+                throw 'Status endpoint unavailable.'
+            }
+            if ($Uri -like '*/policy/evaluations?*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{
+                            status = 'approved'
+                            configuration = [pscustomobject]@{ isEnabled = $true; isBlocking = $true; isDeleted = $false }
+                        })
+                }
+            }
+        }
+
+        $checkStatus = Get-AzDoDashboardPullRequestCheckStatus `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryId 'repo-id' `
+            -PullRequestId '42' `
+            -ProjectId 'project-id' `
+            -AccessToken 'token'
+
+        $checkStatus | Should -Be 'unknown'
+    }
+
+    It 'keeps Azure DevOps pull request checks unknown when policy evaluation is unavailable' {
+        Mock Invoke-AzDoDashboardApi {
+            param($Uri)
+            if ($Uri -like '*/iterations?*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ id = 3 }) }
+            }
+            if ($Uri -like '*/statuses?*') {
+                return [pscustomobject]@{ value = @([pscustomobject]@{ state = 'succeeded'; iterationId = 3 }) }
+            }
+            if ($Uri -like '*/policy/evaluations?*') {
+                throw 'Policy endpoint unavailable.'
+            }
+        }
+
+        $checkStatus = Get-AzDoDashboardPullRequestCheckStatus `
+            -Organization 'contoso' `
+            -Project 'app' `
+            -RepositoryId 'repo-id' `
+            -PullRequestId '42' `
+            -ProjectId 'project-id' `
+            -AccessToken 'token'
+
+        $checkStatus | Should -Be 'unknown'
     }
 
     It 'dispatches GitHub EXPORT without contacting a real repository' {

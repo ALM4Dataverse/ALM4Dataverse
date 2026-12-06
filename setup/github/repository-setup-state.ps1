@@ -1332,7 +1332,7 @@ function Initialize-GitHubApplicationRepositoryContext {
     Write-Host "Selected: $repoFullName" -ForegroundColor Cyan
 
     $repoIdentity = Invoke-WithSpectreStatus -Status "Loading GitHub owner and repository IDs for '$repoFullName'..." -ScriptBlock {
-        Get-GitHubRepositoryIdentity -Owner $repoOwner -Repo $repoName -AllowUnavailableOidcSettings:$ApplyConfig
+        Get-GitHubRepositoryIdentity -Owner $repoOwner -Repo $repoName -AllowUnavailableOidcSettings:($ApplyConfig -or $Dashboard)
     }
     $repoOwnerId = [long]$repoIdentity.OwnerId
     $repoId = [long]$repoIdentity.RepositoryId
@@ -1356,32 +1356,40 @@ function Initialize-GitHubApplicationRepositoryContext {
 
     if ($Dashboard) {
         $dashboardRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('ALM4Dataverse-GH-dashboard-' + [guid]::NewGuid().ToString('n'))
-        New-Item -ItemType Directory -Path $dashboardRoot -Force | Out-Null
-        $configResponse = Invoke-GhApi `
-            -Endpoint "repos/$repoFullName/contents/alm-config.psd1?ref=$([uri]::EscapeDataString($defaultBranch))" `
-            -AllowNotFound
-        if ($null -eq $configResponse -or [string]::IsNullOrWhiteSpace([string]$configResponse.content)) {
-            throw "Could not read alm-config.psd1 from '$repoFullName' on branch '$defaultBranch'."
-        }
-        $configContent = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string]$configResponse.content -replace '\s', '')))
-        Set-Content -LiteralPath (Join-Path $dashboardRoot 'alm-config.psd1') -Value $configContent -NoNewline
-        $dashboardConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $dashboardRoot 'alm-config.psd1')
-        return [pscustomobject]@{
-            SelectedRepo = $selectedRepo
-            RepoOwner = $repoOwner
-            RepoName = $repoName
-            RepoFullName = $repoFullName
-            RepoIdentity = $repoIdentity
-            RepoOwnerId = $repoOwnerId
-            RepoId = $repoId
-            UseImmutableWifSubject = $useImmutableWifSubject
-            DefaultBranch = $defaultBranch
-            CloneRoot = $dashboardRoot
-            ExistingSetupState = [pscustomobject]@{
-                ExistingConfiguration = $dashboardConfiguration
-                DeploymentBranchMappings = @()
+        try {
+            New-Item -ItemType Directory -Path $dashboardRoot -Force | Out-Null
+            $configResponse = Invoke-GhApi `
+                -Endpoint "repos/$repoFullName/contents/alm-config.psd1?ref=$([uri]::EscapeDataString($defaultBranch))" `
+                -AllowNotFound
+            if ($null -eq $configResponse -or [string]::IsNullOrWhiteSpace([string]$configResponse.content)) {
+                throw "Could not read alm-config.psd1 from '$repoFullName' on branch '$defaultBranch'."
             }
-            IsNewRepository = $false
+            $configContent = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(([string]$configResponse.content -replace '\s', '')))
+            Set-Content -LiteralPath (Join-Path $dashboardRoot 'alm-config.psd1') -Value $configContent -NoNewline
+            $dashboardConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $dashboardRoot 'alm-config.psd1')
+            return [pscustomobject]@{
+                SelectedRepo = $selectedRepo
+                RepoOwner = $repoOwner
+                RepoName = $repoName
+                RepoFullName = $repoFullName
+                RepoIdentity = $repoIdentity
+                RepoOwnerId = $repoOwnerId
+                RepoId = $repoId
+                UseImmutableWifSubject = $useImmutableWifSubject
+                DefaultBranch = $defaultBranch
+                CloneRoot = $dashboardRoot
+                ExistingSetupState = [pscustomobject]@{
+                    ExistingConfiguration = $dashboardConfiguration
+                    DeploymentBranchMappings = @()
+                }
+                IsNewRepository = $false
+            }
+        }
+        catch {
+            if (Test-Path -LiteralPath $dashboardRoot) {
+                try { Remove-Item -LiteralPath $dashboardRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the failed dashboard configuration directory; continuing cleanup.' }
+            }
+            throw
         }
     }
 

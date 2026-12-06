@@ -86,6 +86,7 @@ function Get-AzDoDashboardPullRequestCheckStatus {
 
     $base = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/git/repositories/$([uri]::EscapeDataString($RepositoryId))/pullRequests/$PullRequestId"
     $latestIterationId = $null
+    $statusSourceUnavailable = $false
     try {
         $iterationsUri = "$base/iterations?api-version=7.1"
         $iterationsResponse = Invoke-AzDoDashboardApi -Uri $iterationsUri -AccessToken $AccessToken
@@ -97,6 +98,7 @@ function Get-AzDoDashboardPullRequestCheckStatus {
         }
     } catch {
         Write-Verbose "Could not retrieve Azure DevOps pull request iterations for '$PullRequestId': $($_.Exception.Message)"
+        $statusSourceUnavailable = $true
     }
 
     try {
@@ -113,9 +115,13 @@ function Get-AzDoDashboardPullRequestCheckStatus {
     } catch {
         Write-Verbose "Could not retrieve Azure DevOps pull request statuses for '$PullRequestId': $($_.Exception.Message)"
         $statuses = @()
+        $statusSourceUnavailable = $true
     }
 
     $states = [System.Collections.Generic.List[string]]::new()
+    if ($statusSourceUnavailable) {
+        [void]$states.Add('unknown')
+    }
     foreach ($status in $statuses) {
         $state = [string](Get-OptionalObjectPropertyValue -InputObject $status -PropertyName 'state')
         switch ($state) {
@@ -151,6 +157,7 @@ function Get-AzDoDashboardPullRequestCheckStatus {
             }
         } catch {
             Write-Verbose "Could not retrieve Azure DevOps pull request policy evaluations for '$PullRequestId': $($_.Exception.Message)"
+            [void]$states.Add('unknown')
         }
     }
 
@@ -507,16 +514,17 @@ function Get-AzDoDashboardSnapshot {
         $pullRequestState = if ($pullRequest) {
             $pullRequestRepository = Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'repository'
             $pullRequestProject = Get-OptionalObjectPropertyValue -InputObject $pullRequestRepository -PropertyName 'project'
+            $pullRequestId = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'pullRequestId')
             [pscustomobject]@{
-                Number = [int](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'pullRequestId')
+                Number = [int]$pullRequestId
                 Title = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'title')
-                Url = [string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'url')
+                Url = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))/pullrequest/$([uri]::EscapeDataString($pullRequestId))"
                 Draft = [bool](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'isDraft')
                 CheckStatus = Get-AzDoDashboardPullRequestCheckStatus `
                     -Organization $Organization `
                     -Project $Project `
                     -RepositoryId $repoId `
-                    -PullRequestId ([string](Get-OptionalObjectPropertyValue -InputObject $pullRequest -PropertyName 'pullRequestId')) `
+                    -PullRequestId $pullRequestId `
                     -ProjectId ([string](Get-OptionalObjectPropertyValue -InputObject $pullRequestProject -PropertyName 'id')) `
                     -AccessToken $AccessToken
             }

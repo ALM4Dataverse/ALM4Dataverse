@@ -70,31 +70,45 @@ function Invoke-GitHubDashboardApi {
 function Get-GitHubDashboardCheckStatus {
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter()][object[]]$CheckRuns = @())
+    param(
+        [Parameter()][object[]]$CheckRuns = @(),
+        [Parameter()][object]$CombinedStatus
+    )
 
-    if ($CheckRuns.Count -eq 0) { return 'unknown' }
-
-    $hasPendingChecks = $false
-    $hasUnknownChecks = $false
+    $states = [System.Collections.Generic.List[string]]::new()
     foreach ($checkRun in $CheckRuns) {
         $status = [string](Get-OptionalObjectPropertyValue -InputObject $checkRun -PropertyName 'status')
         if ($status -ne 'completed') {
-            $hasPendingChecks = $true
+            [void]$states.Add('pending')
             continue
         }
 
         $conclusion = [string](Get-OptionalObjectPropertyValue -InputObject $checkRun -PropertyName 'conclusion')
         if ($conclusion -in @('failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure', 'stale')) {
-            return 'failed'
+            [void]$states.Add('failed')
+            continue
         }
-        if ($conclusion -notin @('success', 'neutral', 'skipped')) {
-            $hasUnknownChecks = $true
+        if ($conclusion -in @('success', 'neutral', 'skipped')) {
+            [void]$states.Add('success')
+        }
+        else {
+            [void]$states.Add('unknown')
         }
     }
 
-    if ($hasPendingChecks) { return 'pending' }
-    if ($hasUnknownChecks) { return 'unknown' }
-    return 'success'
+    $combinedState = [string](Get-OptionalObjectPropertyValue -InputObject $CombinedStatus -PropertyName 'state')
+    switch ($combinedState) {
+        'success' { [void]$states.Add('success') }
+        'pending' { [void]$states.Add('pending') }
+        { $_ -in @('failure', 'error') } { [void]$states.Add('failed') }
+        { -not [string]::IsNullOrWhiteSpace($_) } { [void]$states.Add('unknown') }
+    }
+
+    if ($states.Count -eq 0) { return 'unknown' }
+    if ($states -contains 'failed') { return 'failed' }
+    if ($states -contains 'pending') { return 'pending' }
+    if ($states -contains 'unknown') { return 'unknown' }
+    'success'
 }
 
 function Get-GitHubDashboardRunIdentity {
@@ -262,7 +276,10 @@ function Get-GitHubDashboardSnapshot {
             Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/commits/$pullRequestHead/check-runs?filter=latest&per_page=100" -AllowNotFound
         }
         $checkRuns = @((Get-OptionalObjectPropertyValue -InputObject $checkResponse -PropertyName 'check_runs') | Where-Object { $null -ne $_ })
-        $checkStatus = Get-GitHubDashboardCheckStatus -CheckRuns $checkRuns
+        $combinedStatusResponse = if ($pullRequest -and -not [string]::IsNullOrWhiteSpace([string]$pullRequestHead)) {
+            Invoke-GitHubDashboardApi -Endpoint "repos/$Repository/commits/$pullRequestHead/status" -AllowNotFound
+        }
+        $checkStatus = Get-GitHubDashboardCheckStatus -CheckRuns $checkRuns -CombinedStatus $combinedStatusResponse
         $pullRequestState = if ($pullRequest) {
             [pscustomobject]@{
                 Number = [int]$pullRequest.number

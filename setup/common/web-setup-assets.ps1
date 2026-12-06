@@ -4453,9 +4453,11 @@ $script:SetupWebUiJavaScript = @'
         : '';
       var pullRequest = branch.PullRequest || branch.pullRequest;
       var checkStatus = pullRequest ? (pullRequest.CheckStatus || pullRequest.checkStatus || 'pending') : '';
+      var checkStatusLabel = checkStatus === 'success' ? 'checks passing' : checkStatus === 'failed' ? 'checks failing' : checkStatus === 'pending' ? 'checks pending' : 'check status unknown';
+      var pullRequestNumber = pullRequest ? (pullRequest.Number || pullRequest.number || '') : '';
       var prHtml = pullRequest
         ? '<span class="dashboard-pr-badge dashboard-pr-' + escapeAttribute(checkStatus) + '">' +
-          '<a href="' + escapeAttribute(safeUrl(pullRequest.Url || pullRequest.url)) + '" target="_blank" rel="noreferrer noopener">' + icon('pull-request') + 'PR #' + escapeHtml(pullRequest.Number || pullRequest.number || '') + (pullRequest.Draft || pullRequest.draft ? ' · draft' : '') + '</a></span>'
+          '<a href="' + escapeAttribute(safeUrl(pullRequest.Url || pullRequest.url)) + '" aria-label="PR #' + escapeAttribute(pullRequestNumber) + ', ' + escapeAttribute(checkStatusLabel) + '" target="_blank" rel="noreferrer noopener">' + icon('pull-request') + 'PR #' + escapeHtml(pullRequestNumber) + ' · ' + escapeHtml(checkStatusLabel) + (pullRequest.Draft || pullRequest.draft ? ' · draft' : '') + '</a></span>'
         : branch.CreatePullRequestUrl || branch.createPullRequestUrl
           ? '<a class="dashboard-create-pr" href="' + escapeAttribute(safeUrl(branch.CreatePullRequestUrl || branch.createPullRequestUrl)) + '" target="_blank" rel="noreferrer noopener">' + icon('pull-request') + 'Create PR</a>'
           : '';
@@ -4575,6 +4577,9 @@ $script:SetupWebUiJavaScript = @'
         '<div class="dashboard-commit-track">' + (commitHtml || '<span class="field-hint">No commits returned</span>') + '</div>' +
         '<div class="dashboard-environment-flow">' + (environmentHtml || '<span class="field-hint">No configured environments</span>') + '</div></article>';
     }).join('');
+    var dashboardErrorHtml = prompt.error
+    ? '<div class="field-error" role="alert">' + escapeHtml(prompt.error) + '</div>'
+    : '';
     var approvalHtml = approvals.length
       ? '<section class="notice is-warning" style="margin-top:16px"><strong>Pending deployment approvals</strong>' +
         approvals.map(function (approval) {
@@ -4594,6 +4599,7 @@ $script:SetupWebUiJavaScript = @'
     scheduleDashboardRefresh();
     return '<section class="card dashboard-shell">' +
       '<div class="dashboard-header"><h1>' + escapeHtml(prompt.title || 'Dashboard') + '</h1><div class="prompt-actions dashboard-toolbar">' + actions + '</div></div>' +
+      dashboardErrorHtml +
       '<div class="dashboard-inline-status" hidden>Refreshing branch and environment state...</div>' +
       '<div class="dashboard-board">' + (branchHtml || '<p class="field-hint">No configured branches were found.</p>') + '</div>' +
       approvalHtml +

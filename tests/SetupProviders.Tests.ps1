@@ -1041,10 +1041,14 @@ Describe 'GitHub setup authentication and application repository context' {
 
         function gh { throw 'Unmocked GitHub CLI call' }
         function git { throw 'Unmocked Git call' }
+        function Invoke-GhApi {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($Endpoint, [switch]$AllowNotFound)
+        }
         function Get-GitHubRepoList {}
         function Get-GitHubRepositoryIdentity {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
-            param($Owner, $Repo)
+            param($Owner, $Repo, [switch]$AllowUnavailableOidcSettings)
         }
         function Get-GitHubRepositoryExistingSetupState {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -1366,6 +1370,48 @@ Describe 'GitHub setup authentication and application repository context' {
         Should -Invoke Get-GitHubRepositoryExistingSetupState -Times 1 -Exactly -ParameterFilter {
             $RepoRoot -eq $result.CloneRoot -and $RepoOwner -eq 'example-owner' -and $RepoName -eq 'application' -and
             $DefaultBranch -eq 'release' -and -not $SkipProviderState
+        }
+    }
+
+    It 'allows unavailable OIDC settings when loading a dashboard repository' {
+        $script:selectedRepository = [pscustomobject]@{
+            name             = 'application'
+            nameWithOwner    = 'example-owner/application'
+            owner            = [pscustomobject]@{ login = 'example-owner' }
+            defaultBranchRef = [pscustomobject]@{ name = 'release' }
+        }
+        $script:dashboardCloneRoot = $null
+
+        Mock Get-GitHubRepoList { @($script:selectedRepository) }
+        Mock Select-FromMenu { 0 }
+        Mock Get-GitHubRepositoryIdentity {
+            [pscustomobject]@{
+                OwnerId = 11
+                RepositoryId = 22
+                UseImmutableSubject = $true
+                OidcSettingsAvailable = $false
+            }
+        }
+        Mock Invoke-GhApi {
+            [pscustomobject]@{ content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('dashboard config')) }
+        }
+        Mock Get-AlmConfigForSetup {
+            @{ branches = @{ main = @{ developmentEnvironment = 'DEV'; deploymentEnvironments = @() } } }
+        }
+
+        try {
+            $result = Initialize-GitHubApplicationRepositoryContext -ExistingSetupMode -Dashboard
+            $script:dashboardCloneRoot = $result.CloneRoot
+
+            Should -Invoke Get-GitHubRepositoryIdentity -Times 1 -Exactly -ParameterFilter {
+                $AllowUnavailableOidcSettings
+            }
+            $result.RepoFullName | Should -Be 'example-owner/application'
+        }
+        finally {
+            if ($script:dashboardCloneRoot -and (Test-Path -LiteralPath $script:dashboardCloneRoot)) {
+                Remove-Item -LiteralPath $script:dashboardCloneRoot -Recurse -Force
+            }
         }
     }
 
