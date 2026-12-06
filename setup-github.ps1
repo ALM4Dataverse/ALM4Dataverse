@@ -317,10 +317,10 @@ if ($webMode) {
 if ($DashboardDemo) {
     $demoRefresh = { Get-SetupDashboardDemoSnapshot }
     if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'Demo Contoso-ALM dashboard'
+        Invoke-SetupDashboardWeb -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
     }
     else {
-        Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'Demo Contoso-ALM dashboard'
+        Invoke-SetupDashboardConsole -Refresh $demoRefresh -Title 'PREVIEW: Demo Contoso-ALM dashboard'
     }
     return
 }
@@ -771,23 +771,23 @@ $dashboardAction = {
 }
 if ($Dashboard) {
     if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
     }
     else {
-        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
     }
     return
 }
 $initialSetupSteps += [pscustomobject]@{
-    Name = 'Show project dashboard'
+    Name = 'PREVIEW: Show project dashboard'
     IsOptional = $true
-    Summary = { 'Read-only branch, environment and deployment status' }
+    Summary = { 'PREVIEW feature: view branch, environment and deployment status' }
     Action = {
         if ($webMode) {
-            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
         }
         else {
-            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "GitHub $repoFullName" -ActionHandler $dashboardAction
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: GitHub $repoFullName" -ActionHandler $dashboardAction
         }
     }
 }

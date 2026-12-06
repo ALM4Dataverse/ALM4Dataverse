@@ -794,23 +794,23 @@ $dashboardAction = {
 }
 if ($Dashboard) {
     if ($webMode) {
-        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
     }
     else {
-        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+        Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
     }
     return
 }
 $initialSetupSteps += [pscustomobject]@{
-    Name = 'Show project dashboard'
+    Name = 'PREVIEW: Show project dashboard'
     IsOptional = $true
-    Summary = { 'Read-only branch, environment and deployment status' }
+    Summary = { 'PREVIEW feature: view branch, environment and deployment status' }
     Action = {
         if ($webMode) {
-            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+            Invoke-SetupDashboardWeb -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
         }
         else {
-            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
+            Invoke-SetupDashboardConsole -Refresh $dashboardRefresh -Title "PREVIEW: Azure DevOps $orgName/$($selectedProject.Name)" -ActionHandler $dashboardAction
         }
     }
 }

@@ -189,7 +189,7 @@ function Show-SetupDashboardConsole {
     param([Parameter(Mandatory)][pscustomobject]$Snapshot)
 
     Clear-Host
-    Write-Host "ALM4Dataverse dashboard - $($Snapshot.Repository)" -ForegroundColor Cyan
+    Write-Host "ALM4Dataverse PREVIEW dashboard - $($Snapshot.Repository)" -ForegroundColor Cyan
     Write-Host "Provider: $($Snapshot.Provider)  Retrieved: $($Snapshot.RetrievedAt.ToString('u'))" -ForegroundColor DarkGray
     Write-Host ''
     Write-Host 'Branches and commits' -ForegroundColor Yellow

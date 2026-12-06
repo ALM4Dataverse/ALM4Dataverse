@@ -171,10 +171,10 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-dashboard'
             Provider = 'common'
-            ExpectedText = 'Demo Contoso-ALM dashboard'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
             Rows = 52
             Interactions = @()
-            WebWaitText = 'Demo Contoso-ALM dashboard'
+            WebWaitText = 'PREVIEW: Demo Contoso-ALM dashboard'
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
@@ -2407,12 +2407,12 @@ switch ($scene) {
         if ($captureMode -eq 'Web') {
             Invoke-SetupDashboardWeb `
                 -Refresh $dashboardRefresh `
-                -Title 'Demo Contoso-ALM dashboard' | Out-Null
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
         }
         else {
             Invoke-SetupDashboardConsole `
                 -Refresh $dashboardRefresh `
-                -Title 'Demo Contoso-ALM dashboard' | Out-Null
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
         }
     }
     'github-application-repository' {
