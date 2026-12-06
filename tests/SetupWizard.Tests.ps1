@@ -1093,6 +1093,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $null = & $Wizard @script:wizardParameters
         $script:reviewResourceChanges.Count | Should -Be 0
+        $resourceNames = @($script:reviewResourceChanges | ForEach-Object { $_.Resource })
         $resourceSummary = ($script:reviewResourceChanges | ForEach-Object {
                 "$($_.Action) $($_.Resource) $($_.Target) $($_.Details)"
             }) -join ' '
@@ -1100,14 +1101,14 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:reviewResourceChangeNote | Should -Match 'already applied during setup are marked'
 
         if ($Provider -eq 'GitHub') {
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'Dataverse application and service-account users'
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'GitHub environment'
+            $resourceNames | Should -Not -Contain 'Dataverse application and service-account users'
+            $resourceNames | Should -Not -Contain 'GitHub environment'
         }
         else {
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'Azure DevOps YAML pipelines'
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'Azure DevOps Build Service permission'
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'Azure DevOps service connection'
-            $script:reviewResourceChanges.Resource | Should -Not -Contain 'Azure DevOps variable group and checks'
+            $resourceNames | Should -Not -Contain 'Azure DevOps YAML pipelines'
+            $resourceNames | Should -Not -Contain 'Azure DevOps Build Service permission'
+            $resourceNames | Should -Not -Contain 'Azure DevOps service connection'
+            $resourceNames | Should -Not -Contain 'Azure DevOps variable group and checks'
         }
     }
 
@@ -1858,9 +1859,10 @@ Describe 'Provider setup artifact preview scopes' {
                 -UseGitHubEnvironments $true `
                 -UseRepositoryVariablePrefix $true `
                 -EnableEnvironmentApprovals $false)
-        $unchangedEnvironmentChanges.Resource | Should -Not -Contain 'GitHub environment'
-        $unchangedEnvironmentChanges.Resource | Should -Not -Contain 'Entra federated identity credential'
-        $unchangedEnvironmentChanges.Resource | Should -Not -Contain 'Dataverse application and service-account users'
+        $unchangedEnvironmentResources = @($unchangedEnvironmentChanges | ForEach-Object { $_.Resource })
+        $unchangedEnvironmentResources | Should -Not -Contain 'GitHub environment'
+        $unchangedEnvironmentResources | Should -Not -Contain 'Entra federated identity credential'
+        $unchangedEnvironmentResources | Should -Not -Contain 'Dataverse application and service-account users'
 
         $changedEnvironment = [pscustomobject]@{
             ShortName = 'Dev-main'
