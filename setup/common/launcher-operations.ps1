@@ -75,6 +75,80 @@ function New-SetupLauncherOperationResult {
     }
 }
 
+function Get-SetupLauncherPrerequisite {
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter(Mandatory)][ValidateSet('github', 'azdo')][string]$Provider
+    )
+
+    $isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+    $portableGitAvailable = $false
+    if ($Provider -eq 'azdo' -and $isWindowsHost) {
+        $portableGitPath = Join-Path `
+            (Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\Modules') `
+            'Git\bin\git.exe'
+        $portableGitAvailable = Test-Path -LiteralPath $portableGitPath -PathType Leaf
+    }
+    $portableGitHubCliAvailable = $false
+    if ($Provider -eq 'github' -and $isWindowsHost) {
+        $portableGitHubCliPath = Join-Path `
+            (Join-Path ([System.IO.Path]::GetTempPath()) 'ALM4Dataverse\Modules') `
+            'GitHubCLI\bin\gh.exe'
+        $portableGitHubCliAvailable = Test-Path -LiteralPath $portableGitHubCliPath -PathType Leaf
+    }
+    $requirements = if ($Provider -eq 'github') {
+        @(
+            [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $false }
+            [ordered]@{ id = 'gh'; name = 'GitHub CLI'; command = 'gh'; installableOnWindows = $true }
+        )
+    }
+    else {
+        @(
+            [ordered]@{ id = 'git'; name = 'Git'; command = 'git'; installableOnWindows = $true }
+        )
+    }
+
+    $prerequisites = @(
+        foreach ($requirement in $requirements) {
+            $application = Get-Command -Name $requirement.command -CommandType Application -ErrorAction SilentlyContinue |
+                Select-Object -First 1
+            $cachedApplicationAvailable = if ($requirement.id -eq 'git') {
+                $portableGitAvailable
+            }
+            elseif ($requirement.id -eq 'gh') {
+                $portableGitHubCliAvailable
+            }
+            else {
+                $false
+            }
+            $prerequisiteAvailable = $null -ne $application -or $cachedApplicationAvailable
+            $setupWillInstall = $isWindowsHost -and $requirement.installableOnWindows
+            if ($Provider -eq 'azdo' -and $requirement.id -eq 'git') {
+                $setupWillInstall = $setupWillInstall -and -not $portableGitAvailable
+            }
+            else {
+                $setupWillInstall = $setupWillInstall -and -not $prerequisiteAvailable
+            }
+            [ordered]@{
+                id                 = $requirement.id
+                name               = $requirement.name
+                command            = $requirement.command
+                present            = $prerequisiteAvailable
+                setupWillInstall   = $setupWillInstall
+            }
+        }
+    )
+
+    return [ordered]@{
+        schemaVersion = 1
+        product       = 'ALM4Dataverse'
+        operation     = 'CheckPrerequisites'
+        provider      = $Provider
+        prerequisites = $prerequisites
+    }
+}
+
 function Get-GitHubLauncherAccount {
     # Returns the authenticated GitHub login without prompting, or an empty string.
     [CmdletBinding()]
@@ -256,6 +330,126 @@ function Get-AzDoLauncherRepositories {
         -Account $account `
         -Repositories $repositories `
         -ErrorMessage ($errors -join '; ')
+}
+
+function Get-AzDoLauncherRepositoryRefs {
+    <#
+    .SYNOPSIS
+        Lists branch and tag refs for one Azure DevOps repository using cached sign-in.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The operation returns a collection of refs for one repository.')]
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()][string]$TenantId,
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][string]$SharedRepository
+    )
+
+    try {
+        $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+    }
+    catch {
+        return [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $false
+            account       = $null
+            refs          = @()
+            error         = $_.Exception.Message
+        }
+    }
+    if (-not $authentication -or [string]::IsNullOrWhiteSpace([string]$authentication.AccessToken)) {
+        return [ordered]@{
+            schemaVersion = 1
+            product       = 'ALM4Dataverse'
+            operation     = 'ListSharedRefs'
+            provider      = 'azdo'
+            signedIn      = $false
+            account       = $null
+            refs          = @()
+            error         = $null
+        }
+    }
+
+    $secureToken = [System.Net.NetworkCredential]::new('', $authentication.AccessToken).SecurePassword
+    Set-VSTeamAccount -Account $OrganizationName -SecurePersonalAccessToken $secureToken -UseBearerToken -Force | Out-Null
+    $repository = @(Get-VSTeamGitRepository -ProjectName $ProjectName) |
+        Where-Object { $_.Name -ieq $SharedRepository } |
+        Select-Object -First 1
+    if (-not $repository -or [string]::IsNullOrWhiteSpace([string]$repository.Id)) {
+        throw "Shared repository '$SharedRepository' was not found or accessible in project '$ProjectName'."
+    }
+
+    $organizationSegment = [Uri]::EscapeDataString($OrganizationName)
+    $projectSegment = [Uri]::EscapeDataString($ProjectName)
+    $repositorySegment = [Uri]::EscapeDataString([string]$repository.Id)
+    $url = "https://dev.azure.com/$organizationSegment/$projectSegment/_apis/git/repositories/$repositorySegment/refs?`$top=1000&api-version=7.1"
+    $repositoryReferences = [System.Collections.Generic.List[object]]::new()
+    $continuationToken = ''
+    do {
+        $pageUrl = $url
+        if (-not [string]::IsNullOrWhiteSpace($continuationToken)) {
+            $pageUrl += "&continuationToken=$([Uri]::EscapeDataString($continuationToken))"
+        }
+
+        $response = Invoke-WebRequest -Method Get -Uri $pageUrl -Headers @{
+            Authorization = "Bearer $($authentication.AccessToken)"
+        } -UseBasicParsing
+        $page = ConvertFrom-Json -InputObject $response.Content
+        foreach ($reference in @($page.value)) {
+            $repositoryReferences.Add($reference)
+        }
+        $continuationToken = [string]$response.Headers['x-ms-continuationtoken']
+    } while (-not [string]::IsNullOrWhiteSpace($continuationToken))
+
+    $refs = @(
+        foreach ($reference in $repositoryReferences) {
+            $fullName = [string]$reference.name
+            if ($fullName.StartsWith('refs/heads/', [StringComparison]::OrdinalIgnoreCase)) {
+                $kind = 'branch'
+                $name = $fullName.Substring('refs/heads/'.Length)
+            }
+            elseif ($fullName.StartsWith('refs/tags/', [StringComparison]::OrdinalIgnoreCase)) {
+                $kind = 'tag'
+                $name = $fullName.Substring('refs/tags/'.Length)
+            }
+            else {
+                continue
+            }
+
+            if ([string]::IsNullOrWhiteSpace($name)) {
+                continue
+            }
+            $isPrerelease = $kind -eq 'tag' -and $name -match '(?i)(^|/)[v]?\d+\.\d+\.\d+-[0-9a-z]'
+            $version = if ($kind -eq 'tag' -and $name -match '^v\d') { $name.Substring(1) } else { $name }
+            [ordered]@{
+                version      = $version
+                tag          = $fullName
+                kind         = $kind
+                isPrerelease = $isPrerelease
+                publishedAt  = $null
+            }
+        }
+    )
+
+    return [ordered]@{
+        schemaVersion = 1
+        product       = 'ALM4Dataverse'
+        operation     = 'ListSharedRefs'
+        provider      = 'azdo'
+        signedIn      = $true
+        account       = if ($authentication.Account -and -not [string]::IsNullOrWhiteSpace([string]$authentication.Account.Username)) {
+            [string]$authentication.Account.Username
+        } else {
+            $null
+        }
+        refs          = $refs
+        error         = $null
+    }
 }
 
 function Connect-AzDoLauncherAccount {
