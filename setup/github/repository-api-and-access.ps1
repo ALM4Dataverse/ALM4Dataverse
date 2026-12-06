@@ -242,6 +242,31 @@ function Remove-GitHubActionsVariable {
     [void](Invoke-GhApi -Endpoint $endpoint -Method 'DELETE' -AllowNotFound)
 }
 
+function Remove-GitHubActionsSecret {
+    <#
+    .SYNOPSIS
+        Removes a secret from a GitHub repository environment.
+    .DESCRIPTION
+        Missing secrets are ignored; other API failures propagate.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$SecretName
+    )
+
+    $encodedEnvironmentName = [Uri]::EscapeDataString($EnvironmentName)
+    $encodedSecretName = [Uri]::EscapeDataString($SecretName)
+    $endpoint = "repos/$Owner/$Repo/environments/$encodedEnvironmentName/secrets/$encodedSecretName"
+    if (-not $PSCmdlet.ShouldProcess("$Owner/$Repo/$EnvironmentName/$SecretName", 'Remove GitHub Actions secret')) {
+        return
+    }
+
+    [void](Invoke-GhApi -Endpoint $endpoint -Method 'DELETE' -AllowNotFound)
+}
+
 function Set-GitHubRepoSecret {
     <#
     .SYNOPSIS

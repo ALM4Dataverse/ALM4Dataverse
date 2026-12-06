@@ -19,8 +19,9 @@ required by the selected solutions.
 Connection references always need a target connection ID. An environment variable with
 a default value is optional; setup still lets you override it for a target. Values are
 independent for each environment. When you change the selected solutions, setup refreshes
-the list of values to manage. Clear a non-sensitive override to remove it from provider
-storage and use the solution default.
+the list of values to manage. Values for deselected solutions are removed from provider
+storage when you apply. Clear a non-sensitive override to remove it from provider storage
+and use the solution default.
 
 ![Environment menu with a missing Dataverse value](./screenshots/dataverse-runtime-values-menu.png)
 

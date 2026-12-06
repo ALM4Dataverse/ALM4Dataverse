@@ -1442,35 +1442,58 @@ function Get-SetupDataverseRuntimeValueWarning {
 function Get-SetupDataverseRuntimeValueWriteSet {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
-    param([Parameter(Mandatory)][object]$EnvironmentConfiguration)
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
+    )
 
     $variables = @{}
     $secretVariables = @{}
     $variablesToDelete = @()
+    $secretsToDelete = @()
     $sensitiveVariableNames = @()
+    $filterToRequirements = $PSBoundParameters.ContainsKey('RuntimeValueRequirements')
+    $requiredRuntimeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if ($filterToRequirements) {
+        foreach ($requirement in @($RuntimeValueRequirements)) {
+            $requiredRuntimeName = [string](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'RuntimeName')
+            if (-not [string]::IsNullOrWhiteSpace($requiredRuntimeName)) {
+                [void]$requiredRuntimeNames.Add($requiredRuntimeName)
+            }
+        }
+    }
+
     $values = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'DataverseRuntimeValues'
     if ($values -is [System.Collections.IDictionary]) {
         foreach ($runtimeName in $values.Keys) {
+            $runtimeNameString = [string]$runtimeName
             $state = $values[$runtimeName]
             $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
             $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')
             if ($isSensitive) {
-                $sensitiveVariableNames += [string]$runtimeName
+                $sensitiveVariableNames += $runtimeNameString
+            }
+            if ($filterToRequirements -and -not $requiredRuntimeNames.Contains($runtimeNameString)) {
+                $variablesToDelete += $runtimeNameString
+                if ($isSensitive) {
+                    $secretsToDelete += $runtimeNameString
+                }
+                continue
             }
             if (-not $isConfigured) {
                 if (-not $isSensitive) {
-                    $variablesToDelete += [string]$runtimeName
+                    $variablesToDelete += $runtimeNameString
                 }
                 continue
             }
             $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
             if ($isSensitive) {
                 if ($null -ne $value -and -not [string]::IsNullOrWhiteSpace([string]$value)) {
-                    $secretVariables[[string]$runtimeName] = [string]$value
+                    $secretVariables[$runtimeNameString] = [string]$value
                 }
             }
             elseif ($null -ne $value) {
-                $variables[[string]$runtimeName] = [string]$value
+                $variables[$runtimeNameString] = [string]$value
             }
         }
     }
@@ -1479,6 +1502,7 @@ function Get-SetupDataverseRuntimeValueWriteSet {
         Variables = $variables
         SecretVariables = $secretVariables
         VariablesToDelete = @($variablesToDelete | Sort-Object -Unique)
+        SecretsToDelete = @($secretsToDelete | Sort-Object -Unique)
         SensitiveVariableNames = @($sensitiveVariableNames | Sort-Object -Unique)
     }
 }

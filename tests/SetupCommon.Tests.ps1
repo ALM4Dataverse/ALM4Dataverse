@@ -1854,6 +1854,42 @@ Describe 'Setup selector state transitions' {
         $writeSet.Variables.Count | Should -Be 0
     }
 
+    It 'excludes values for deselected solutions and schedules provider cleanup' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'example-secret-value'
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
+            }
+        }
+        $requirements = @([pscustomobject]@{
+                RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+            })
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements $requirements
+
+        $writeSet.Variables.Count | Should -Be 1
+        $writeSet.Variables.ContainsKey('DataverseConnRef_contoso_sharedsharepointonline') | Should -BeTrue
+        $writeSet.SecretVariables.Count | Should -Be 0
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIEndpoint'
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.SecretsToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+    }
+
     It 'edits a sensitive Dataverse value through masked input and marks it configured' {
         $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
         $script:runtimeValueEditorSelections.Enqueue(0)

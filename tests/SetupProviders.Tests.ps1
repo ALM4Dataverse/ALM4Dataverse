@@ -480,6 +480,7 @@ Describe 'Azure DevOps lookup failure handling' {
                             Keep = [pscustomobject]@{ value = $null; isSecret = $true }
                             Replace = [pscustomobject]@{ value = 'old' }
                             DeleteMe = [pscustomobject]@{ value = 'old-value' }
+                            DeleteSecret = [pscustomobject]@{ value = $null; isSecret = $true }
                         }
                     })
                 }
@@ -498,7 +499,7 @@ Describe 'Azure DevOps lookup failure handling' {
             Added = 'value'
         } -SecretVariables @{
             Sensitive = 'new-secret-value'
-        } -VariablesToDelete @('DeleteMe') -Confirm:$false
+        } -VariablesToDelete @('DeleteMe', 'DeleteSecret') -Confirm:$false
 
         $result.id | Should -Be 7
         $updatePayload = $script:variableGroupUpdateBody | ConvertFrom-Json -AsHashtable
@@ -511,6 +512,7 @@ Describe 'Azure DevOps lookup failure handling' {
         $updatePayload.variables.Sensitive.value | Should -Be 'new-secret-value'
         $updatePayload.variables.Sensitive.isSecret | Should -BeTrue
         $updatePayload.variables.ContainsKey('DeleteMe') | Should -BeFalse
+        $updatePayload.variables.ContainsKey('DeleteSecret') | Should -BeFalse
         Should -Invoke Invoke-VSTeamRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'PUT' -and
             $Area -eq 'distributedtask' -and
@@ -633,6 +635,77 @@ Describe 'Azure DevOps lookup failure handling' {
     }
 }
 
+Describe 'Azure DevOps Dataverse runtime value storage' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
+        foreach ($name in @(
+                'Set-AzDoEnvironmentConfiguration'
+                'Initialize-AzDoVariableGroup'
+                'Update-AzDoVariableGroup'
+                'Initialize-DataverseApplicationUser'
+                'Initialize-DataverseServiceAccountUser'
+            )) {
+            $definition = $ast.Find({
+                    param($node)
+                    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+                }, $false)
+            if ($null -eq $definition) {
+                throw "Could not load setup function '$name' for provider runtime value tests."
+            }
+            Set-Item -Path "Function:$name" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    BeforeEach {
+        Mock Get-VSTeamServiceEndpoint { return @() }
+        Mock Initialize-AzDoVariableGroup { return [pscustomobject]@{ id = 7 } }
+        Mock Update-AzDoVariableGroup { return [pscustomobject]@{} }
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+    }
+
+    It 'deletes values that are no longer required by the selected solutions' {
+        $environment = [pscustomobject]@{
+            ShortName = 'DEV'
+            Url = 'https://dev.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            IsDevelopmentEnvironment = $true
+            Credentials = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+            }
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'example-secret-value'
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
+            }
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter {
+            $Variables.Count -eq 0 -and
+            $SecretVariables.Count -eq 0 -and
+            $VariablesToDelete -contains 'DataverseEnvVar_contoso_APIEndpoint' -and
+            $VariablesToDelete -contains 'DataverseEnvVar_contoso_APIKey'
+        }
+    }
+}
+
 Describe 'Provider mutation guards in <ScriptName>: <Helper>' -ForEach @(
     @{ ScriptName = 'setup-azdo.ps1'; Helper = 'New-AzDoProject' }
     @{ ScriptName = 'setup-azdo.ps1'; Helper = 'Start-AzDoGitRepositoryImport' }
@@ -645,6 +718,7 @@ Describe 'Provider mutation guards in <ScriptName>: <Helper>' -ForEach @(
     @{ ScriptName = 'setup-azdo.ps1'; Helper = 'Update-DeployPipelineInWorkingTree' }
     @{ ScriptName = 'setup-azdo.ps1'; Helper = 'New-AzDoPullRequest' }
     @{ ScriptName = 'setup-azdo.ps1'; Helper = 'Set-AzDoEnvironmentConfiguration' }
+    @{ ScriptName = 'setup-github.ps1'; Helper = 'Remove-GitHubActionsSecret' }
     @{ ScriptName = 'setup-github.ps1'; Helper = 'Set-GitHubEnvironmentSecret' }
     @{ ScriptName = 'setup-github.ps1'; Helper = 'Set-GitHubEnvironmentVariable' }
     @{ ScriptName = 'setup-github.ps1'; Helper = 'Set-GitHubRepoSecret' }
@@ -2021,6 +2095,7 @@ Describe 'GitHub Dataverse runtime value storage' {
         foreach ($name in @(
                 'Get-GitHubEnvironmentPrefix'
                 'Remove-GitHubActionsVariable'
+                'Remove-GitHubActionsSecret'
                 'Initialize-GitHubDataverseRuntimeValueState'
                 'Set-GitHubEnvironmentConfiguration'
             )) {
@@ -2229,6 +2304,74 @@ Describe 'GitHub Dataverse runtime value storage' {
         }
         Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
             $Endpoint -eq 'repos/owner/repo/actions/variables/TEST_DataverseEnvVar_contoso_APIKey'
+        }
+    }
+
+    It 'deletes an environment secret through the GitHub API' {
+        Remove-GitHubActionsSecret `
+            -Owner owner `
+            -Repo repo `
+            -EnvironmentName TEST `
+            -SecretName DataverseEnvVar_contoso_APIKey `
+            -Confirm:$false
+
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/environments/TEST/secrets/DataverseEnvVar_contoso_APIKey' -and
+            $Method -eq 'DELETE' -and
+            $AllowNotFound
+        }
+    }
+
+    It 'removes deselected runtime values instead of writing them back' {
+        Mock Remove-GitHubActionsSecret {}
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.invalid'
+            ServiceAccountUPN = 'service@example.invalid'
+            Credentials = [pscustomobject]@{
+                AuthType = 'WIF'
+                ApplicationId = 'example-application-id'
+                TenantId = 'example-tenant-id'
+                ApplicationObjectId = ''
+            }
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'example-secret-value'
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
+            }
+        }
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId 'example-tenant-id' `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject:$false `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        Should -Invoke Remove-GitHubActionsSecret -Times 1 -Exactly -ParameterFilter {
+            $SecretName -eq 'DataverseEnvVar_contoso_APIKey' -and $EnvironmentName -eq 'TEST'
+        }
+        Should -Invoke Set-GitHubEnvironmentSecret -Times 0 -Exactly -ParameterFilter {
+            $SecretName -eq 'DataverseEnvVar_contoso_APIKey'
+        }
+        Should -Invoke Set-GitHubEnvironmentVariable -Times 0 -Exactly -ParameterFilter {
+            $VariableName -eq 'DataverseEnvVar_contoso_APIEndpoint'
+        }
+        Should -Invoke Invoke-GhApi -Times 1 -Exactly -ParameterFilter {
+            $Endpoint -eq 'repos/owner/repo/environments/TEST/variables/DataverseEnvVar_contoso_APIEndpoint' -and
+            $Method -eq 'DELETE'
         }
     }
 

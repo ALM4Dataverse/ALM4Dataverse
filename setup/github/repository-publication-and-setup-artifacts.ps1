@@ -1205,6 +1205,8 @@ function Invoke-GitHubSetupPostApply {
     )
 
     $branchStates = @($SetupResult.BranchStates)
+    $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     # A null value means the token could not read the admin-only setting, so it must
@@ -1257,6 +1259,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoOwnerId $RepoOwnerId `
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
+                        -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1299,6 +1302,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoOwnerId $RepoOwnerId `
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
+                        -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1340,6 +1344,7 @@ function Invoke-GitHubSetupPostApply {
                             -RepoOwnerId $RepoOwnerId `
                             -RepoId $RepoId `
                             -UseImmutableWifSubject $useImmutableWifSubject `
+                            -RuntimeValueRequirements $runtimeValueRequirements `
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `
