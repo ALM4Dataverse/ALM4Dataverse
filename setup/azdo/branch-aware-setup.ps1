@@ -209,17 +209,44 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsComplete = $branchStepIsComplete
             SubItems = {
-                Get-SetupBranchMenuItem -BranchStates @($wizardState.BranchStates)
+                $runtimeValueRequirements = @(
+                    Get-OptionalObjectPropertyValue `
+                        -InputObject $wizardState.SolutionData `
+                        -PropertyName 'RuntimeValueRequirements'
+                )
+                foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                    Initialize-AzDoDataverseRuntimeValueState `
+                        -EnvironmentConfiguration $environmentConfiguration `
+                        -Requirements $runtimeValueRequirements `
+                        -ProjectName $SelectedProject.Name
+                }
+                Get-SetupBranchMenuItem `
+                    -BranchStates @($wizardState.BranchStates) `
+                    -DataverseRuntimeValueRequirements $runtimeValueRequirements
             }
             Warning = {
                 # Also registers the environment list the per-environment wizard compares against.
                 $branchWizardState = $wizardState
                 $getBranchStateEnvironmentConfigurationCommand = Get-SetupCommandBinding -Name Get-SetupBranchStateEnvironmentConfiguration
                 Set-SetupEnvironmentPeerProvider -Provider { & $getBranchStateEnvironmentConfigurationCommand -BranchStates @($branchWizardState.BranchStates) }.GetNewClosure()
+                $runtimeValueRequirements = @(
+                    Get-OptionalObjectPropertyValue `
+                        -InputObject $wizardState.SolutionData `
+                        -PropertyName 'RuntimeValueRequirements'
+                )
+                foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                    Initialize-AzDoDataverseRuntimeValueState `
+                        -EnvironmentConfiguration $environmentConfiguration `
+                        -Requirements $runtimeValueRequirements `
+                        -ProjectName $SelectedProject.Name
+                }
                 @(
-                    @(Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates)))
-                    @(Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired)
-                ) -join ' '
+                    Get-EnvironmentIdentityReuseWarning -EnvironmentConfigurations (Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
+                    Get-BranchStrategyWarning -BranchStates @($wizardState.BranchStates) -DefaultBranch $DefaultBranch -PullRequestsRequired $pullRequestsRequired
+                    Get-SetupDataverseRuntimeValueWarning `
+                        -BranchStates @($wizardState.BranchStates) `
+                        -Requirements $runtimeValueRequirements
+                ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
             }
             Action = {
                 param($menuTarget)
@@ -294,6 +321,11 @@ function Invoke-AzDoBranchAwareSetup {
                                 -HelpRef $ALM4DataverseRef
                         }
 
+                        if ($updatedDevConfiguration -and $initialConfiguration) {
+                            $updatedDevConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                -Source $initialConfiguration `
+                                -Destination $updatedDevConfiguration
+                        }
                         if ($null -eq $updatedDevConfiguration) {
                             return $mappingToEdit.DevEnvironmentConfiguration
                         }
@@ -335,6 +367,19 @@ function Invoke-AzDoBranchAwareSetup {
                                 -TenantId $TenantId `
                                 -UseAlm4DataverseExtension $UseAlm4DataverseExtension
                         })
+
+                        for ($updatedEnvironmentIndex = 0; $updatedEnvironmentIndex -lt $updatedDeploymentEnvironments.Count; $updatedEnvironmentIndex++) {
+                            $updatedEnvironment = $updatedDeploymentEnvironments[$updatedEnvironmentIndex]
+                            $previousEnvironment = @($mappingToEdit.Environments | Where-Object {
+                                    [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') -ieq
+                                    [string](Get-OptionalObjectPropertyValue -InputObject $updatedEnvironment -PropertyName 'ShortName')
+                                } | Select-Object -First 1)
+                            if ($previousEnvironment.Count -gt 0) {
+                                $updatedDeploymentEnvironments[$updatedEnvironmentIndex] = Copy-SetupDataverseRuntimeValueState `
+                                    -Source $previousEnvironment[0] `
+                                    -Destination $updatedEnvironment
+                            }
+                        }
 
                         foreach ($deploymentEnvironment in @($updatedDeploymentEnvironments)) {
                             if ($deploymentEnvironment.Credentials -and -not ($credentialsCache | Where-Object { $_.ApplicationId -eq $deploymentEnvironment.Credentials.ApplicationId -and $_.TenantId -eq $deploymentEnvironment.Credentials.TenantId })) {
@@ -452,6 +497,11 @@ function Invoke-AzDoBranchAwareSetup {
                                 -HelpDocRelativePath 'docs/setup/automated-setup.md' `
                                 -HelpRef $ALM4DataverseRef
                         }
+                        if ($buildValidationConfiguration -and $existingBuildValidationEnvironment) {
+                            $buildValidationConfiguration = Copy-SetupDataverseRuntimeValueState `
+                                -Source $existingBuildValidationEnvironment `
+                                -Destination $buildValidationConfiguration
+                        }
                         if ($null -eq $buildValidationConfiguration) {
                             if ([bool]$mappingToEdit.BuildValidationEnabled) {
                                 return [pscustomobject]@{
@@ -485,6 +535,46 @@ function Invoke-AzDoBranchAwareSetup {
                             BuildValidationEnvironmentConfiguration = $buildValidationConfiguration
                             ExistingBuildValidationEnvironment = $mappingToEdit.ExistingBuildValidationEnvironment
                         }
+                    } `
+                    -EditDataverseRuntimeValuesScriptBlock {
+                        param($allMappings, $mappingToEdit, $environmentKind, $environmentName)
+
+                        $environmentConfiguration = switch ($environmentKind) {
+                            'Dev' { $mappingToEdit.DevEnvironmentConfiguration }
+                            'BuildValidation' {
+                                if ($mappingToEdit.BuildValidationEnvironmentConfiguration) {
+                                    $mappingToEdit.BuildValidationEnvironmentConfiguration
+                                }
+                                else {
+                                    $mappingToEdit.ExistingBuildValidationEnvironment
+                                }
+                            }
+                            'Deployment' {
+                                @($mappingToEdit.Environments | Where-Object { [string]$_.ShortName -ieq $environmentName } | Select-Object -First 1)
+                            }
+                            default { $null }
+                        }
+                        if ($environmentConfiguration -is [array]) {
+                            $environmentConfiguration = $environmentConfiguration | Select-Object -First 1
+                        }
+                        if ($null -eq $environmentConfiguration) {
+                            throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
+                        }
+
+                        $runtimeValueRequirements = @(
+                            Get-OptionalObjectPropertyValue `
+                                -InputObject $wizardState.SolutionData `
+                                -PropertyName 'RuntimeValueRequirements'
+                        )
+                        Initialize-AzDoDataverseRuntimeValueState `
+                            -EnvironmentConfiguration $environmentConfiguration `
+                            -Requirements $runtimeValueRequirements `
+                            -ProjectName $SelectedProject.Name
+                        Invoke-SetupDataverseRuntimeValueEditor `
+                            -EnvironmentConfiguration $environmentConfiguration `
+                            -Requirements $runtimeValueRequirements `
+                            -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
+                            -HelpRef $ALM4DataverseRef
                     })
 
                 if ($selectedBranchMappings.Count -eq 0) {

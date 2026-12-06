@@ -3232,7 +3232,14 @@ function Get-SetupWebWizardStepView {
         if ($warningValue -is [scriptblock]) {
             $warningValue = & $warningValue
         }
-        $warningText = ([string]$warningValue -replace '\s+', ' ').Trim()
+        $warningText = @(
+            foreach ($warningItem in @($warningValue)) {
+                $normalizedWarning = ([string]$warningItem -replace '\s+', ' ').Trim()
+                if (-not [string]::IsNullOrWhiteSpace($normalizedWarning)) {
+                    $normalizedWarning
+                }
+            }
+        ) -join ' '
     }
 
     $status = if (-not [string]::IsNullOrWhiteSpace($warningText)) {

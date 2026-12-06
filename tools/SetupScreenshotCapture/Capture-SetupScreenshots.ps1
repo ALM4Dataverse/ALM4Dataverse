@@ -1490,6 +1490,20 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'dataverse-runtime-values-menu'
+            Provider = 'common'
+            ExpectedText = 'Environment variable and connection reference values: action needed (1 missing)'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'dataverse-runtime-values-editor'
+            Provider = 'common'
+            ExpectedText = 'Dataverse values for'
+            Rows = 36
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'azdo-dev-menu'
             Provider = 'azdo'
             ExpectedText = 'Edit DEV environment'
@@ -3841,6 +3855,106 @@ IsOptional = $true
             -EnvironmentConfigurations @($developmentEnvironment, $testEnvironment, $uatEnvironment, $productionEnvironment) `
             -InitialBranchMappings @($mainBranch, $developBranch) `
             -Ref $script:ALM4DataverseRef
+    }
+    'dataverse-runtime-values-menu' {
+        $runtimeValueRequirements = @(
+            [pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                DisplayName = 'API key'
+                IsSensitive = $true
+                HasDefaultValue = $false
+            }
+        )
+        $branchState = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{
+                ShortName = 'Dev-main'
+                FriendlyName = 'Contoso Development'
+                Url = 'https://contoso-development.crm.dynamics.com'
+            }
+            BuildValidationEnabled = $false
+            Environments = @([pscustomobject]@{
+                    ShortName = 'TEST'
+                    FriendlyName = 'Contoso Test'
+                    Url = 'https://contoso-test.crm.dynamics.com'
+                })
+        }
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Choose branches and environments'
+                Help = 'Set up branches and target environments.'
+                IsComplete = $true
+                SubItems = {
+                    Get-SetupBranchMenuItem `
+                        -BranchStates @($branchState) `
+                        -DataverseRuntimeValueRequirements $runtimeValueRequirements
+                }.GetNewClosure()
+                Warning = {
+                    Get-SetupDataverseRuntimeValueWarning `
+                        -BranchStates @($branchState) `
+                        -Requirements $runtimeValueRequirements
+                }.GetNewClosure()
+                Action = {}
+            }
+        )
+        Invoke-SetupWizard `
+            -Title 'ALM4Dataverse setup' `
+            -Steps $steps `
+            -PreviewAction {} `
+            -ApplyAction {} `
+            -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'dataverse-runtime-values-editor' {
+        $environmentConfiguration = [pscustomobject]@{
+            ShortName = 'TEST'
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.test.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = $null
+                    IsConfigured = $false
+                    IsSensitive = $true
+                }
+            }
+        }
+        $requirements = @(
+            [pscustomobject]@{
+                Kind = 'Connection reference'
+                RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                DisplayName = 'SharePoint'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIEndpoint'
+                DisplayName = 'API endpoint'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                DisplayName = 'API key'
+                IsSensitive = $true
+                HasDefaultValue = $false
+            }
+        )
+        Invoke-SetupDataverseRuntimeValueEditor `
+            -EnvironmentConfiguration $environmentConfiguration `
+            -Requirements $requirements `
+            -HelpDocRelativePath 'docs/setup/dataverse-runtime-values.md' `
+            -HelpRef $script:ALM4DataverseRef
     }
     { $_ -in @('github-dev-menu', 'github-dev-environment-selection', 'azdo-dev-menu') } {
         Select-BranchEnvironmentMapping `

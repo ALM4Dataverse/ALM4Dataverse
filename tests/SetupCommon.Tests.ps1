@@ -1698,6 +1698,246 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'shows per-environment Dataverse values and keeps missing requirements in the warning' {
+        $requirements = @(
+            [pscustomobject]@{
+                Kind = 'Connection reference'
+                RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                DisplayName = 'SharePoint'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIEndpoint'
+                DisplayName = 'API endpoint'
+                IsSensitive = $false
+                HasDefaultValue = $true
+            }
+            [pscustomobject]@{
+                Kind = 'Environment variable'
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                DisplayName = 'API key'
+                IsSensitive = $true
+                HasDefaultValue = $false
+            }
+        )
+        $development = [pscustomobject]@{
+            ShortName = 'Dev-main'
+            Url = 'https://dev.example.invalid'
+            DataverseRuntimeValues = @{}
+        }
+        $production = [pscustomobject]@{
+            ShortName = 'PROD'
+            Url = 'https://prod.example.invalid'
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+            }
+        }
+        $branch = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = $development
+            BuildValidationEnabled = $false
+            Environments = @($production)
+        }
+
+        $menuItems = @(Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $requirements)
+        $runtimeItems = @($menuItems | Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' })
+        $runtimeItems.Count | Should -Be 2
+        $runtimeItems[0].Label | Should -Be 'Environment variable and connection reference values: action needed (2 missing)'
+        $runtimeItems[0].Depth | Should -Be 3
+        $runtimeItems[0].Icon | Should -Be 'warning'
+        $runtimeItems[0].Target.EnvironmentKind | Should -Be 'Dev'
+        $runtimeItems[1].Label | Should -Be 'Environment variable and connection reference values: action needed (1 missing)'
+        $runtimeItems[1].Icon | Should -Be 'warning'
+        $runtimeItems[1].Target.EnvironmentKind | Should -Be 'Deployment'
+
+        $warning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($branch) -Requirements $requirements
+        $warning | Should -Match 'Required environment variable and connection reference values'
+        $warning | Should -Match 'Dev-main: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey'
+        $warning | Should -Match 'PROD: DataverseEnvVar_contoso_APIKey'
+
+        foreach ($environment in @($development, $production)) {
+            Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline' -Value '00000000-0000-0000-0000-000000000001' -IsConfigured:$true -IsSensitive:$false
+            Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'DataverseEnvVar_contoso_APIKey' -Value 'example-secret-value' -IsConfigured:$true -IsSensitive:$true
+        }
+
+        Get-SetupDataverseRuntimeValueWarning -BranchStates @($branch) -Requirements $requirements | Should -Be ''
+        $configuredRuntimeItems = @(
+            Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $requirements |
+                Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }
+        )
+        $configuredRuntimeItems | ForEach-Object {
+            $_.Label | Should -Be 'Environment variable and connection reference values: configured'
+            $_.Icon | Should -Be 'runtimevalues'
+        }
+    }
+
+    It 'stores sensitive runtime values separately from ordinary provider variables' {
+        $environment = [pscustomobject]@{ ShortName = 'PROD' }
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline' `
+            -Value '00000000-0000-0000-0000-000000000001' `
+            -IsConfigured:$true `
+            -IsSensitive:$false
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseEnvVar_contoso_APIKey' `
+            -Value 'example-secret-value' `
+            -IsConfigured:$true `
+            -IsSensitive:$true
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment
+
+        $writeSet.Variables['DataverseConnRef_contoso_sharedsharepointonline'] | Should -Be '00000000-0000-0000-0000-000000000001'
+        $writeSet.Variables.ContainsKey('DataverseEnvVar_contoso_APIKey') | Should -BeFalse
+        $writeSet.SecretVariables['DataverseEnvVar_contoso_APIKey'] | Should -Be 'example-secret-value'
+        $writeSet.SensitiveVariableNames | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.VariablesToDelete | Should -BeNullOrEmpty
+    }
+
+    It 'clones runtime-value state when copying it to an environment with the same URL' {
+        $source = [pscustomobject]@{
+            Url = 'https://test.example.invalid'
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = $null
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
+            }
+        }
+        $destination = [pscustomobject]@{ Url = 'https://test.example.invalid' }
+
+        Copy-SetupDataverseRuntimeValueState -Source $source -Destination $destination | Out-Null
+        Update-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $destination `
+            -RuntimeName 'DataverseEnvVar_contoso_APIEndpoint' `
+            -Value 'https://other.example.invalid' `
+            -IsConfigured:$true `
+            -IsSensitive:$false
+
+        $source.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://api.example.invalid'
+        $destination.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint.Value | Should -Be 'https://other.example.invalid'
+        [object]::ReferenceEquals($source.DataverseRuntimeValues, $destination.DataverseRuntimeValues) | Should -BeFalse
+        [object]::ReferenceEquals(
+            $source.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint,
+            $destination.DataverseRuntimeValues.DataverseEnvVar_contoso_APIEndpoint
+        ) | Should -BeFalse
+        $destination.DataverseRuntimeValues.Contains('DataverseEnvVar_contoso_APIKey') | Should -BeFalse
+    }
+
+    It 'lists cleared non-sensitive overrides for provider deletion' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = ''
+                    IsConfigured = $false
+                    IsSensitive = $false
+                }
+            }
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment
+
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIEndpoint'
+        $writeSet.Variables.Count | Should -Be 0
+    }
+
+    It 'schedules unconfigured sensitive runtime values for provider deletion' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'plaintext-value'
+                    IsConfigured = $false
+                    IsSensitive = $true
+                }
+            }
+        }
+        $requirements = @([pscustomobject]@{
+                RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+                IsSensitive = $true
+            })
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements $requirements
+
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.SecretVariables.Count | Should -Be 0
+        $writeSet.SensitiveVariableNames | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+    }
+
+    It 'excludes values for deselected solutions and schedules provider cleanup' {
+        $environment = [pscustomobject]@{
+            DataverseRuntimeValues = @{
+                DataverseConnRef_contoso_sharedsharepointonline = [pscustomobject]@{
+                    Value = '00000000-0000-0000-0000-000000000001'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIEndpoint = [pscustomobject]@{
+                    Value = 'https://api.example.invalid'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
+                DataverseEnvVar_contoso_APIKey = [pscustomobject]@{
+                    Value = 'example-secret-value'
+                    IsConfigured = $true
+                    IsSensitive = $true
+                }
+            }
+        }
+        $requirements = @([pscustomobject]@{
+                RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+            })
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements $requirements
+
+        $writeSet.Variables.Count | Should -Be 1
+        $writeSet.Variables.ContainsKey('DataverseConnRef_contoso_sharedsharepointonline') | Should -BeTrue
+        $writeSet.SecretVariables.Count | Should -Be 0
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIEndpoint'
+        $writeSet.VariablesToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+        $writeSet.SecretsToDelete | Should -Contain 'DataverseEnvVar_contoso_APIKey'
+    }
+
+    It 'edits a sensitive Dataverse value through masked input and marks it configured' {
+        $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
+        $script:runtimeValueEditorSelections.Enqueue(0)
+        $script:runtimeValueEditorSelections.Enqueue(1)
+        Mock Select-FromMenu { return $script:runtimeValueEditorSelections.Dequeue() }
+        Mock Read-SecretText { return 'example-secret-value' }
+        $environment = [pscustomobject]@{ ShortName = 'PROD' }
+        $requirement = [pscustomobject]@{
+            Kind = 'Environment variable'
+            RuntimeName = 'DataverseEnvVar_contoso_APIKey'
+            DisplayName = 'API key'
+            IsSensitive = $true
+            HasDefaultValue = $false
+        }
+
+        Invoke-SetupDataverseRuntimeValueEditor -EnvironmentConfiguration $environment -Requirements @($requirement)
+
+        $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'DataverseEnvVar_contoso_APIKey'
+        $state.IsConfigured | Should -BeTrue
+        $state.IsSensitive | Should -BeTrue
+        $state.Value | Should -Be 'example-secret-value'
+        Should -Invoke Read-SecretText -Times 1 -Exactly
+    }
+
     It 'opens the selected DEV environment editor directly from the setup menu' {
         $initial = [pscustomobject]@{
             BranchName = 'main'
@@ -1724,6 +1964,36 @@ Describe 'Setup selector state transitions' {
             })
 
         $result[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-updated'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'opens the selected Dataverse runtime values editor for the requested environment' {
+        $initial = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main' }
+            Environments = @([pscustomobject]@{ ShortName = 'TEST' })
+            BuildValidationEnabled = $false
+        }
+        $target = [pscustomobject]@{
+            Kind = 'DataverseRuntimeValues'
+            BranchName = 'main'
+            EnvironmentName = 'TEST'
+            EnvironmentKind = 'Deployment'
+        }
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @($initial) `
+            -BranchOnly `
+            -InitialEditTarget $target `
+            -EditDataverseRuntimeValuesScriptBlock {
+                param($allMappings, $mappingToEdit, $environmentKind, $environmentName)
+                @($allMappings).Count | Should -Be 1
+                $mappingToEdit.BranchName | Should -Be main
+                $environmentKind | Should -Be Deployment
+                $environmentName | Should -Be TEST
+            })
+
+        $result[0].Environments[0].ShortName | Should -Be TEST
         $script:menuAnswers.Count | Should -Be 0
     }
 
@@ -2164,7 +2434,7 @@ Describe 'Setup wizard navigation menu' {
 
     It 'asks before applying when steps have warnings and returns to the menu when the user goes back' {
         $script:applied = 0
-        $steps = @([pscustomobject]@{ Name = 'Configure'; Action = {}; Warning = { 'Something is not ideal.' } })
+        $steps = @([pscustomobject]@{ Name = 'Configure'; Action = {}; Warning = { @('Something is not ideal.', 'A second issue also needs review.') } })
         # Step, then Apply twice (the apply entry is first once every step is complete).
         foreach ($selection in @(0, 0, 0)) { $script:wizardSelections.Enqueue($selection) }
         Mock Select-FromMenu -ParameterFilter { $Title -eq 'Warnings to review before applying' } {
@@ -2179,6 +2449,7 @@ Describe 'Setup wizard navigation menu' {
         $script:applied | Should -Be 1
         $script:applyWarningCalls | Should -Be 2
         $script:applyWarningGuidance | Should -Contain 'Warning: Something is not ideal.'
+        $script:applyWarningGuidance | Should -Contain 'Warning: A second issue also needs review.'
     }
 
     It 'keeps optional environment steps unavailable until the enable step is completed' {

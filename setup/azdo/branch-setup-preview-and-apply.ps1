@@ -2,6 +2,9 @@ function Set-AzDoEnvironmentConfiguration {
     <#
     .SYNOPSIS
     Applies selected credentials, Dataverse roles, variable-group checks and pipeline access.
+    .DESCRIPTION
+    Runtime values no longer required by the selected solutions are removed when
+    RuntimeValueRequirements is supplied.
     .NOTES
     DEV authorizes EXPORT; other roles use DeployPipeline (BUILD is passed there for
     validation) and AnalysisPipeline for read-only comparisons. Existing-connection
@@ -20,7 +23,8 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter()][object]$ExportPipeline,
         [Parameter()][object]$DeployPipeline,
-        [Parameter()][object]$AnalysisPipeline
+        [Parameter()][object]$AnalysisPipeline,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
@@ -152,6 +156,29 @@ function Set-AzDoEnvironmentConfiguration {
         -Variables $variables `
         -RequireDeploymentApproval (-not $isDevelopmentEnvironment -and -not $isBuildValidationEnvironment)
 
+    $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
+    if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
+        $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+    }
+    $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    if (
+        $runtimeValueWriteSet.Variables.Count -gt 0 -or
+        $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
+        $runtimeValueWriteSet.VariablesToDelete.Count -gt 0 -or
+        $runtimeValueWriteSet.SecretsToDelete.Count -gt 0
+    ) {
+        $updatedVariableGroup = Update-AzDoVariableGroup `
+            -ProjectName $ProjectName `
+            -GroupName $groupName `
+            -Variables $runtimeValueWriteSet.Variables `
+            -SecretVariables $runtimeValueWriteSet.SecretVariables `
+            -VariablesToDelete $runtimeValueWriteSet.VariablesToDelete `
+            -Confirm:$false
+        if ($null -eq $updatedVariableGroup) {
+            throw "Could not save Dataverse runtime values to variable group '$groupName'."
+        }
+    }
+
     if ($varGroup -and $varGroup.id) {
         foreach ($pipeline in $authorizedPipelines) {
             Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'variablegroup' -ResourceId $varGroup.id -PipelineId $pipeline.id
@@ -200,6 +227,9 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+            Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
+        ))
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -237,6 +267,7 @@ function Get-AzDoSetupArtifactsPreview {
             -DeployWorkflowBranchDefinitions $deployWorkflowBranchDefinitions `
             -BuildValidationEnabled ($buildValidationEnvironments.Count -gt 0) `
             -BuildValidationEnvironments $buildValidationEnvironments `
+            -DataverseRuntimeSecretNames $dataverseRuntimeSecretNames `
             -SetupSettings $settings `
             -SolutionCheckerSettings $SolutionCheckerSettings `
             -RuntimeDependencies $RuntimeDependencies `
@@ -380,6 +411,9 @@ function Invoke-AzDoBranchAwareSetupApply {
             DeploymentEnvironments = @($_.DeploymentEnvironments)
         }
     })
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
+        ))
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -407,6 +441,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -BuildValidationEnabled $buildValidationEnabled `
                 -BuildValidationEnvironmentName $buildValidationEnvironmentName `
                 -BuildValidationEnvironments $buildValidationEnvironments `
+                -DataverseRuntimeSecretNames $dataverseRuntimeSecretNames `
                 -SetupSettings $setupSettings `
                 -SolutionCheckerSettings $solutionCheckerSettings `
                 -RuntimeDependencies $runtimeDependencies `
@@ -680,6 +715,8 @@ function Invoke-AzDoSetupPostApply {
     )
 
     $branchStates = @($SetupResult.BranchStates)
+    $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
     $buildValidationEnabled = @($branchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0
     $script:yamlFiles = @(
         'pipelines/BUILD.yml',
@@ -785,7 +822,8 @@ function Invoke-AzDoSetupPostApply {
                         -OrganizationName $OrganizationName `
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $exportPipeline `
-                        -DeployPipeline $deployPipeline
+                        -DeployPipeline $deployPipeline `
+                        -RuntimeValueRequirements $runtimeValueRequirements
                 } | Out-Null
         }
     }
@@ -824,7 +862,8 @@ function Invoke-AzDoSetupPostApply {
                         -OrganizationName $OrganizationName `
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $null `
-                        -DeployPipeline $buildPipeline
+                        -DeployPipeline $buildPipeline `
+                        -RuntimeValueRequirements $runtimeValueRequirements
                 } | Out-Null
         }
     }
@@ -851,7 +890,8 @@ function Invoke-AzDoSetupPostApply {
                             -ProjectName $SelectedProject.Name `
                             -ExportPipeline $exportPipeline `
                             -DeployPipeline $deployPipeline `
-                            -AnalysisPipeline $analysisPipeline
+                            -AnalysisPipeline $analysisPipeline `
+                            -RuntimeValueRequirements $runtimeValueRequirements
                     } | Out-Null
             }
         }

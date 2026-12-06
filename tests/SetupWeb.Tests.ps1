@@ -52,6 +52,8 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match '\.step-card-main'
         $css | Should -Match '\.step-subitems'
         $css | Should -Match '\.subitem-tree'
+        $css | Should -Match '\.subitem-branch-icon\.is-warning'
+        $js | Should -Match "typeIcon === 'warning'"
         $css | Should -Match '\.busy-indicator'
         $css | Should -Match '\.busy-spinner-arc'
         $css | Should -Match '\.working-card'
@@ -67,6 +69,7 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'data-browse-use'
         $html | Should -Match 'icon-folder'
         $html | Should -Match 'icon-file'
+        $html | Should -Match 'icon-runtimevalues'
         $css | Should -Match '\.browse-grid'
         $css | Should -Match '\.browse-tile'
         $js | Should -Match "if \(prompt\.kind === 'review'\) \{"
@@ -324,10 +327,11 @@ Describe 'Browser prompt readers' {
 
     It 'returns the selected menu index and records the choice' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
-        Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two', 'Three') -PromptGuidanceLines @('Pick one.') | Should -Be 1
+        Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two', 'Three') -PromptGuidanceLines @('Warning: First issue.', 'Warning: Second issue.') | Should -Be 1
         $script:publishedPrompts[0].kind | Should -Be 'menu'
         $script:publishedPrompts[0].items.Count | Should -Be 3
-        $script:publishedPrompts[0].guidance | Should -Contain 'Pick one.'
+        $script:publishedPrompts[0].guidance | Should -Contain 'Warning: First issue.'
+        $script:publishedPrompts[0].guidance | Should -Contain 'Warning: Second issue.'
     }
 
     It 'browses folders visually and returns the selected folder' {
@@ -885,6 +889,8 @@ Describe 'Browser setup wizard' {
                 SubItems = {
                     [pscustomobject]@{ Label = 'main'; Depth = 1; Target = 'branch' }
                     [pscustomobject]@{ Label = 'DEV: Dev-Main'; Depth = 2; Target = 'dev' }
+                    [pscustomobject]@{ Label = 'Environment variable and connection reference values: configured'; Depth = 3; Icon = 'runtimevalues'; Target = 'runtime-values' }
+                    [pscustomobject]@{ Label = 'Environment variable and connection reference values: action needed (1 missing)'; Depth = 3; Icon = 'warning'; Target = 'runtime-values' }
                 }
                 Action = {}
             }
@@ -900,6 +906,8 @@ Describe 'Browser setup wizard' {
         $view.steps[0].subItems[0].depth | Should -Be 1
         $view.steps[0].subItems[1].depth | Should -Be 2
         $view.steps[0].subItems[1].label | Should -Be 'DEV: Dev-Main'
+        $view.steps[0].subItems[2].icon | Should -Be 'runtimevalues'
+        $view.steps[0].subItems[3].icon | Should -Be 'warning'
     }
 
     It 'rejects invalid sub-item declarations' {
