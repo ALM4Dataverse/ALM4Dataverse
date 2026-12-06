@@ -1181,15 +1181,19 @@ function New-GitHubBranchSetupState {
     )
 
     $normalizedDeploymentEnvironments = @($DeploymentEnvironments | Where-Object { $null -ne $_ })
+    $existingDeploymentEnvironments = @($normalizedDeploymentEnvironments | ForEach-Object { Copy-SetupEnvironmentConfiguration -Configuration $_ })
+    $existingDevEnvironment = Copy-SetupEnvironmentConfiguration -Configuration $ExistingDevEnvironment
+    $existingBuildEnvironment = Copy-SetupEnvironmentConfiguration -Configuration $ExistingBuildValidationEnvironment
 
     return [pscustomobject]@{
         BranchName                  = $BranchName
-        ExistingDevEnvironment      = $ExistingDevEnvironment
-        DevEnvironmentConfiguration = $ExistingDevEnvironment
-        DeploymentEnvironments      = $normalizedDeploymentEnvironments
-        ExistingBuildValidationEnvironment = $ExistingBuildValidationEnvironment
+        ExistingDevEnvironment      = $existingDevEnvironment
+        DevEnvironmentConfiguration = Copy-SetupEnvironmentConfiguration -Configuration $existingDevEnvironment
+        ExistingDeploymentEnvironments = $existingDeploymentEnvironments
+        DeploymentEnvironments      = @($normalizedDeploymentEnvironments | ForEach-Object { Copy-SetupEnvironmentConfiguration -Configuration $_ })
+        ExistingBuildValidationEnvironment = $existingBuildEnvironment
         BuildValidationEnvironmentName = $BuildValidationEnvironmentName
-        BuildValidationEnvironmentConfiguration = $ExistingBuildValidationEnvironment
+        BuildValidationEnvironmentConfiguration = Copy-SetupEnvironmentConfiguration -Configuration $existingBuildEnvironment
         BuildValidationBaselineRelease = $BuildValidationBaselineRelease
         BuildValidationEnabled = -not [string]::IsNullOrWhiteSpace($BuildValidationEnvironmentName)
         PublishPlan                 = $PublishPlan

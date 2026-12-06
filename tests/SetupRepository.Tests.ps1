@@ -276,6 +276,57 @@ Describe 'Azure DevOps repository selection and working trees' {
         }
     }
 
+    It 'clones and checks out the selected GitHub source for Azure Repos templates' {
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'clone') {
+                $destination = [string]$args[-1]
+                New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
+            }
+        }
+        $state = [ordered]@{
+            Repository = $null
+            Name = ''
+            Ref = ''
+            CopyRoot = $null
+            ClonePath = $null
+            UsesLocalCopyRoot = $false
+        }
+        $initialization = [pscustomobject]@{
+            SharedRepo = $script:workingRepository
+            SharedRepoName = 'shared'
+            SharedRepositoryRef = 'main'
+        }
+
+        try {
+            $result = Set-AzDoSharedRepositoryState `
+                -RepositoryState $state `
+                -Initialization $initialization `
+                -AccessToken fake-token `
+                -UpstreamGitSource https://example.invalid/upstream `
+                -SharedSourceProvider GitHub `
+                -SharedSourceRepository example/shared `
+                -SharedSourceRef v1.2.3
+
+            $result.Name | Should -Be shared
+            $result.CopyRoot | Should -Be (Join-Path $result.ClonePath 'copy-to-your-repo')
+            (Test-Path -LiteralPath $result.CopyRoot -PathType Container) | Should -BeTrue
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'clone' -and $args -contains 'https://github.com/example/shared.git'
+            }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '--detach' -and
+                $args -contains 'v1.2.3'
+            }
+        }
+        finally {
+            if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) {
+                Remove-Item -LiteralPath $state.ClonePath -Recurse -Force
+            }
+        }
+    }
+
     It 'uses upstream templates while a newly selected shared repository is empty' {
         $script:sharedCloneCount = 0
         Mock git {
@@ -1517,6 +1568,32 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $args -contains 'upstream/stable'
         }
         Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' -and $args -contains 'main' }
+    }
+
+    It 'fails if the upstream repository reaches shared-repository reconciliation' -Skip:($Provider -ne 'GitHub') {
+        $script:sync = [pscustomobject]@{
+            IsEmpty = $false
+            UpstreamRef = 'upstream/stable'
+            UpstreamHash = 'upstream-hash'
+            LocalHash = 'different-hash'
+            MatchesCanonicalUpstreamDefault = $false
+            CanFastForward = $false
+            IsAhead = $false
+        }
+
+        {
+            Invoke-GitHubSharedWorkflowRepositorySync `
+                -RepositoryFullName 'ALM4Dataverse/ALM4Dataverse' `
+                -DefaultBranch main `
+                -WorkRoot $TestDrive `
+                -UpstreamFullName 'alm4dataverse/alm4dataverse' `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -UpdateStrategy Reset
+        } | Should -Throw '*update assessment should have marked it up to date*'
+
+        Should -Invoke Get-GitHubForkSyncState -Times 0 -Exactly
+        Should -Invoke git -Times 0 -Exactly
     }
 
     It 'applies a selected GitHub fast-forward strategy without prompting' -Skip:($Provider -ne 'GitHub') {
