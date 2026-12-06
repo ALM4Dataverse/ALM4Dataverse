@@ -227,12 +227,16 @@ Describe 'Azure DevOps repository selection and working trees' {
         Should -Invoke git -Times 0 -Exactly
     }
 
-    It 'clones the selected repository as the template source when no local scaffold exists' {
+    It 'checks out the selected repository ref before using it as a template source' {
         Mock git {
             $global:LASTEXITCODE = 0
             if ($args -contains 'clone') {
                 $destination = [string]$args[-1]
                 New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
+            }
+            elseif ($args -contains 'for-each-ref') {
+                'refs/remotes/origin/main'
+                'refs/tags/v1.2.3+build.7'
             }
         }
         $state = [ordered]@{
@@ -246,7 +250,7 @@ Describe 'Azure DevOps repository selection and working trees' {
         $initialization = [pscustomobject]@{
             SharedRepo = $script:workingRepository
             SharedRepoName = 'shared'
-            SharedRepositoryRef = 'stable'
+            SharedRepositoryRef = 'refs/tags/v1.2.3+build.7'
         }
 
         try {
@@ -259,6 +263,11 @@ Describe 'Azure DevOps repository selection and working trees' {
             $result.CopyRoot | Should -Be (Join-Path $result.ClonePath 'copy-to-your-repo')
             (Test-Path -LiteralPath $result.CopyRoot -PathType Container) | Should -BeTrue
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'clone' }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '--detach' -and
+                $args -contains 'refs/tags/v1.2.3+build.7'
+            }
         }
         finally {
             if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) {
@@ -959,6 +968,50 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Should -Invoke Select-FromMenu -Times 0 -Exactly
         Should -Invoke Get-AzDoSharedRepositorySyncState -Times 1 -Exactly
+    }
+
+    It 'preselects an explicit Azure shared repository and ref ahead of the application config' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoSharedRepositoryNameFromWorkingTree { 'configured-shared' }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Name = $PreferredRepositoryName
+                Id = 'selected-shared-id'
+                remoteUrl = 'https://example.invalid/selected-shared'
+                defaultBranch = 'refs/heads/main'
+            }
+        }
+
+        $result = Initialize-AzDoProjectAndRepository `
+            -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName 'selected-shared' `
+            -PreferredSharedRepositoryRef 'release/2026.1'
+
+        $result.SharedRepoName | Should -Be 'selected-shared'
+        $result.SharedRepositoryRef | Should -Be 'release/2026.1'
+        Should -Invoke Select-AzDoSharedRepository -Times 1 -Exactly -ParameterFilter {
+            $PreferredRepositoryName -eq 'selected-shared' -and
+            $UsePreferredIfAvailable -and
+            -not $RequirePreferred
+        }
+    }
+
+    It 'uses the selected Azure shared repository default branch when no ref is supplied' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoSharedRepositoryNameFromWorkingTree { 'configured-shared' }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Name = $PreferredRepositoryName
+                Id = 'selected-shared-id'
+                remoteUrl = 'https://example.invalid/selected-shared'
+                defaultBranch = 'refs/heads/selected-default'
+            }
+        }
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value "@{ provider = 'azDO'; repository = 'configured-shared'; ref = 'old-app-ref' }"
+
+        $result = Initialize-AzDoProjectAndRepository `
+            -SkipSharedRepositoryVersionUpdate `
+            -PreferredSharedRepositoryName 'selected-shared'
+
+        $result.SharedRepositoryRef | Should -Be 'selected-default'
     }
 
     It 'uses the configured Azure shared repository without checking its version at startup' -Skip:($Provider -ne 'Azure DevOps') {
@@ -2136,11 +2189,15 @@ resources:
       ref: 'refs/heads/main'
 "@
 
-        Sync-CopyToYourRepoIntoGitRepo -SourceRoot $script:scaffoldSource -TargetRoot $script:scaffoldTarget -SharedRepositoryName shared -SharedRepositoryRef stable
+        Sync-CopyToYourRepoIntoGitRepo `
+            -SourceRoot $script:scaffoldSource `
+            -TargetRoot $script:scaffoldTarget `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef 'refs/tags/v1.2.3+build.7'
 
         $content = Get-Content -LiteralPath (Join-Path $script:scaffoldTarget 'pipelines/APPLY-CONFIG.yml') -Raw
         $content | Should -Match '(?m)^\s+name: shared\s*$'
-        $content | Should -Match "ref: 'refs/heads/stable'"
+        $content | Should -Match "ref: 'refs/tags/v1.2.3\+build.7'"
     }
 
     It 'copies the static APPLY-CONFIG workflow and rewrites the shared action reference' {

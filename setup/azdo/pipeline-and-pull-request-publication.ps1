@@ -75,7 +75,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
     $sharedName = ([string]$SharedRepositoryName).Replace("'", "''")
-    $sharedRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+    $sharedRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $buildName = ([string]$BuildPipelineName).Replace("'", "''")
     $defaultBranchYaml = ([string]$DefaultBranch).Replace("'", "''")
     $pipelineRunner = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
@@ -161,7 +161,7 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
     $lines.Add('    - repository: ALM4Dataverse')
     $lines.Add('      type: git')
     $lines.Add("      name: '$sharedName'")
-    $lines.Add("      ref: 'refs/heads/$sharedRef'")
+    $lines.Add("      ref: '$sharedRef'")
     $lines.Add('')
     $lines.Add('stages:')
     foreach ($target in $targets) {
@@ -257,7 +257,7 @@ function Update-DeployPipelineInWorkingTree {
     }
 
     $escapedSharedRepositoryName = ([string]$SharedRepositoryName).Replace("'", "''")
-    $escapedSharedRepositoryRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+    $escapedSharedRepositoryRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
     $escapedBuildPipelineName = ([string]$BuildPipelineName).Replace("'", "''")
     $templateVersion = Get-AlmSharedTemplateVersion
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope deployment -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
@@ -286,7 +286,7 @@ resources:
     - repository: ALM4Dataverse
       type: git
       name: $SharedRepositoryName
-      ref: 'refs/heads/$escapedSharedRepositoryRef'
+      ref: '$escapedSharedRepositoryRef'
 
 
 name: 'Deploy `$(resources.pipeline.build.runName)'
@@ -306,7 +306,7 @@ stages:
     $updatedContent = [regex]::Replace($originalContent, $sharedRepositoryPattern, {
         param($match)
         $match.Groups['prefix'].Value + $escapedSharedRepositoryName +
-            $match.Groups['middle'].Value + "'refs/heads/$escapedSharedRepositoryRef'" +
+            $match.Groups['middle'].Value + "'$escapedSharedRepositoryRef'" +
             $match.Groups['suffix'].Value
     })
     if ($updatedContent -cne $originalContent) {

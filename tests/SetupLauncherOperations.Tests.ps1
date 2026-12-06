@@ -66,6 +66,145 @@ Describe 'Launcher operation result files' {
     }
 }
 
+Describe 'Launcher prerequisite checks' {
+    It 'reports the GitHub prerequisites and whether setup will install a missing tool' {
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -eq 'git') {
+                    return [pscustomobject]@{ Name = 'git'; Source = 'git.exe' }
+                }
+            }
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.operation | Should -Be 'CheckPrerequisites'
+            $result.provider | Should -Be 'github'
+            $result.prerequisites.Count | Should -Be 2
+            $result.prerequisites[0].id | Should -Be 'git'
+            $result.prerequisites[0].present | Should -BeTrue
+            $result.prerequisites[0].setupWillInstall | Should -BeFalse
+            $result.prerequisites[1].id | Should -Be 'gh'
+            $result.prerequisites[1].present | Should -BeFalse
+            $result.prerequisites[1].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports a GitHub CLI on PATH without claiming setup will install it' {
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command {
+                param($Name)
+                if ($Name -eq 'gh') {
+                    return [pscustomobject]@{ Name = 'gh'; Source = 'gh.exe' }
+                }
+            }
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.prerequisites[1].present | Should -BeTrue
+            $result.prerequisites[1].setupWillInstall | Should -BeFalse
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports a cached GitHub CLI without claiming setup will install it' {
+        if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+            Set-ItResult -Skipped -Because 'The GitHub CLI cache is used only on Windows.'
+            return
+        }
+
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command { $null }
+
+            $cachedGh = Join-Path $TestDrive 'ALM4Dataverse\Modules\GitHubCLI\bin\gh.exe'
+            New-Item -ItemType Directory -Path (Split-Path -Parent $cachedGh) -Force | Out-Null
+            New-Item -ItemType File -Path $cachedGh -Force | Out-Null
+
+            $result = Get-SetupLauncherPrerequisite -Provider github
+
+            $result.prerequisites[1].present | Should -BeTrue
+            $result.prerequisites[1].setupWillInstall | Should -BeFalse
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports only Git for Azure DevOps' {
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command { $null }
+
+            $result = Get-SetupLauncherPrerequisite -Provider azdo
+
+            $result.provider | Should -Be 'azdo'
+            $result.prerequisites.Count | Should -Be 1
+            $result.prerequisites[0].id | Should -Be 'git'
+            $result.prerequisites[0].present | Should -BeFalse
+            $result.prerequisites[0].setupWillInstall | Should -Be ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT)
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+
+    It 'reports Azure portable Git installation from its cache instead of system PATH' {
+        if ([System.Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
+            Set-ItResult -Skipped -Because 'Azure DevOps uses portable Git only on Windows.'
+            return
+        }
+
+        $originalTemp = $env:TEMP
+        $originalTmp = $env:TMP
+        $env:TEMP = $TestDrive
+        $env:TMP = $TestDrive
+        try {
+            Mock Get-Command {
+                [pscustomobject]@{ Name = 'git'; Source = 'git.exe' }
+            }
+
+            $missingCache = Get-SetupLauncherPrerequisite -Provider azdo
+            $missingCache.prerequisites[0].present | Should -BeTrue
+            $missingCache.prerequisites[0].setupWillInstall | Should -BeTrue
+
+            $cachedGit = Join-Path $TestDrive 'ALM4Dataverse\Modules\Git\bin\git.exe'
+            New-Item -ItemType Directory -Path (Split-Path -Parent $cachedGit) -Force | Out-Null
+            New-Item -ItemType File -Path $cachedGit -Force | Out-Null
+            $existingCache = Get-SetupLauncherPrerequisite -Provider azdo
+            $existingCache.prerequisites[0].present | Should -BeTrue
+            $existingCache.prerequisites[0].setupWillInstall | Should -BeFalse
+        }
+        finally {
+            $env:TEMP = $originalTemp
+            $env:TMP = $originalTmp
+        }
+    }
+}
+
 Describe 'GitHub launcher repositories' {
     BeforeEach {
         $script:originalErrorActionPreference = $ErrorActionPreference
@@ -262,12 +401,135 @@ Describe 'Azure DevOps launcher repositories' {
     }
 }
 
+Describe 'Azure DevOps launcher shared refs' {
+    It 'returns stable branches and tags and marks prerelease tags' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Set-VSTeamAccount {}
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'shared-id'; Name = 'ALM4Dataverse' }
+        }
+        Mock Invoke-WebRequest {
+            [pscustomobject]@{
+                Content = ConvertTo-Json -Compress -InputObject @{
+                    value = @(
+                        [pscustomobject]@{ name = 'refs/heads/stable' }
+                        [pscustomobject]@{ name = 'refs/heads/v1.3.0-beta.1' }
+                        [pscustomobject]@{ name = 'refs/tags/v1.2.0' }
+                        [pscustomobject]@{ name = 'refs/tags/v1.3.0-beta.1' }
+                        [pscustomobject]@{ name = 'refs/pull/42/merge' }
+                    )
+                }
+                Headers = @{}
+            }
+        }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.operation | Should -Be 'ListSharedRefs'
+        $result.signedIn | Should -BeTrue
+        $result.refs.Count | Should -Be 4
+        $result.refs[0].tag | Should -Be 'refs/heads/stable'
+        $result.refs[0].kind | Should -Be 'branch'
+        $result.refs[1].tag | Should -Be 'refs/heads/v1.3.0-beta.1'
+        $result.refs[1].isPrerelease | Should -BeFalse
+        $result.refs[2].tag | Should -Be 'refs/tags/v1.2.0'
+        $result.refs[2].version | Should -Be '1.2.0'
+        $result.refs[2].isPrerelease | Should -BeFalse
+        $result.refs[3].isPrerelease | Should -BeTrue
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'Get' -and
+            $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?$top=1000&api-version=7.1' -and
+            $Headers.Authorization -eq 'Bearer example-token'
+        }
+    }
+
+    It 'follows Azure DevOps ref continuation tokens' {
+        Mock Get-AzDoLauncherAuthentication {
+            [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = 'rob@example.com' }
+            }
+        }
+        Mock Set-VSTeamAccount {}
+        Mock Get-VSTeamGitRepository {
+            [pscustomobject]@{ Id = 'shared-id'; Name = 'ALM4Dataverse' }
+        }
+        Mock Invoke-WebRequest {
+            if ($Uri -like '*continuationToken=*') {
+                [pscustomobject]@{
+                    Content = '{"value":[{"name":"refs/tags/v1.2.0"}]}'
+                    Headers = @{}
+                }
+            }
+            else {
+                [pscustomobject]@{
+                    Content = '{"value":[{"name":"refs/heads/stable"}]}'
+                    Headers = @{ 'x-ms-continuationtoken' = 'next/page+1' }
+                }
+            }
+        }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.refs.Count | Should -Be 2
+        $result.refs[0].tag | Should -Be 'refs/heads/stable'
+        $result.refs[1].tag | Should -Be 'refs/tags/v1.2.0'
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $Uri -like '*&continuationToken=next%2Fpage%2B1'
+        }
+        Should -Invoke Invoke-WebRequest -Times 2 -Exactly
+    }
+
+    It 'does not query Azure DevOps when no cached sign-in is available' {
+        Mock Get-AzDoLauncherAuthentication { $null }
+        Mock Invoke-WebRequest { throw 'Should not query Azure DevOps.' }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.signedIn | Should -BeFalse
+        $result.refs.Count | Should -Be 0
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It 'reports an authentication failure as signed out' {
+        Mock Get-AzDoLauncherAuthentication { throw 'Authentication cache is unavailable.' }
+
+        $result = Get-AzDoLauncherRepositoryRefs `
+            -OrganizationName 'contoso' `
+            -ProjectName 'Platform' `
+            -SharedRepository 'ALM4Dataverse'
+
+        $result.signedIn | Should -BeFalse
+        $result.error | Should -Be 'Authentication cache is unavailable.'
+        $result.refs | Should -BeNullOrEmpty
+    }
+}
+
 Describe 'Remote repository setup parameters' {
     It 'exposes launcher modes and target parameters on both entrypoints' {
         foreach ($name in 'setup-github.ps1', 'setup-azdo.ps1') {
             $parameters = (Get-Command (Join-Path $repoRoot $name)).Parameters.Keys
             $parameters | Should -Contain 'LauncherMode'
             $parameters | Should -Contain 'LauncherResultPath'
+            $parameters | Should -Contain 'SharedRepository'
+            $parameters | Should -Contain 'SharedRepositoryRef'
+            (Get-Command (Join-Path $repoRoot $name)).Parameters['LauncherMode'].Attributes |
+                Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] } |
+                ForEach-Object ValidValues | Should -Contain 'CheckPrerequisites'
             if ($name -eq 'setup-github.ps1') {
                 $parameters | Should -Contain 'RepositoryFullName'
             }
@@ -275,6 +537,9 @@ Describe 'Remote repository setup parameters' {
                 $parameters | Should -Contain 'OrganizationName'
                 $parameters | Should -Contain 'ProjectName'
                 $parameters | Should -Contain 'RepositoryName'
+                (Get-Command (Join-Path $repoRoot $name)).Parameters['LauncherMode'].Attributes |
+                    Where-Object { $_ -is [System.Management.Automation.ValidateSetAttribute] } |
+                    ForEach-Object ValidValues | Should -Contain 'ListSharedRefs'
             }
         }
     }

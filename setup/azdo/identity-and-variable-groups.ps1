@@ -1004,10 +1004,11 @@ function Set-AzDoSharedRepositoryState {
     .SYNOPSIS
     Updates the selected shared repository and template source used by preview and apply.
     .DESCRIPTION
-    Reuses the local scaffold when available; otherwise clones the selected repository.
-    An unavailable configured repository also uses the upstream scaffold so setup can
-    reach the menu and let the user select a replacement. An empty newly selected
-    repository uses the upstream scaffold until its version-update step seeds it.
+    Reuses the local scaffold when available; otherwise clones the selected repository
+    and checks out its selected ref before reading templates. An unavailable configured
+    repository also uses the upstream scaffold so setup can reach the menu and let the
+    user select a replacement. An empty newly selected repository uses the upstream
+    scaffold until its version-update step seeds it.
     Replaced temporary clones are removed after the new source is ready. Cloning and
     replacing the template source are gated by ShouldProcess.
     .PARAMETER RepositoryState
@@ -1093,6 +1094,8 @@ function Set-AzDoSharedRepositoryState {
             throw "Could not determine remoteUrl for repository '$selectedSharedRepositoryName'."
         }
 
+        $selectedSharedRepositoryRef = [string](Get-OptionalObjectPropertyValue -InputObject $Initialization -PropertyName 'SharedRepositoryRef')
+        $repositoryCheckoutRef = ConvertTo-AzDoRepositoryCheckoutRef -Ref $selectedSharedRepositoryRef
         $newClonePath = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-SharedRepo-" + [guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $newClonePath -Force | Out-Null
         try {
@@ -1103,14 +1106,11 @@ function Set-AzDoSharedRepositoryState {
                 }
             } | Out-Null
 
-            $newCopyRoot = Join-Path $newClonePath 'copy-to-your-repo'
-            if (-not (Test-Path -LiteralPath $newCopyRoot -PathType Container)) {
-                $null = & git -C $newClonePath rev-parse --verify HEAD 2>$null
-                $sharedRepositoryHasCommits = $LASTEXITCODE -eq 0
-                if ($sharedRepositoryHasCommits) {
-                    throw "Shared repository '$selectedSharedRepositoryName' does not contain a copy-to-your-repo template directory."
-                }
-
+            $repositoryRefs = @(& git -C $newClonePath for-each-ref '--format=%(refname)' refs/remotes/origin refs/tags 2>$null)
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not list refs for shared repository '$selectedSharedRepositoryName' (git exit code $LASTEXITCODE)."
+            }
+            if ($repositoryRefs.Count -eq 0) {
                 Remove-Item -LiteralPath $newClonePath -Recurse -Force -ErrorAction Stop
                 $newClonePath = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-UpstreamTemplates-" + [guid]::NewGuid().ToString('n'))
                 New-Item -ItemType Directory -Path $newClonePath -Force | Out-Null
@@ -1124,6 +1124,19 @@ function Set-AzDoSharedRepositoryState {
                 $newCopyRoot = Join-Path $newClonePath 'copy-to-your-repo'
                 if (-not (Test-Path -LiteralPath $newCopyRoot -PathType Container)) {
                     throw "Upstream repository does not contain a copy-to-your-repo template directory."
+                }
+            }
+            else {
+                Invoke-WithErrorHandling -OperationName 'Checking out selected shared repository ref' -StatusMessage "Checking out shared repository ref '$selectedSharedRepositoryRef'..." -CaptureOutputInPanel -ScriptBlock {
+                    & git -C $newClonePath checkout --detach $repositoryCheckoutRef
+                    if ($LASTEXITCODE -ne 0) {
+                        throw "Git checkout of shared repository ref '$selectedSharedRepositoryRef' failed with exit code $LASTEXITCODE."
+                    }
+                } | Out-Null
+
+                $newCopyRoot = Join-Path $newClonePath 'copy-to-your-repo'
+                if (-not (Test-Path -LiteralPath $newCopyRoot -PathType Container)) {
+                    throw "Shared repository '$selectedSharedRepositoryName' does not contain a copy-to-your-repo template directory at ref '$selectedSharedRepositoryRef'."
                 }
             }
         }

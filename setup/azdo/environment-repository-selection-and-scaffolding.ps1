@@ -634,10 +634,10 @@ function Sync-CopyToYourRepoIntoGitRepo {
             if (-not [string]::IsNullOrWhiteSpace($SharedRepositoryName)) {
                 $content = $content -replace '(?m)^(\s*name:\s*)ALM4Dataverse(?=\r?$)', "`${1}$SharedRepositoryName"
             }
-            $escapedRef = ([string]$SharedRepositoryRef).Replace("'", "''")
+            $escapedRef = (ConvertTo-AzDoRepositoryResourceRef -Ref $SharedRepositoryRef).Replace("'", "''")
             $content = [regex]::Replace($content, '(?m)^(?<indent>\s*ref:\s*)[^\r\n]*(?=\r?$)', {
                 param($match)
-                return $match.Groups['indent'].Value + "'refs/heads/$escapedRef'"
+                return $match.Groups['indent'].Value + "'$escapedRef'"
             })
 
             $tempFile = [System.IO.Path]::GetTempFileName()
