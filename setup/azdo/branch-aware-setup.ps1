@@ -697,21 +697,46 @@ function Invoke-AzDoBranchAwareSetup {
                     return
                 }
 
-                $solutionSourceBranchState = $solutionCandidateBranches[0]
-                if ($solutionCandidateBranches.Count -gt 1) {
-                    $branchMenuItems = @($solutionCandidateBranches | ForEach-Object {
-                        $envLabel = if ($_.DevEnvironmentConfiguration -and -not [string]::IsNullOrWhiteSpace($_.DevEnvironmentConfiguration.FriendlyName)) { $_.DevEnvironmentConfiguration.FriendlyName } else { $_.DevEnvironmentConfiguration.ShortName }
-                        "$($_.BranchName) - $envLabel"
-                    })
-                    $selectedBranchIndex = Select-FromMenu -Title 'Select the branch whose DEV environment should be used for solution selection' -Items $branchMenuItems -PromptGuidanceLines @(
-                        'Choose which branch should provide the DEV environment for solution discovery.',
-                        'Use the branch that best represents the solution baseline you want in source control.'
-                    ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $ALM4DataverseRef
-                    if ($null -eq $selectedBranchIndex) {
-                        throw 'No branch selected for solution selection.'
+                $solutionSourceBranchState = $null
+                $solutionDiscovery = $null
+                foreach ($candidateBranchState in $solutionCandidateBranches) {
+                    $candidateEnvironment = $candidateBranchState.DevEnvironmentConfiguration
+                    $candidateEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $candidateEnvironment -PropertyName 'Url')
+                    if ([string]::IsNullOrWhiteSpace($candidateEnvironmentUrl)) {
+                        continue
                     }
 
-                    $solutionSourceBranchState = $solutionCandidateBranches[$selectedBranchIndex]
+                    try {
+                        $candidateDiscovery = Get-DataverseSolutionsSelection `
+                            -ExistingEnvironmentUrl $candidateEnvironmentUrl `
+                            -ExistingEnvironmentConfiguration $candidateEnvironment `
+                            -UseConfiguredEnvironment `
+                            -DiscoveryOnly
+                    }
+                    catch {
+                        if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                            throw
+                        }
+                        Write-Host "Could not check the DEV environment for branch '$($candidateBranchState.BranchName)' ($candidateEnvironmentUrl): $($_.Exception.Message) Trying the next configured DEV environment." -ForegroundColor Yellow
+                        continue
+                    }
+
+                    if (-not (Get-OptionalObjectPropertyValue -InputObject $candidateDiscovery -PropertyName 'HasEligibleSolutions')) {
+                        Write-Host "No user-created unmanaged solutions were found for branch '$($candidateBranchState.BranchName)'. Checking the next configured DEV environment..." -ForegroundColor DarkGray
+                        continue
+                    }
+
+                    $solutionSourceBranchState = $candidateBranchState
+                    $solutionDiscovery = $candidateDiscovery
+                    break
+                }
+
+                if (-not $solutionSourceBranchState) {
+                    Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
+                    $wizardState.SolutionData = $null
+                    $wizardState.SolutionSourceBranch = $null
+                    $wizardState.ComponentCandidates = @()
+                    return
                 }
 
                 $existingConfigTempPath = $null
@@ -726,6 +751,10 @@ function Invoke-AzDoBranchAwareSetup {
                         Get-DataverseSolutionsSelection `
                             -ExistingConfigPath $existingConfigTempPath `
                             -ExistingEnvironmentUrl $solutionSourceBranchState.DevEnvironmentConfiguration.Url `
+                            -ExistingEnvironmentConfiguration $solutionSourceBranchState.DevEnvironmentConfiguration `
+                            -UseConfiguredEnvironment `
+                            -AvailableSolutions $solutionDiscovery.AvailableSolutions `
+                            -DiscoveredConnection $solutionDiscovery.Connection `
                             -InitialAction $initialSolutionAction `
                             -InitialSolutionName $initialSolutionName `
                             -RepositoryRoot $MainRepoWorkingRoot

@@ -941,28 +941,46 @@ function Invoke-GitHubBranchAwareSetup {
                         return
                     }
 
-                    if ($candidateBranches.Count -eq 1) {
-                        $sourceBranchState = $candidateBranches[0]
-                    }
-                    else {
-                        $branchMenuItems = @($candidateBranches | ForEach-Object {
-                            $friendlyName = if ($_.DevEnvironmentConfiguration -and -not [string]::IsNullOrWhiteSpace($_.DevEnvironmentConfiguration.FriendlyName)) {
-                                [string]$_.DevEnvironmentConfiguration.FriendlyName
-                            }
-                            else {
-                                [string]$_.BranchName
-                            }
-                            "Use branch '$($_.BranchName)' ($friendlyName) for solution discovery"
-                        })
-                        $branchSelection = Select-FromMenu -Title 'Select which configured branch should provide the DEV environment for solution discovery' -Items $branchMenuItems -PromptGuidanceLines @(
-                            'Choose the branch whose DEV environment should be used for solution discovery.',
-                            'Use the branch that currently reflects your source-controlled customization baseline.'
-                        ) -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $ALM4DataverseRef
-                        if ($null -eq $branchSelection) {
-                            throw 'No solution source branch selected.'
+                    $sourceBranchState = $null
+                    $solutionDiscovery = $null
+                    foreach ($candidateBranchState in $candidateBranches) {
+                        $candidateEnvironment = $candidateBranchState.DevEnvironmentConfiguration
+                        $candidateEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $candidateEnvironment -PropertyName 'Url')
+                        if ([string]::IsNullOrWhiteSpace($candidateEnvironmentUrl)) {
+                            continue
                         }
 
-                        $sourceBranchState = $candidateBranches[$branchSelection]
+                        try {
+                            $candidateDiscovery = Get-DataverseSolutionsSelection `
+                                -ExistingEnvironmentUrl $candidateEnvironmentUrl `
+                                -ExistingEnvironmentConfiguration $candidateEnvironment `
+                                -UseConfiguredEnvironment `
+                                -DiscoveryOnly
+                        }
+                        catch {
+                            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                                throw
+                            }
+                            Write-Host "Could not check the DEV environment for branch '$($candidateBranchState.BranchName)' ($candidateEnvironmentUrl): $($_.Exception.Message) Trying the next configured DEV environment." -ForegroundColor Yellow
+                            continue
+                        }
+
+                        if (-not (Get-OptionalObjectPropertyValue -InputObject $candidateDiscovery -PropertyName 'HasEligibleSolutions')) {
+                            Write-Host "No user-created unmanaged solutions were found for branch '$($candidateBranchState.BranchName)'. Checking the next configured DEV environment..." -ForegroundColor DarkGray
+                            continue
+                        }
+
+                        $sourceBranchState = $candidateBranchState
+                        $solutionDiscovery = $candidateDiscovery
+                        break
+                    }
+
+                    if (-not $sourceBranchState) {
+                        Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
+                        $wizardState.SolutionResult = $null
+                        $wizardState.SolutionSourceBranch = $null
+                        $wizardState.ComponentCandidates = @()
+                        return
                     }
 
                     $wizardState.SolutionSourceBranch = $sourceBranchState.BranchName
@@ -972,6 +990,9 @@ function Invoke-GitHubBranchAwareSetup {
                             -ExistingConfigPath $existingConfigPath `
                             -ExistingEnvironmentUrl $sourceBranchState.DevEnvironmentConfiguration.Url `
                             -ExistingEnvironmentConfiguration $sourceBranchState.DevEnvironmentConfiguration `
+                            -UseConfiguredEnvironment `
+                            -AvailableSolutions $solutionDiscovery.AvailableSolutions `
+                            -DiscoveredConnection $solutionDiscovery.Connection `
                             -InitialAction $initialSolutionAction `
                             -InitialSolutionName $initialSolutionName `
                             -RepositoryRoot $CloneRoot

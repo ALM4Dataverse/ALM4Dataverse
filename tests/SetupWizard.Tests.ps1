@@ -308,7 +308,23 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             }
         }
         Mock Get-BranchTargetedRepoChangePublishPlan { [pscustomobject]@{ Mode = 'Direct'; BranchName = $TargetBranch; TargetBranch = $TargetBranch } }
-        Mock Get-DataverseSolutionsSelection { [pscustomobject]@{ Solutions = @([pscustomobject]@{ name = 'Example' }) } }
+        Mock Get-DataverseSolutionsSelection {
+            if ($DiscoveryOnly) {
+                return [pscustomobject]@{
+                    HasEligibleSolutions = $true
+                    AvailableSolutions = @([pscustomobject]@{ uniquename = 'Example'; friendlyname = 'Example' })
+                    Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+                    EnvironmentUrl = $ExistingEnvironmentUrl
+                }
+            }
+
+            [pscustomobject]@{
+                HasEligibleSolutions = $true
+                Solutions = @([pscustomobject]@{ name = 'Example' })
+                SolutionRecords = @([pscustomobject]@{ uniquename = 'Example' })
+                EnvironmentUrl = $ExistingEnvironmentUrl
+            }
+        }
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $workingRoot 'scripts') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $workingRoot 'scripts/post.ps1') -Value 'param($Context)'
@@ -463,7 +479,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
             $Prompt -eq "Enable Dataverse deployment validation during BUILD for branch 'main'?" -and $DefaultNo
         }
-        Should -Invoke Get-DataverseSolutionsSelection -Times 1 -Exactly -ParameterFilter { $ExistingEnvironmentUrl -eq 'https://dev.example.com' }
+        Should -Invoke Get-DataverseSolutionsSelection -Times 2 -Exactly -ParameterFilter { $ExistingEnvironmentUrl -eq 'https://dev.example.com' }
         Should -Invoke Confirm-SetupReviewAction -Times 0 -Exactly
     }
 
@@ -1491,12 +1507,61 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $result.BranchStates[0].BuildValidationEnvironmentConfiguration | Should -BeNullOrEmpty
     }
 
-    It 'selects a solution source when multiple branches have DEV environments' {
-        $script:mappings += [pscustomobject]@{ BranchName = 'release'; DevEnvironmentConfiguration = $script:dev; ExistingDevEnvironment = $script:dev; Environments = @() }
-        Mock Select-FromMenu { 1 }
+    It 'tries DEV environments in branch order and stops at the first with user solutions' {
+        $releaseDev = [pscustomobject]@{
+            ShortName = 'Dev-release'
+            FriendlyName = 'Release development'
+            Url = 'https://release-dev.example.com'
+            Credentials = $script:credential
+            ServiceAccountUPN = 'service@example.com'
+        }
+        $script:mappings += [pscustomobject]@{ BranchName = 'release'; DevEnvironmentConfiguration = $releaseDev; ExistingDevEnvironment = $releaseDev; Environments = @() }
+        $script:solutionDiscoveryUrls = @()
+        Mock Get-DataverseSolutionsSelection {
+            if ($DiscoveryOnly) {
+                $script:solutionDiscoveryUrls += $ExistingEnvironmentUrl
+                return [pscustomobject]@{
+                    HasEligibleSolutions = ($ExistingEnvironmentUrl -eq $releaseDev.Url)
+                    AvailableSolutions = if ($ExistingEnvironmentUrl -eq $releaseDev.Url) { @([pscustomobject]@{ uniquename = 'Example'; friendlyname = 'Example' }) } else { @() }
+                    Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+                }
+            }
+
+            [pscustomobject]@{
+                HasEligibleSolutions = $true
+                Solutions = @([pscustomobject]@{ name = 'Example' })
+                SolutionRecords = @([pscustomobject]@{ uniquename = 'Example' })
+            }
+        }
         $result = & $Wizard @script:wizardParameters
         $result.BranchStates.Count | Should -Be 2
         $result.SolutionSourceBranch | Should -Be release
+        $script:solutionDiscoveryUrls | Should -Be @($script:dev.Url, $releaseDev.Url)
+        Should -Invoke Get-DataverseSolutionsSelection -Times 1 -Exactly -ParameterFilter { -not $DiscoveryOnly -and $ExistingEnvironmentUrl -eq 'https://release-dev.example.com' }
+    }
+
+    It 'preserves existing solution configuration when no branch DEV environment has user solutions' {
+        $releaseDev = [pscustomobject]@{
+            ShortName = 'Dev-release'
+            FriendlyName = 'Release development'
+            Url = 'https://release-dev.example.com'
+            Credentials = $script:credential
+            ServiceAccountUPN = 'service@example.com'
+        }
+        $script:mappings += [pscustomobject]@{ BranchName = 'release'; DevEnvironmentConfiguration = $releaseDev; ExistingDevEnvironment = $releaseDev; Environments = @() }
+        Mock Get-DataverseSolutionsSelection {
+            [pscustomobject]@{
+                HasEligibleSolutions = $false
+                AvailableSolutions = @()
+                Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+            }
+        } -ParameterFilter { $DiscoveryOnly }
+
+        $result = & $Wizard @script:wizardParameters
+
+        $result.SolutionSourceBranch | Should -BeNullOrEmpty
+        Should -Invoke Get-DataverseSolutionsSelection -Times 2 -Exactly -ParameterFilter { $DiscoveryOnly }
+        Should -Invoke Get-DataverseSolutionsSelection -Times 0 -Exactly -ParameterFilter { -not $DiscoveryOnly }
     }
 
     It 'makes settings, solutions and data optional with direct add subitems' {

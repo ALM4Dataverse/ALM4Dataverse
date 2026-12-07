@@ -45,7 +45,10 @@ function Get-DataverseSolutionsSelection {
     System.Management.Automation.PSCustomObject. Solutions (name/deployUnmanaged entries)
     and EnvironmentUrl; EnvironmentFriendlyName is present on selection-completion paths.
     .NOTES
-    Existing config seeds only solutions still discoverable. An empty selection is a
+    Existing config seeds only solutions still discoverable. UseConfiguredEnvironment
+    bypasses interactive discovery for a branch DEV URL. DiscoveryOnly returns the
+    eligible list and connection without opening the picker; AvailableSolutions and
+    DiscoveredConnection reuse that discovery for selection. An empty selection is a
     valid empty Solutions list; environment cancellation and connection failures throw.
     InitialSolutionName opens one selected solution's move, remove and advanced settings
     actions; RepositoryRoot enables Code App validation in those settings.
@@ -55,6 +58,10 @@ function Get-DataverseSolutionsSelection {
         [Parameter()][string]$ExistingConfigPath,
         [Parameter()][string]$ExistingEnvironmentUrl,
         [Parameter()][AllowNull()][object]$ExistingEnvironmentConfiguration,
+        [Parameter()][switch]$UseConfiguredEnvironment,
+        [Parameter()][switch]$DiscoveryOnly,
+        [Parameter()][AllowEmptyCollection()][object[]]$AvailableSolutions,
+        [Parameter()][AllowNull()][object]$DiscoveredConnection,
         [Parameter()][ValidateSet('', 'Add')][string]$InitialAction = '',
         [Parameter()][string]$InitialSolutionName,
         [Parameter()][string]$RepositoryRoot
@@ -65,30 +72,60 @@ function Get-DataverseSolutionsSelection {
     }
 
     try {
-        # Select environment using the helper function
-        $selectedEnv = Select-DataverseEnvironment `
-            -Prompt "Select your DEV environment" `
-            -PreferredUrl $ExistingEnvironmentUrl `
-            -PromptGuidanceLines @(
-                'Choose the DEV Dataverse environment used to discover unmanaged solutions for alm-config.psd1.',
-                'Pick the environment that represents the source-controlled customization baseline.',
-                'This environment supplies the solution list used by the selected branch.',
-                'Solutions are stored in dependency order in alm-config.psd1.'
-            ) `
-            -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
-        if (-not $selectedEnv) {
-            throw "No environment selected."
-        }
+        if ($UseConfiguredEnvironment) {
+            $configuredEnvironmentUrl = $ExistingEnvironmentUrl
+            if ([string]::IsNullOrWhiteSpace($configuredEnvironmentUrl)) {
+                $configuredEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironmentConfiguration -PropertyName 'Url')
+            }
+            if ([string]::IsNullOrWhiteSpace($configuredEnvironmentUrl)) {
+                $endpoints = Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironmentConfiguration -PropertyName 'Endpoints'
+                $configuredEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $endpoints -PropertyName 'WebApplication')
+            }
+            if ([string]::IsNullOrWhiteSpace($configuredEnvironmentUrl)) {
+                throw 'The configured DEV environment has no URL.'
+            }
 
-        $devEnvUrl = ConvertTo-NormalizedEnvironmentUrl -Url $selectedEnv.Endpoints["WebApplication"]
+            $devEnvUrl = ConvertTo-NormalizedEnvironmentUrl -Url $configuredEnvironmentUrl
+            $friendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironmentConfiguration -PropertyName 'FriendlyName')
+            if ([string]::IsNullOrWhiteSpace($friendlyName)) {
+                $friendlyName = [string](Get-OptionalObjectPropertyValue -InputObject $ExistingEnvironmentConfiguration -PropertyName 'ShortName')
+            }
+            if ([string]::IsNullOrWhiteSpace($friendlyName)) {
+                $friendlyName = $devEnvUrl
+            }
+            $selectedEnv = [pscustomobject]@{
+                FriendlyName = $friendlyName
+                Endpoints = @{ WebApplication = $devEnvUrl }
+                UseExistingConfiguration = $true
+            }
+        }
+        else {
+            $selectedEnv = Select-DataverseEnvironment `
+                -Prompt "Select your DEV environment" `
+                -PreferredUrl $ExistingEnvironmentUrl `
+                -PromptGuidanceLines @(
+                    'Choose the DEV Dataverse environment used to discover unmanaged solutions for alm-config.psd1.',
+                    'Pick the environment that represents the source-controlled customization baseline.',
+                    'This environment supplies the solution list used by the selected branch.',
+                    'Solutions are stored in dependency order in alm-config.psd1.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' `
+                -PromptGuidanceRef $ALM4DataverseRef
+            if (-not $selectedEnv) {
+                throw "No environment selected."
+            }
+
+            $devEnvUrl = ConvertTo-NormalizedEnvironmentUrl -Url $selectedEnv.Endpoints["WebApplication"]
+        }
         Write-Host "Selected environment: $($selectedEnv.FriendlyName) ($devEnvUrl)" -ForegroundColor Cyan
 
         Write-Host 'Authenticating to the selected DEV environment...' -ForegroundColor DarkGray
-        $devAccessTokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $devEnvUrl
-        # Connect to the selected environment
-        $connection = Invoke-WithSpectreStatus -Status 'Connecting to the selected DEV environment...' -ScriptBlock {
-            Get-DataverseConnection -Url $devEnvUrl -AccessToken $devAccessTokenCallback
+        $connection = $DiscoveredConnection
+        if ($null -eq $connection) {
+            $devAccessTokenCallback = Get-SetupAccessTokenCallback -ResourceUrl $devEnvUrl
+            $connection = Invoke-WithSpectreStatus -Status 'Connecting to the selected DEV environment...' -ScriptBlock {
+                Get-DataverseConnection -Url $devEnvUrl -AccessToken $devAccessTokenCallback
+            }
         }
 
         if (-not $connection) {
@@ -97,28 +134,42 @@ function Get-DataverseSolutionsSelection {
 
         Write-Host "Connected to environment: $($connection.ConnectedOrgFriendlyName)"
 
-        # Get all solutions (excluding system solutions)
-        $allSolutions = Invoke-WithSpectreStatus -Status 'Retrieving unmanaged solutions from Dataverse...' -ScriptBlock {
-            Get-DataverseRecord -Connection $connection -TableName 'solution' -Columns @('solutionid', 'uniquename', 'friendlyname', 'version', 'ismanaged', 'description') -FilterValues @{
-                'isvisible' = $true
-                'ismanaged' = $false
+        if ($PSBoundParameters.ContainsKey('AvailableSolutions')) {
+            $userSolutions = @($AvailableSolutions)
+        }
+        else {
+            $allSolutions = Invoke-WithSpectreStatus -Status 'Retrieving unmanaged solutions from Dataverse...' -ScriptBlock {
+                Get-DataverseRecord -Connection $connection -TableName 'solution' -Columns @('solutionid', 'uniquename', 'friendlyname', 'version', 'ismanaged', 'description') -FilterValues @{
+                    'isvisible' = $true
+                    'ismanaged' = $false
+                }
+            }
+
+            $userSolutions = @($allSolutions | Where-Object {
+                $_.uniquename -notmatch '^(Default|Active|Basic|msdyn_|ms|MicrosoftFlow|PowerPlatform)' -and
+                $_.uniquename -ne 'System'
+            } | Sort-Object friendlyname)
+        }
+
+        if ($DiscoveryOnly) {
+            return [pscustomobject]@{
+                HasEligibleSolutions = ($userSolutions.Count -gt 0)
+                AvailableSolutions = @($userSolutions)
+                Connection = $connection
+                EnvironmentUrl = $devEnvUrl
+                EnvironmentFriendlyName = $selectedEnv.FriendlyName
             }
         }
 
-        if (-not $allSolutions -or $allSolutions.Count -eq 0) {
-            Write-Host "No unmanaged solutions found in the environment." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl }
-        }
-
-        # Filter out system solutions and prepare for selection
-        $userSolutions = $allSolutions | Where-Object {
-            $_.uniquename -notmatch '^(Default|Active|Basic|msdyn_|ms|MicrosoftFlow|PowerPlatform)' -and
-            $_.uniquename -ne 'System'
-        } | Sort-Object friendlyname
-
-        if (-not $userSolutions -or $userSolutions.Count -eq 0) {
+        if ($userSolutions.Count -eq 0) {
             Write-Host "No user-created solutions found in the environment." -ForegroundColor Yellow
-            return [pscustomobject]@{ Solutions = @(); SolutionRecords = @(); EnvironmentUrl = $devEnvUrl }
+            return [pscustomobject]@{
+                HasEligibleSolutions = $false
+                Solutions = @()
+                SolutionRecords = @()
+                EnvironmentUrl = $devEnvUrl
+                EnvironmentFriendlyName = $selectedEnv.FriendlyName
+            }
         }
 
         $selectedSolutions = @()
@@ -162,6 +213,7 @@ function Get-DataverseSolutionsSelection {
         if ($selectedSolutions.Count -eq 0) {
             Write-Host "No solutions selected." -ForegroundColor Yellow
             return [pscustomobject]@{
+                HasEligibleSolutions = $true
                 Solutions = @()
                 SolutionRecords = @()
                 RuntimeValueRequirements = @()
@@ -186,6 +238,7 @@ function Get-DataverseSolutionsSelection {
                 -ExistingSolutions @($solutionSettings.Values))
 
         return [pscustomobject]@{
+            HasEligibleSolutions = $true
             Solutions = $configSolutions
             SolutionRecords = @($selectedSolutions)
             RuntimeValueRequirements = $runtimeValueRequirements
