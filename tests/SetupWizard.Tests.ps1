@@ -1095,16 +1095,21 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Should -Throw '*SharedWorkflowRepositoryState is required when the shared workflow repository or reference is empty*'
     }
 
-    It 'includes deferred provider resource changes without exposing credential values' {
-        $script:credential.AuthType = 'Secret'
-        $script:credential | Add-Member -NotePropertyName ClientSecret -NotePropertyValue 'must-not-be-shown' -Force
+    It 'omits unchanged provider resources and never exposes credential values' {
+        $script:credential = [pscustomobject]@{
+            ApplicationId = 'app'
+            TenantId = 'example.com'
+            AuthType = 'Secret'
+            ClientSecret = 'must-not-be-shown'
+        }
         if ($Provider -eq 'GitHub') {
             $script:wizardParameters.ProviderOptions['GitHubDeploymentPromotionMode'] = 'environment-approval'
             $script:wizardParameters.RequiredReviewerIds = @(42)
         }
 
         $null = & $Wizard @script:wizardParameters
-        $script:reviewResourceChanges.Count | Should -BeGreaterThan 0
+        $script:reviewResourceChanges.Count | Should -Be 0
+        $resourceNames = @($script:reviewResourceChanges | ForEach-Object { $_.Resource })
         $resourceSummary = ($script:reviewResourceChanges | ForEach-Object {
                 "$($_.Action) $($_.Resource) $($_.Target) $($_.Details)"
             }) -join ' '
@@ -1112,16 +1117,14 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:reviewResourceChangeNote | Should -Match 'already applied during setup are marked'
 
         if ($Provider -eq 'GitHub') {
-            $script:reviewResourceChanges.Resource | Should -Contain 'GitHub environment'
-            $script:reviewResourceChanges.Resource | Should -Contain 'Dataverse application and service-account users'
-            $resourceSummary | Should -Match 'AZURE_CLIENT_SECRET'
-            $resourceSummary | Should -Match 'selected reviewer'
+            $resourceNames | Should -Not -Contain 'Dataverse application and service-account users'
+            $resourceNames | Should -Not -Contain 'GitHub environment'
         }
         else {
-            $script:reviewResourceChanges.Resource | Should -Contain 'Azure DevOps YAML pipelines'
-            $script:reviewResourceChanges.Resource | Should -Contain 'Azure DevOps Build Service permission'
-            $script:reviewResourceChanges.Resource | Should -Contain 'Azure DevOps service connection'
-            $script:reviewResourceChanges.Resource | Should -Contain 'Azure DevOps variable group and checks'
+            $resourceNames | Should -Not -Contain 'Azure DevOps YAML pipelines'
+            $resourceNames | Should -Not -Contain 'Azure DevOps Build Service permission'
+            $resourceNames | Should -Not -Contain 'Azure DevOps service connection'
+            $resourceNames | Should -Not -Contain 'Azure DevOps variable group and checks'
         }
     }
 
@@ -1846,7 +1849,58 @@ Describe 'Provider setup artifact preview scopes' {
                 -UseGitHubEnvironments $false `
                 -UseRepositoryVariablePrefix $true `
                 -EnableEnvironmentApprovals $false)
-        ($unknownOidcChanges | Where-Object { $_.Resource -eq 'GitHub repository OIDC setting' }).Action | Should -Be 'Leave'
+        ($unknownOidcChanges | Where-Object { $_.Resource -eq 'GitHub repository OIDC setting' }).Action | Should -Be 'Review'
+
+        $unchangedEnvironment = [pscustomobject]@{
+            ShortName = 'Dev-main'
+            Url = 'https://example.invalid'
+            Credentials = $wifCredentials
+            ServiceAccountUPN = 'automation@example.invalid'
+        }
+        $unchangedBranchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                ExistingDevEnvironment = $unchangedEnvironment
+                DevEnvironmentConfiguration = $unchangedEnvironment
+                BuildValidationEnabled = $false
+                ExistingBuildValidationEnvironment = $null
+                BuildValidationEnvironmentConfiguration = $null
+                ExistingDeploymentEnvironments = @($unchangedEnvironment)
+                DeploymentEnvironments = @($unchangedEnvironment)
+            })
+        $unchangedEnvironmentChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates $unchangedBranchStates `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $true `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false)
+        $unchangedEnvironmentResources = @($unchangedEnvironmentChanges | ForEach-Object { $_.Resource })
+        $unchangedEnvironmentResources | Should -Not -Contain 'GitHub environment'
+        $unchangedEnvironmentResources | Should -Not -Contain 'Entra federated identity credential'
+        $unchangedEnvironmentResources | Should -Not -Contain 'Dataverse application and service-account users'
+
+        $changedEnvironment = [pscustomobject]@{
+            ShortName = 'Dev-main'
+            Url = 'https://changed.example.invalid'
+            Credentials = $wifCredentials
+            ServiceAccountUPN = 'automation@example.invalid'
+        }
+        $changedEnvironmentChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates @([pscustomobject]@{
+                    BranchName = 'main'
+                    ExistingDevEnvironment = $unchangedEnvironment
+                    DevEnvironmentConfiguration = $changedEnvironment
+                    BuildValidationEnabled = $false
+                    DeploymentEnvironments = @()
+                }) `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $true `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false)
+        $changedEnvironmentChanges.Resource | Should -Contain 'GitHub environment'
 
         $sharedRepositoryChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates $branchStates `
@@ -1925,7 +1979,7 @@ Describe 'Provider setup artifact preview scopes' {
         $changes.Resource | Should -Contain 'Azure DevOps variable group and checks'
         $changes.Resource | Should -Contain 'Dataverse application and service-account users'
         ($changes | Where-Object { $_.Resource -eq 'Azure DevOps YAML pipelines' }).Details | Should -Match 'DEPLOY-main'
-        ($changes | Where-Object { $_.Target -eq 'example-project/Build-main' -and $_.Resource -eq 'Azure DevOps service connection' }).Action | Should -Be Reuse
+        ($changes | Where-Object { $_.Target -eq 'example-project/Build-main' -and $_.Resource -eq 'Azure DevOps service connection' }) | Should -BeNullOrEmpty
         ($changes | Where-Object { $_.Target -eq 'example-project/Environment-Build-main' -and $_.Resource -eq 'Azure DevOps variable group and checks' }).Details |
             Should -Match 'Existing approval checks are retained'
         ($changes | Where-Object { $_.Target -eq 'example-project/Environment-PROD' -and $_.Resource -eq 'Azure DevOps variable group and checks' }).Details |
@@ -1937,6 +1991,7 @@ Describe 'Provider setup artifact preview scopes' {
                 -SelectedProject ([pscustomobject]@{ Name = 'example-project' }) `
                 -MainRepo ([pscustomobject]@{ Name = 'sample-app' }) `
                 -SharedRepositoryName ALM4Dataverse `
+                -PipelineConfigurationChanged $false `
                 -SharedRepositoryState ([ordered]@{
                     Name = 'ALM4Dataverse'
                     VersionUpdatedDuringSetup = $false
@@ -1944,7 +1999,30 @@ Describe 'Provider setup artifact preview scopes' {
                     UpdateStrategy = 'None'
                 }))
         $sharedRepositoryChange = $sharedRepositoryChanges | Where-Object { $_.Resource -eq 'Shared repository history' }
-        $sharedRepositoryChange.Action | Should -Be 'Verify'
-        $sharedRepositoryChange.Details | Should -Match 'No repository update is required'
+        $sharedRepositoryChange | Should -BeNullOrEmpty
+
+        $unchangedEnvironment = [pscustomobject]@{
+            ShortName = 'Dev-main'
+            Url = 'https://example.invalid'
+            Credentials = $existingCredentials
+            ServiceAccountUPN = 'automation@example.invalid'
+        }
+        $unchangedBranchStates = @([pscustomobject]@{
+                BranchName = 'main'
+                ExistingDevEnvironment = $unchangedEnvironment
+                DevEnvironmentConfiguration = $unchangedEnvironment
+                BuildValidationEnabled = $false
+                ExistingBuildValidationEnvironment = $null
+                BuildValidationEnvironmentConfiguration = $null
+                ExistingDeploymentEnvironments = @($unchangedEnvironment)
+                DeploymentEnvironments = @($unchangedEnvironment)
+            })
+        $unchangedChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $unchangedBranchStates `
+                -SelectedProject ([pscustomobject]@{ Name = 'example-project' }) `
+                -MainRepo ([pscustomobject]@{ Name = 'sample-app' }) `
+                -SharedRepositoryName ALM4Dataverse `
+                -PipelineConfigurationChanged $false)
+        $unchangedChanges | Should -BeNullOrEmpty
     }
 }

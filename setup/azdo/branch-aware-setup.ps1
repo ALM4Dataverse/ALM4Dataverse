@@ -1175,12 +1175,16 @@ function Invoke-AzDoBranchAwareSetup {
                     'ApplyConfig only modifies repository files; it does not provision Azure DevOps, Entra ID, or Dataverse resources.'
                 }
                 else {
+                    $pipelineConfigurationChanged = @(
+                        $artifactPreview.FileChanges | Where-Object { [string]$_.Path -match '^pipelines/' }
+                    ).Count -gt 0
                     $resourceChanges = @(Get-AzDoSetupResourceChange `
                             -BranchStates @($wizardState.BranchStates) `
                             -SelectedProject $SelectedProject `
                             -MainRepo $MainRepo `
                             -SharedRepositoryName $SharedRepositoryState.Name `
-                            -SharedRepositoryState $SharedRepositoryState)
+                            -SharedRepositoryState $SharedRepositoryState `
+                            -PipelineConfigurationChanged:$pipelineConfigurationChanged)
                     'Changes already applied during setup are marked; the remaining rows are deferred until Apply.'
                 }
 

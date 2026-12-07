@@ -642,6 +642,27 @@ Describe 'Browser setup wizard' {
         $script:previewRuns | Should -Be 1
     }
 
+    It 'allows apply without previewing changes' {
+        $script:previewRuns = 0
+        $script:applyRuns = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'First'; IsComplete = $true; Action = { } }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+
+        Invoke-SetupWebWizard `
+            -Title 'Optional preview' `
+            -Steps $steps `
+            -PreviewAction { $script:previewRuns++ } `
+            -ApplyAction {
+                $script:applyRuns++
+                'applied'
+            } | Should -Be 'applied'
+
+        $script:previewRuns | Should -Be 0
+        $script:applyRuns | Should -Be 1
+    }
+
     It 'reports preview and apply attempts before steps are complete' {
         $steps = @([pscustomobject]@{ Name = 'First'; Action = { $script:firstStepRuns++ } })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })

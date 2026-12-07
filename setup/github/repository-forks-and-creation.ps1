@@ -411,6 +411,9 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         returns the update kind and status. A repository that matches the canonical upstream
         default branch is reported as Align because a new fork starts at upstream's default
         rather than the selected release ref. CheckOnly never changes the remote.
+        RepositoryFullName must not be the canonical upstream. Setup's update assessment handles
+        direct upstream use without calling this reconciliation function; generated workflows use
+        Reference against that repository directly.
         PromptForStrategy reproduces the interactive update flow used by direct
         Initialize-GitHubSharedWorkflowFork callers. Otherwise UpdateStrategy must name a
         supported strategy and the remote is reconciled without prompts. The caller owns
@@ -457,6 +460,10 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         [Parameter()][switch]$PromptForStrategy,
         [Parameter()][switch]$AlignNewRepository
     )
+
+    if ($RepositoryFullName.Trim() -ieq $UpstreamFullName.Trim()) {
+        throw "Cannot reconcile shared workflow repository '$RepositoryFullName' because it is the upstream repository. The update assessment should have marked it up to date at '$Reference'."
+    }
 
     $forkSyncState = Invoke-WithSpectreStatus -Status "Checking shared workflow repository '$RepositoryFullName' against upstream '$UpstreamFullName'..." -ScriptBlock {
         Get-GitHubForkSyncState `
