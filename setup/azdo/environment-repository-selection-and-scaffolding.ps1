@@ -172,15 +172,23 @@ function Select-AzDoMainRepository {
         [Parameter()][string]$SharedRepositoryName,
         [Parameter()][switch]$ExistingOnly,
         [Parameter()][switch]$ApplyConfig,
+        [Parameter()][switch]$NewRepository,
         [Parameter()][string]$RepositoryName
     )
+
+    if ($NewRepository -and ($ExistingOnly -or $ApplyConfig -or -not [string]::IsNullOrWhiteSpace($RepositoryName))) {
+        throw 'NewRepository cannot be combined with existing-repository selection.'
+    }
 
     Write-Section `
         -Message "Selecting main Git repository"
 
-    $repos = @(Invoke-WithSpectreStatus -Status "Retrieving repositories in '$ProjectName'..." -ScriptBlock {
-        Get-VSTeamGitRepository -ProjectName $ProjectName
-    })
+    $repos = @()
+    if (-not $NewRepository) {
+        $repos = @(Invoke-WithSpectreStatus -Status "Retrieving repositories in '$ProjectName'..." -ScriptBlock {
+            Get-VSTeamGitRepository -ProjectName $ProjectName
+        })
+    }
     # 'Main' repo is the user's application repo (not the shared ALM4Dataverse repo)
     $reposSorted = @($repos | Sort-Object -Property Name)
 
@@ -202,7 +210,10 @@ function Select-AzDoMainRepository {
     Write-Host "Select the repository where you want to set up pipelines:" -ForegroundColor Green
 
     $selectedIndex = $null
-    if (-not [string]::IsNullOrWhiteSpace($RepositoryName)) {
+    if ($NewRepository) {
+        $selectedIndex = 0
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($RepositoryName)) {
         # Headless repository selection: the caller supplies the repository so the
         # guided setup menu is skipped.
         $matchingRepoIndexes = @(0..($repoNames.Count - 1) | Where-Object { $repoNames[$_] -ieq $RepositoryName })

@@ -462,6 +462,18 @@ Describe 'Azure DevOps repository selection and working trees' {
         { Select-AzDoSharedRepository -ProjectName project } | Should -Throw '*No shared repository selected*'
     }
 
+    It 'creates the main repository directly when new-repository setup was selected' {
+        $result = Select-AzDoMainRepository -ProjectName project -NewRepository
+
+        $result.Name | Should -Be newrepo
+        $result.IsNewRepository | Should -BeTrue
+        Should -Invoke Get-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        Should -Invoke Add-VSTeamGitRepository -Times 1 -Exactly -ParameterFilter {
+            $ProjectName -eq 'project' -and $Name -eq 'newrepo'
+        }
+    }
+
     It 'limits existing-repository and config application to existing application repositories' {
         $result = Select-AzDoMainRepository -ProjectName project -ExistingOnly
         $result.Id | Should -Be main-id
