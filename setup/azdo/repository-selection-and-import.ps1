@@ -780,6 +780,7 @@ function Initialize-AzDoProjectAndRepository {
     param(
         [Parameter()][switch]$ApplyConfig,
         [Parameter()][switch]$ExistingSetupMode,
+        [Parameter()][switch]$NewRepository,
         [Parameter()][switch]$DashboardOnly,
         [Parameter()][switch]$SharedRepositoryOnly,
         [Parameter()][switch]$SkipSharedRepositoryVersionUpdate,
@@ -953,6 +954,7 @@ function Initialize-AzDoProjectAndRepository {
         -ProjectName $selectedProject.Name `
         -ExistingOnly:$existingResourcesOnly `
         -ApplyConfig:$ApplyConfig `
+        -NewRepository:$NewRepository `
         -RepositoryName $RepositoryName
 
     # An empty existing repository follows the new-repository flow: scaffold callers

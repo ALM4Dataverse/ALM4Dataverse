@@ -73,6 +73,9 @@ parameters targets an existing repository in guided setup.
 .PARAMETER RepositoryName
 Azure DevOps application repository. Supplying all three target parameters
 targets an existing repository in guided setup.
+.PARAMETER NewRepository
+Skips the new/existing repository choice for a launcher-selected new target while
+retaining the prompts for the organization, project, and new repository name.
 .PARAMETER LauncherMode
 Full runs the normal setup wizard. SignIn starts the browser host, signs in to
 Azure, writes LauncherResultPath and exits. ListRepositories reports cached sign-in
@@ -153,6 +156,9 @@ param(
 
     [Parameter()]
     [string]$RepositoryName,
+
+    [Parameter()]
+    [switch]$NewRepository,
 
     [Parameter()]
     [string]$ConfiguredSharedRepository,
@@ -314,6 +320,12 @@ $guidedExistingRepository = (
     -not $PreviewOnly -and
     -not $useConfiguredSource
 )
+if ($NewRepository -and (
+        $launcherOperation -or $ApplyConfig -or $Commit -or $PreviewOnly -or
+        $Dashboard -or $useConfiguredSource -or $providedTargetParameters.Count -gt 0
+    )) {
+    throw 'NewRepository can only be used for full guided setup without an existing repository target.'
+}
 if ($guidedExistingRepository -and $providedTargetParameters.Count -ne 3) {
     throw 'Remote repository setup requires OrganizationName, ProjectName and RepositoryName together.'
 }
@@ -479,7 +491,7 @@ if (-not $git) {
 Write-Host "Git is now available: $($git.Source)"
 Write-Host "Version: $(git --version)"
 
-if ($resolveDevRefAfterGitIsAvailable) {
+if ($resolveDevRefAfterGitIsAvailable -and $LauncherMode -eq 'Full') {
     $ALM4DataverseRef = Resolve-DevelopmentDefaultAlm4DataverseRef -PrimaryRepositoryPath $upstreamRepo -FallbackRef $ALM4DataverseRef
     Write-Host "Development mode: Resolved ALM4DataverseRef to '$ALM4DataverseRef'" -ForegroundColor Yellow
 }
@@ -573,7 +585,10 @@ if ($LauncherMode -eq 'SignIn') {
     return
 }
 
-if ($guidedExistingRepository) {
+if ($NewRepository) {
+    $script:existingSetupMode = $false
+}
+elseif ($guidedExistingRepository) {
     $script:existingSetupMode = $true
 }
 elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
@@ -725,6 +740,7 @@ $startupSteps = @(
             $script:initialization = Initialize-AzDoProjectAndRepository `
                 -ApplyConfig:$ApplyConfig `
                 -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+                -NewRepository:$NewRepository `
                 -DashboardOnly:$Dashboard `
                 -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource -and -not $Dashboard) `
                 -PreferredSharedRepositoryName $SharedRepository `
@@ -756,6 +772,7 @@ try {
         $script:initialization = Initialize-AzDoProjectAndRepository `
             -ApplyConfig:$ApplyConfig `
             -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
+            -NewRepository:$NewRepository `
             -DashboardOnly:$Dashboard `
             -SkipSharedRepositoryVersionUpdate `
             -PreferredSharedRepositoryName $SharedRepository `

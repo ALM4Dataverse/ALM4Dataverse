@@ -40,6 +40,78 @@ BeforeAll {
     }
 }
 
+Describe 'New-repository entrypoint routing' {
+    It 'bypasses the mode menu and passes new-repository mode to Azure DevOps initialization' {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-azdo.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+
+        $modeBranch = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.IfStatementAst] -and
+            $node.Clauses.Count -gt 0 -and
+            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$NewRepository' -and
+            $node.Extent.Text.Contains("'New or existing repository'")
+        }, $true)
+        $modeBranch | Should -Not -BeNullOrEmpty
+        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $modeBranch.Clauses[0].Item2.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -Be 0
+        $modeBranch.ElseClause.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -BeGreaterThan 0
+
+        $initializationCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Initialize-AzDoProjectAndRepository' -and
+            $node.Extent.Text -match '-NewRepository:\s*\$NewRepository'
+        }, $true)
+        $initializationCall | Should -Not -BeNullOrEmpty
+    }
+
+    It 'bypasses the mode menu and selects new setup mode for GitHub initialization' {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot 'setup-github.ps1'), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+
+        $modeBranch = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.IfStatementAst] -and
+            $node.Clauses.Count -gt 0 -and
+            $node.Clauses[0].Item1.Extent.Text.Trim() -eq '$NewRepository' -and
+            $node.Extent.Text.Contains("'New or existing repository'")
+        }, $true)
+        $modeBranch | Should -Not -BeNullOrEmpty
+        $modeBranch.Clauses[0].Item2.Extent.Text | Should -Match '\$script:existingSetupMode\s*=\s*\$false'
+        $modeBranch.Clauses[0].Item2.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -Be 0
+        $modeBranch.ElseClause.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Select-FromMenu'
+        }, $true).Count | Should -BeGreaterThan 0
+
+        $initializationCall = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.CommandAst] -and
+            $node.GetCommandName() -eq 'Initialize-GitHubApplicationRepositoryContext' -and
+            $node.Extent.Text -match '-NewSetupMode:\s*\(-not\s+\$script:existingSetupMode\)'
+        }, $true)
+        $initializationCall | Should -Not -BeNullOrEmpty
+    }
+}
+
 Describe 'Azure DevOps repository selection and working trees' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
@@ -460,6 +532,18 @@ Describe 'Azure DevOps repository selection and working trees' {
         Mock Select-FromMenu { $null }
         { Select-AzDoMainRepository -ProjectName project } | Should -Throw '*No main repository selected*'
         { Select-AzDoSharedRepository -ProjectName project } | Should -Throw '*No shared repository selected*'
+    }
+
+    It 'creates the main repository directly when new-repository setup was selected' {
+        $result = Select-AzDoMainRepository -ProjectName project -NewRepository
+
+        $result.Name | Should -Be newrepo
+        $result.IsNewRepository | Should -BeTrue
+        Should -Invoke Get-VSTeamGitRepository -Times 0 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        Should -Invoke Add-VSTeamGitRepository -Times 1 -Exactly -ParameterFilter {
+            $ProjectName -eq 'project' -and $Name -eq 'newrepo'
+        }
     }
 
     It 'limits existing-repository and config application to existing application repositories' {

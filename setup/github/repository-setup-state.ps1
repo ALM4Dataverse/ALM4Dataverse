@@ -1205,10 +1205,9 @@ function Set-GitHubCloneCredentialHelper {
     .SYNOPSIS
         Configures a fresh GitHub clone to reuse the authenticated GitHub CLI for git.
     .DESCRIPTION
-        gh repo clone authenticates the initial clone but does not write a credential
-        helper into the checkout. A later git fetch or push can then fall back to an
-        unconfigured credential manager and prompt for credentials. Adds the GitHub
-        CLI helper and disables interactive credential prompting in the clone only.
+        Replaces any machine-level credential helpers in the clone with the
+        authenticated GitHub CLI helper, preventing later fetches or pushes from
+        prompting through another credential manager.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -1222,13 +1221,13 @@ function Set-GitHubCloneCredentialHelper {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        [void](& git -C $RepoRoot config --add credential.helper '!gh auth git-credential' 2>&1)
+        [void](& git -C $RepoRoot config --local --replace-all credential.helper '' 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not reset the git credential helpers in '$RepoRoot'."
+        }
+        [void](& git -C $RepoRoot config --local --add credential.helper '!gh auth git-credential' 2>&1)
         if ($LASTEXITCODE -ne 0) {
             throw "Could not configure the GitHub CLI credential helper in '$RepoRoot'."
-        }
-        [void](& git -C $RepoRoot config credential.interactive never 2>&1)
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not disable interactive git credentials in '$RepoRoot'."
         }
     }
     finally {
@@ -1424,7 +1423,7 @@ function Initialize-GitHubApplicationRepositoryContext {
             $previousErrorActionPreference = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                $fetchOutput = @(& git -C $attemptCloneRoot fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1)
+                $fetchOutput = @(& git -c credential.interactive=never -C $attemptCloneRoot fetch origin '+refs/heads/*:refs/remotes/origin/*' --prune 2>&1)
                 $fetchExitCode = $LASTEXITCODE
             }
             finally {

@@ -1426,9 +1426,10 @@ Describe 'GitHub setup authentication and application repository context' {
 
         $script:cloneCredentialGitCalls.Count | Should -Be 2
         ($script:cloneCredentialGitCalls[0] -join ' ') |
-            Should -Match 'config --add credential\.helper !gh auth git-credential'
+            Should -Match 'config --local --replace-all credential\.helper'
+        $script:cloneCredentialGitCalls[0][-1] | Should -Be ''
         ($script:cloneCredentialGitCalls[1] -join ' ') |
-            Should -Match 'config credential\.interactive never'
+            Should -Match 'config --local --add credential\.helper !gh auth git-credential'
     }
 
     It 'creates a new repository without repeating the repository selection menu' {

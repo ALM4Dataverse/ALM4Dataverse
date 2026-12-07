@@ -62,6 +62,9 @@
     apply/commit mode targets that repository in guided setup and clones it into a
     temporary working tree; no caller checkout is required. Unattended ApplyConfig
     runs also use it.
+.PARAMETER NewRepository
+    Skips the new/existing repository choice for a launcher-selected new target while
+    retaining the prompts for the new repository's destination details.
 .PARAMETER LauncherMode
     Full runs the normal setup wizard. SignIn starts the browser host, signs in to
     GitHub only, writes LauncherResultPath and exits. ListRepositories reports cached
@@ -142,6 +145,9 @@ param(
 
     [Parameter()]
     [string]$RepositoryFullName,
+
+    [Parameter()]
+    [switch]$NewRepository,
 
     [Parameter()]
     [string]$ConfiguredSharedRepository,
@@ -252,6 +258,12 @@ $guidedExistingRepository = (
     -not $PreviewOnly -and
     -not $useConfiguredSource
 )
+if ($NewRepository -and (
+        $launcherOperation -or $ApplyConfig -or $Commit -or $PreviewOnly -or
+        $Dashboard -or $DashboardDemo -or $useConfiguredSource -or $guidedExistingRepository
+    )) {
+    throw 'NewRepository can only be used for full guided setup without an existing repository target.'
+}
 if ($guidedExistingRepository -and $RepositoryFullName -notmatch '^[^/\s]+/[^/\s]+$') {
     throw 'RepositoryFullName must use owner/repository format.'
 }
@@ -443,7 +455,7 @@ Write-Host "Git: $($gitCmd.Source)"
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'never'
 
-if ($resolveDevRefAfterGitIsAvailable) {
+if ($resolveDevRefAfterGitIsAvailable -and $LauncherMode -eq 'Full') {
     $ALM4DataverseRef = Resolve-DevelopmentDefaultAlm4DataverseRef -PrimaryRepositoryPath $upstreamRepo -FallbackRef $ALM4DataverseRef
     Write-Host "Development mode: Resolved ALM4DataverseRef to '$ALM4DataverseRef'" -ForegroundColor Yellow
 }
@@ -658,7 +670,10 @@ if ($LauncherMode -eq 'SignIn') {
     return
 }
 
-if ($guidedExistingRepository) {
+if ($NewRepository) {
+    $script:existingSetupMode = $false
+}
+elseif ($guidedExistingRepository) {
     $script:existingSetupMode = $true
 }
 elseif ($ApplyConfig -or $useConfiguredSource -or $Dashboard) {
