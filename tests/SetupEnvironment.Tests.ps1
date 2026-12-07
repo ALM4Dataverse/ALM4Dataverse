@@ -394,6 +394,47 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter { $TableName -eq 'solution' -and -not $FilterValues.ismanaged -and $FilterValues.isvisible }
         }
 
+        It 'discovers configured environments without prompting and reuses the query for selection' {
+            $environment = [pscustomobject]@{
+                ShortName = 'Dev-main'
+                FriendlyName = 'Configured Development'
+                Url = 'https://dev.example.com'
+            }
+            $discovery = Get-DataverseSolutionsSelection `
+                -ExistingEnvironmentUrl $environment.Url `
+                -ExistingEnvironmentConfiguration $environment `
+                -UseConfiguredEnvironment `
+                -DiscoveryOnly
+
+            $discovery.HasEligibleSolutions | Should -BeTrue
+            $discovery.AvailableSolutions.uniquename | Should -Be @('Example', 'Zebra')
+            $result = Get-DataverseSolutionsSelection `
+                -ExistingEnvironmentUrl $environment.Url `
+                -ExistingEnvironmentConfiguration $environment `
+                -UseConfiguredEnvironment `
+                -AvailableSolutions $discovery.AvailableSolutions `
+                -DiscoveredConnection $discovery.Connection
+
+            $result.EnvironmentUrl | Should -Be 'https://dev.example.com'
+            $result.EnvironmentFriendlyName | Should -Be 'Configured Development'
+            Should -Invoke Select-DataverseEnvironment -Times 0 -Exactly
+            Should -Invoke Get-DataverseConnection -Times 1 -Exactly
+            Should -Invoke Get-DataverseRecord -Times 1 -Exactly
+        }
+
+        It 'reports an empty configured environment without opening the solution picker' {
+            $script:catalogSolutions = @()
+            $discovery = Get-DataverseSolutionsSelection `
+                -ExistingEnvironmentUrl https://dev.example.com `
+                -UseConfiguredEnvironment `
+                -DiscoveryOnly
+
+            $discovery.HasEligibleSolutions | Should -BeFalse
+            $discovery.AvailableSolutions.Count | Should -Be 0
+            Should -Invoke Select-DataverseEnvironment -Times 0 -Exactly
+            Should -Invoke Select-OrderedSolution -Times 0 -Exactly
+        }
+
         It 'preselects configured solutions that still exist and honors edited selection order' {
             $configPath = Join-Path $TestDrive 'solutions.psd1'
             Set-Content $configPath "@{ solutions = @(@{ name = 'Zebra' }, @{ name = 'Missing' }) }"

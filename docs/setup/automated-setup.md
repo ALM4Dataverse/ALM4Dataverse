@@ -193,9 +193,12 @@ permissions, see [authentication options](authentication-options.md).
 
 ### 3. Choose solutions
 
-Open **Configure solutions**, select a branch with a DEV environment, and add the
-unmanaged solutions to export. Put dependencies first. The step is optional in setup but
-recommended for a first solution deployment.
+Open **Configure solutions** to review and order the unmanaged solutions to export. Setup
+checks configured DEV environments in branch order and uses the first environment that
+contains user-created unmanaged solutions; no branch or environment selection prompt is
+needed. If none contains eligible solutions, the existing solution configuration is
+preserved. Put dependencies first. The step is optional in setup but recommended for a
+first solution deployment.
 
 ![Selecting and ordering solutions](./screenshots/solutions-configuration.png)
 
