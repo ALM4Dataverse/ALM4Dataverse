@@ -109,10 +109,14 @@ The Dataverse application user grants access to the environment; the
 `user_impersonation` permission is the scope the deployment identity requests.
 
 When setup inspects an existing GitHub target, it reads Actions variables and secret
-metadata so it can preserve the current environment configuration. The signed-in
-identity or token must have repository Actions read access, including access to the
-environment where applicable. If GitHub denies this read, setup stops with an
-actionable permission message rather than treating existing values as missing.
+metadata so it can preserve the current environment configuration. For fine-grained
+personal access tokens and GitHub App tokens, grant **Variables: read** for
+repository-level variables, **Secrets: read** for repository-level secrets, or
+**Environments: read** for environment-level variables and secrets, and ensure the
+identity can access the target environment. Classic personal access tokens and OAuth
+tokens need the `repo` scope for private repositories. If GitHub denies a read, setup
+stops with an actionable permission message rather than treating existing values as
+missing.
 
 Problems are shown before the authentication step with **Continue with this
 application**, **Recheck application setup**, **Enter a different application ID**, and
