@@ -1242,6 +1242,7 @@ function Initialize-AzDoAuthentication {
     [CmdletBinding()]
     param(
         [Parameter()][string]$TenantId,
+        [Parameter()][string]$PreferredUsername,
         [Parameter()][string]$HeadlessAccessToken
     )
 
@@ -1268,7 +1269,15 @@ function Initialize-AzDoAuthentication {
     $preferredAzureUsername = $null
     $forceAzureInteractive = $false
 
-    if ($cachedAzureAccounts.Count -gt 0) {
+    if (-not [string]::IsNullOrWhiteSpace($PreferredUsername)) {
+        $preferredAzureUsername = $cachedAzureAccounts |
+            Where-Object { $_ -ieq $PreferredUsername } |
+            Select-Object -First 1
+        if ([string]::IsNullOrWhiteSpace($preferredAzureUsername)) {
+            throw "The selected Azure account '$PreferredUsername' is no longer available. Switch accounts and try again."
+        }
+    }
+    elseif ($cachedAzureAccounts.Count -gt 0) {
         $azureAuthMenuItems = @($cachedAzureAccounts | ForEach-Object { "Use existing Azure login: $_" })
         $azureAuthMenuItems += "Sign in with a different Azure account"
 
