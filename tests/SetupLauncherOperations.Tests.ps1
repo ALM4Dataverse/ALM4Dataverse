@@ -507,6 +507,7 @@ Describe 'Azure DevOps launcher shared refs' {
         }
 
         $result = Get-AzDoLauncherRepositoryRefs `
+            -PreferredUsername 'selected@example.com' `
             -OrganizationName 'contoso' `
             -ProjectName 'Platform' `
             -SharedRepository 'ALM4Dataverse'
@@ -522,6 +523,9 @@ Describe 'Azure DevOps launcher shared refs' {
         $result.refs[2].version | Should -Be '1.2.0'
         $result.refs[2].isPrerelease | Should -BeFalse
         $result.refs[3].isPrerelease | Should -BeTrue
+        Should -Invoke Get-AzDoLauncherAuthentication -Times 1 -Exactly -ParameterFilter {
+            $PreferredUsername -eq 'selected@example.com'
+        }
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Get' -and
             $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?$top=1000&api-version=7.1' -and

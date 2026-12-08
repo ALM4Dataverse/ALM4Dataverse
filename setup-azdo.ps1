@@ -540,6 +540,7 @@ if ($LauncherMode -eq 'ListSharedRefs') {
     try {
         $result = Get-AzDoLauncherRepositoryRefs `
             -TenantId $TenantId `
+            -PreferredUsername $PreferredUsername `
             -OrganizationName $OrganizationName `
             -ProjectName $ProjectName `
             -SharedRepository $SharedRepository

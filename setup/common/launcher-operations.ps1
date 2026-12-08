@@ -419,13 +419,16 @@ function Get-AzDoLauncherRepositoryRefs {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][string]$TenantId,
+        [Parameter()][string]$PreferredUsername,
         [Parameter(Mandatory)][string]$OrganizationName,
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter(Mandatory)][string]$SharedRepository
     )
 
     try {
-        $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+        $authentication = Get-AzDoLauncherAuthentication `
+            -TenantId $TenantId `
+            -PreferredUsername $PreferredUsername
     }
     catch {
         return [ordered]@{

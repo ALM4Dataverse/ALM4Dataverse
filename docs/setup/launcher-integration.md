@@ -62,6 +62,16 @@ to `LauncherResultPath` and are separate from the wizard handshake:
 .\setup-github.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode SignIn -LauncherResultPath './signin.json' -NoBrowser
 
+# Offer cached GitHub accounts before sign-in when the operator wants to switch.
+.\setup-github.ps1 -LauncherMode SignIn -SwitchAccount -LauncherResultPath './signin.json' -NoBrowser
+
+# Keep Azure DevOps repository and ref discovery on the account selected by the launcher.
+.\setup-azdo.ps1 -LauncherMode ListRepositories -PreferredUsername 'selected@example.com' `
+    -LauncherResultPath './repos.json' -NoBrowser
+.\setup-azdo.ps1 -LauncherMode ListSharedRefs -OrganizationName 'contoso' -ProjectName 'Platform' `
+    -SharedRepository 'ALM4Dataverse' -PreferredUsername 'selected@example.com' `
+    -LauncherResultPath './refs.json' -NoBrowser
+
 # Report required command availability without installing anything or starting setup.
 .\setup-github.ps1 -LauncherMode CheckPrerequisites -LauncherResultPath './prerequisites.json' -NoBrowser
 .\setup-azdo.ps1 -LauncherMode CheckPrerequisites -LauncherResultPath './prerequisites.json' -NoBrowser
@@ -75,6 +85,10 @@ repositories contain `id`, `name` and `defaultBranch`; Azure DevOps repositories
 `refs/heads/stable` or `refs/tags/v1.2.0`) in `tag`, along with a display `version` and `kind`.
 Only prerelease tags are marked for clients to hide by default. A launcher can run `ListRepositories`, show a sign-in action when
 `signedIn` is false, run `SignIn` in an embedded browser host, and then repeat the list request.
+For GitHub, add `-SwitchAccount` to `SignIn` to choose among cached GitHub CLI accounts or
+sign in with another account. For Azure DevOps, pass `-PreferredUsername` to repository listing,
+shared-ref listing, and full setup to reuse the selected cached Azure account consistently;
+setup reports an error if that account is no longer cached.
 
 `CheckPrerequisites` returns a `prerequisites` array. Each entry has an `id`, display `name`,
 required `command`, `present` boolean and `setupWillInstall` boolean. GitHub setup reports Git and
