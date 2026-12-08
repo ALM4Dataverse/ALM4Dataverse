@@ -300,6 +300,7 @@ function Get-CaptureScene {
             ExpectedText = 'main'
             Rows = 44
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'github-menu-existing-repository'
@@ -307,6 +308,7 @@ function Get-CaptureScene {
             ExpectedText = 'Deployment: PROD -'
             Rows = 84
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'github-menu-unavailable-shared-repository'
@@ -314,6 +316,7 @@ function Get-CaptureScene {
             ExpectedText = 'Unavailable:'
             Rows = 84
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'azdo-menu-new-repository'
@@ -321,6 +324,7 @@ function Get-CaptureScene {
             ExpectedText = 'main'
             Rows = 44
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'azdo-menu-existing-repository'
@@ -328,6 +332,7 @@ function Get-CaptureScene {
             ExpectedText = 'Deployment: PROD -'
             Rows = 48
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'azdo-menu-unavailable-shared-repository'
@@ -335,6 +340,7 @@ function Get-CaptureScene {
             ExpectedText = 'Unavailable:'
             Rows = 48
             Interactions = @()
+            WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
             Name = 'github-build-validation'
@@ -3795,6 +3801,15 @@ IsOptional = $true
             }
         )
         $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + @($publicationStep) + $branchSteps
+        $setupSteps += [pscustomobject]@{
+            Name = 'PREVIEW: Show project dashboard'
+            IsOptional = $true
+            IsLocked = -not $isExistingRepository
+            WebMenuAction = $true
+            WebMenuActionDisabledReason = 'The project dashboard is available only for existing repositories.'
+            Summary = 'PREVIEW feature: view branch, environment and deployment status'
+            Action = {}
+        }
         Invoke-SetupWizard `
             -Title $setupTitle `
             -Steps $setupSteps `

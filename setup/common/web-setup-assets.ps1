@@ -163,6 +163,9 @@ $script:SetupWebUiHtml = @'
     <symbol id="icon-arrow-left" viewBox="0 0 20 20">
       <path d="m8.1 3.9-6.1 6.1 6.1 6.1 1.06-1.06L4.87 11.5H18v-1.5H4.87l4.29-4.54z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-dashboard" viewBox="0 0 20 20">
+      <path d="M3.5 3.5h13A1.5 1.5 0 0 1 18 5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15V5a1.5 1.5 0 0 1 1.5-1.5zm0 1.5v3h13V5zM4 9.5V15h5V9.5zm6.5 0V12h6.5V9.5zm0 4V15h6.5v-1.5z" fill="currentColor"/>
+    </symbol>
   </svg>
 
   <div class="shell">
@@ -841,11 +844,18 @@ h3 {
 /* Fluent Card step board */
 
 .wizard-head {
+  display: block;
+}
+
+.wizard-title-row {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 20px;
+  align-items: center;
+  gap: 16px;
   flex-wrap: wrap;
+}
+
+.wizard-title-row h1 {
+  margin: 0;
 }
 
 .step-grid {
@@ -853,6 +863,30 @@ h3 {
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
   margin-top: 16px;
+}
+
+.wizard-menu-actions {
+  display: flex;
+  align-items: flex-end;
+  margin-left: auto;
+}
+
+.wizard-menu-action-reasons {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.wizard-menu-action-reason {
+  max-width: 280px;
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+  text-align: right;
+}
+
+.wizard-menu-action .icon {
+  width: 16px;
+  height: 16px;
 }
 
 .step-card {
@@ -4608,6 +4642,7 @@ $script:SetupWebUiJavaScript = @'
 
   function renderWizard(wizard, state) {
     var steps = asArray(wizard.steps);
+    var menuActions = asArray(wizard.menuActions);
     var actions = asArray(wizard.actions);
     var cards = steps.map(function (step) {
       var classes = 'step-card';
@@ -4631,6 +4666,22 @@ $script:SetupWebUiJavaScript = @'
         '</span></button>' + subitemTree + '</article>';
     }).join('');
 
+    var menuActionButtons = menuActions.map(function (action) {
+      var disabled = action.enabled ? '' : ' disabled aria-disabled="true"';
+      var title = action.reason ? ' title="' + escapeAttribute(action.reason) + '"' : '';
+      return '<button class="btn btn-secondary wizard-menu-action" type="button" data-wizard-step="' + action.index + '"' + disabled + title + '>' +
+        icon('dashboard') + escapeHtml(action.label) + '</button>';
+    }).join('');
+    var menuActionBar = menuActions.length
+      ? '<div class="wizard-menu-actions" role="group" aria-label="Optional setup actions">' + menuActionButtons + '</div>'
+      : '';
+    var menuActionReasons = menuActions.filter(function (action) { return action.reason; }).map(function (action) {
+      return '<span class="wizard-menu-action-reason">' + escapeHtml(action.reason) + '</span>';
+    }).join('');
+    var menuActionReasonRow = menuActionReasons
+      ? '<div class="wizard-menu-action-reasons">' + menuActionReasons + '</div>'
+      : '';
+
     var actionButtons = actions.map(function (action) {
       var classes = 'btn ' + (action.kind === 'primary' ? 'btn-primary' : action.kind === 'danger' ? 'btn-danger' : action.kind === 'secondary' ? 'btn-secondary' : 'btn-ghost');
       var disabled = action.enabled ? '' : ' disabled aria-disabled="true"';
@@ -4642,8 +4693,8 @@ $script:SetupWebUiJavaScript = @'
     }).join('');
 
     var dashboardLink = state && state.app ? '' : '';
-    stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><div><p class="eyebrow">Guided setup</p><h1>' + escapeHtml(wizard.title) + '</h1></div>' +
-      '</div>' +
+    stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><p class="eyebrow">Guided setup</p><div class="wizard-title-row"><h1>' + escapeHtml(wizard.title) + '</h1>' +
+      menuActionBar + '</div>' + menuActionReasonRow + '</div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +
       '<div class="step-grid">' + cards + '</div>' + dashboardLink +
       '<div class="action-bar">' + actionButtons + '</div>' + reasons + '</section></div>';

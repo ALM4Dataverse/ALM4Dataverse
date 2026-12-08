@@ -430,8 +430,11 @@ function Invoke-SetupWizard {
         IsComplete and IsLocked properties represent completed prerequisite steps;
         LockAfterCompletion prevents repeating one-time setup actions. Summary may
         be a string or scriptblock; scriptblocks are evaluated each time the menu is
-        rendered. SubItems may be a scriptblock returning ordered objects with Label,
-        Depth, and Target properties. These rows appear indented beneath their parent
+        rendered. WebMenuAction moves a step from the browser step cards to an action
+        above the cards; it remains a normal step in console setup.
+        WebMenuActionDisabledReason provides the explanation shown when that action is
+        unavailable. SubItems may be a scriptblock returning ordered objects with
+        Label, Depth, and Target properties. These rows appear indented beneath their parent
         with a leading marker: a branch glyph for branches, a target glyph for
         environments, a plus for add actions and a dash otherwise. Top-level steps
         render in bright white; depth 1 branches use magenta, while deeper environment

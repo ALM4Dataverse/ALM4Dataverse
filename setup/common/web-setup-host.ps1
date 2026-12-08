@@ -3423,25 +3423,51 @@ function Get-SetupWebWizardView {
     )
 
     $script:SetupWebWizardSubItemTargets = @{}
-    $stepViews = @(
-        for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
-            Get-SetupWebWizardStepView `
-                -Step $Steps[$stepIndex] `
-                -Index $stepIndex `
-                -Complete $CompletedSteps[$stepIndex] `
-                -Locked $LockedSteps[$stepIndex] `
-                -FurthestStepIndex $FurthestStepIndex `
-                -RequireSequentialSteps $RequireSequentialSteps `
-                -CurrentStepIndex $CurrentStepIndex
+    $stepViews = [System.Collections.Generic.List[object]]::new()
+    $menuActions = [System.Collections.Generic.List[object]]::new()
+    for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
+        $stepView = Get-SetupWebWizardStepView `
+            -Step $Steps[$stepIndex] `
+            -Index $stepIndex `
+            -Complete $CompletedSteps[$stepIndex] `
+            -Locked $LockedSteps[$stepIndex] `
+            -FurthestStepIndex $FurthestStepIndex `
+            -RequireSequentialSteps $RequireSequentialSteps `
+            -CurrentStepIndex $CurrentStepIndex
+        $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
+        if ($stepProperties -contains 'WebMenuAction' -and [bool]$Steps[$stepIndex].WebMenuAction) {
+            $disabledReason = ''
+            if (-not $stepView.available) {
+                if ($stepProperties -contains 'WebMenuActionDisabledReason' -and
+                    -not [string]::IsNullOrWhiteSpace([string]$Steps[$stepIndex].WebMenuActionDisabledReason)) {
+                    $disabledReason = [string]$Steps[$stepIndex].WebMenuActionDisabledReason
+                }
+                elseif ($stepView.status -eq 'blocked') {
+                    $disabledReason = 'Complete earlier setup steps before choosing this action.'
+                }
+                else {
+                    $disabledReason = 'This action is unavailable.'
+                }
+            }
+            $menuActions.Add([ordered]@{
+                    index   = $stepIndex
+                    label   = [string]$Steps[$stepIndex].Name
+                    enabled = [bool]$stepView.available
+                    reason  = $disabledReason
+                })
         }
-    )
+        else {
+            $stepViews.Add($stepView)
+        }
+    }
 
     return [ordered]@{
-        title      = $Title
-        steps      = @($stepViews)
-        actions    = @($Actions)
-        notice     = $Notice
-        noticeTone = $NoticeTone
+        title       = $Title
+        steps       = $stepViews.ToArray()
+        menuActions = $menuActions.ToArray()
+        actions     = @($Actions)
+        notice      = $Notice
+        noticeTone  = $NoticeTone
     }
 }
 
@@ -3487,6 +3513,8 @@ function Invoke-SetupWebWizard {
         returns to the previous step.
     .PARAMETER Steps
         Ordered setup step objects using the same properties as the console wizard.
+        WebMenuAction places a step in the action row above the browser step cards;
+        WebMenuActionDisabledReason explains why a disabled action is unavailable.
     .PARAMETER ApplyAction
         Final action after every step completes.
     .PARAMETER ReturnToCaller
