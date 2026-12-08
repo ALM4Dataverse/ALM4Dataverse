@@ -270,10 +270,10 @@ Describe 'GitHub launcher repositories' {
 
     It 'lists GitHub accounts without requesting token values' {
         Mock Invoke-GitHubCliCapture {
-            [pscustomobject]@{ Output = @('octocat', 'hubot'); ExitCode = 1 }
+            [pscustomobject]@{ Output = @('octocat', 'hubot', 'mona_contoso', 'invalid-', 'bad--login', '_leading'); ExitCode = 1 }
         }
 
-        @(Get-GitHubLauncherAccountList) | Should -Be @('octocat', 'hubot')
+        @(Get-GitHubLauncherAccountList) | Should -Be @('octocat', 'hubot', 'mona_contoso')
         Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
             $Arguments -contains '--json' -and
             $Arguments -contains 'hosts' -and

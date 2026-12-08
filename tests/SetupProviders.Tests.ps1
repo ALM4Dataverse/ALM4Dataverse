@@ -1103,8 +1103,9 @@ Describe 'GitHub setup authentication and application repository context' {
         $result.TenantId | Should -BeNullOrEmpty
         $result.GitHubUser | Should -Be 'example-user'
         $result.GitHubUserId | Should -Be 42
-        $script:authenticationGhCalls.Count | Should -Be 4
+        $script:authenticationGhCalls.Count | Should -Be 3
         Should -Invoke Select-FromMenu -Times 1 -Exactly
+        ($script:authenticationGhCalls | Where-Object { $_[0] -eq 'auth' -and $_[1] -eq 'status' }).Count | Should -Be 0
     }
 
     It 'captures an unauthenticated GitHub CLI status without terminating under strict errors' {
@@ -1145,17 +1146,19 @@ Describe 'GitHub setup authentication and application repository context' {
 
     It 'opens browser authentication when the GitHub CLI has no existing login' {
         $script:authenticationGhCalls = @()
+        $script:loginProfileCalls = 0
         Mock gh {
             $script:authenticationGhCalls += ,@($args)
-            if ($args[0] -eq 'auth' -and $args[1] -eq 'status') {
-                $global:LASTEXITCODE = 1
-                return 'Not logged in.'
-            }
             if ($args[0] -eq 'auth' -and $args[1] -eq 'login') {
                 $global:LASTEXITCODE = 0
                 return
             }
             if ($args[0] -eq 'api' -and $args[-1] -eq '.login') {
+                $script:loginProfileCalls++
+                if ($script:loginProfileCalls -eq 1) {
+                    $global:LASTEXITCODE = 1
+                    return 'Not logged in.'
+                }
                 $global:LASTEXITCODE = 0
                 return 'example-user'
             }
@@ -1461,6 +1464,77 @@ Describe 'GitHub setup authentication and application repository context' {
         }
         Should -Invoke Get-GitHubRepoList -Times 0 -Exactly
         Should -Invoke Select-FromMenu -Times 0 -Exactly
+    }
+
+    It 'continues full setup with the active GitHub account after switching from an invalid cached login' {
+        $savedGhToken = $env:GH_TOKEN
+        $savedGhEnterpriseToken = $env:GH_ENTERPRISE_TOKEN
+        $env:GH_TOKEN = $null
+        $env:GH_ENTERPRISE_TOKEN = $null
+        $script:authenticationGhCalls = @()
+        $script:activeGitHubAccount = $false
+        $script:authenticationMenuCalls = 0
+        try {
+            Mock gh {
+                $script:authenticationGhCalls += ,@($args)
+                if ($args[0] -eq 'auth' -and $args[1] -eq 'status' -and $args -contains '--json') {
+                    $global:LASTEXITCODE = 1
+                    return @('expired_user', 'valid_user')
+                }
+                if ($args[0] -eq 'auth' -and $args[1] -eq 'switch') {
+                    $script:activeGitHubAccount = $true
+                    $global:LASTEXITCODE = 0
+                    return
+                }
+                if ($args[0] -eq 'auth' -and $args[1] -eq 'status') {
+                    $global:LASTEXITCODE = 1
+                    return 'An invalid cached login remains.'
+                }
+                if ($args[0] -eq 'api' -and $args[-1] -eq '.login') {
+                    if ($script:activeGitHubAccount) {
+                        $global:LASTEXITCODE = 0
+                        return 'valid_user'
+                    }
+                    $global:LASTEXITCODE = 1
+                    return 'The active login is expired.'
+                }
+                if ($args[0] -eq 'api' -and $args[-1] -eq '.id') {
+                    $global:LASTEXITCODE = 0
+                    return '42'
+                }
+
+                throw 'Unexpected GitHub CLI command.'
+            }
+            Mock Select-FromMenu {
+                $script:authenticationMenuCalls++
+                if ($script:authenticationMenuCalls -eq 1) { return 1 }
+                return 0
+            }
+            Mock Get-AuthToken {
+                if ($ListAccountsOnly) {
+                    return @('azure@example.com')
+                }
+                return [pscustomobject]@{
+                    AccessToken = 'azure-token'
+                    Account = [pscustomobject]@{ Username = 'azure@example.com' }
+                    TenantId = 'tenant'
+                }
+            }
+            Mock Assert-ValidTenantIdentifier {}
+            Mock Invoke-GitHubCliAuthenticationCommand { throw 'Full setup should reuse the active GitHub account.' }
+
+            Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'valid_user'
+            $result = Initialize-GitHubSetupAuthentication -TenantId 'tenant'
+
+            $result.GitHubUser | Should -Be 'valid_user'
+            $script:activeGitHubAccount | Should -BeTrue
+            $script:authenticationMenuCalls | Should -Be 3
+            Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 0 -Exactly
+        }
+        finally {
+            $env:GH_TOKEN = $savedGhToken
+            $env:GH_ENTERPRISE_TOKEN = $savedGhEnterpriseToken
+        }
     }
 
     It 'rejects new-repository setup combined with existing repository options' {

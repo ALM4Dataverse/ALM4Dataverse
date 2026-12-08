@@ -907,21 +907,22 @@ function Initialize-GitHubSetupAuthentication {
 
     Write-Section -Message 'Authenticating with GitHub'
 
-    $ghStatusProbe = Invoke-WithSpectreStatus -Status 'Checking GitHub CLI authentication status...' -ScriptBlock {
-        Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+    $existingGhUser = Invoke-WithSpectreStatus -Status 'Checking GitHub CLI authentication status...' -ScriptBlock {
+        Get-GitHubLauncherAccount
     }
-    $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
+    $hasExistingGitHubLogin = -not [string]::IsNullOrWhiteSpace($existingGhUser)
 
     if ($Headless) {
+        if (-not $hasExistingGitHubLogin) {
+            $ghStatusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+            $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
+        }
         if (-not $hasExistingGitHubLogin) {
             throw 'Headless apply requires the GitHub CLI to be authenticated, for example through a GH_TOKEN environment variable.'
         }
         Write-Host 'Using the authenticated GitHub CLI login.' -ForegroundColor Green
     }
     elseif ($hasExistingGitHubLogin) {
-        $existingGhUserProbe = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
-        $existingGhUser = (@($existingGhUserProbe.Output) -join [Environment]::NewLine).Trim()
-
         $ghMenuItems = @()
         if (-not [string]::IsNullOrWhiteSpace($existingGhUser)) {
             $ghMenuItems += "Use existing GitHub login: $existingGhUser"

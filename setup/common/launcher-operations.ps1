@@ -175,7 +175,7 @@ function Get-GitHubLauncherAccountList {
     $accounts = [string[]]@(
         $result.Output |
             ForEach-Object { ([string]$_).Trim() } |
-            Where-Object { $_ -match '^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$' } |
+            Where-Object { $_ -match '^[A-Za-z0-9](?:[A-Za-z0-9_]|-(?=[A-Za-z0-9])){0,38}$' } |
             Select-Object -Unique
     )
     if ($accounts.Count -gt 0 -or $result.ExitCode -eq 0) {
