@@ -56,13 +56,20 @@ function Invoke-GhApi {
                 $Method -eq 'GET' -and
                 $Endpoint -match '/(?:actions|environments/[^/]+)/(?:variables|secrets)/'
             ) {
+                $resourceMatch = [regex]::Match($Endpoint, '/(?:actions|environments/[^/]+)/(variables|secrets)/')
+                $permission = if ($resourceMatch.Groups[1].Value -eq 'variables') {
+                    'Variables: read'
+                }
+                else {
+                    'Secrets: read'
+                }
                 $environmentMatch = [regex]::Match($Endpoint, '/environments/([^/]+)/(?:variables|secrets)/')
                 if ($environmentMatch.Success) {
                     $environmentName = [Uri]::UnescapeDataString($environmentMatch.Groups[1].Value)
-                    throw "GitHub denied read access to Actions configuration for environment '$environmentName' at '$Endpoint'. Grant the setup identity repository Actions read permission and access to that environment, then rerun setup. GitHub response: $errText"
+                    throw "GitHub denied read access to Actions configuration for environment '$environmentName' at '$Endpoint'. Grant the setup identity Environments: read permission and access to that environment, then rerun setup. GitHub response: $errText"
                 }
 
-                throw "GitHub denied read access to Actions configuration at '$Endpoint'. Grant the setup identity repository Actions read permission, then rerun setup. GitHub response: $errText"
+                throw "GitHub denied read access to Actions configuration at '$Endpoint'. Grant the setup identity $permission permission to this repository, then rerun setup. GitHub response: $errText"
             }
 
             throw "GitHub denied access to '$Endpoint'. Ensure the setup identity has the required repository permissions. GitHub response: $errText"

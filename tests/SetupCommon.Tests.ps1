@@ -722,12 +722,18 @@ Describe 'Setup authentication helpers' {
             [pscustomobject]@{ Username = 'first@example.invalid' }
             [pscustomobject]@{ Username = 'second@example.invalid' }
         )
-        $script:SetupPreferredUsername = 'second@example.invalid'
-        $script:MsalApp = New-SetupTestMsalApplication -Accounts $accounts -AuthenticationResult ([pscustomobject]@{ ResultName = 'selected-result' })
+        $authenticationResult = [pscustomobject]@{
+            ResultName = 'selected-result'
+            Account    = [pscustomobject]@{ Username = 'second@example.invalid' }
+        }
+        $script:MsalApp = New-SetupTestMsalApplication -Accounts $accounts -AuthenticationResult $authenticationResult
 
-        $result = Get-AuthToken -ResourceUrl 'https://api.example.invalid/'
+        $result = Get-AuthToken -ResourceUrl 'https://api.example.invalid/' -PreferredUsername 'second@example.invalid'
 
         $result.ResultName | Should -Be 'selected-result'
+        $script:SetupPreferredUsername | Should -Be 'second@example.invalid'
+
+        Get-AuthToken -ResourceUrl 'https://api.example.invalid/' | Out-Null
         $script:MsalApp.LastAccount.Username | Should -Be 'second@example.invalid'
     }
 

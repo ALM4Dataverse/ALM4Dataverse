@@ -361,6 +361,35 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         else { Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly }
     }
 
+    It 'continues when a created WIF endpoint has no issuer or subject' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:environmentCredential.AuthType = 'WIF'
+        $script:environmentCredential.ApplicationObjectId = 'object-id'
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+        }
+
+        Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+        Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+        Mock Initialize-AzDoPipelinePermission {}
+        Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Write-Warning {}
+
+        Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -ExportPipeline ([pscustomobject]@{ id = 1 }) -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 })
+
+        Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*does not expose WIF issuer/subject properties*'
+        }
+    }
+
     It 'warns and continues when GitHub WIF app metadata cannot be read during apply' -Skip:($Provider -ne 'GitHub') {
         $script:environmentCredential.ApplicationObjectId = $null
         $environment = [pscustomobject]@{

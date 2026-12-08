@@ -85,8 +85,24 @@ function Set-AzDoEnvironmentConfiguration {
         $endpoint = Initialize-AzDoServiceEndpoint @endpointParams
 
         if ($creds.AuthType -eq 'WIF') {
-            $wifIssuer = $endpoint.authorization.parameters.workloadIdentityFederationIssuer
-            $wifSubject = $endpoint.authorization.parameters.workloadIdentityFederationSubject
+            $endpointAuthorization = $null
+            if ($endpoint -and $endpoint.PSObject.Properties['authorization']) {
+                $endpointAuthorization = $endpoint.PSObject.Properties['authorization'].Value
+            }
+
+            $endpointParameters = $null
+            if ($endpointAuthorization -and $endpointAuthorization.PSObject.Properties['parameters']) {
+                $endpointParameters = $endpointAuthorization.PSObject.Properties['parameters'].Value
+            }
+
+            $issuerProperty = if ($endpointParameters) {
+                $endpointParameters.PSObject.Properties['workloadIdentityFederationIssuer']
+            }
+            $subjectProperty = if ($endpointParameters) {
+                $endpointParameters.PSObject.Properties['workloadIdentityFederationSubject']
+            }
+            $wifIssuer = if ($issuerProperty) { $issuerProperty.Value } else { $null }
+            $wifSubject = if ($subjectProperty) { $subjectProperty.Value } else { $null }
             if ($wifIssuer -and $wifSubject) {
                 $appObjectId = $creds.ApplicationObjectId
                 if (-not $appObjectId) {

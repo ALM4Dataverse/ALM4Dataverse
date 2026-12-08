@@ -1023,7 +1023,15 @@ Describe 'GitHub API response handling' {
 
         {
             Invoke-GhApi -Endpoint 'repos/example/repository/actions/variables/AZURE_CLIENT_ID'
-        } | Should -Throw '*repository Actions read permission*'
+        } | Should -Throw '*Variables: read*'
+    }
+
+    It 'recommends secret read permission for repository-scoped Actions secrets' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/actions/secrets/AZURE_CLIENT_SECRET'
+        } | Should -Throw '*Secrets: read*'
     }
 
     It 'explains environment access when environment-scoped Actions reads are denied' {
@@ -1031,7 +1039,15 @@ Describe 'GitHub API response handling' {
 
         {
             Invoke-GhApi -Endpoint 'repos/example/repository/environments/PROD/variables/AZURE_CLIENT_ID'
-        } | Should -Throw "*environment 'PROD'*access to that environment*"
+        } | Should -Throw "*environment 'PROD'*Environments: read*access to that environment*"
+    }
+
+    It 'recommends environment read permission for environment-scoped Actions secrets' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/environments/PROD/secrets/AZURE_CLIENT_SECRET'
+        } | Should -Throw "*environment 'PROD'*Environments: read*access to that environment*"
     }
 
     It 'throws for other CLI failures after restoring the caller error preference' {

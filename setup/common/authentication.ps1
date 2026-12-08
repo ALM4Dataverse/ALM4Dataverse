@@ -491,6 +491,17 @@ function Get-AuthToken {
         }
     }
 
+    $authenticatedAccount = $null
+    if ($authResult -and $authResult.PSObject.Properties['Account']) {
+        $authenticatedAccount = $authResult.PSObject.Properties['Account'].Value
+    }
+    if ($authenticatedAccount -and $authenticatedAccount.PSObject.Properties['Username']) {
+        $authenticatedUsername = [string]$authenticatedAccount.PSObject.Properties['Username'].Value
+        if (-not [string]::IsNullOrWhiteSpace($authenticatedUsername)) {
+            $script:SetupPreferredUsername = $authenticatedUsername
+        }
+    }
+
     try {
         $updatedCacheBytes = $app.UserTokenCache.SerializeMsalV3()
         if ($updatedCacheBytes -and $updatedCacheBytes.Length -gt 0) {
