@@ -684,6 +684,7 @@ Describe 'Setup authentication helpers' {
         $env:DISPLAY = $null
         $env:WAYLAND_DISPLAY = $null
         $script:entraApplicationCache = @{}
+        Remove-Variable -Name SetupPreferredUsername -Scope Script -ErrorAction SilentlyContinue
         Remove-Variable -Name MsalApp -Scope Script -ErrorAction SilentlyContinue
     }
 
@@ -713,6 +714,20 @@ Describe 'Setup authentication helpers' {
 
         $result.ResultName | Should -Be 'silent-result'
         $script:MsalApp.LastScopes | Should -Be @('https://api.example.invalid/.default')
+        $script:MsalApp.LastAccount.Username | Should -Be 'second@example.invalid'
+    }
+
+    It 'uses the setup-selected Azure account when no per-call preference is supplied' {
+        $accounts = @(
+            [pscustomobject]@{ Username = 'first@example.invalid' }
+            [pscustomobject]@{ Username = 'second@example.invalid' }
+        )
+        $script:SetupPreferredUsername = 'second@example.invalid'
+        $script:MsalApp = New-SetupTestMsalApplication -Accounts $accounts -AuthenticationResult ([pscustomobject]@{ ResultName = 'selected-result' })
+
+        $result = Get-AuthToken -ResourceUrl 'https://api.example.invalid/'
+
+        $result.ResultName | Should -Be 'selected-result'
         $script:MsalApp.LastAccount.Username | Should -Be 'second@example.invalid'
     }
 
@@ -922,6 +937,29 @@ Describe 'Setup authentication reference resolution' {
         $application.displayName | Should -Be 'Setup application'
         $cachedApplication.id | Should -Be 'application-object'
         Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+    }
+
+    It 'caches an unavailable application when Graph token access is denied' {
+        Mock Get-AuthToken {
+            throw [System.Net.Http.HttpRequestException]::new(
+                'Request failed',
+                $null,
+                [System.Net.HttpStatusCode]::Forbidden
+            )
+        }
+        Mock Invoke-RestMethod {}
+        Mock Write-Warning {}
+
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'denied-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'denied-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+
+        Should -Invoke Get-AuthToken -Times 1 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Existing credentials can still be reused*'
+        }
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 
     It 'caches Graph misses and rejects blank identifiers before authenticating' {
@@ -5449,6 +5487,28 @@ Describe 'Entra ID application validation and search' {
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
             ($PromptGuidanceLines -join ' ') -match 'Graph unavailable'
         }
+    }
+
+    It 'offers a return to credential selection when application checks cannot complete' {
+        Mock Test-EntraIdApplicationRegistration {
+            $validation = Get-EntraValidationFixture -AllowedAuthTypes @() -CheckFailed $true -CheckError '403 Forbidden' -IsReady $false
+            $validation.HasServicePrincipal = $null
+            return $validation
+        }
+        Mock Select-FromMenu { 3 }
+        Mock Write-Warning {}
+
+        $result = Read-SetupEntraIdApplicationCredential `
+            -TenantId 'validation.example.invalid' `
+            -ProviderName 'AzureDevOps' `
+            -ApplicationId 'app-id'
+
+        $result.BackRequested | Should -BeTrue
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Items -contains 'Go back to credential selection' -and
+            ($PromptGuidanceLines -join ' ') -match '403 Forbidden'
+        }
+        Should -Invoke Read-SecretText -Times 0 -Exactly
     }
 
     It 'dims WIF when continuing an app without a usable WIF credential and management is denied' {

@@ -91,6 +91,12 @@ cannot be selected:
   credential with that service connection's subject, so it needs the same access.
 - Reusing an existing service connection does not change the Entra application and
   remains available.
+- Reusing an existing service connection also requires enough Azure DevOps project
+  access to read the connection and authorize the selected pipelines. If setup cannot
+  read the endpoint, it warns that pipeline authorization was skipped; a project
+  administrator can grant access and authorize the pipelines manually. When creating or
+  refreshing a connection, setup stops rather than treating a denied read as proof that
+  the connection is absent and risking a duplicate.
 
 When Microsoft Graph cannot answer, setup leaves the action available rather than
 block a permitted account after a transient read failure; the later write still
@@ -117,14 +123,21 @@ The Dataverse application user grants access to the environment; the
 `user_impersonation` permission is the scope the deployment identity requests.
 
 Problems are shown before the authentication step with **Continue with this
-application**, **Recheck application setup**, and **Enter a different application ID**.
-Continuing records the explicit choice but does not change the app. The authentication
-menu offers only the configured methods; if neither method is usable, both remain
-available after the warning. When WIF is not already usable, WIF is dimmed if setup can
-definitively determine that your account cannot manage credentials on the app; an
-unknown capability remains available. When extension mode is disabled, WIF is never
-offered. Setup never displays or retrieves an existing secret value, so client secret
-authentication still asks for the value.
+application**, **Recheck application setup**, **Enter a different application ID**, and
+**Go back to credential selection**. If the signed-in account cannot read the app
+registration, setup warns that its permissions and credentials could not be verified.
+Continuing records the explicit choice but does not change the app or attempt to create
+an enterprise application whose existence could not be determined. Confirm the app and
+enterprise application with an Entra administrator before applying the setup. An
+already-discovered Azure DevOps service connection can still be reused without reading
+its app's display name or object ID.
+
+The authentication menu offers only the configured methods; if neither method is
+usable, both remain available after the warning. When WIF is not already usable, WIF is
+dimmed if setup can definitively determine that your account cannot manage credentials
+on the app; an unknown capability remains available. When extension mode is disabled,
+WIF is never offered. Setup never displays or retrieves an existing secret value, so
+client secret authentication still asks for the value.
 
 **Create a new application manually (with instructions)** displays the Entra portal
 steps and then validates the application ID you enter. **Search for an existing

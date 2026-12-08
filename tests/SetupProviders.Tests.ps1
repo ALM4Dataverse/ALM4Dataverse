@@ -1018,6 +1018,14 @@ Describe 'GitHub API response handling' {
             Should -BeNullOrEmpty
     }
 
+    It 'explains the required permission when Actions configuration reads are denied' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/actions/variables/AZURE_CLIENT_ID'
+        } | Should -Throw '*repository Actions read permission*'
+    }
+
     It 'throws for other CLI failures after restoring the caller error preference' {
         Mock gh { $global:LASTEXITCODE = 3; 'Request denied' }
         $previousPreference = $ErrorActionPreference
@@ -2174,6 +2182,10 @@ Describe 'GitHub Dataverse runtime value storage' {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Credentials)
         }
+        function Resolve-EntraIdApplicationByAppId {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($ApplicationId, $TenantId)
+        }
         function Test-GitHubActionSecretExistence {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Owner, $Repo, $EnvironmentName, $SecretName)
@@ -2226,6 +2238,7 @@ Describe 'GitHub Dataverse runtime value storage' {
         Mock Set-GitHubRepoVariable {}
         Mock Set-GitHubPrefixedEnvironmentCredential {}
         Mock Invoke-GhApi {}
+        Mock Resolve-EntraIdApplicationByAppId { $null }
         Mock Initialize-DataverseApplicationUser {}
         Mock Initialize-DataverseServiceAccountUser {}
     }
@@ -3236,6 +3249,45 @@ Describe 'Azure DevOps pipeline and endpoint reconciliation' {
     It 'rejects secret authentication without a secret before creating an endpoint' {
         { Initialize-AzDoServiceEndpoint -ProjectName project -ServiceEndpointName TEST -EnvironmentUrl https://test.example.com -ApplicationId app-id -TenantId example.com -AuthType Secret } | Should -Throw '*ClientSecret is required*'
         Should -Invoke Add-VSTeamServiceEndpoint -Times 0 -Exactly
+    }
+
+    It 'does not create an endpoint when existing connections cannot be read' {
+        Mock Get-VSTeamServiceEndpoint { throw '403 Forbidden' }
+
+        {
+            Initialize-AzDoServiceEndpoint `
+                -ProjectName project `
+                -ServiceEndpointName TEST `
+                -EnvironmentUrl https://test.example.com `
+                -ApplicationId app-id `
+                -TenantId example.com `
+                -AuthType WIF
+        } | Should -Throw '*Cannot inspect service connection*Grant service-connection read access*'
+
+        Should -Invoke Add-VSTeamServiceEndpoint -Times 0 -Exactly
+    }
+
+    It 'warns when a created WIF endpoint cannot be read back' {
+        $script:endpointLookupCount = 0
+        Mock Get-VSTeamServiceEndpoint {
+            $script:endpointLookupCount++
+            if ($script:endpointLookupCount -gt 1) { throw '403 Forbidden' }
+            return @()
+        }
+        Mock Write-Warning {}
+
+        $result = Initialize-AzDoServiceEndpoint `
+            -ProjectName project `
+            -ServiceEndpointName TEST `
+            -EnvironmentUrl https://test.example.com `
+            -ApplicationId app-id `
+            -TenantId example.com `
+            -AuthType WIF
+
+        $result.id | Should -Be 8
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*could not read back its WIF details*'
+        }
     }
 
     It 'creates or reuses deployment environments and grants only missing pipeline permissions' -ForEach @(

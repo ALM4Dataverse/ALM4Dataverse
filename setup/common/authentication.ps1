@@ -374,6 +374,12 @@ function Get-AuthToken {
 
     $ResourceUrl = $ResourceUrl.TrimEnd('/')
     $scopes = [string[]]@("$ResourceUrl/.default")
+    $setupPreferredUsername = Get-Variable -Name 'SetupPreferredUsername' -Scope Script -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty Value
+    if ([string]::IsNullOrWhiteSpace($PreferredUsername) -and
+        -not [string]::IsNullOrWhiteSpace([string]$setupPreferredUsername)) {
+        $PreferredUsername = [string]$setupPreferredUsername
+    }
 
     $app = $null
     try {
@@ -682,9 +688,9 @@ function Resolve-EntraIdApplicationByAppId {
     .DESCRIPTION
         Blank tenant/application IDs return null. Script cache keys combine both IDs;
         successful results, missing results and REST failures (warning plus null) are
-        cached for the session. Authentication occurs outside the REST catch and
-        therefore propagates rather than becoming a cached miss. Returned fields
-        are id, appId and displayName; no object is created.
+        cached for the session. A Graph authentication permission denial is also
+        reported as a warning and cached as unavailable; other authentication failures
+        propagate. Returned fields are id, appId and displayName; no object is created.
     #>
     [CmdletBinding()]
     param(
@@ -705,7 +711,18 @@ function Resolve-EntraIdApplicationByAppId {
         return $script:entraApplicationCache[$cacheKey]
     }
 
-    $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+    try {
+        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+    }
+    catch {
+        if (-not (Test-EntraIdPermissionDenied -ErrorRecord $_)) {
+            throw
+        }
+
+        Write-Warning "Could not read App Registration '$ApplicationId' from Entra ID because the signed-in account lacks permission. Existing credentials can still be reused, but application details could not be verified."
+        $script:entraApplicationCache[$cacheKey] = $null
+        return $null
+    }
     $headers = @{ Authorization = "Bearer $($graphToken.AccessToken)" }
     $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=appId eq '$ApplicationId'&`$select=id,appId,displayName"
 
@@ -741,13 +758,44 @@ function Test-EntraIdPermissionDenied {
         [Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord
     )
 
-    $response = Get-OptionalObjectPropertyValue -InputObject $ErrorRecord.Exception -PropertyName 'Response'
-    $statusCode = Get-OptionalObjectPropertyValue -InputObject $response -PropertyName 'StatusCode'
-    if ($null -ne $statusCode) {
-        return ([int]$statusCode -in @(401, 403))
+    return Test-SetupPermissionDenied -ErrorRecord $ErrorRecord
+}
+
+function Initialize-EntraIdServicePrincipalForSetupCredential {
+    <#
+    .SYNOPSIS
+        Ensures a manually selected app has an enterprise application when validation permits.
+    .DESCRIPTION
+        Skips the redundant lookup when validation already confirmed the service principal.
+        If validation could not determine whether it exists, warn and continue without trying
+        a Graph read or write that the account may not be allowed to perform.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$SetupResult,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][object]$ApplicationManagementState
+    )
+
+    $validation = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Validation'
+    $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
+    if ($hasServicePrincipal -eq $true) {
+        return
     }
 
-    return ([string]$ErrorRecord.Exception.Message -match '\b(401|403|Forbidden|Unauthorized|insufficient privileges)\b')
+    $checkFailed = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'CheckFailed'
+    if ($checkFailed -eq $true -and $null -eq $hasServicePrincipal) {
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'ApplicationId')
+        Write-Warning "Could not verify the enterprise application for '$applicationId'. Setup will continue without attempting to read or create it; ask an Entra administrator to confirm it exists."
+        return
+    }
+
+    $canCreateApplications = Get-OptionalObjectPropertyValue -InputObject $ApplicationManagementState -PropertyName 'CanCreateApplications'
+    $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $canCreateApplications -eq $false)
+    [void](Initialize-EntraIdServicePrincipal `
+        -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'ApplicationId')) `
+        -TenantId $TenantId `
+        -CreateIfMissing:$createServicePrincipal)
 }
 
 function Get-EntraIdApplicationManagementState {
@@ -1582,8 +1630,8 @@ function Read-SetupEntraIdApplicationCredential {
     .DESCRIPTION
         Prompts for a client ID when one is not supplied, optionally showing manual
         creation guidance. Validation problems and read failures show details and offer
-        continue, recheck or a different ID, so a permitted user is never silently
-        blocked. Authentication choices are limited to configured methods; when the
+        continue, recheck, a different ID or return to credential selection, so a
+        limited-permission user is never silently blocked. Authentication choices are limited to configured methods; when the
         methods cannot be determined or none are configured, both remain available
         after the explicit continue. Secret authentication prompts for the value
         because Graph never returns existing secret values. No Graph mutation occurs
@@ -1614,7 +1662,8 @@ function Read-SetupEntraIdApplicationCredential {
     .OUTPUTS
         System.Management.Automation.PSCustomObject with Name, ApplicationId,
         ApplicationObjectId, ClientSecret, TenantId, AuthType, RotateSecret,
-        IsExistingServiceConnection and Validation.
+        IsExistingServiceConnection and Validation, or BackRequested when the user
+        returns to credential selection.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1674,6 +1723,10 @@ function Read-SetupEntraIdApplicationCredential {
         if (-not [string]::IsNullOrWhiteSpace([string]$validation.CheckError)) {
             $details += "Validation could not complete: $($validation.CheckError)"
         }
+        if ($validation.CheckFailed) {
+            Write-Warning "Entra ID checks could not be completed for '$effectiveApplicationId'. You can continue with the supplied details or go back to credential selection."
+            $details += 'Without permission to read this app registration, setup cannot verify its permissions or credentials.'
+        }
         if (-not [string]::IsNullOrWhiteSpace([string]$validation.DisplayName)) {
             $details += "Application: $($validation.DisplayName) ($effectiveApplicationId)"
         }
@@ -1681,11 +1734,11 @@ function Read-SetupEntraIdApplicationCredential {
         if (@($validation.AllowedAuthTypes).Count -gt 0) {
             $details += "Configured authentication: $(@($validation.AllowedAuthTypes) -join ', ')."
         }
-        $details += 'Continue with this application, recheck after changing it in Entra, or enter a different application ID.'
+        $details += 'Continue with this application, recheck after changing it in Entra, enter a different application ID, or go back to credential selection.'
 
         $validationChoice = Select-FromMenu `
             -Title "Application '$effectiveApplicationId' needs attention" `
-            -Items @('Continue with this application', 'Recheck application setup', 'Enter a different application ID') `
+            -Items @('Continue with this application', 'Recheck application setup', 'Enter a different application ID', 'Go back to credential selection') `
             -PromptGuidanceLines $details `
             -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
             -PromptGuidanceRef $PromptGuidanceRef
@@ -1695,6 +1748,9 @@ function Read-SetupEntraIdApplicationCredential {
         if ($validationChoice -eq 2) {
             $effectiveApplicationId = ''
             continue
+        }
+        if ($validationChoice -eq 3) {
+            return [pscustomobject]@{ BackRequested = $true }
         }
         if ($validationChoice -eq 0) {
             break

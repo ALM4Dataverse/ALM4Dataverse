@@ -51,6 +51,7 @@ function Set-AzDoEnvironmentConfiguration {
     }
 
     $endpoint = $null
+    $endpointInspectionWarningIssued = $false
     if (-not $creds.IsExistingServiceConnection) {
         $endpointParams = @{
             ProjectName         = $ProjectName
@@ -89,11 +90,8 @@ function Set-AzDoEnvironmentConfiguration {
             if ($wifIssuer -and $wifSubject) {
                 $appObjectId = $creds.ApplicationObjectId
                 if (-not $appObjectId) {
-                    $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $creds.TenantId
-                    $gHeaders = @{ Authorization = "Bearer $($graphToken.AccessToken)" }
-                    $gUri = "https://graph.microsoft.com/v1.0/applications?`$filter=appId eq '$($creds.ApplicationId)'&`$select=id,appId"
-                    $gResult = Invoke-RestMethod -Uri $gUri -Headers $gHeaders -Method Get
-                    if ($gResult.value.Count -gt 0) { $appObjectId = $gResult.value[0].id }
+                    $application = Resolve-EntraIdApplicationByAppId -ApplicationId $creds.ApplicationId -TenantId $creds.TenantId
+                    if ($application) { $appObjectId = $application.id }
                 }
                 if ($appObjectId) {
                     $safeOrgName = ConvertTo-UrlSafeName -Name $OrganizationName
@@ -116,14 +114,37 @@ function Set-AzDoEnvironmentConfiguration {
         }
     }
     else {
-        $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction SilentlyContinue)
-        $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentConfiguration.ShortName } | Select-Object -First 1
+        try {
+            $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
+            $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentConfiguration.ShortName } | Select-Object -First 1
+        }
+        catch {
+            if (Test-SetupPermissionDenied -ErrorRecord $_) {
+                Write-Warning "Could not read existing service connection '$($EnvironmentConfiguration.ShortName)' with the current Azure DevOps permissions. Setup could not authorize pipelines to use it; grant service-connection read access and authorize the pipelines manually or rerun Apply with sufficient access."
+                $endpointInspectionWarningIssued = $true
+            }
+            elseif (Test-SetupResourceNotFound -ErrorRecord $_) {
+                Write-Warning "Existing service connection '$($EnvironmentConfiguration.ShortName)' was not found. Pipeline authorization for this connection was skipped."
+                $endpointInspectionWarningIssued = $true
+            }
+            else {
+                throw
+            }
+        }
+
+        if (-not $endpoint -and -not $endpointInspectionWarningIssued) {
+            Write-Warning "Could not find existing service connection '$($EnvironmentConfiguration.ShortName)'. Pipeline authorization for this connection was skipped."
+            $endpointInspectionWarningIssued = $true
+        }
     }
 
     if ($endpoint -and $endpoint.id) {
         foreach ($pipeline in $authorizedPipelines) {
             Initialize-AzDoPipelinePermission -Organization $OrganizationName -Project $ProjectName -ResourceType 'endpoint' -ResourceId $endpoint.id -PipelineId $pipeline.id
         }
+    }
+    elseif ($creds.IsExistingServiceConnection -and -not $endpointInspectionWarningIssued) {
+        Write-Warning "Could not determine the ID of existing service connection '$($EnvironmentConfiguration.ShortName)'. Pipeline authorization for this connection was skipped."
     }
 
     if (-not $isDevelopmentEnvironment) {

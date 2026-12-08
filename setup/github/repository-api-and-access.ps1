@@ -6,7 +6,8 @@ function Invoke-GhApi {
         Sends a truthy Body as JSON on stdin. Returns parsed JSON, raw CLI output when
         parsing fails, or null for an empty response. Nonzero CLI exits throw unless
         AllowNotFound matches 404/Not Found or AllowForbidden matches 403 in the
-        captured error text.
+        captured error text. Other permission failures include endpoint-specific
+        guidance; denied Actions configuration reads explain the required read access.
         Temporarily permits native stderr so the exit code can be handled explicitly.
     #>
     [CmdletBinding()]
@@ -49,6 +50,13 @@ function Invoke-GhApi {
         # admin, so best-effort callers can treat that as "not available" instead.
         if ($AllowForbidden -and ($errText -match '403' -or $errText -match 'not accessible by integration')) {
             return $null
+        }
+        if ($errText -match '(?i)\b403\b|forbidden|not accessible by integration') {
+            if ($Method -eq 'GET' -and $Endpoint -match '/actions/(variables|secrets)/') {
+                throw "GitHub denied read access to Actions configuration at '$Endpoint'. Grant the setup identity repository Actions read permission, including access to the named environment when applicable, then rerun setup. GitHub response: $errText"
+            }
+
+            throw "GitHub denied access to '$Endpoint'. Ensure the setup identity has the required repository permissions. GitHub response: $errText"
         }
         throw "gh api call failed (exit code $ghExitCode): $errText"
     }

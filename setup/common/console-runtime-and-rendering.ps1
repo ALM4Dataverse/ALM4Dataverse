@@ -582,6 +582,38 @@ function Test-SetupResourceNotFound {
     return $false
 }
 
+function Test-SetupPermissionDenied {
+    <#
+    .SYNOPSIS
+        Returns whether an error represents an authorization denial.
+    .DESCRIPTION
+        Recognizes HTTP 401/403 responses and common permission-denied wording across
+        setup provider APIs.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Management.Automation.ErrorRecord]$ErrorRecord
+    )
+
+    $exception = $ErrorRecord.Exception
+    $messages = [System.Collections.Generic.List[string]]::new()
+    while ($null -ne $exception) {
+        $response = Get-OptionalObjectPropertyValue -InputObject $exception -PropertyName 'Response'
+        $statusCode = Get-OptionalObjectPropertyValue -InputObject $response -PropertyName 'StatusCode'
+        if ($null -eq $statusCode) {
+            $statusCode = Get-OptionalObjectPropertyValue -InputObject $exception -PropertyName 'StatusCode'
+        }
+        if ($null -ne $statusCode -and [int]$statusCode -in @(401, 403)) {
+            return $true
+        }
+        $messages.Add([string]$exception.Message)
+        $exception = $exception.InnerException
+    }
+
+    return (($messages -join ' ') -match '\b(401|403|Forbidden|Unauthorized|insufficient privileges|permission denied|access denied)\b')
+}
+
 function Invoke-GenericStaticMethod {
     <#
     .SYNOPSIS
