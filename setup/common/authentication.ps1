@@ -420,15 +420,21 @@ function Get-AuthToken {
         return @($accounts | ForEach-Object { $_.Username } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
     }
 
+    $setupPreferredUsername = [string](Get-Variable -Name 'SetupPreferredUsername' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $enforceSetupPreferredUsername = -not [string]::IsNullOrWhiteSpace($setupPreferredUsername)
+    if ($enforceSetupPreferredUsername) {
+        $PreferredUsername = $setupPreferredUsername
+    }
+
     $account = $null
     if (-not [string]::IsNullOrWhiteSpace($PreferredUsername)) {
         $account = $accounts | Where-Object { $_.Username -ieq $PreferredUsername } | Select-Object -First 1
-        if (-not $account) {
+        if (-not $account -and -not $enforceSetupPreferredUsername) {
             Write-Host "Preferred cached Azure login '$PreferredUsername' was not found; using the default cached account selection." -ForegroundColor Yellow
         }
     }
 
-    if (-not $account) {
+    if (-not $account -and -not $enforceSetupPreferredUsername) {
         $account = $accounts | Select-Object -First 1
     }
 
@@ -483,6 +489,22 @@ function Get-AuthToken {
             Write-Error "Failed to acquire a sign-in token: $_"
             throw
         }
+    }
+
+    $authenticatedAccount = $null
+    if ($authResult -and $authResult.PSObject.Properties['Account']) {
+        $authenticatedAccount = $authResult.PSObject.Properties['Account'].Value
+    }
+    $authenticatedUsername = ''
+    if ($authenticatedAccount -and $authenticatedAccount.PSObject.Properties['Username']) {
+        $authenticatedUsername = [string]$authenticatedAccount.PSObject.Properties['Username'].Value
+    }
+
+    if ($enforceSetupPreferredUsername -and $authenticatedUsername -ine $PreferredUsername) {
+        throw "Azure authentication did not use the selected account '$PreferredUsername'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($authenticatedUsername)) {
+        $script:SetupPreferredUsername = $authenticatedUsername
     }
 
     try {

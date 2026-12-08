@@ -22,6 +22,8 @@ Selected mutation helpers support ShouldProcess; the interactive installer as a 
 does not provide a dry run.
 .PARAMETER TenantId
 Optional tenant hint for the initial Azure DevOps token acquisition.
+.PARAMETER PreferredUsername
+Azure account selected in Power Platform Toolbox. Reuses this cached account without prompting again.
 .PARAMETER UseDeviceAuthentication
 Selects device-code sign-in instead of opening a separate sign-in browser when setup
 needs an interactive sign-in. By default, setup uses browser sign-in when available
@@ -109,6 +111,9 @@ param(
     [string]$TenantId,
 
     [Parameter()]
+    [string]$PreferredUsername,
+
+    [Parameter()]
     [switch]$UseDeviceAuthentication,
 
     [Parameter()]
@@ -188,6 +193,7 @@ param(
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
+$script:SetupPreferredUsername = $PreferredUsername
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
 $useGitHubSharedSource = $SharedSourceProvider -eq 'GitHub'
 $usePreferredSharedSource = -not $useGitHubSharedSource -and -not [string]::IsNullOrWhiteSpace($SharedRepository)
@@ -517,7 +523,7 @@ else {
 
 if ($LauncherMode -eq 'ListRepositories') {
     try {
-        $result = Get-AzDoLauncherRepositories -TenantId $TenantId
+        $result = Get-AzDoLauncherRepositories -TenantId $TenantId -PreferredUsername $PreferredUsername
     }
     catch {
         $result = New-SetupLauncherOperationResult `
@@ -534,6 +540,7 @@ if ($LauncherMode -eq 'ListSharedRefs') {
     try {
         $result = Get-AzDoLauncherRepositoryRefs `
             -TenantId $TenantId `
+            -PreferredUsername $PreferredUsername `
             -OrganizationName $OrganizationName `
             -ProjectName $ProjectName `
             -SharedRepository $SharedRepository
@@ -713,7 +720,7 @@ $startupSteps = @(
         HelpDocRelativePath = 'docs/setup/automated-setup.md'
         LockAfterCompletion = $true
         Action = {
-            $authentication = Initialize-AzDoAuthentication -TenantId $TenantId
+            $authentication = Initialize-AzDoAuthentication -TenantId $TenantId -PreferredUsername $PreferredUsername
             $script:adoAuthResult = $authentication.AuthResult
             $script:adoAccessToken = $authentication.AccessToken
             $script:secureToken = $authentication.SecureToken

@@ -794,17 +794,15 @@ function Get-GitHubCliScopeState {
     param()
 
     $statusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
-    if ($statusProbe.ExitCode -ne 0) {
-        return [pscustomobject]@{ Known = $false; Scopes = @() }
-    }
-
     $scopeValue = ''
     $firstReportedScopeValue = ''
     $inActiveAccount = $false
+    $activeAccountStatusReported = $false
     foreach ($line in $statusProbe.Output) {
         $cleanLine = [regex]::Replace([string]$line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '')
         $activeMatch = [regex]::Match($cleanLine, 'Active account:\s*(true|false)')
         if ($activeMatch.Success) {
+            $activeAccountStatusReported = $true
             $inActiveAccount = $activeMatch.Groups[1].Value -eq 'true'
             continue
         }
@@ -819,7 +817,7 @@ function Get-GitHubCliScopeState {
             $scopeValue = $scopeMatch.Groups[1].Value.Trim()
         }
     }
-    if ([string]::IsNullOrWhiteSpace($scopeValue)) {
+    if ([string]::IsNullOrWhiteSpace($scopeValue) -and -not $activeAccountStatusReported) {
         $scopeValue = $firstReportedScopeValue
     }
 
@@ -907,10 +905,15 @@ function Initialize-GitHubSetupAuthentication {
 
     Write-Section -Message 'Authenticating with GitHub'
 
-    $ghStatusProbe = Invoke-WithSpectreStatus -Status 'Checking GitHub CLI authentication status...' -ScriptBlock {
-        Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+    $existingGhUser = Invoke-WithSpectreStatus -Status 'Checking GitHub CLI authentication status...' -ScriptBlock {
+        Get-GitHubLauncherAccount
     }
-    $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
+    $hasExistingGitHubLogin = -not [string]::IsNullOrWhiteSpace($existingGhUser)
+
+    if (-not $hasExistingGitHubLogin -and ($Headless -or $ApplyConfig)) {
+        $ghStatusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+        $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
+    }
 
     if ($Headless) {
         if (-not $hasExistingGitHubLogin) {
@@ -919,9 +922,6 @@ function Initialize-GitHubSetupAuthentication {
         Write-Host 'Using the authenticated GitHub CLI login.' -ForegroundColor Green
     }
     elseif ($hasExistingGitHubLogin) {
-        $existingGhUserProbe = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
-        $existingGhUser = (@($existingGhUserProbe.Output) -join [Environment]::NewLine).Trim()
-
         $ghMenuItems = @()
         if (-not [string]::IsNullOrWhiteSpace($existingGhUser)) {
             $ghMenuItems += "Use existing GitHub login: $existingGhUser"
