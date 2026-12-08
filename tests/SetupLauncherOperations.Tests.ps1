@@ -228,7 +228,7 @@ Describe 'GitHub launcher repositories' {
         $result.account | Should -BeNullOrEmpty
         $result.repositories.Count | Should -Be 0
         Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
-            $Arguments[0] -eq 'auth' -and $Arguments[1] -eq 'status'
+            $Arguments[0] -eq 'api' -and $Arguments[1] -eq 'user'
         }
     }
 
@@ -259,14 +259,37 @@ Describe 'GitHub launcher repositories' {
 
     It 'returns no account when the GitHub user cannot be read' {
         Mock Invoke-GitHubCliCapture {
-            param($Arguments)
-            if ($Arguments[0] -eq 'auth') {
-                return [pscustomobject]@{ Output = @('Logged in'); ExitCode = 0 }
-            }
             return [pscustomobject]@{ Output = @('token cannot read user'); ExitCode = 1 }
         }
 
         Get-GitHubLauncherAccount | Should -BeNullOrEmpty
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'api' -and $Arguments[1] -eq 'user'
+        }
+    }
+
+    It 'lists GitHub accounts without requesting token values' {
+        Mock Invoke-GitHubCliCapture {
+            [pscustomobject]@{ Output = @('octocat', 'hubot', 'mona_contoso', 'invalid-', 'bad--login', '_leading'); ExitCode = 1 }
+        }
+
+        @(Get-GitHubLauncherAccountList) | Should -Be @('octocat', 'hubot', 'mona_contoso')
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments -contains '--json' -and
+            $Arguments -contains 'hosts' -and
+            $Arguments -notcontains '--show-token'
+        }
+    }
+
+    It 'returns an empty GitHub account list when nobody is signed in' {
+        Mock Invoke-GitHubCliCapture {
+            [pscustomobject]@{
+                Output = @('You are not logged into any GitHub hosts. Run gh auth login to authenticate.')
+                ExitCode = 1
+            }
+        }
+
+        @(Get-GitHubLauncherAccountList) | Should -BeNullOrEmpty
     }
 }
 
@@ -298,6 +321,56 @@ Describe 'GitHub launcher sign-in' {
 
         { Connect-GitHubLauncherAccount } | Should -Throw '*GitHub authentication failed*'
     }
+
+    It 'switches to the selected existing GitHub account' {
+        $script:accountCalls = 0
+        Mock Get-GitHubLauncherAccount {
+            $script:accountCalls++
+            if ($script:accountCalls -eq 1) { return 'octocat' }
+            return 'hubot'
+        }
+        Mock Get-GitHubLauncherAccountList { @('octocat', 'hubot') }
+        Mock Select-FromMenu { 1 }
+        Mock Invoke-GitHubCliCapture { [pscustomobject]@{ Output = @(); ExitCode = 0 } }
+
+        Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'hubot'
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'auth' -and
+            $Arguments[1] -eq 'switch' -and
+            $Arguments -contains 'hubot'
+        }
+    }
+
+    It 'offers cached-account switching even when the current GitHub login is invalid' {
+        $script:githubAccountCalls = 0
+        Mock Get-GitHubLauncherAccountList { @('octocat', 'hubot') }
+        Mock Get-GitHubLauncherAccount {
+            $script:githubAccountCalls++
+            if ($script:githubAccountCalls -eq 1) { return '' }
+            return 'hubot'
+        }
+        Mock Select-FromMenu { 1 }
+        Mock Invoke-GitHubCliCapture { [pscustomobject]@{ Output = @(); ExitCode = 0 } }
+
+        Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'hubot'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'auth' -and
+            $Arguments[1] -eq 'switch' -and
+            $Arguments -contains 'hubot'
+        }
+    }
+
+    It 'starts sign-in when account switching has no cached accounts' {
+        Mock Get-GitHubLauncherAccountList { @() }
+        Mock Get-GitHubLauncherAccount { 'octocat' }
+        Mock Select-FromMenu { throw 'Unexpected account menu.' }
+        Mock Invoke-GitHubCliAuthenticationCommand { 0 }
+
+        Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'octocat'
+        Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 1 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+    }
 }
 
 Describe 'Azure DevOps launcher repositories' {
@@ -309,6 +382,52 @@ Describe 'Azure DevOps launcher repositories' {
             $ResourceUrl -eq '499b84ac-1321-427f-aa17-267ca6975798' -and
             $TenantId -eq 'example.com' -and
             $SilentOnly
+        }
+    }
+
+    It 'uses the selected cached Azure account for repository authentication' {
+        Mock Get-AuthToken {
+            if ($ListAccountsOnly) {
+                return @('first@example.com', 'selected@example.com')
+            }
+            return [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = $PreferredUsername }
+            }
+        }
+
+        $result = Get-AzDoLauncherAuthentication -TenantId 'example.com' -PreferredUsername 'selected@example.com'
+
+        $result.Account.Username | Should -Be 'selected@example.com'
+        Should -Invoke Get-AuthToken -Times 2 -Exactly -ParameterFilter {
+            $ListAccountsOnly -or
+            ($PreferredUsername -eq 'selected@example.com' -and $SilentOnly)
+        }
+    }
+
+    It 'reuses the selected Azure account without showing the account chooser' {
+        Mock Write-Section {}
+        Mock Write-Host {}
+        Mock Get-AuthToken {
+            if ($ListAccountsOnly) {
+                return @('first@example.com', 'selected@example.com')
+            }
+            return [pscustomobject]@{
+                AccessToken = 'example-token'
+                Account     = [pscustomobject]@{ Username = $PreferredUsername }
+                TenantId    = 'example.com'
+            }
+        }
+        Mock Invoke-WithErrorHandling { & $ScriptBlock }
+        Mock Select-FromMenu { throw 'The account chooser should not be shown.' }
+
+        $result = Initialize-AzDoAuthentication -TenantId 'example.com' -PreferredUsername 'selected@example.com'
+
+        $result.AuthResult.Account.Username | Should -Be 'selected@example.com'
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        Should -Invoke Get-AuthToken -Times 2 -Exactly -ParameterFilter {
+            $ListAccountsOnly -or
+            ($PreferredUsername -eq 'selected@example.com' -and -not $ListAccountsOnly)
         }
     }
 
@@ -429,6 +548,7 @@ Describe 'Azure DevOps launcher shared refs' {
         }
 
         $result = Get-AzDoLauncherRepositoryRefs `
+            -PreferredUsername 'selected@example.com' `
             -OrganizationName 'contoso' `
             -ProjectName 'Platform' `
             -SharedRepository 'ALM4Dataverse'
@@ -444,6 +564,9 @@ Describe 'Azure DevOps launcher shared refs' {
         $result.refs[2].version | Should -Be '1.2.0'
         $result.refs[2].isPrerelease | Should -BeFalse
         $result.refs[3].isPrerelease | Should -BeTrue
+        Should -Invoke Get-AzDoLauncherAuthentication -Times 1 -Exactly -ParameterFilter {
+            $PreferredUsername -eq 'selected@example.com'
+        }
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'Get' -and
             $Uri -eq 'https://dev.azure.com/contoso/Platform/_apis/git/repositories/shared-id/refs?$top=1000&api-version=7.1' -and

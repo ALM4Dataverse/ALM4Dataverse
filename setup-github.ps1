@@ -74,6 +74,8 @@
 .PARAMETER LauncherResultPath
     Required with launcher-only operations. Receives the operation result JSON; the file
     is separate from the browser setup handshake.
+.PARAMETER SwitchAccount
+    Offer existing GitHub CLI accounts before adding or selecting another account.
 .PARAMETER Dashboard
     PREVIEW: Authenticate, select an existing repository, and show its project dashboard.
     The dashboard can also be opened from the setup menu.
@@ -164,7 +166,10 @@ param(
     [string]$LauncherMode = 'Full',
 
     [Parameter()]
-    [string]$LauncherResultPath
+    [string]$LauncherResultPath,
+
+    [Parameter()]
+    [switch]$SwitchAccount
 )
 
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
@@ -643,7 +648,7 @@ if ($LauncherMode -eq 'SignIn') {
     $result = $null
     try {
         Write-Section -Message 'Sign in to GitHub'
-        $account = Connect-GitHubLauncherAccount
+        $account = Connect-GitHubLauncherAccount -SwitchAccount:$SwitchAccount
         $result = New-SetupLauncherOperationResult -Operation SignIn -Provider github -SignedIn:$true -Account $account
         Write-SetupLauncherOperationResult -Path $LauncherResultPath -Payload $result
         Register-SetupLauncherTerminalState -Finished -Result ([ordered]@{

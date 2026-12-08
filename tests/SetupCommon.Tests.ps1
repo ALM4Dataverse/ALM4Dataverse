@@ -686,6 +686,7 @@ Describe 'Setup authentication helpers' {
         $script:entraApplicationCache = @{}
         Remove-Variable -Name SetupPreferredUsername -Scope Script -ErrorAction SilentlyContinue
         Remove-Variable -Name MsalApp -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name SetupPreferredUsername -Scope Script -ErrorAction SilentlyContinue
     }
 
     It 'lists distinct nonblank cached usernames without acquiring a token' {
@@ -735,6 +736,17 @@ Describe 'Setup authentication helpers' {
 
         Get-AuthToken -ResourceUrl 'https://api.example.invalid/' | Out-Null
         $script:MsalApp.LastAccount.Username | Should -Be 'second@example.invalid'
+    }
+
+    It 'does not fall back to another cached Azure account when the selected account is absent' {
+        $script:SetupPreferredUsername = 'selected@example.invalid'
+        $script:MsalApp = New-SetupTestMsalApplication `
+            -Accounts @([pscustomobject]@{ Username = 'first@example.invalid' }) `
+            -AuthenticationResult ([pscustomobject]@{ ResultName = 'silent-result' })
+
+        Get-AuthToken -ResourceUrl 'https://api.example.invalid/' -SilentOnly | Should -BeNullOrEmpty
+
+        $script:MsalApp.LastAccount | Should -BeNullOrEmpty
     }
 
     It 'uses a device code when no browser can be launched' {

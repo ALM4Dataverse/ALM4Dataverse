@@ -155,16 +155,39 @@ function Get-GitHubLauncherAccount {
     [OutputType([string])]
     param()
 
-    $status = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
-    if ($status.ExitCode -ne 0) {
-        return ''
-    }
-
     $user = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
     if ($user.ExitCode -ne 0) {
         return ''
     }
     return (@($user.Output) -join [Environment]::NewLine).Trim()
+}
+
+function Get-GitHubLauncherAccountList {
+    # Returns authenticated GitHub.com logins without exposing tokens.
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param()
+
+    $result = Invoke-GitHubCliCapture -Arguments @(
+        'auth', 'status', '--hostname', 'github.com', '--json', 'hosts',
+        '--jq', '.hosts["github.com"] | map(.login) | .[]'
+    )
+    $accounts = [string[]]@(
+        $result.Output |
+            ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ -match '^[A-Za-z0-9](?:[A-Za-z0-9_]|-(?=[A-Za-z0-9])){0,38}$' } |
+            Select-Object -Unique
+    )
+    if ($accounts.Count -gt 0 -or $result.ExitCode -eq 0) {
+        return $accounts
+    }
+
+    $message = @($result.Output) -join [Environment]::NewLine
+    if ($message -match '(?i)not logged into any GitHub hosts|no authentication token found') {
+        return [string[]]@()
+    }
+
+    throw ("GitHub CLI could not list authenticated accounts. $message".Trim())
 }
 
 function Get-GitHubLauncherRepositories {
@@ -211,9 +234,52 @@ function Connect-GitHubLauncherAccount {
     # Signs in through GitHub CLI with the workflow scope needed by setup.
     [CmdletBinding()]
     [OutputType([string])]
-    param()
+    param([Parameter()][switch]$SwitchAccount)
 
-    $account = Get-GitHubLauncherAccount
+    if ($SwitchAccount) {
+        $accounts = @(Get-GitHubLauncherAccountList)
+        $account = ''
+        if ($accounts.Count -gt 0) {
+            $account = Get-GitHubLauncherAccount
+            $menuItems = @($accounts | ForEach-Object { "Use existing GitHub account: $_" })
+            $menuItems += 'Sign in with a different GitHub account'
+            $choice = Select-FromMenu `
+                -Title 'GitHub authentication' `
+                -Items $menuItems `
+                -PromptGuidanceLines @(
+                    'Choose an authenticated GitHub account or sign in with a different account.',
+                    'The selected account will be used to browse repositories and launch setup.'
+                )
+            if ($null -eq $choice) {
+                throw 'No GitHub account option was selected.'
+            }
+
+            if ($choice -lt $accounts.Count) {
+                $selectedAccount = $accounts[$choice]
+                if ($selectedAccount -ine $account) {
+                    $switchResult = Invoke-GitHubCliCapture -Arguments @(
+                        'auth', 'switch', '--hostname', 'github.com', '--user', $selectedAccount
+                    )
+                    if ($switchResult.ExitCode -ne 0) {
+                        $message = @($switchResult.Output) -join [Environment]::NewLine
+                        throw ("GitHub account switch failed. $message".Trim())
+                    }
+                }
+
+                $account = Get-GitHubLauncherAccount
+                if ($account -ine $selectedAccount) {
+                    throw 'GitHub CLI did not activate the selected account.'
+                }
+                return $account
+            }
+
+            $account = ''
+        }
+    }
+    else {
+        $account = Get-GitHubLauncherAccount
+    }
+
     if (-not [string]::IsNullOrWhiteSpace($account)) {
         return $account
     }
@@ -236,11 +302,25 @@ function Connect-GitHubLauncherAccount {
 function Get-AzDoLauncherAuthentication {
     # Returns cached Azure DevOps authentication without opening an interactive prompt.
     [CmdletBinding()]
-    param([Parameter()][string]$TenantId)
+    param(
+        [Parameter()][string]$TenantId,
+        [Parameter()][string]$PreferredUsername
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($PreferredUsername)) {
+        $cachedAccounts = @(Get-AuthToken `
+                -ResourceUrl '499b84ac-1321-427f-aa17-267ca6975798' `
+                -TenantId $TenantId `
+                -ListAccountsOnly)
+        if (-not ($cachedAccounts | Where-Object { $_ -ieq $PreferredUsername })) {
+            throw "The selected Azure account '$PreferredUsername' is no longer available. Switch accounts and try again."
+        }
+    }
 
     return Get-AuthToken `
         -ResourceUrl '499b84ac-1321-427f-aa17-267ca6975798' `
         -TenantId $TenantId `
+        -PreferredUsername $PreferredUsername `
         -SilentOnly
 }
 
@@ -257,9 +337,12 @@ function Get-AzDoLauncherRepositories {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'The operation returns a repository collection; the launcher contract names the operation ListRepositories.')]
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
-    param([Parameter()][string]$TenantId)
+    param(
+        [Parameter()][string]$TenantId,
+        [Parameter()][string]$PreferredUsername
+    )
 
-    $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+    $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId -PreferredUsername $PreferredUsername
     if (-not $authentication -or [string]::IsNullOrWhiteSpace([string]$authentication.AccessToken)) {
         return New-SetupLauncherOperationResult -Operation ListRepositories -Provider azdo -SignedIn:$false
     }
@@ -342,13 +425,16 @@ function Get-AzDoLauncherRepositoryRefs {
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][string]$TenantId,
+        [Parameter()][string]$PreferredUsername,
         [Parameter(Mandatory)][string]$OrganizationName,
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter(Mandatory)][string]$SharedRepository
     )
 
     try {
-        $authentication = Get-AzDoLauncherAuthentication -TenantId $TenantId
+        $authentication = Get-AzDoLauncherAuthentication `
+            -TenantId $TenantId `
+            -PreferredUsername $PreferredUsername
     }
     catch {
         return [ordered]@{
