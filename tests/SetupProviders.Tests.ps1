@@ -1026,6 +1026,14 @@ Describe 'GitHub API response handling' {
         } | Should -Throw '*repository Actions read permission*'
     }
 
+    It 'explains environment access when environment-scoped Actions reads are denied' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/environments/PROD/variables/AZURE_CLIENT_ID'
+        } | Should -Throw "*environment 'PROD'*access to that environment*"
+    }
+
     It 'throws for other CLI failures after restoring the caller error preference' {
         Mock gh { $global:LASTEXITCODE = 3; 'Request denied' }
         $previousPreference = $ErrorActionPreference

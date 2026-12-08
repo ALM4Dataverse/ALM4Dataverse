@@ -962,6 +962,27 @@ Describe 'Setup authentication reference resolution' {
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 
+    It 'caches an unavailable application when its Graph read is denied' {
+        Mock Get-AuthToken { [pscustomobject]@{ AccessToken = 'fake-token' } }
+        Mock Invoke-RestMethod {
+            throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+                'Forbidden',
+                [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden))
+        }
+        Mock Write-Warning {}
+
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'denied-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'denied-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+
+        Should -Invoke Get-AuthToken -Times 1 -Exactly
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*signed-in account lacks permission*'
+        }
+    }
+
     It 'caches Graph misses and rejects blank identifiers before authenticating' {
         Mock Get-AuthToken { [pscustomobject]@{ AccessToken = '' } }
         Mock Invoke-RestMethod { [pscustomobject]@{ value = @() } }
@@ -5009,6 +5030,7 @@ Describe 'Entra ID application validation and search' {
                 [bool]$HasUsableFederatedCredential = $true,
                 [bool]$IsReady = $true,
                 [bool]$CheckFailed = $false,
+                [bool]$PermissionDenied = $false,
                 [string]$CheckError = ''
             )
             [pscustomobject]@{
@@ -5025,6 +5047,7 @@ Describe 'Entra ID application validation and search' {
                 Issues                       = @($Issues)
                 IsReady                      = $IsReady
                 CheckFailed                  = $CheckFailed
+                PermissionDenied             = $PermissionDenied
                 CheckError                   = $CheckError
             }
         }
@@ -5035,6 +5058,7 @@ Describe 'Entra ID application validation and search' {
         $script:validationFederated = @()
         $script:validationServicePrincipals = @([pscustomobject]@{ id = 'sp-id'; appId = 'app-id' })
         $script:validationAppReadError = $false
+        $script:validationAppReadForbidden = $false
         $script:validationFederatedReadError = $false
         $script:validationSearchResponse = @()
         $script:validationSearchPermissionDenied = $false
@@ -5078,6 +5102,11 @@ Describe 'Entra ID application validation and search' {
         Mock Write-Warning {}
         Mock Invoke-RestMethod {
             if ($Uri -like '*passwordCredentials*') {
+                if ($script:validationAppReadForbidden) {
+                    throw [Microsoft.PowerShell.Commands.HttpResponseException]::new(
+                        'Forbidden',
+                        [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::Forbidden))
+                }
                 if ($script:validationAppReadError) { throw 'Application read denied' }
                 return [pscustomobject]@{ value = @($script:validationApplication) }
             }
@@ -5262,8 +5291,17 @@ Describe 'Entra ID application validation and search' {
         $script:validationAppReadError = $true
         $result = Test-EntraIdApplicationRegistration -ApplicationId 'app-id' -TenantId 'validation.example.invalid'
         $result.CheckFailed | Should -BeTrue
+        $result.PermissionDenied | Should -BeFalse
         $result.CheckError | Should -Match 'Could not read the application'
         $result.AllowedAuthTypes.Count | Should -Be 0
+    }
+
+    It 'classifies a forbidden application read as a permission denial' {
+        $script:validationAppReadForbidden = $true
+        $result = Test-EntraIdApplicationRegistration -ApplicationId 'app-id' -TenantId 'validation.example.invalid'
+        $result.CheckFailed | Should -BeTrue
+        $result.PermissionDenied | Should -BeTrue
+        $result.CheckError | Should -Match 'Could not read the application'
     }
 
     It 'keeps WIF available when federated credentials cannot be read' {
@@ -5485,13 +5523,20 @@ Describe 'Entra ID application validation and search' {
         $result.AuthType | Should -Be 'WIF'
         Should -Invoke Select-FromMenu -Times 2 -Exactly
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
-            ($PromptGuidanceLines -join ' ') -match 'Graph unavailable'
+            ($PromptGuidanceLines -join ' ') -match 'Graph unavailable' -and
+            ($PromptGuidanceLines -join ' ') -match 'temporary Microsoft Graph or connectivity issue' -and
+            ($PromptGuidanceLines -join ' ') -notmatch 'permission to read'
         }
     }
 
     It 'offers a return to credential selection when application checks cannot complete' {
         Mock Test-EntraIdApplicationRegistration {
-            $validation = Get-EntraValidationFixture -AllowedAuthTypes @() -CheckFailed $true -CheckError '403 Forbidden' -IsReady $false
+            $validation = Get-EntraValidationFixture `
+                -AllowedAuthTypes @() `
+                -CheckFailed $true `
+                -PermissionDenied $true `
+                -CheckError '403 Forbidden' `
+                -IsReady $false
             $validation.HasServicePrincipal = $null
             return $validation
         }
@@ -5506,7 +5551,8 @@ Describe 'Entra ID application validation and search' {
         $result.BackRequested | Should -BeTrue
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
             $Items -contains 'Go back to credential selection' -and
-            ($PromptGuidanceLines -join ' ') -match '403 Forbidden'
+            ($PromptGuidanceLines -join ' ') -match '403 Forbidden' -and
+            ($PromptGuidanceLines -join ' ') -match 'Access to one or more Entra application details was denied'
         }
         Should -Invoke Read-SecretText -Times 0 -Exactly
     }

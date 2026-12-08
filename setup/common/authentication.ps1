@@ -733,6 +733,12 @@ function Resolve-EntraIdApplicationByAppId {
         return $application
     }
     catch {
+        if (Test-EntraIdPermissionDenied -ErrorRecord $_) {
+            Write-Warning "Could not read App Registration '$ApplicationId' from Entra ID because the signed-in account lacks permission. Existing credentials can still be reused, but application details could not be verified."
+            $script:entraApplicationCache[$cacheKey] = $null
+            return $null
+        }
+
         Write-Warning "Failed to resolve App Registration '$ApplicationId' from Entra ID: $($_.Exception.Message)"
         $script:entraApplicationCache[$cacheKey] = $null
         return $null
@@ -1132,7 +1138,7 @@ function Test-EntraIdApplicationRegistration {
         ApplicationObjectId, DisplayName, Exists, HasServicePrincipal,
         HasDataversePermission, HasClientSecret, HasUsableClientSecret,
         HasFederatedCredential, HasUsableFederatedCredential, AllowedAuthTypes,
-        Issues, IsReady, CheckFailed and CheckError.
+        Issues, IsReady, CheckFailed, CheckError and PermissionDenied.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1162,6 +1168,7 @@ function Test-EntraIdApplicationRegistration {
         IsReady                       = $false
         CheckFailed                   = $false
         CheckError                    = $null
+        PermissionDenied              = $false
     }
 
     if ([string]::IsNullOrWhiteSpace($ApplicationId) -or [string]::IsNullOrWhiteSpace($TenantId)) {
@@ -1179,6 +1186,7 @@ function Test-EntraIdApplicationRegistration {
     }
     catch {
         $result.CheckFailed = $true
+        $result.PermissionDenied = Test-EntraIdPermissionDenied -ErrorRecord $_
         $result.CheckError = "Could not authenticate to validate the application: $($_.Exception.Message)"
         return $result
     }
@@ -1192,6 +1200,7 @@ function Test-EntraIdApplicationRegistration {
     }
     catch {
         $result.CheckFailed = $true
+        $result.PermissionDenied = Test-EntraIdPermissionDenied -ErrorRecord $_
         $result.CheckError = "Could not read the application: $($_.Exception.Message)"
         return $result
     }
@@ -1246,6 +1255,9 @@ function Test-EntraIdApplicationRegistration {
         }
     }
     catch {
+        if (Test-EntraIdPermissionDenied -ErrorRecord $_) {
+            $result.PermissionDenied = $true
+        }
         $checkErrors.Add("Could not verify the enterprise application: $($_.Exception.Message)")
         $issues.Add('The enterprise application (service principal) could not be verified.')
     }
@@ -1356,6 +1368,9 @@ function Test-EntraIdApplicationRegistration {
         }
     }
     catch {
+        if (Test-EntraIdPermissionDenied -ErrorRecord $_) {
+            $result.PermissionDenied = $true
+        }
         $checkErrors.Add("Could not read federated identity credentials: $($_.Exception.Message)")
         $issues.Add('Federated identity credentials could not be verified.')
     }
@@ -1725,7 +1740,12 @@ function Read-SetupEntraIdApplicationCredential {
         }
         if ($validation.CheckFailed) {
             Write-Warning "Entra ID checks could not be completed for '$effectiveApplicationId'. You can continue with the supplied details or go back to credential selection."
-            $details += 'Without permission to read this app registration, setup cannot verify its permissions or credentials.'
+            if ($validation.PermissionDenied) {
+                $details += 'Access to one or more Entra application details was denied. Setup cannot verify all permissions or credentials; ask an Entra administrator to grant the required read access.'
+            }
+            else {
+                $details += 'This may be a temporary Microsoft Graph or connectivity issue. Resolve it and choose Recheck application setup to try again.'
+            }
         }
         if (-not [string]::IsNullOrWhiteSpace([string]$validation.DisplayName)) {
             $details += "Application: $($validation.DisplayName) ($effectiveApplicationId)"
