@@ -1105,7 +1105,7 @@ Describe 'GitHub setup authentication and application repository context' {
         $result.GitHubUserId | Should -Be 42
         $script:authenticationGhCalls.Count | Should -Be 3
         Should -Invoke Select-FromMenu -Times 1 -Exactly
-        ($script:authenticationGhCalls | Where-Object { $_[0] -eq 'auth' -and $_[1] -eq 'status' }).Count | Should -Be 0
+        @($script:authenticationGhCalls | Where-Object { $_[0] -eq 'auth' -and $_[1] -eq 'status' }).Count | Should -Be 0
     }
 
     It 'captures an unauthenticated GitHub CLI status without terminating under strict errors' {
@@ -1144,11 +1144,41 @@ Describe 'GitHub setup authentication and application repository context' {
         $result.GitHubUserId | Should -BeNullOrEmpty
     }
 
+    It 'continues interactive apply-config when an authenticated token cannot read the user profile' {
+        $script:authenticationGhCalls = @()
+        Mock gh {
+            $script:authenticationGhCalls += ,@($args)
+            if ($args[0] -eq 'auth' -and $args[1] -eq 'status') {
+                $global:LASTEXITCODE = 0
+                return 'Logged in to github.com.'
+            }
+            if ($args[0] -eq 'api' -and $args[-1] -in @('.login', '.id')) {
+                $global:LASTEXITCODE = 1
+                return 'Resource not accessible by integration'
+            }
+
+            throw 'Unexpected GitHub CLI command.'
+        }
+        Mock Select-FromMenu { 0 }
+
+        $result = Initialize-GitHubSetupAuthentication -ApplyConfig
+
+        $result.GitHubUser | Should -BeNullOrEmpty
+        $result.GitHubUserId | Should -BeNullOrEmpty
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+        @($script:authenticationGhCalls | Where-Object { $_[0] -eq 'auth' -and $_[1] -in @('login', 'logout') }).Count |
+            Should -Be 0
+    }
+
     It 'opens browser authentication when the GitHub CLI has no existing login' {
         $script:authenticationGhCalls = @()
         $script:loginProfileCalls = 0
         Mock gh {
             $script:authenticationGhCalls += ,@($args)
+            if ($args[0] -eq 'auth' -and $args[1] -eq 'status') {
+                $global:LASTEXITCODE = 1
+                return 'Not logged in.'
+            }
             if ($args[0] -eq 'auth' -and $args[1] -eq 'login') {
                 $global:LASTEXITCODE = 0
                 return
@@ -1175,7 +1205,7 @@ Describe 'GitHub setup authentication and application repository context' {
 
         $result.GitHubUser | Should -Be 'example-user'
         $result.GitHubUserId | Should -Be 42
-        $script:authenticationGhCalls.Count | Should -Be 4
+        $script:authenticationGhCalls.Count | Should -Be 5
         Should -Invoke Select-FromMenu -Times 0 -Exactly
         $loginCall = $script:authenticationGhCalls |
             Where-Object { $_[0] -eq 'auth' -and $_[1] -eq 'login' } |
@@ -1208,22 +1238,68 @@ Describe 'GitHub setup authentication and application repository context' {
 
     It 'uses the active account scopes when the GitHub CLI has multiple logins' {
         Mock gh {
-            $global:LASTEXITCODE = 0
+            $global:LASTEXITCODE = 1
             @(
                 'github.com'
-                '  - Logged in to github.com account other-user (keyring)'
+                '  X Logged in to github.com account other-user (keyring)'
                 '  - Active account: false'
-                "  - Token scopes: 'gist', 'repo'"
+                "  - Token scopes: 'gist', 'repo', 'workflow'"
                 '  - Logged in to github.com account example-owner (keyring)'
                 '  - Active account: true'
-                "  - Token scopes: 'gist', 'repo', 'workflow'"
+                "  - Token scopes: 'gist', 'repo'"
             )
         }
 
         $state = Get-GitHubCliScopeState
 
         $state.Known | Should -BeTrue
-        $state.Scopes | Should -Contain 'workflow'
+        $state.Scopes | Should -Contain 'repo'
+        $state.Scopes | Should -Not -Contain 'workflow'
+    }
+
+    It 'refreshes workflow scope from the active account when an inactive cached login is invalid' {
+        $savedGhToken = $env:GH_TOKEN
+        $savedGhEnterpriseToken = $env:GH_ENTERPRISE_TOKEN
+        $env:GH_TOKEN = $null
+        $env:GH_ENTERPRISE_TOKEN = $null
+        try {
+            $script:scopeStatusChecks = 0
+            Mock gh {
+                if ($args[0] -eq 'auth' -and $args[1] -eq 'status') {
+                    $script:scopeStatusChecks++
+                    $global:LASTEXITCODE = 1
+                    $activeScopes = if ($script:scopeStatusChecks -eq 1) {
+                        "'gist', 'repo'"
+                    }
+                    else {
+                        "'gist', 'repo', 'workflow'"
+                    }
+                    return @(
+                        'github.com'
+                        '  - Logged in to github.com account expired-user (keyring)'
+                        '  - Active account: false'
+                        "  - Token scopes: 'gist', 'repo', 'workflow'"
+                        '  - Logged in to github.com account example-owner (keyring)'
+                        '  - Active account: true'
+                        "  - Token scopes: $activeScopes"
+                    )
+                }
+
+                throw 'Unexpected GitHub CLI command.'
+            }
+            Mock Invoke-GitHubCliAuthenticationCommand { 0 }
+
+            Initialize-GitHubCliWorkflowScope
+
+            Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 1 -Exactly -ParameterFilter {
+                ($Arguments -join ' ') -match 'auth refresh --hostname github\.com --scopes workflow'
+            }
+            $script:scopeStatusChecks | Should -Be 2
+        }
+        finally {
+            $env:GH_TOKEN = $savedGhToken
+            $env:GH_ENTERPRISE_TOKEN = $savedGhEnterpriseToken
+        }
     }
 
     It 'adds the workflow scope to an existing OAuth login' {

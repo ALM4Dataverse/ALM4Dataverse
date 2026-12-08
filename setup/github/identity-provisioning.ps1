@@ -794,17 +794,15 @@ function Get-GitHubCliScopeState {
     param()
 
     $statusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
-    if ($statusProbe.ExitCode -ne 0) {
-        return [pscustomobject]@{ Known = $false; Scopes = @() }
-    }
-
     $scopeValue = ''
     $firstReportedScopeValue = ''
     $inActiveAccount = $false
+    $activeAccountStatusReported = $false
     foreach ($line in $statusProbe.Output) {
         $cleanLine = [regex]::Replace([string]$line, '\x1b\[[0-9;?]*[ -/]*[@-~]', '')
         $activeMatch = [regex]::Match($cleanLine, 'Active account:\s*(true|false)')
         if ($activeMatch.Success) {
+            $activeAccountStatusReported = $true
             $inActiveAccount = $activeMatch.Groups[1].Value -eq 'true'
             continue
         }
@@ -819,7 +817,7 @@ function Get-GitHubCliScopeState {
             $scopeValue = $scopeMatch.Groups[1].Value.Trim()
         }
     }
-    if ([string]::IsNullOrWhiteSpace($scopeValue)) {
+    if ([string]::IsNullOrWhiteSpace($scopeValue) -and -not $activeAccountStatusReported) {
         $scopeValue = $firstReportedScopeValue
     }
 
@@ -912,11 +910,12 @@ function Initialize-GitHubSetupAuthentication {
     }
     $hasExistingGitHubLogin = -not [string]::IsNullOrWhiteSpace($existingGhUser)
 
+    if (-not $hasExistingGitHubLogin -and ($Headless -or $ApplyConfig)) {
+        $ghStatusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
+        $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
+    }
+
     if ($Headless) {
-        if (-not $hasExistingGitHubLogin) {
-            $ghStatusProbe = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
-            $hasExistingGitHubLogin = ($ghStatusProbe.ExitCode -eq 0)
-        }
         if (-not $hasExistingGitHubLogin) {
             throw 'Headless apply requires the GitHub CLI to be authenticated, for example through a GH_TOKEN environment variable.'
         }
