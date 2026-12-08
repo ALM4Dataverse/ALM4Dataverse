@@ -1099,6 +1099,7 @@ function Invoke-AzDoBranchAwareSetup {
                 $warnings -join ' '
             }
             Action = {
+                $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
                 $ownershipStep = [pscustomobject]@{
                     Name = 'Configuration ownership'
                     IsComplete = $true
@@ -1117,7 +1118,7 @@ function Invoke-AzDoBranchAwareSetup {
                     IsComplete = $true
                     IsOptional = $true
                     Summary = {
-                        Get-SetupRunnerConfigurationSummary -Configuration $wizardState.RunnerConfiguration
+                        & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
                     }.GetNewClosure()
                     Action = {
                         $wizardState.RunnerConfiguration = Invoke-SetupRunnerConfigurationEditor `
