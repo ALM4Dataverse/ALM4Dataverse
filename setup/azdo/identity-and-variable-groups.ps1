@@ -259,8 +259,15 @@ function Get-PowerPlatformSCCredential {
         }
     }
     catch {
-        if (-not (Test-SetupResourceNotFound -ErrorRecord $_)) { throw }
-        Write-Verbose 'No service connection was found; continuing credential selection.'
+        if (Test-SetupResourceNotFound -ErrorRecord $_) {
+            Write-Verbose 'No service connection was found; continuing credential selection.'
+        }
+        elseif (Test-SetupPermissionDenied -ErrorRecord $_) {
+            Write-Warning "Could not inspect service connection '$EnvironmentName' with the current Azure DevOps permissions. Existing credentials already supplied to setup remain available; otherwise choose manual credentials or request service-connection read access."
+        }
+        else {
+            throw
+        }
     }
 
     if (-not $ExistingCredential -and $existingEndpoint -and -not [string]::IsNullOrWhiteSpace($existingScAppId)) {
@@ -591,13 +598,14 @@ function Get-PowerPlatformSCCredential {
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
         elseif ($action.Type -eq 'ManualWithInstructions') {
@@ -613,13 +621,14 @@ function Get-PowerPlatformSCCredential {
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
         elseif ($action.Type -eq 'Search') {
@@ -643,13 +652,14 @@ function Get-PowerPlatformSCCredential {
                 -PromptGuidanceDocRelativePath 'docs/config/azdo-environment-service-connection.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
     }

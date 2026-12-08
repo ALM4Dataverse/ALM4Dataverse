@@ -157,7 +157,61 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             [string]::IsNullOrWhiteSpace($ApplicationId) -and
             $ProviderName -eq $(if ($Provider -eq 'GitHub') { 'GitHub' } else { 'AzureDevOps' })
         }
-        Should -Invoke Initialize-EntraIdServicePrincipal -Times 1 -Exactly -ParameterFilter { $CreateIfMissing -eq $true }
+        Should -Invoke Initialize-EntraIdServicePrincipal -Times 0 -Exactly
+    }
+
+    It 'returns to credential selection when application validation is backed out' {
+        $script:credentialAnswers.Enqueue(1)
+        $script:credentialAnswers.Enqueue(1)
+        $script:credentialReadAttempt = 0
+        Mock Read-SetupEntraIdApplicationCredential {
+            $script:credentialReadAttempt++
+            if ($script:credentialReadAttempt -eq 1) {
+                return [pscustomobject]@{ BackRequested = $true }
+            }
+            return $script:validatedCredential
+        }
+
+        $result = & $CredentialHelper @script:credentialParameters
+
+        $result | Should -Be $script:validatedCredential
+        Should -Invoke Read-SetupEntraIdApplicationCredential -Times 2 -Exactly
+        Should -Invoke Select-FromMenu -Times 2 -Exactly
+        Should -Invoke Initialize-EntraIdServicePrincipal -Times 0 -Exactly
+    }
+
+    It 'continues with supplied credentials when Entra checks cannot read the app' {
+        $script:validatedCredential.Validation = [pscustomobject]@{
+            CheckFailed          = $true
+            CheckError           = 'Could not read the application: 403 Forbidden'
+            HasServicePrincipal = $null
+        }
+        $script:credentialAnswers.Enqueue(1)
+        Mock Write-Warning {}
+
+        $result = & $CredentialHelper @script:credentialParameters
+
+        $result | Should -Be $script:validatedCredential
+        Should -Invoke Initialize-EntraIdServicePrincipal -Times 0 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Could not verify the enterprise application*'
+        }
+    }
+
+    It 'reuses a supplied AzDO service connection when endpoint inspection is denied' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:environmentCredential.IsExistingServiceConnection = $true
+        $script:credentialParameters.ExistingCredential = $script:environmentCredential
+        $script:credentialAnswers.Enqueue(0)
+        Mock Get-VSTeamServiceEndpoint { throw '403 Forbidden' }
+        Mock Write-Warning {}
+
+        $result = & $CredentialHelper @script:credentialParameters
+
+        $result.ApplicationId | Should -Be $script:environmentCredential.ApplicationId
+        $result.IsExistingServiceConnection | Should -BeTrue
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Existing credentials already supplied to setup remain available*'
+        }
     }
 
     It 'guides manual application creation and validates the resulting ID' {
@@ -167,7 +221,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Should -Invoke Read-SetupEntraIdApplicationCredential -Times 1 -Exactly -ParameterFilter {
             [bool]$ShowCreationInstructions
         }
-        Should -Invoke Initialize-EntraIdServicePrincipal -Times 1 -Exactly
+        Should -Invoke Initialize-EntraIdServicePrincipal -Times 0 -Exactly
     }
 
     It 'searches for an existing application and validates the selection' {
@@ -179,7 +233,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Should -Invoke Read-SetupEntraIdApplicationCredential -Times 1 -Exactly -ParameterFilter {
             $ApplicationId -eq 'searched-app'
         }
-        Should -Invoke Initialize-EntraIdServicePrincipal -Times 1 -Exactly
+        Should -Invoke Initialize-EntraIdServicePrincipal -Times 0 -Exactly
     }
 
     It 'returns to the credential menu when search is cancelled' {
@@ -305,6 +359,104 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Should -Invoke Initialize-DataverseServiceAccountUser -Times 2 -Exactly
         if ($AuthType -eq 'WIF') { Should -Invoke Add-EntraIdFederatedCredential -Times 2 -Exactly }
         else { Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly }
+    }
+
+    It 'continues when a created WIF endpoint has no issuer or subject' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:environmentCredential.AuthType = 'WIF'
+        $script:environmentCredential.ApplicationObjectId = 'object-id'
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+        }
+
+        Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+        Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+        Mock Initialize-AzDoPipelinePermission {}
+        Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Write-Warning {}
+
+        Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -ExportPipeline ([pscustomobject]@{ id = 1 }) -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 })
+
+        Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*does not expose WIF issuer/subject properties*'
+        }
+    }
+
+    It 'warns and continues when GitHub WIF app metadata cannot be read during apply' -Skip:($Provider -ne 'GitHub') {
+        $script:environmentCredential.ApplicationObjectId = $null
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+        }
+        Mock Resolve-EntraIdApplicationByAppId { $null }
+        Mock Write-Warning {}
+        Mock Initialize-GitHubEnvironment {}
+        Mock Set-GitHubEnvironmentVariable {}
+        Mock Set-GitHubEnvironmentSecret {}
+        Mock Set-GitHubPrefixedEnvironmentCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Add-EntraIdFederatedCredential {}
+
+        Set-GitHubEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -TenantId example.com `
+            -RepoOwner owner `
+            -RepoName repo `
+            -RepoFullName owner/repo `
+            -RepoOwnerId 1 `
+            -RepoId 2 `
+            -UseImmutableWifSubject $true
+
+        Should -Invoke Resolve-EntraIdApplicationByAppId -Times 1 -Exactly
+        Should -Invoke Add-EntraIdFederatedCredential -Times 0 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*The GitHub federated credential was not added*'
+        }
+    }
+
+    It 'warns when an existing AzDO endpoint cannot be read for pipeline authorization' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:environmentCredential.IsExistingServiceConnection = $true
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+        }
+        Mock Get-VSTeamServiceEndpoint { throw '403 Forbidden' }
+        Mock Write-Warning {}
+        Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+        Mock Initialize-AzDoPipelinePermission {}
+        Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -DeployPipeline ([pscustomobject]@{ id = 2 }) `
+            -AnalysisPipeline ([pscustomobject]@{ id = 3 })
+
+        Should -Invoke Initialize-AzDoPipelinePermission -Times 0 -Exactly -ParameterFilter {
+            $ResourceType -eq 'endpoint'
+        }
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Could not read existing service connection*' -and
+            $Message -like '*authorize pipelines to use it*'
+        }
     }
 
     Context 'Dataverse users and role assignments' {
@@ -1069,5 +1221,29 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $result.Credentials.ApplicationId | Should -Be app-id
         $result.Credentials.AuthType | Should -Be $AuthType
         $result.ServiceAccountUPN | Should -Be service@example.com
+    }
+
+    It 'retains existing AzDO endpoint credentials when Entra app metadata is unreadable' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+        Mock Resolve-EntraIdApplicationByAppId { $null }
+        Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
+        Mock Get-VSTeamServiceEndpoint {
+            [pscustomobject]@{
+                name = 'TEST'
+                url = 'https://TEST.example.com/'
+                authorization = [pscustomobject]@{
+                    scheme = 'WorkloadIdentityFederation'
+                    parameters = [pscustomobject]@{ applicationId = 'app-id'; tenantId = 'example.com' }
+                }
+            }
+        }
+
+        $result = Get-AzDoExistingEnvironmentState -ProjectName project -EnvironmentName TEST -TenantId example.com
+
+        $result.Credentials.ApplicationId | Should -Be 'app-id'
+        $result.Credentials.ApplicationObjectId | Should -BeNullOrEmpty
+        $result.Credentials.Name | Should -Be 'Existing-TEST'
+        $result.Credentials.IsExistingServiceConnection | Should -BeTrue
+        $result.Credentials.AuthType | Should -Be 'WIF'
     }
 }

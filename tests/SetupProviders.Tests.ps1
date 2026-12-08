@@ -406,6 +406,36 @@ Describe 'Azure DevOps lookup failure handling' {
         Should -Invoke Select-FromMenu -Times 0 -Exactly
     }
 
+    It 'reuses a readable service connection when Graph token acquisition requires admin consent' {
+        $script:ALM4DataverseRef = 'stable'
+        Mock Get-VSTeamServiceEndpoint {
+            [pscustomobject]@{
+                name = 'TEST'
+                authorization = [pscustomobject]@{
+                    scheme = 'WorkloadIdentityFederation'
+                    parameters = [pscustomobject]@{
+                        applicationId = 'application-client'
+                        tenantId = 'tenant.example.invalid'
+                    }
+                }
+            }
+        }
+        Mock Get-AuthToken {
+            throw 'AADSTS65001: The user or administrator has not consented to use the application.'
+        }
+        Mock Select-FromMenu { 0 }
+
+        $result = Get-PowerPlatformSCCredential `
+            -ProjectName project `
+            -EnvironmentName TEST `
+            -TenantId 'tenant.example.invalid'
+
+        $result.ApplicationId | Should -Be 'application-client'
+        $result.IsExistingServiceConnection | Should -BeTrue
+        $result.AuthType | Should -Be 'WIF'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+    }
+
     It 'does not create a variable group after an unclassified lookup failure' {
         Mock Invoke-VSTeamRequest { throw 'Variable group lookup denied' } -ParameterFilter {
             $Area -eq 'distributedtask' -and $Resource -eq 'variablegroups'
@@ -1016,6 +1046,38 @@ Describe 'GitHub API response handling' {
         Mock gh { $global:LASTEXITCODE = 1; 'HTTP 404: Not Found' }
         Invoke-GhApi -Endpoint 'repos/example/repository/missing' -AllowNotFound |
             Should -BeNullOrEmpty
+    }
+
+    It 'explains the required permission when Actions configuration reads are denied' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/actions/variables/AZURE_CLIENT_ID'
+        } | Should -Throw '*Variables: read*'
+    }
+
+    It 'recommends secret read permission for repository-scoped Actions secrets' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/actions/secrets/AZURE_CLIENT_SECRET'
+        } | Should -Throw '*Secrets: read*'
+    }
+
+    It 'explains environment access when environment-scoped Actions reads are denied' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/environments/PROD/variables/AZURE_CLIENT_ID'
+        } | Should -Throw "*environment 'PROD'*Environments: read*access to that environment*"
+    }
+
+    It 'recommends environment read permission for environment-scoped Actions secrets' {
+        Mock gh { $global:LASTEXITCODE = 1; 'HTTP 403: Resource not accessible by integration' }
+
+        {
+            Invoke-GhApi -Endpoint 'repos/example/repository/environments/PROD/secrets/AZURE_CLIENT_SECRET'
+        } | Should -Throw "*environment 'PROD'*Environments: read*access to that environment*"
     }
 
     It 'throws for other CLI failures after restoring the caller error preference' {
@@ -2324,6 +2386,10 @@ Describe 'GitHub Dataverse runtime value storage' {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Credentials)
         }
+        function Resolve-EntraIdApplicationByAppId {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+            param($ApplicationId, $TenantId)
+        }
         function Test-GitHubActionSecretExistence {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             param($Owner, $Repo, $EnvironmentName, $SecretName)
@@ -2376,6 +2442,7 @@ Describe 'GitHub Dataverse runtime value storage' {
         Mock Set-GitHubRepoVariable {}
         Mock Set-GitHubPrefixedEnvironmentCredential {}
         Mock Invoke-GhApi {}
+        Mock Resolve-EntraIdApplicationByAppId { $null }
         Mock Initialize-DataverseApplicationUser {}
         Mock Initialize-DataverseServiceAccountUser {}
     }
@@ -3386,6 +3453,45 @@ Describe 'Azure DevOps pipeline and endpoint reconciliation' {
     It 'rejects secret authentication without a secret before creating an endpoint' {
         { Initialize-AzDoServiceEndpoint -ProjectName project -ServiceEndpointName TEST -EnvironmentUrl https://test.example.com -ApplicationId app-id -TenantId example.com -AuthType Secret } | Should -Throw '*ClientSecret is required*'
         Should -Invoke Add-VSTeamServiceEndpoint -Times 0 -Exactly
+    }
+
+    It 'does not create an endpoint when existing connections cannot be read' {
+        Mock Get-VSTeamServiceEndpoint { throw '403 Forbidden' }
+
+        {
+            Initialize-AzDoServiceEndpoint `
+                -ProjectName project `
+                -ServiceEndpointName TEST `
+                -EnvironmentUrl https://test.example.com `
+                -ApplicationId app-id `
+                -TenantId example.com `
+                -AuthType WIF
+        } | Should -Throw '*Cannot inspect service connection*Grant service-connection read access*'
+
+        Should -Invoke Add-VSTeamServiceEndpoint -Times 0 -Exactly
+    }
+
+    It 'warns when a created WIF endpoint cannot be read back' {
+        $script:endpointLookupCount = 0
+        Mock Get-VSTeamServiceEndpoint {
+            $script:endpointLookupCount++
+            if ($script:endpointLookupCount -gt 1) { throw '403 Forbidden' }
+            return @()
+        }
+        Mock Write-Warning {}
+
+        $result = Initialize-AzDoServiceEndpoint `
+            -ProjectName project `
+            -ServiceEndpointName TEST `
+            -EnvironmentUrl https://test.example.com `
+            -ApplicationId app-id `
+            -TenantId example.com `
+            -AuthType WIF
+
+        $result.id | Should -Be 8
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*could not read back its WIF details*'
+        }
     }
 
     It 'creates or reuses deployment environments and grants only missing pipeline permissions' -ForEach @(

@@ -764,8 +764,23 @@ function Initialize-AzDoServiceEndpoint {
 
     Write-Host "Ensuring Service Endpoint '$ServiceEndpointName'..." -ForegroundColor DarkGray
 
-    # Get-VSTeamServiceEndpoint does not support -Name, so we filter client-side
-    $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction SilentlyContinue)
+    # Get-VSTeamServiceEndpoint does not support -Name, so we filter client-side.
+    # Do not treat a permission failure as an absent endpoint and create a duplicate.
+    $endpoints = @()
+    try {
+        $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
+    }
+    catch {
+        if (Test-SetupResourceNotFound -ErrorRecord $_) {
+            Write-Verbose "No service connection was found while checking '$ServiceEndpointName'."
+        }
+        elseif (Test-SetupPermissionDenied -ErrorRecord $_) {
+            throw "Cannot inspect service connection '$ServiceEndpointName' in Azure DevOps. Grant service-connection read access before creating or updating it. $($_.Exception.Message)"
+        }
+        else {
+            throw
+        }
+    }
     $existing = $endpoints | Where-Object { $_.name -eq $ServiceEndpointName } | Select-Object -First 1
 
     if ($existing) {
@@ -844,7 +859,25 @@ function Initialize-AzDoServiceEndpoint {
         Write-Host "Service Endpoint '$ServiceEndpointName' created successfully."
         Start-Sleep -Seconds 5 # Wait a bit for SE to be fully available
         # Re-fetch to ensure we have all properties including WIF issuer/subject assigned by Azure DevOps
-        $fetched = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction SilentlyContinue) | Where-Object { $_.name -eq $ServiceEndpointName } | Select-Object -First 1
+        $fetched = $null
+        try {
+            $fetched = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop) |
+                Where-Object { $_.name -eq $ServiceEndpointName } |
+                Select-Object -First 1
+        }
+        catch {
+            if (Test-SetupPermissionDenied -ErrorRecord $_) {
+                if ($AuthType -eq 'WIF') {
+                    Write-Warning "Created service connection '$ServiceEndpointName', but could not read back its WIF details. Add the federated credential in Entra ID manually if setup cannot retrieve the issuer and subject."
+                }
+                else {
+                    Write-Warning "Created service connection '$ServiceEndpointName', but could not read it back. Confirm it is available in Azure DevOps."
+                }
+            }
+            elseif (-not (Test-SetupResourceNotFound -ErrorRecord $_)) {
+                throw
+            }
+        }
         if ($fetched) { return $fetched }
         return $response
     }

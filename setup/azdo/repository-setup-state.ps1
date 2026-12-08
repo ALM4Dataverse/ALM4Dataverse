@@ -757,11 +757,19 @@ function Get-AzDoExistingEnvironmentState {
     $serviceAccountUPN = Get-AzDoExistingEnvironmentServiceAccountUPN -ProjectName $ProjectName -EnvironmentName $EnvironmentName
     $endpoint = $null
     try {
-        $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction SilentlyContinue)
+        $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
         $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
     }
     catch {
-        $endpoint = $null
+        if (Test-SetupResourceNotFound -ErrorRecord $_) {
+            Write-Verbose "No service connection was found for '$EnvironmentName'."
+        }
+        elseif (Test-SetupPermissionDenied -ErrorRecord $_) {
+            Write-Warning "Could not inspect service connection '$EnvironmentName' with the current Azure DevOps permissions. Existing connection credentials cannot be preselected; request service-connection read access or enter credentials manually."
+        }
+        else {
+            throw
+        }
     }
 
     $credentials = $null

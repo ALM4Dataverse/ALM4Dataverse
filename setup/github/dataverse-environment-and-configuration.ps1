@@ -836,21 +836,34 @@ function Set-GitHubEnvironmentConfiguration {
         @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0
     )
 
-    if ($creds.AuthType -eq 'WIF' -and $creds.ApplicationObjectId) {
-        $credName = ConvertTo-UrlSafeName -Name "gha-$RepoName-env-$($EnvironmentConfiguration.ShortName)"
-        $wifSubject = New-GitHubEnvironmentWifSubject `
-            -RepoOwner $RepoOwner `
-            -RepoName $RepoName `
-            -RepoFullName $RepoFullName `
-            -RepoOwnerId $RepoOwnerId `
-            -RepoId $RepoId `
-            -EnvironmentName $EnvironmentConfiguration.ShortName `
-            -UseImmutableSubject $UseImmutableWifSubject
-        [void](Add-EntraIdFederatedCredential `
-            -ApplicationObjectId $creds.ApplicationObjectId `
-            -TenantId $TenantId `
-            -Subject $wifSubject `
-            -CredentialName $credName)
+    if ($creds.AuthType -eq 'WIF') {
+        $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ApplicationObjectId')
+        if ([string]::IsNullOrWhiteSpace($applicationObjectId)) {
+            $application = Resolve-EntraIdApplicationByAppId `
+                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ApplicationId')) `
+                -TenantId $TenantId
+            $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'id')
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($applicationObjectId)) {
+            $credName = ConvertTo-UrlSafeName -Name "gha-$RepoName-env-$($EnvironmentConfiguration.ShortName)"
+            $wifSubject = New-GitHubEnvironmentWifSubject `
+                -RepoOwner $RepoOwner `
+                -RepoName $RepoName `
+                -RepoFullName $RepoFullName `
+                -RepoOwnerId $RepoOwnerId `
+                -RepoId $RepoId `
+                -EnvironmentName $EnvironmentConfiguration.ShortName `
+                -UseImmutableSubject $UseImmutableWifSubject
+            [void](Add-EntraIdFederatedCredential `
+                -ApplicationObjectId $applicationObjectId `
+                -TenantId $TenantId `
+                -Subject $wifSubject `
+                -CredentialName $credName)
+        }
+        else {
+            Write-Warning "Could not resolve the Entra application object ID for '$($creds.ApplicationId)'. The GitHub federated credential was not added; verify it exists for this repository and environment, or ask an Entra administrator to add it."
+        }
     }
 
     if ($UseGitHubEnvironments -or $hasRuntimeValueSecrets) {

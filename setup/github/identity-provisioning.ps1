@@ -536,13 +536,14 @@ function Get-GitHubCredentialsForEnvironment {
                 -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
         elseif ($action.Type -eq 'ManualWithInstructions') {
@@ -556,13 +557,14 @@ function Get-GitHubCredentialsForEnvironment {
                 -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
         elseif ($action.Type -eq 'Search') {
@@ -584,13 +586,14 @@ function Get-GitHubCredentialsForEnvironment {
                 -PromptGuidanceDocRelativePath 'docs/config/github-secrets.md' `
                 -PromptGuidanceRef $ALM4DataverseRef
 
-            $validation = Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'Validation'
-            $hasServicePrincipal = Get-OptionalObjectPropertyValue -InputObject $validation -PropertyName 'HasServicePrincipal'
-            $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $entraState.CanCreateApplications -eq $false)
-            [void](Initialize-EntraIdServicePrincipal `
-                -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'ApplicationId')) `
+            if ((Get-OptionalObjectPropertyValue -InputObject $credential -PropertyName 'BackRequested') -eq $true) {
+                $promptNotice = 'Returned to credential selection. Choose an existing credential, enter another application, or try again.'
+                continue
+            }
+            Initialize-EntraIdServicePrincipalForSetupCredential `
+                -SetupResult $credential `
                 -TenantId $TenantId `
-                -CreateIfMissing:$createServicePrincipal)
+                -ApplicationManagementState $entraState
             return $credential
         }
     }

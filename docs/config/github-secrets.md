@@ -108,14 +108,29 @@ reads the App Registration and checks:
 The Dataverse application user grants access to the environment; the
 `user_impersonation` permission is the scope the deployment identity requests.
 
+When setup inspects an existing GitHub target, it reads Actions variables and secret
+metadata so it can preserve the current environment configuration. For fine-grained
+personal access tokens and GitHub App tokens, grant **Variables: read** for
+repository-level variables, **Secrets: read** for repository-level secrets, or
+**Environments: read** for environment-level variables and secrets, and ensure the
+identity can access the target environment. Classic personal access tokens and OAuth
+tokens need the `repo` scope for private repositories. If GitHub denies a read, setup
+stops with an actionable permission message rather than treating existing values as
+missing.
+
 Problems are shown before the authentication step with **Continue with this
-application**, **Recheck application setup**, and **Enter a different application ID**.
-Continuing records the explicit choice but does not change the app. The authentication
-menu offers only the configured methods; if neither method is usable, both remain
-available after the warning. When WIF is not already usable, WIF is dimmed if setup can
-definitively determine that your account cannot manage credentials on the app; an
-unknown capability remains available. Setup never displays or retrieves an existing
-secret value, so client secret authentication still asks for the value.
+application**, **Recheck application setup**, **Enter a different application ID**, and
+**Go back to credential selection**. If the signed-in account cannot read the app
+registration, setup warns that its permissions and credentials could not be verified.
+Continuing records the explicit choice but does not change the app or attempt to create
+an enterprise application whose existence could not be determined. Confirm the app and
+enterprise application with an Entra administrator before applying the setup.
+
+The authentication menu offers only the configured methods; if neither method is
+usable, both remain available after the warning. When WIF is not already usable, WIF is
+dimmed if setup can definitively determine that your account cannot manage credentials
+on the app; an unknown capability remains available. Setup never displays or retrieves
+an existing secret value, so client secret authentication still asks for the value.
 
 **Create a new application manually (with instructions)** displays the Entra portal
 steps and then validates the application ID you enter. **Search for an existing
