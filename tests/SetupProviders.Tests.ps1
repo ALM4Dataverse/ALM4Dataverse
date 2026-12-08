@@ -406,6 +406,36 @@ Describe 'Azure DevOps lookup failure handling' {
         Should -Invoke Select-FromMenu -Times 0 -Exactly
     }
 
+    It 'reuses a readable service connection when Graph token acquisition requires admin consent' {
+        $script:ALM4DataverseRef = 'stable'
+        Mock Get-VSTeamServiceEndpoint {
+            [pscustomobject]@{
+                name = 'TEST'
+                authorization = [pscustomobject]@{
+                    scheme = 'WorkloadIdentityFederation'
+                    parameters = [pscustomobject]@{
+                        applicationId = 'application-client'
+                        tenantId = 'tenant.example.invalid'
+                    }
+                }
+            }
+        }
+        Mock Get-AuthToken {
+            throw 'AADSTS65001: The user or administrator has not consented to use the application.'
+        }
+        Mock Select-FromMenu { 0 }
+
+        $result = Get-PowerPlatformSCCredential `
+            -ProjectName project `
+            -EnvironmentName TEST `
+            -TenantId 'tenant.example.invalid'
+
+        $result.ApplicationId | Should -Be 'application-client'
+        $result.IsExistingServiceConnection | Should -BeTrue
+        $result.AuthType | Should -Be 'WIF'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+    }
+
     It 'does not create a variable group after an unclassified lookup failure' {
         Mock Invoke-VSTeamRequest { throw 'Variable group lookup denied' } -ParameterFilter {
             $Area -eq 'distributedtask' -and $Resource -eq 'variablegroups'

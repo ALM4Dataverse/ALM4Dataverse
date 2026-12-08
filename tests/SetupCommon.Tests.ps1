@@ -968,6 +968,25 @@ Describe 'Setup authentication reference resolution' {
         Should -Invoke Invoke-RestMethod -Times 0 -Exactly
     }
 
+    It 'caches an unavailable application when Graph token acquisition requires admin consent' {
+        Mock Get-AuthToken {
+            throw 'AADSTS65001: The user or administrator has not consented to use the application.'
+        }
+        Mock Invoke-RestMethod {}
+        Mock Write-Warning {}
+
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'consent-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+        Resolve-EntraIdApplicationByAppId -ApplicationId 'consent-client' -TenantId 'tenant.example.invalid' |
+            Should -BeNullOrEmpty
+
+        Should -Invoke Get-AuthToken -Times 1 -Exactly
+        Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter {
+            $Message -like '*Existing credentials can still be reused*'
+        }
+        Should -Invoke Invoke-RestMethod -Times 0 -Exactly
+    }
+
     It 'caches an unavailable application when its Graph read is denied' {
         Mock Get-AuthToken { [pscustomobject]@{ AccessToken = 'fake-token' } }
         Mock Invoke-RestMethod {

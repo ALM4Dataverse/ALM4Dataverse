@@ -611,7 +611,7 @@ function Test-SetupPermissionDenied {
         $exception = $exception.InnerException
     }
 
-    return (($messages -join ' ') -match '\b(401|403|Forbidden|Unauthorized|insufficient privileges|permission denied|access denied)\b')
+    return (($messages -join ' ') -match '\b(401|403|Forbidden|Unauthorized|insufficient privileges|permission denied|access denied|AADSTS65001|AADSTS90094)\b|consent_required|(?:admin )?consent (?:is )?required')
 }
 
 function Invoke-GenericStaticMethod {
