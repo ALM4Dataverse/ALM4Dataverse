@@ -274,7 +274,7 @@ Describe 'GitHub launcher repositories' {
             [pscustomobject]@{ Output = @('octocat', 'hubot'); ExitCode = 0 }
         }
 
-        @(Get-GitHubLauncherAccounts) | Should -Be @('octocat', 'hubot')
+        @(Get-GitHubLauncherAccountList) | Should -Be @('octocat', 'hubot')
         Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
             $Arguments -contains '--json' -and
             $Arguments -contains 'hosts' -and
@@ -319,7 +319,7 @@ Describe 'GitHub launcher sign-in' {
             if ($script:accountCalls -eq 1) { return 'octocat' }
             return 'hubot'
         }
-        Mock Get-GitHubLauncherAccounts { @('octocat', 'hubot') }
+        Mock Get-GitHubLauncherAccountList { @('octocat', 'hubot') }
         Mock Select-FromMenu { 1 }
         Mock Invoke-GitHubCliCapture { [pscustomobject]@{ Output = @(); ExitCode = 0 } }
 

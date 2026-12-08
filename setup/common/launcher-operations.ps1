@@ -167,7 +167,7 @@ function Get-GitHubLauncherAccount {
     return (@($user.Output) -join [Environment]::NewLine).Trim()
 }
 
-function Get-GitHubLauncherAccounts {
+function Get-GitHubLauncherAccountList {
     # Returns authenticated GitHub.com logins without exposing tokens.
     [CmdletBinding()]
     [OutputType([string[]])]
@@ -182,7 +182,7 @@ function Get-GitHubLauncherAccounts {
         throw ("GitHub CLI could not list authenticated accounts. $message".Trim())
     }
 
-    return @(
+    return [string[]]@(
         $result.Output |
             ForEach-Object { ([string]$_).Trim() } |
             Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
@@ -238,7 +238,7 @@ function Connect-GitHubLauncherAccount {
 
     $account = Get-GitHubLauncherAccount
     if ($SwitchAccount -and -not [string]::IsNullOrWhiteSpace($account)) {
-        $accounts = @(Get-GitHubLauncherAccounts)
+        $accounts = @(Get-GitHubLauncherAccountList)
         $menuItems = @($accounts | ForEach-Object { "Use existing GitHub account: $_" })
         $menuItems += 'Sign in with a different GitHub account'
         $choice = Select-FromMenu `
