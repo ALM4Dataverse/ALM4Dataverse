@@ -155,11 +155,6 @@ function Get-GitHubLauncherAccount {
     [OutputType([string])]
     param()
 
-    $status = Invoke-GitHubCliCapture -Arguments @('auth', 'status', '--hostname', 'github.com')
-    if ($status.ExitCode -ne 0) {
-        return ''
-    }
-
     $user = Invoke-GitHubCliCapture -Arguments @('api', 'user', '--jq', '.login')
     if ($user.ExitCode -ne 0) {
         return ''
@@ -177,17 +172,22 @@ function Get-GitHubLauncherAccountList {
         'auth', 'status', '--hostname', 'github.com', '--json', 'hosts',
         '--jq', '.hosts["github.com"] | map(.login) | .[]'
     )
-    if ($result.ExitCode -ne 0) {
-        $message = @($result.Output) -join [Environment]::NewLine
-        throw ("GitHub CLI could not list authenticated accounts. $message".Trim())
-    }
-
-    return [string[]]@(
+    $accounts = [string[]]@(
         $result.Output |
             ForEach-Object { ([string]$_).Trim() } |
-            Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+            Where-Object { $_ -match '^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$' } |
             Select-Object -Unique
     )
+    if ($accounts.Count -gt 0 -or $result.ExitCode -eq 0) {
+        return $accounts
+    }
+
+    $message = @($result.Output) -join [Environment]::NewLine
+    if ($message -match '(?i)not logged into any GitHub hosts|no authentication token found') {
+        return [string[]]@()
+    }
+
+    throw ("GitHub CLI could not list authenticated accounts. $message".Trim())
 }
 
 function Get-GitHubLauncherRepositories {
@@ -236,42 +236,48 @@ function Connect-GitHubLauncherAccount {
     [OutputType([string])]
     param([Parameter()][switch]$SwitchAccount)
 
-    $account = Get-GitHubLauncherAccount
-    if ($SwitchAccount -and -not [string]::IsNullOrWhiteSpace($account)) {
+    if ($SwitchAccount) {
         $accounts = @(Get-GitHubLauncherAccountList)
-        $menuItems = @($accounts | ForEach-Object { "Use existing GitHub account: $_" })
-        $menuItems += 'Sign in with a different GitHub account'
-        $choice = Select-FromMenu `
-            -Title 'GitHub authentication' `
-            -Items $menuItems `
-            -PromptGuidanceLines @(
-                'Choose an authenticated GitHub account or sign in with a different account.',
-                'The selected account will be used to browse repositories and launch setup.'
-            )
-        if ($null -eq $choice) {
-            throw 'No GitHub account option was selected.'
-        }
-
-        if ($choice -lt $accounts.Count) {
-            $selectedAccount = $accounts[$choice]
-            if ($selectedAccount -ine $account) {
-                $switchResult = Invoke-GitHubCliCapture -Arguments @(
-                    'auth', 'switch', '--hostname', 'github.com', '--user', $selectedAccount
-                )
-                if ($switchResult.ExitCode -ne 0) {
-                    $message = @($switchResult.Output) -join [Environment]::NewLine
-                    throw ("GitHub account switch failed. $message".Trim())
-                }
-            }
-
-            $account = Get-GitHubLauncherAccount
-            if ($account -ine $selectedAccount) {
-                throw 'GitHub CLI did not activate the selected account.'
-            }
-            return $account
-        }
-
         $account = ''
+        if ($accounts.Count -gt 0) {
+            $account = Get-GitHubLauncherAccount
+            $menuItems = @($accounts | ForEach-Object { "Use existing GitHub account: $_" })
+            $menuItems += 'Sign in with a different GitHub account'
+            $choice = Select-FromMenu `
+                -Title 'GitHub authentication' `
+                -Items $menuItems `
+                -PromptGuidanceLines @(
+                    'Choose an authenticated GitHub account or sign in with a different account.',
+                    'The selected account will be used to browse repositories and launch setup.'
+                )
+            if ($null -eq $choice) {
+                throw 'No GitHub account option was selected.'
+            }
+
+            if ($choice -lt $accounts.Count) {
+                $selectedAccount = $accounts[$choice]
+                if ($selectedAccount -ine $account) {
+                    $switchResult = Invoke-GitHubCliCapture -Arguments @(
+                        'auth', 'switch', '--hostname', 'github.com', '--user', $selectedAccount
+                    )
+                    if ($switchResult.ExitCode -ne 0) {
+                        $message = @($switchResult.Output) -join [Environment]::NewLine
+                        throw ("GitHub account switch failed. $message".Trim())
+                    }
+                }
+
+                $account = Get-GitHubLauncherAccount
+                if ($account -ine $selectedAccount) {
+                    throw 'GitHub CLI did not activate the selected account.'
+                }
+                return $account
+            }
+
+            $account = ''
+        }
+    }
+    else {
+        $account = Get-GitHubLauncherAccount
     }
 
     if (-not [string]::IsNullOrWhiteSpace($account)) {

@@ -88,7 +88,8 @@ Only prerelease tags are marked for clients to hide by default. A launcher can r
 For GitHub, add `-SwitchAccount` to `SignIn` to choose among cached GitHub CLI accounts or
 sign in with another account. For Azure DevOps, pass `-PreferredUsername` to repository listing,
 shared-ref listing, and full setup to reuse the selected cached Azure account consistently;
-setup reports an error if that account is no longer cached.
+full setup carries that identity through later token requests and rejects an interactive
+authentication result for a different account rather than silently switching identities.
 
 `CheckPrerequisites` returns a `prerequisites` array. Each entry has an `id`, display `name`,
 required `command`, `present` boolean and `setupWillInstall` boolean. GitHub setup reports Git and

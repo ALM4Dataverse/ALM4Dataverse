@@ -228,7 +228,7 @@ Describe 'GitHub launcher repositories' {
         $result.account | Should -BeNullOrEmpty
         $result.repositories.Count | Should -Be 0
         Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
-            $Arguments[0] -eq 'auth' -and $Arguments[1] -eq 'status'
+            $Arguments[0] -eq 'api' -and $Arguments[1] -eq 'user'
         }
     }
 
@@ -259,19 +259,18 @@ Describe 'GitHub launcher repositories' {
 
     It 'returns no account when the GitHub user cannot be read' {
         Mock Invoke-GitHubCliCapture {
-            param($Arguments)
-            if ($Arguments[0] -eq 'auth') {
-                return [pscustomobject]@{ Output = @('Logged in'); ExitCode = 0 }
-            }
             return [pscustomobject]@{ Output = @('token cannot read user'); ExitCode = 1 }
         }
 
         Get-GitHubLauncherAccount | Should -BeNullOrEmpty
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'api' -and $Arguments[1] -eq 'user'
+        }
     }
 
     It 'lists GitHub accounts without requesting token values' {
         Mock Invoke-GitHubCliCapture {
-            [pscustomobject]@{ Output = @('octocat', 'hubot'); ExitCode = 0 }
+            [pscustomobject]@{ Output = @('octocat', 'hubot'); ExitCode = 1 }
         }
 
         @(Get-GitHubLauncherAccountList) | Should -Be @('octocat', 'hubot')
@@ -280,6 +279,17 @@ Describe 'GitHub launcher repositories' {
             $Arguments -contains 'hosts' -and
             $Arguments -notcontains '--show-token'
         }
+    }
+
+    It 'returns an empty GitHub account list when nobody is signed in' {
+        Mock Invoke-GitHubCliCapture {
+            [pscustomobject]@{
+                Output = @('You are not logged into any GitHub hosts. Run gh auth login to authenticate.')
+                ExitCode = 1
+            }
+        }
+
+        @(Get-GitHubLauncherAccountList) | Should -BeNullOrEmpty
     }
 }
 
@@ -329,6 +339,37 @@ Describe 'GitHub launcher sign-in' {
             $Arguments[1] -eq 'switch' -and
             $Arguments -contains 'hubot'
         }
+    }
+
+    It 'offers cached-account switching even when the current GitHub login is invalid' {
+        $script:githubAccountCalls = 0
+        Mock Get-GitHubLauncherAccountList { @('octocat', 'hubot') }
+        Mock Get-GitHubLauncherAccount {
+            $script:githubAccountCalls++
+            if ($script:githubAccountCalls -eq 1) { return '' }
+            return 'hubot'
+        }
+        Mock Select-FromMenu { 1 }
+        Mock Invoke-GitHubCliCapture { [pscustomobject]@{ Output = @(); ExitCode = 0 } }
+
+        Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'hubot'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly
+        Should -Invoke Invoke-GitHubCliCapture -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'auth' -and
+            $Arguments[1] -eq 'switch' -and
+            $Arguments -contains 'hubot'
+        }
+    }
+
+    It 'starts sign-in when account switching has no cached accounts' {
+        Mock Get-GitHubLauncherAccountList { @() }
+        Mock Get-GitHubLauncherAccount { 'octocat' }
+        Mock Select-FromMenu { throw 'Unexpected account menu.' }
+        Mock Invoke-GitHubCliAuthenticationCommand { 0 }
+
+        Connect-GitHubLauncherAccount -SwitchAccount | Should -Be 'octocat'
+        Should -Invoke Invoke-GitHubCliAuthenticationCommand -Times 1 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
     }
 }
 
