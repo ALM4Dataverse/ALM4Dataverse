@@ -896,6 +896,9 @@ if ($Dashboard) {
 $initialSetupSteps += [pscustomobject]@{
     Name = 'PREVIEW: Show project dashboard'
     IsOptional = $true
+    IsLocked = $isNewRepository
+    WebMenuAction = $true
+    WebMenuActionDisabledReason = 'The project dashboard is available only for existing repositories.'
     Summary = { 'PREVIEW feature: view branch, environment and deployment status' }
     Action = {
         if ($webMode) {

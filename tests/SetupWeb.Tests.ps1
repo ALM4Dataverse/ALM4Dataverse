@@ -51,6 +51,7 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match '\.step-card'
         $css | Should -Match '\.step-card-main'
         $css | Should -Match '\.step-subitems'
+        $css | Should -Match '\.wizard-menu-actions'
         $css | Should -Match '\.subitem-tree'
         $css | Should -Match '\.subitem-branch-icon\.is-warning'
         $js | Should -Match "typeIcon === 'warning'"
@@ -69,6 +70,7 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'data-browse-use'
         $html | Should -Match 'icon-folder'
         $html | Should -Match 'icon-file'
+        $html | Should -Match 'id="icon-dashboard"'
         $html | Should -Match 'icon-runtimevalues'
         $css | Should -Match '\.browse-grid'
         $css | Should -Match '\.browse-tile'
@@ -82,6 +84,9 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'showBusy'
         $js | Should -Match 'buildSubItemTree'
         $js | Should -Match 'renderSubItemTree'
+        $js | Should -Match 'wizard\.menuActions'
+        $js | Should -Match 'wizard-menu-action'
+        $js | Should -Match "icon\('dashboard'\)"
         $js | Should -Match 'interactiveVersion'
         $js | Should -Match 'asArray'
         $js | Should -Match 'checkStatusLabel'
@@ -594,7 +599,13 @@ Describe 'Browser setup wizard' {
 
     It 'explains blocked, locked and not-ready actions before completing' {
         $steps = @(
-            [pscustomobject]@{ Name = 'Locked'; IsLocked = $true; Action = { throw 'locked step must not run' } }
+            [pscustomobject]@{
+                Name = 'Locked'
+                IsLocked = $true
+                WebMenuAction = $true
+                WebMenuActionDisabledReason = 'Available only for existing repositories.'
+                Action = { throw 'locked step must not run' }
+            }
             [pscustomobject]@{ Name = 'Second'; Action = { $script:secondStepRuns++ } }
             [pscustomobject]@{ Name = 'Third'; Action = { $script:firstStepRuns++ } }
         )
@@ -608,6 +619,23 @@ Describe 'Browser setup wizard' {
         $result | Should -Be 'done'
         $script:secondStepRuns | Should -Be 1
         $script:firstStepRuns | Should -Be 1
+    }
+
+    It 'runs an available web menu action through its underlying optional step' {
+        $script:dashboardMenuActionRuns = 0
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Dashboard'
+                IsOptional = $true
+                WebMenuAction = $true
+                Action = { $script:dashboardMenuActionRuns++ }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+
+        Invoke-SetupWebWizard -Title 'Menu action' -Steps $steps -ApplyAction { 'applied' } | Should -Be 'applied'
+        $script:dashboardMenuActionRuns | Should -Be 1
     }
 
     It 'prevents repeating a step locked after completion' {
@@ -850,12 +878,20 @@ Describe 'Browser setup wizard' {
             [pscustomobject]@{ Name = 'Active'; Action = {} }
             [pscustomobject]@{ Name = 'Locked'; IsLocked = $true; Action = {} }
             [pscustomobject]@{ Name = 'Blocked'; Action = {} }
+            [pscustomobject]@{
+                Name = 'PREVIEW: Show project dashboard'
+                IsOptional = $true
+                IsLocked = $true
+                WebMenuAction = $true
+                WebMenuActionDisabledReason = 'The project dashboard is available only for existing repositories.'
+                Action = {}
+            }
         )
         $view = Get-SetupWebWizardView `
             -Title 'View' `
             -Steps $steps `
-            -CompletedSteps ([bool[]]@($true, $false, $true, $false)) `
-            -LockedSteps ([bool[]]@($false, $false, $true, $false)) `
+            -CompletedSteps ([bool[]]@($true, $false, $true, $false, $true)) `
+            -LockedSteps ([bool[]]@($false, $false, $true, $false, $true)) `
             -FurthestStepIndex 1 `
             -CurrentStepIndex 1 `
             -RequireSequentialSteps $true `
@@ -865,7 +901,33 @@ Describe 'Browser setup wizard' {
         $view.steps[1].statusLabel | Should -Be 'Next'
         $view.steps[2].statusLabel | Should -Be 'Locked'
         $view.steps[3].statusLabel | Should -Be 'Earlier steps first'
+        $view.steps.Count | Should -Be 4
+        $view.menuActions.Count | Should -Be 1
+        $view.menuActions[0].index | Should -Be 4
+        $view.menuActions[0].label | Should -Be 'PREVIEW: Show project dashboard'
+        $view.menuActions[0].enabled | Should -BeFalse
+        $view.menuActions[0].reason | Should -Be 'The project dashboard is available only for existing repositories.'
         $view.notice | Should -Be 'Pay attention'
+    }
+
+    It 'exposes an available web menu action above the setup cards' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; Action = {} }
+            [pscustomobject]@{ Name = 'Dashboard'; IsOptional = $true; WebMenuAction = $true; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Available menu action' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($false, $false)) `
+            -LockedSteps ([bool[]]@($false, $false)) `
+            -FurthestStepIndex 0 `
+            -CurrentStepIndex 0 `
+            -RequireSequentialSteps $true
+
+        $view.steps.Count | Should -Be 1
+        $view.menuActions[0].index | Should -Be 1
+        $view.menuActions[0].enabled | Should -BeTrue
+        $view.menuActions[0].reason | Should -Be ''
     }
 
     It 'omits the status label for an optional step that is not started' {
