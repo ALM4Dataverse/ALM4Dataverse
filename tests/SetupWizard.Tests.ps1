@@ -3,6 +3,12 @@ BeforeAll {
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
     . (Join-Path $repoRoot 'setup/common/runner-configuration.ps1')
     . (Join-Path $repoRoot 'tests/helpers/SetupTestHelpers.ps1')
+    function Get-VSTeamServiceEndpoint {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock command signature.')]
+        [CmdletBinding()]
+        param($ProjectName)
+    }
+
     $runnerTokens = $null
     $runnerParseErrors = $null
     $runnerAst = [System.Management.Automation.Language.Parser]::ParseFile(
