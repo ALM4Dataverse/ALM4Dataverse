@@ -342,9 +342,24 @@ function Show-SetupActionOutcomeSummary {
 
     Write-Host ''
     Write-Host 'Setup action results' -ForegroundColor Cyan
-    foreach ($categoryGroup in @($ActionOutcomes | Group-Object Category)) {
-        Write-Host $categoryGroup.Name -ForegroundColor White
-        foreach ($targetGroup in @($categoryGroup.Group | Group-Object Target)) {
+    foreach ($contextGroup in @($ActionOutcomes | Group-Object {
+                $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'GroupName')
+                if ([string]::IsNullOrWhiteSpace($contextName)) {
+                    $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Category')
+                }
+                if ([string]::IsNullOrWhiteSpace($contextName)) {
+                    $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Target')
+                }
+                $contextName
+            })) {
+        Write-Host $contextGroup.Name -ForegroundColor White
+        foreach ($targetGroup in @($contextGroup.Group | Group-Object {
+                    $parentName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ParentName')
+                    if ([string]::IsNullOrWhiteSpace($parentName)) {
+                        $parentName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Target')
+                    }
+                    $parentName
+                })) {
             Write-Host "  $($targetGroup.Name)" -ForegroundColor DarkCyan
             foreach ($item in $targetGroup.Group) {
                 $outcomeColor = switch ([string]$item.Outcome) {
@@ -355,7 +370,11 @@ function Show-SetupActionOutcomeSummary {
                     'Outcome not confirmed' { 'Red' }
                     default { 'Yellow' }
                 }
-                Write-Host "    $($item.Outcome): $($item.Label)" -ForegroundColor $outcomeColor
+                $operationName = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'OperationName')
+                if ([string]::IsNullOrWhiteSpace($operationName)) {
+                    $operationName = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'Label')
+                }
+                Write-Host "    $($item.Outcome): $operationName" -ForegroundColor $outcomeColor
                 if (-not [string]::IsNullOrWhiteSpace([string]$item.Summary)) {
                     Write-Host "      $($item.Summary)" -ForegroundColor DarkGray
                 }

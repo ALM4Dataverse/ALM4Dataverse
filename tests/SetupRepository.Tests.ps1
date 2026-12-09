@@ -688,6 +688,21 @@ Describe 'GitHub clone base branch initialization' {
     }
 }
 
+Describe 'Repository backup branch WhatIf' {
+    It 'does not fetch or publish a backup branch when previewing with WhatIf' {
+        Mock git { $global:LASTEXITCODE = 0 }
+
+        $result = New-SetupRepositoryBackupBranch `
+            -RepositoryRoot $TestDrive `
+            -TargetBranch 'main' `
+            -WhatIf
+
+        $result | Should -BeNullOrEmpty
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'check-ref-format' }
+        Should -Invoke git -Times 0 -Exactly -ParameterFilter { $args -contains 'fetch' -or $args -contains 'push' }
+    }
+}
+
 Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
     @{ Provider = 'GitHub'; Source = 'setup-github.ps1' }
     @{ Provider = 'Azure DevOps'; Source = 'setup-azdo.ps1' }
@@ -1005,7 +1020,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             ValidationError = 'Configured repository was unavailable.'
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Select-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
@@ -1058,7 +1073,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Reference = 'saved'
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
@@ -1084,7 +1099,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Reference = 'saved'
         }
         Mock Initialize-GitHubSharedWorkflowFork {}
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
@@ -1119,7 +1134,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             MatchesCanonicalUpstreamDefault = $false
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
@@ -1568,7 +1583,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             MatchesCanonicalUpstreamDefault = $false
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $state `
@@ -1608,7 +1623,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             UpdateStrategy = ''
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $state `
@@ -1724,7 +1739,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             UpdateStrategy = ''
         }
         Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
-        Mock Initialize-GitHubSharedWorkflowAccessPolicy {}
+        Mock Initialize-GitHubSharedWorkflowAccessPolicy { [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'selected actions'; ChangeRequired = $false } }
 
         $result = Update-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $state `

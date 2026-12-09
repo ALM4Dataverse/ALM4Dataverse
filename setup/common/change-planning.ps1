@@ -214,6 +214,7 @@ function Test-SetupDataversePrincipalsChanged {
 }
 
 function Get-SetupDataversePrincipalChanges {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the pending principal and role changes for one environment.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param(

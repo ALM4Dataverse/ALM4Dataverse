@@ -4265,6 +4265,7 @@ function Show-SetupWebSideBySideDiff {
 }
 
 function Show-SetupWebReviewActionDetails {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Displays the details of one review action in the browser.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$ActionItem
@@ -4307,7 +4308,9 @@ function Show-SetupWebReviewActionDetails {
 }
 
 function ConvertTo-SetupWebReviewActionItems {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Converts all review actions to browser payload items.')]
     [CmdletBinding()]
+    [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][object]$ActionPlan
     )
@@ -4528,7 +4531,9 @@ function Show-SetupWebChangeReview {
 }
 
 function ConvertTo-SetupWebActionOutcome {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Converts all setup outcomes to browser payload items.')]
     [CmdletBinding()]
+    [OutputType([object[]])]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @()
     )

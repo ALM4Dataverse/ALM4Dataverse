@@ -444,7 +444,6 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     System.Management.Automation.PSCustomObject. UpdateKind, UpdateStatus, PendingUpdate,
     CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'WorkRoot', Justification = 'Used by the nested repository comparison and update callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested repository comparison callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -629,9 +628,11 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             -DefaultNo
         if ($createBackup) {
             $backup = New-SetupRepositoryBackupBranch -RepositoryRoot $WorkRoot -TargetBranch $DefaultBranch
-            $result.BackupBranchCreated = $true
-            $result.BackupBranchName = [string]$backup.BackupBranch
-            $result.BackupSourceBranch = [string]$backup.TargetBranch
+            if ($null -ne $backup) {
+                $result.BackupBranchCreated = $true
+                $result.BackupBranchName = [string]$backup.BackupBranch
+                $result.BackupSourceBranch = [string]$backup.TargetBranch
+            }
         }
     }
 

@@ -4,14 +4,25 @@
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
     . (Join-Path $repoRoot 'setup/common/configuration-settings.ps1')
     . (Join-Path $repoRoot 'setup/common/module-configuration.ps1')
-    # CI does not install the Dataverse module; provide a fail-closed command
-    # so Pester can mock connection creation without a live environment.
+    # CI does not install the Dataverse module; provide fail-closed commands
+    # so Pester can mock connections and record reads without a live environment.
     function Get-DataverseConnection {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Url', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
+    }
+    function Get-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TableName', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FilterValues', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Columns', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FetchXml', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Top', Justification = 'Pester mock command signature.')]
+        [CmdletBinding()]
+        param($Connection, $TableName, $FilterValues, $Columns, $FetchXml, $Top)
+        throw 'Unexpected live Dataverse record query.'
     }
 
     function Get-DataverseAttributeMetadata {
@@ -4103,7 +4114,7 @@ Describe 'Setup repository change review' {
         $plan.OptionalActionCount | Should -Be 1
         $plan.AlreadyAppliedItems.Count | Should -Be 1
         $plan.ReviewOnlyCount | Should -Be 1
-        ($plan.Items | Where-Object { $_.Action -eq 'Already applied' }).Count | Should -Be 0
+        @($plan.Items | Where-Object { $_.Action -eq 'Already applied' }).Count | Should -Be 0
         ($plan.Items | Where-Object { $_.Action -eq 'Optional' }).IsOptionalAction | Should -BeTrue
         ($plan.Items | Where-Object { $_.Action -eq 'Create' }).Summary | Should -Be 'Create the missing production environment.'
         ($plan.Items | Where-Object { $_.Action -eq 'Create' }).Type | Should -Be 'Environment'
@@ -4344,6 +4355,131 @@ Describe 'Setup repository change review' {
         $serviceAccountRole.OperationName | Should -Be 'Grant System Administrator role'
     }
 
+    It 'shows completion outcomes under the same context and target hierarchy as preview' {
+        $script:setupOutcomeHostMessages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $script:setupOutcomeHostMessages.Add([string]$Object) }
+        $outcomes = @(
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'GitHub environment PROD'
+                Target = 'owner/repo/PROD'
+                OperationName = 'Create GitHub environment'
+                Label = 'Create environment'
+                Outcome = 'Completed'
+                Summary = 'Create the production environment.'
+                Details = 'Set the requested approval policy.'
+                Links = @([pscustomobject]@{ Label = 'Environment'; Url = 'https://github.com/owner/repo/settings/environments/PROD' })
+            }
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'GitHub environment PROD'
+                Target = 'owner/repo/PROD'
+                OperationName = 'Create environment secret'
+                Label = 'Create secret'
+                Outcome = 'Completed during setup'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'Branch: main (commit to branch)'
+                Target = 'owner/repo/main'
+                OperationName = 'Commit workflow file'
+                Label = 'Commit file'
+                Outcome = 'Review only'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps variable group PROD'
+                Target = 'Example/PROD'
+                OperationName = 'Update variable group'
+                Label = 'Update variables'
+                Outcome = 'Not run'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps service connection PROD'
+                Target = 'Example/PROD'
+                OperationName = 'Grant service-connection access'
+                Label = 'Grant access'
+                Outcome = 'Outcome not confirmed'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps repository: Example/repo'
+                Target = 'Example/repo'
+                OperationName = 'Create backup branch'
+                Label = 'Create backup'
+                Outcome = 'Optional; verify selection'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+        )
+
+        Show-SetupActionOutcomeSummary -ActionOutcomes $outcomes -OutcomeMessage 'Setup stopped; verify partial changes.'
+
+        $rendered = $script:setupOutcomeHostMessages -join "`n"
+        $rendered | Should -Match 'Setup stopped; verify partial changes.'
+        $script:setupOutcomeHostMessages | Should -Contain 'GitHub repository: owner/repo'
+        $script:setupOutcomeHostMessages | Should -Contain '  GitHub environment PROD'
+        $script:setupOutcomeHostMessages | Should -Contain '    Completed: Create GitHub environment'
+        $script:setupOutcomeHostMessages | Should -Contain '    Completed during setup: Create environment secret'
+        $script:setupOutcomeHostMessages | Should -Contain '    Review only: Commit workflow file'
+        $script:setupOutcomeHostMessages | Should -Contain 'Azure DevOps project: Example'
+        $script:setupOutcomeHostMessages | Should -Contain '  Azure DevOps variable group PROD'
+        $script:setupOutcomeHostMessages | Should -Contain '    Not run: Update variable group'
+        $script:setupOutcomeHostMessages | Should -Contain '    Outcome not confirmed: Grant service-connection access'
+        $script:setupOutcomeHostMessages | Should -Contain '    Optional; verify selection: Create backup branch'
+        $rendered | Should -Match 'Set the requested approval policy.'
+        $rendered | Should -Match 'Environment: https://github.com/owner/repo/settings/environments/PROD'
+    }
+
+    It 'formats captured setup output by stream type and escapes markup' {
+        ConvertTo-SetupActivityOutputLine -Entry $null | Should -BeNullOrEmpty
+        ConvertTo-SetupActivityOutputLine -Entry '   ' | Should -BeNullOrEmpty
+        ConvertTo-SetupActivityOutputLine -Entry 42 | Should -Be '[white]42[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.InformationRecord]::new('[info]', 'test')) |
+            Should -Be '[grey][[info]][/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.WarningRecord]::new('warning')) |
+            Should -Be '[yellow]warning[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.VerboseRecord]::new('verbose')) |
+            Should -Be '[deepskyblue1]verbose[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.DebugRecord]::new('debug')) |
+            Should -Be '[mediumpurple3]debug[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.ErrorRecord]::new(
+                [System.Exception]::new('error'),
+                'test',
+                [System.Management.Automation.ErrorCategory]::NotSpecified,
+                $null
+            )) | Should -Be '[red3_1]error[/]'
+    }
+
+    It 'shows the recent activity output and an empty-output placeholder' {
+        [Spectre.Console.AnsiConsole]::Output.Clear()
+        Show-SetupActivityOutputPanel -Heading 'Build output' -Lines @('first', 'second', 'third') -MaxLines 2
+        $renderedPanel = [Spectre.Console.AnsiConsole]::Output[0].ToString()
+        $renderedPanel | Should -Match '\.\.\. 1 earlier line\(s\) omitted \.\.\.'
+        $renderedPanel | Should -Not -Match 'first'
+        $renderedPanel | Should -Match 'second'
+        $renderedPanel | Should -Match 'third'
+
+        [Spectre.Console.AnsiConsole]::Output.Clear()
+        Show-SetupActivityOutputPanel -Heading 'No output' -Lines @()
+        [Spectre.Console.AnsiConsole]::Output[0].ToString() |
+            Should -Match 'No additional output was produced for this action.'
+    }
+
     It 'classifies added, modified, and deleted files across the requested roots' {
         $repositoryRoot = Join-Path $TestDrive 'repository'
         $previewRoot = Join-Path $TestDrive 'preview'
@@ -4511,6 +4647,148 @@ Describe 'Setup repository change review' {
 
         $script:summaryReviewHeading | Should -Be 'Review setup changes'
         Should -Invoke Write-Section -Times 1 -Exactly
+    }
+}
+
+Describe 'Dataverse principal change planning' {
+    BeforeEach {
+        Mock Get-SetupAccessTokenCallback {
+            [scriptblock]::Create('param($ResourceUrl) "test-token"')
+        }
+    }
+
+    It 'detects changes to the Dataverse application or service-account identity' {
+        $existing = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+        }
+
+        Test-SetupDataversePrincipalsChanged -Configuration $null -ExistingConfiguration $existing | Should -BeFalse
+        Test-SetupDataversePrincipalsChanged -Configuration $existing -ExistingConfiguration $null | Should -BeTrue
+
+        $sameIdentity = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'APP-ID' }
+            ServiceAccountUPN = 'AUTOMATION@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $sameIdentity -ExistingConfiguration $existing | Should -BeFalse
+
+        $changedApplication = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'different-app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $changedApplication -ExistingConfiguration $existing | Should -BeTrue
+
+        $changedServiceAccount = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'different@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $changedServiceAccount -ExistingConfiguration $existing | Should -BeTrue
+    }
+
+    It 'plans missing application and service-account users and their role grants' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        return $null
+                    }
+                    [pscustomobject]@{ systemuserid = 'service-account-user' }
+                }
+                'systemuserroles' { return $null }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 3
+        $changes[0].Resource | Should -Be 'Dataverse application user'
+        $changes[0].Action | Should -Be Create
+        $changes[0].Details | Should -Match "application user 'app-id' in the root business unit"
+        $changes[1].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[1].Details | Should -Match "new application user 'app-id'"
+        $changes[2].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[2].Details | Should -Match "existing service-account user 'automation@example.com'"
+    }
+
+    It 'plans no changes when both users already have the role' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user' }
+                    }
+                }
+                'systemuserroles' { [pscustomobject]@{ systemuserid = $FilterValues.systemuserid } }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes | Should -BeNullOrEmpty
+    }
+
+    It 'fails closed when the Dataverse connection cannot be established' {
+        Mock Get-DataverseConnection { $null }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*the review cannot determine the changes*'
+    }
+
+    It 'fails closed when the root business unit is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord { $null }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*root business unit was not found*'
+    }
+
+    It 'fails closed when the System Administrator role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'businessunit') {
+                [pscustomobject]@{ businessunitid = 'root-business-unit' }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*System Administrator role was not found*'
     }
 }
 

@@ -618,6 +618,7 @@ function Get-SetupReviewPublicationTarget {
 }
 
 function Get-SetupReviewActionLinks {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns links associated with one review action.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
@@ -1316,6 +1317,7 @@ function Get-SetupReviewActionPlan {
 }
 
 function Set-SetupReviewOutcomePlan {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores only in-memory review state for the completion screen.')]
     [CmdletBinding()]
     param(
         [Parameter()][AllowNull()][object]$ActionPlan
@@ -1328,6 +1330,7 @@ function Set-SetupReviewOutcomePlan {
 }
 
 function Set-SetupReviewOutcomeFallback {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores only in-memory review state for the completion screen.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][array]$Steps,
@@ -1360,6 +1363,7 @@ function Set-SetupReviewOutcomeFallback {
 }
 
 function Set-SetupReviewOutcomeState {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores only in-memory review state for the completion screen.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][ValidateSet('NotRun', 'Succeeded', 'Failed')][string]$State,
@@ -1456,6 +1460,7 @@ function Get-SetupReviewOutcomeReport {
 }
 
 function Show-SetupReviewActionDetails {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Displays the details of one review action.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$ActionItem

@@ -393,7 +393,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Mock Get-SetupDataversePrincipalChanges { return @() }
             Mock Get-GitHubEnvironmentState { [pscustomobject]@{ protection_rules = @() } }
             Mock Get-GitHubActionsVariableValue {
-                param($Owner, $Repo, $VariableName, $EnvironmentName)
+                param($VariableName, $EnvironmentName)
                 switch ($VariableName) {
                     'AZURE_CLIENT_ID' { 'app' }
                     'AZURE_TENANT_ID' { 'example.com' }
@@ -2226,7 +2226,8 @@ Describe 'Provider setup artifact preview scopes' {
                 -UseRepositoryVariablePrefix $true `
                 -EnableEnvironmentApprovals $false `
                 -SharedWorkflowRepositoryState $accessPolicyState)
-        $noOpAccessPolicyChanges.Resource | Should -Not -Contain 'GitHub shared-workflow Actions access policy'
+        @($noOpAccessPolicyChanges | ForEach-Object { $_.Resource }) |
+            Should -Not -Contain 'GitHub shared-workflow Actions access policy'
 
         $upstreamRepositoryChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates @() `
@@ -2241,7 +2242,8 @@ Describe 'Provider setup artifact preview scopes' {
                     Reference = 'stable'
                     IsUpstreamRepository = $true
                 }))
-        $upstreamRepositoryChanges.Resource | Should -Not -Contain 'GitHub shared-workflow Actions access policy'
+        @($upstreamRepositoryChanges | ForEach-Object { $_.Resource }) |
+            Should -Not -Contain 'GitHub shared-workflow Actions access policy'
     }
 
     It 'plans Azure DevOps pipelines, permissions, service connections, checks, and Dataverse roles' {

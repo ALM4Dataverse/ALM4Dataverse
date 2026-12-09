@@ -1140,7 +1140,6 @@ function Get-GitHubSetupResourceChange {
         }
     }
 
-    $requiredReviewerCount = @($RequiredReviewerIds | Where-Object { $_ -gt 0 }).Count
     $annotatedImmediateEntraWrites = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($environment in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates $BranchStates)) {
         $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
@@ -1224,7 +1223,6 @@ function Get-GitHubSetupResourceChange {
         }
 
         $runtimeSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
-        $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $runtimeSecretDeleteNames = @($runtimeValueWriteSet.SecretsToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
 

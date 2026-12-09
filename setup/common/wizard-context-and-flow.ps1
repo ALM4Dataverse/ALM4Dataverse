@@ -1252,7 +1252,7 @@ function Confirm-SetupApplyPlan {
 }
 
 function New-SetupRepositoryBackupBranch {
-    [CmdletBinding()]
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][string]$RepositoryRoot,
@@ -1263,6 +1263,18 @@ function New-SetupRepositoryBackupBranch {
     & git check-ref-format --branch $TargetBranch 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Cannot create a repository backup because target branch '$TargetBranch' is invalid."
+    }
+
+    $branchSlug = ($TargetBranch -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
+    if ($branchSlug.Length -gt 48) {
+        $branchSlug = $branchSlug.Substring(0, 48)
+    }
+    if ([string]::IsNullOrWhiteSpace($branchSlug)) {
+        $branchSlug = 'target'
+    }
+    $backupBranch = "alm4dataverse-setup-backup/$branchSlug/$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    if (-not $PSCmdlet.ShouldProcess("$RepositoryRoot/$TargetBranch", "Create backup branch '$backupBranch' on origin")) {
+        return
     }
 
     Push-Location $RepositoryRoot
@@ -1285,14 +1297,6 @@ function New-SetupRepositoryBackupBranch {
             throw "Target branch '$TargetBranch' has no commit to back up. No setup changes were published."
         }
 
-        $branchSlug = ($TargetBranch -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
-        if ($branchSlug.Length -gt 48) {
-            $branchSlug = $branchSlug.Substring(0, 48)
-        }
-        if ([string]::IsNullOrWhiteSpace($branchSlug)) {
-            $branchSlug = 'target'
-        }
-        $backupBranch = "alm4dataverse-setup-backup/$branchSlug/$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         $backupRefspec = "$trackingRef`:refs/heads/$backupBranch"
         $pushOutput = @(& git @gitConfigArguments push origin $backupRefspec 2>&1)
         if ($LASTEXITCODE -ne 0) {

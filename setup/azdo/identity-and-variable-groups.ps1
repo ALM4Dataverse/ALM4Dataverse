@@ -861,6 +861,7 @@ function Get-AzDoVariableGroupVariable {
 }
 
 function Get-AzDoVariableGroupChecks {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the checks configured for a variable group.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
@@ -944,6 +945,7 @@ function Initialize-AzDoDataverseRuntimeValueState {
 }
 
 function Get-AzDoDataverseVariableGroupSeedVariables {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the variable map used to seed a new group.')]
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(

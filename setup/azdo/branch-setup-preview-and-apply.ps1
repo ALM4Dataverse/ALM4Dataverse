@@ -658,6 +658,7 @@ function Get-AzDoSetupBuildServicePermissionChange {
 }
 
 function Get-AzDoSetupPipelinePermissionChanges {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns repository access changes for multiple pipeline definitions.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
@@ -804,6 +805,7 @@ function Get-AzDoSetupServiceEndpointPlan {
 }
 
 function Get-AzDoSetupResourcePipelinePermissionChanges {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns resource access changes for multiple pipeline definitions.')]
     [CmdletBinding()]
     [OutputType([object[]])]
     param(
@@ -1144,7 +1146,10 @@ function Get-AzDoSetupResourceChange {
                     Details  = "Create the environment and authorize pipeline '$($environmentTarget.PipelineName)' when available."
                 })
             }
-            $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $existingPipelineEnvironment[0] -PropertyName 'id')
+            $environmentId = ''
+            if ($existingPipelineEnvironment.Count -gt 0) {
+                $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $existingPipelineEnvironment[0] -PropertyName 'id')
+            }
             $environmentPermissionChanges = @(Get-AzDoSetupResourcePipelinePermissionChanges `
                     -OrganizationName $OrganizationName `
                     -SelectedProject $SelectedProject `

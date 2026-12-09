@@ -620,7 +620,7 @@ function Initialize-AzDoVariableGroupExclusiveLock {
 
 function Get-AzDoEnvironmentByName {
     [CmdletBinding()]
-    [OutputType([object])]
+    [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][string]$Organization,
         [Parameter(Mandatory)][string]$Project,
