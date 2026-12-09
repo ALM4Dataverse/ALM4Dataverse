@@ -243,6 +243,18 @@ function Select-AzDoMainRepository {
             throw "Repository name cannot be empty."
         }
 
+        if (-not (Read-YesNo `
+                    -Prompt "Create Azure Repos repository '$ProjectName/$newRepoName' now?" `
+                    -PromptGuidanceLines @(
+                        'Repository creation happens immediately, before preview.',
+                        'The reviewed setup files will be published only after preview and final confirmation.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Creation of Azure Repos repository '$ProjectName/$newRepoName' was not confirmed."
+        }
+
         $created = Invoke-WithSpectreStatus -Status "Creating Git repository '$newRepoName' in project '$ProjectName'..." -ScriptBlock {
             Add-VSTeamGitRepository -ProjectName $ProjectName -Name $newRepoName
         }
@@ -250,6 +262,7 @@ function Select-AzDoMainRepository {
             throw "Failed to create Git repository '$newRepoName'."
         }
         $created | Add-Member -NotePropertyName IsNewRepository -NotePropertyValue $true -Force
+        $created | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
         Write-Host "Created repository '$newRepoName'."
         return $created
     }
@@ -505,7 +518,8 @@ function Select-AzDoSharedRepository {
                 'Choose No to enter a different repository name.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
+            -PromptGuidanceRef $ALM4DataverseRef `
+            -DefaultNo
         if (-not $confirmCreation) {
             continue
         }

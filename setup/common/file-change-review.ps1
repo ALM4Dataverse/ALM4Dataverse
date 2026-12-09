@@ -577,16 +577,917 @@ function Show-SetupSideBySideDiff {
     }
 }
 
+function Get-SetupReviewPublicationTarget {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryName,
+        [Parameter()][string]$RepositoryUrl,
+        [Parameter()][string]$ProjectUrl,
+        [Parameter()][AllowNull()][object]$PublishPlan
+    )
+
+    $mode = [string](Get-OptionalObjectPropertyValue -InputObject $PublishPlan -PropertyName 'Mode')
+    $targetBranch = [string](Get-OptionalObjectPropertyValue -InputObject $PublishPlan -PropertyName 'TargetBranch')
+    $sourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $PublishPlan -PropertyName 'BranchName')
+    $pullRequestTitle = [string](Get-OptionalObjectPropertyValue -InputObject $PublishPlan -PropertyName 'PullRequestTitle')
+    $publication = if ($mode -eq 'PullRequest') {
+        $sourceDescription = if ([string]::IsNullOrWhiteSpace($sourceBranch)) { 'the setup branch' } else { "'$sourceBranch'" }
+        "Commit to $sourceDescription and open or update a pull request into '$targetBranch'."
+    }
+    elseif ($mode -in @('Direct', 'DirectCommit')) {
+        "Commit directly to '$targetBranch'."
+    }
+    elseif ([string]::IsNullOrWhiteSpace($targetBranch)) {
+        'The destination branch is not configured.'
+    }
+    else {
+        "Publication mode '$mode' targets '$targetBranch'."
+    }
+
+    return [pscustomobject]@{
+        RepositoryName      = $RepositoryName
+        RepositoryUrl       = $RepositoryUrl
+        ProjectUrl          = $ProjectUrl
+        Mode                = $mode
+        SourceBranch        = $sourceBranch
+        TargetBranch        = $targetBranch
+        PullRequestTitle    = $pullRequestTitle
+        Publication         = $publication
+    }
+}
+
+function Get-SetupReviewActionLinks {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object]$ResourceChange,
+        [Parameter()][AllowNull()][object]$PublicationTarget
+    )
+
+    $links = [System.Collections.Generic.List[object]]::new()
+    foreach ($link in @(Get-OptionalObjectPropertyValue -InputObject $ResourceChange -PropertyName 'Links')) {
+        $url = [string](Get-OptionalObjectPropertyValue -InputObject $link -PropertyName 'Url')
+        $label = [string](Get-OptionalObjectPropertyValue -InputObject $link -PropertyName 'Label')
+        $parsedUrl = $null
+        if (
+            -not [string]::IsNullOrWhiteSpace($url) -and
+            [Uri]::TryCreate($url, [UriKind]::Absolute, [ref]$parsedUrl) -and
+            $parsedUrl.Scheme -in @('https', 'http')
+        ) {
+            $links.Add([pscustomobject]@{
+                    Label = if ([string]::IsNullOrWhiteSpace($label)) { 'Open resource' } else { $label }
+                    Url   = $parsedUrl.AbsoluteUri
+                })
+        }
+    }
+
+    if ($links.Count -eq 0) {
+        $resourceName = [string](Get-OptionalObjectPropertyValue -InputObject $ResourceChange -PropertyName 'Resource')
+        $target = [string](Get-OptionalObjectPropertyValue -InputObject $ResourceChange -PropertyName 'Target')
+        $repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
+        $projectUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'ProjectUrl')
+        $url = $null
+        $label = 'Open repository'
+
+        if ($resourceName -like 'Dataverse*' -and $target -match '(https?://[^)\s]+)') {
+            $url = $Matches[1].TrimEnd('/')
+            $label = 'Open Dataverse environment'
+        }
+        elseif ($resourceName -like 'GitHub*' -and -not [string]::IsNullOrWhiteSpace($repositoryUrl)) {
+            $url = $repositoryUrl.TrimEnd('/')
+            if ($resourceName -like '*environment secret*') {
+                $url += '/settings/secrets/actions'
+                $label = 'Open repository secrets'
+            }
+            elseif ($resourceName -like '*environment*') {
+                $url += '/settings/environments'
+                $label = 'Open repository environments'
+            }
+            elseif ($resourceName -like '*variable*') {
+                $url += '/settings/variables/actions'
+                $label = 'Open repository variables'
+            }
+            elseif ($resourceName -like '*OIDC*' -or $resourceName -like '*pull-request*') {
+                $url += '/settings/actions'
+                $label = 'Open repository Actions settings'
+            }
+        }
+        elseif ($resourceName -like 'Azure DevOps*' -and -not [string]::IsNullOrWhiteSpace($projectUrl)) {
+            $url = $projectUrl.TrimEnd('/')
+            if ($resourceName -like '*variable group*') {
+                $url += '/_library?itemType=VariableGroups'
+                $label = 'Open variable groups'
+            }
+            elseif ($resourceName -like '*service connection*') {
+                $url += '/_settings/adminservices'
+                $label = 'Open service connections'
+            }
+            elseif ($resourceName -like '*environment*') {
+                $url += '/_environments'
+                $label = 'Open pipeline environments'
+            }
+            elseif ($resourceName -like '*pipeline*') {
+                $url += '/_build'
+                $label = 'Open pipelines'
+            }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($repositoryUrl)) {
+            $url = $repositoryUrl.TrimEnd('/')
+        }
+
+        $parsedUrl = $null
+        if (
+            -not [string]::IsNullOrWhiteSpace([string]$url) -and
+            [Uri]::TryCreate([string]$url, [UriKind]::Absolute, [ref]$parsedUrl) -and
+            $parsedUrl.Scheme -in @('https', 'http')
+        ) {
+            $links.Add([pscustomobject]@{
+                    Label = $label
+                    Url   = $parsedUrl.AbsoluteUri
+                })
+        }
+    }
+
+    return $links.ToArray()
+}
+
+function Get-SetupReviewActionPresentation {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][string]$Kind,
+        [Parameter()][string]$Resource
+    )
+
+    $type = $Resource
+    $icon = 'settings'
+    if ($Kind -eq 'File') {
+        return [pscustomobject]@{ Type = 'File'; Icon = 'file' }
+    }
+
+    switch -Wildcard ($Resource) {
+        '*System Administrator role*' { $type = 'Dataverse role'; $icon = 'shield'; break }
+        '*application user*' { $type = 'Application user'; $icon = 'identity'; break }
+        '*service-account user*' { $type = 'Service-account user'; $icon = 'identity'; break }
+        '*service account user*' { $type = 'Service-account user'; $icon = 'identity'; break }
+        '*app registration*' { $type = 'App registration'; $icon = 'identity'; break }
+        '*service principal*' { $type = 'Service principal'; $icon = 'identity'; break }
+        '*federated identity credential*' { $type = 'Federated credential'; $icon = 'identity'; break }
+        '*secret*' { $type = 'Secret'; $icon = 'key'; break }
+        '*variable group variable*' { $type = 'Variable'; $icon = 'settings'; break }
+        '*variable group*' { $type = 'Variable group'; $icon = 'settings'; break }
+        '*environment variable*' { $type = 'Variable'; $icon = 'settings'; break }
+        '*repository variable*' { $type = 'Variable'; $icon = 'settings'; break }
+        '*variable*' { $type = 'Variable'; $icon = 'settings'; break }
+        '*backup branch*' { $type = 'Backup branch'; $icon = 'branch'; break }
+        '*repository history*' { $type = 'Repository history'; $icon = 'repo'; break }
+        '*OIDC*' { $type = 'Repository setting'; $icon = 'settings'; break }
+        '*policy*' { $type = 'Access policy'; $icon = 'shield'; break }
+        '*permission*' { $type = 'Permission'; $icon = 'shield'; break }
+        '*pipeline*' { $type = 'Pipeline'; $icon = 'branch'; break }
+        '*repository*' { $type = 'Repository'; $icon = 'repo'; break }
+        '*environment*' { $type = 'Environment'; $icon = 'environment'; break }
+        '*service connection*' { $type = 'Service connection'; $icon = 'key'; break }
+        '*project*' { $type = 'Project'; $icon = 'project'; break }
+        '*extension*' { $type = 'Extension'; $icon = 'settings'; break }
+        '*check*' { $type = 'Pipeline check'; $icon = 'shield'; break }
+        '*Dataverse*' { $type = 'Dataverse resource'; $icon = 'data'; break }
+    }
+
+    return [pscustomobject]@{
+        Type = $type
+        Icon = $icon
+    }
+}
+
+function Get-SetupReviewActionDisplayName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Kind,
+        [Parameter()][string]$Resource,
+        [Parameter()][string]$Target,
+        [Parameter()][string]$FilePath
+    )
+
+    if ($Kind -eq 'File') {
+        return "File $FilePath"
+    }
+
+    $targetName = [string]$Target
+    $targetName = $targetName -replace '\s*\(https?://[^)]*\)\s*$', ''
+    $targetParts = @($targetName -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($Resource -in @('Entra app registration', 'Entra service principal', 'Entra client secret') -and $targetParts.Count -gt 1) {
+        $targetName = $targetParts[0]
+    }
+    elseif ($targetParts.Count -gt 0) {
+        $targetName = $targetParts[-1]
+    }
+
+    if ([string]::IsNullOrWhiteSpace($Resource)) {
+        return $targetName
+    }
+    if ([string]::IsNullOrWhiteSpace($targetName) -or $Resource -like "*$targetName*") {
+        return $Resource
+    }
+    return "$Resource $targetName"
+}
+
+function Get-SetupReviewActionParent {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][string]$Kind,
+        [Parameter()][string]$Resource,
+        [Parameter()][string]$Target,
+        [Parameter()][string]$DisplayName,
+        [Parameter()][string]$Details,
+        [Parameter()][string]$BranchName
+    )
+
+    if ($Kind -in @('File', 'Publication')) {
+        return [pscustomobject]@{
+            Name = "Branch: $BranchName (commit to branch)"
+            Icon = 'branch'
+        }
+    }
+
+    if ($Resource -like 'GitHub environment*') {
+        $targetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $environmentName = if ($targetParts.Count -ge 3) {
+            $targetParts[2]
+        }
+        elseif ($targetParts.Count -gt 0) {
+            $targetParts[-1]
+        }
+        else {
+            $DisplayName
+        }
+        return [pscustomobject]@{
+            Name = "GitHub environment $environmentName"
+            Icon = 'environment'
+        }
+    }
+
+    if (
+        $Resource -like 'Azure DevOps variable group*' -or
+        $Resource -like 'Azure DevOps * variable group permission' -or
+        $Resource -like 'Azure DevOps * check'
+    ) {
+        $targetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $variableGroupName = if ($targetParts.Count -ge 3) {
+            $targetParts[1]
+        }
+        elseif ($targetParts.Count -gt 0) {
+            $targetParts[-1]
+        }
+        else {
+            $DisplayName
+        }
+        return [pscustomobject]@{
+            Name = "Azure DevOps variable group $variableGroupName"
+            Icon = 'settings'
+        }
+    }
+
+    if ($Resource -eq 'Azure DevOps pipeline service connection permission') {
+        $targetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $serviceConnectionName = if ($targetParts.Count -ge 2) { $targetParts[1] } elseif ($targetParts.Count -gt 0) { $targetParts[-1] } else { $DisplayName }
+        return [pscustomobject]@{
+            Name = "Azure DevOps service connection $serviceConnectionName"
+            Icon = 'key'
+        }
+    }
+
+    if ($Resource -eq 'Azure DevOps environment' -or $Resource -eq 'Azure DevOps pipeline environment permission') {
+        $targetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $environmentName = if ($targetParts.Count -ge 2) {
+            $targetParts[1]
+        }
+        elseif ($targetParts.Count -gt 0) {
+            $targetParts[-1]
+        }
+        else {
+            $DisplayName
+        }
+        return [pscustomobject]@{
+            Name = "Azure DevOps environment $environmentName"
+            Icon = 'environment'
+        }
+    }
+
+    if ($Resource -like 'Dataverse*') {
+        if (
+            $Resource -eq 'Dataverse application user' -and
+            $Details -match "Entra application '(?<name>[^']+)'"
+        ) {
+            return [pscustomobject]@{
+                Name = "Dataverse application user $($Matches.name)"
+                Icon = 'identity'
+            }
+        }
+        if (
+            $Resource -eq 'Dataverse service-account user' -and
+            $Target -match '^(?<name>[^/]+)\s*/'
+        ) {
+            return [pscustomobject]@{
+                Name = "Dataverse service-account user $($Matches.name.Trim())"
+                Icon = 'identity'
+            }
+        }
+        if ($Details -match "(?:new|existing)\s+(?<principal>application user|service-account user)\s+'(?<name>[^']+)'") {
+            $principalType = [string]$Matches.principal
+            return [pscustomobject]@{
+                Name = "Dataverse $principalType $($Matches.name)"
+                Icon = 'identity'
+            }
+        }
+        if ($Details -match "^Create (?<principal>application user|service-account user) '(?<name>[^']+)'") {
+            return [pscustomobject]@{
+                Name = "Dataverse $($Matches.principal) $($Matches.name)"
+                Icon = 'identity'
+            }
+        }
+    }
+
+    $presentation = Get-SetupReviewActionPresentation -Kind $Kind -Resource $Resource
+    return [pscustomobject]@{
+        Name = $DisplayName
+        Icon = $presentation.Icon
+    }
+}
+
+function Get-SetupReviewActionOperationName {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Kind,
+        [Parameter()][string]$Action,
+        [Parameter()][string]$Resource,
+        [Parameter()][AllowEmptyString()][string]$Details,
+        [Parameter()][string]$FilePath
+    )
+
+    if ($Kind -eq 'File') {
+        return "$Action $FilePath"
+    }
+    if ($Kind -eq 'Publication') {
+        return 'Open or update pull request'
+    }
+
+    $operationType = switch -Exact ($Resource) {
+        'GitHub environment' { 'environment' }
+        'GitHub environment reviewers' { 'reviewers' }
+        'GitHub environment variable' { 'variable' }
+        'GitHub environment secret' { 'secret' }
+        'GitHub repository variable' { 'repository variable' }
+        'GitHub repository secret' { 'repository secret' }
+        'Azure DevOps variable group' { 'variable group' }
+        'Azure DevOps variable group variable' { 'variable' }
+        'Azure DevOps variable group secret' { 'secret' }
+        'Azure DevOps environment' { 'environment' }
+        'Dataverse application user' { 'application user' }
+        'Dataverse service-account user' { 'service-account user' }
+        'Dataverse System Administrator role' { 'System Administrator role' }
+        default { $Resource -replace '^(GitHub|Azure DevOps|Dataverse)\s+', '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($operationType)) {
+        return $Action
+    }
+    if (
+        $operationType -in @('variable', 'secret') -and
+        $Details -match "(?:variable|secret|value) '(?<name>[^']+)'"
+    ) {
+        return "$Action $operationType $($Matches.name)"
+    }
+    return "$Action $operationType"
+}
+
+function Get-SetupReviewActionContext {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][string]$Kind,
+        [Parameter()][string]$Resource,
+        [Parameter()][string]$Target,
+        [Parameter()][AllowNull()][object]$PublicationTarget
+    )
+
+    $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryName')
+    $repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
+    $projectUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'ProjectUrl')
+    $repositoryParts = @($repositoryName -split '/' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $isGitHub = $repositoryUrl -match '^https?://(?:www\.)?github\.com/' -or $Resource -like 'GitHub*'
+    $isAzureDevOps = -not [string]::IsNullOrWhiteSpace($projectUrl) -or $Resource -like 'Azure DevOps*' -or $Resource -like 'Azure Repos*'
+
+    if ($Resource -like 'Dataverse*' -or $Target -match 'https?://[^)\s]+\.crm\.dynamics\.com') {
+        $environmentContext = $Target
+        if ($Target -match '(?<environment>[^/()]+)\s+\((?<url>https?://[^)\s]+\.crm\.dynamics\.com)\)') {
+            $environmentContext = "$($Matches.environment.Trim()) ($($Matches.url))"
+        }
+        return [pscustomobject]@{
+            Name = "Dataverse environment: $environmentContext"
+            Icon = 'data'
+        }
+    }
+
+    if ($isGitHub) {
+        $contextRepository = $repositoryName
+        if ($Target -match '^(?<repository>[^/\s]+/[^/\s]+)(?:/|$)') {
+            $targetRepository = $Matches.repository
+            if (
+                $Resource -like '*shared*' -or
+                [string]::IsNullOrWhiteSpace($repositoryName) -or
+                $targetRepository -eq $repositoryName
+            ) {
+                $contextRepository = $targetRepository
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($contextRepository)) {
+            $contextRepository = $Target
+        }
+        return [pscustomobject]@{
+            Name = "GitHub repository: $contextRepository"
+            Icon = 'repo'
+        }
+    }
+
+    if ($isAzureDevOps) {
+        if ($Resource -like '*organization extension*') {
+            return [pscustomobject]@{
+                Name = 'Azure DevOps organization'
+                Icon = 'project'
+            }
+        }
+
+        $projectName = if ($repositoryParts.Count -ge 3) {
+            $repositoryParts[1]
+        }
+        elseif ($repositoryParts.Count -ge 2) {
+            $repositoryParts[0]
+        }
+        else {
+            $Target
+        }
+        $repositoryContext = if ($repositoryParts.Count -ge 3) {
+            "$($repositoryParts[1])/$($repositoryParts[-1])"
+        }
+        else {
+            $repositoryName
+        }
+        $isRepositoryScoped = (
+            $Kind -eq 'File' -or
+            $Resource -like '*application repository*' -or
+            $Resource -like '*YAML pipeline*' -or
+            $Resource -like '*Build Service permission*' -or
+            $Resource -like '*pipeline repository permission*'
+        )
+        if ($Resource -like '*shared*repository*') {
+            $repositoryContext = if ($Target -match '^[^/\s]+/.+') { $Target } else { "$projectName/$Target" }
+            $isRepositoryScoped = $true
+        }
+
+        if ($isRepositoryScoped -and -not [string]::IsNullOrWhiteSpace($repositoryContext)) {
+            return [pscustomobject]@{
+                Name = "Azure DevOps repository: $repositoryContext"
+                Icon = 'repo'
+            }
+        }
+        return [pscustomobject]@{
+            Name = "Azure DevOps project: $projectName"
+            Icon = 'project'
+        }
+    }
+
+    $contextName = if ([string]::IsNullOrWhiteSpace($Target)) { 'Setup resources' } else { $Target }
+    return [pscustomobject]@{
+        Name = $contextName
+        Icon = 'settings'
+    }
+}
+
+function Get-SetupReviewActionPlan {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$FileChanges = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$ResourceChanges = @(),
+        [Parameter()][AllowNull()][object]$PublicationTarget
+    )
+
+    $allItems = [System.Collections.Generic.List[object]]::new()
+    foreach ($change in $ResourceChanges) {
+        $action = [string](Get-OptionalObjectPropertyValue -InputObject $change -PropertyName 'Action')
+        $resource = [string](Get-OptionalObjectPropertyValue -InputObject $change -PropertyName 'Resource')
+        $target = [string](Get-OptionalObjectPropertyValue -InputObject $change -PropertyName 'Target')
+        $details = [string](Get-OptionalObjectPropertyValue -InputObject $change -PropertyName 'Details')
+        $summary = [string](Get-OptionalObjectPropertyValue -InputObject $change -PropertyName 'Summary')
+        if ([string]::IsNullOrWhiteSpace($summary)) {
+            $summary = if (-not [string]::IsNullOrWhiteSpace($details)) { $details } else { "$action $resource." }
+        }
+        $presentation = Get-SetupReviewActionPresentation -Kind 'Resource' -Resource $resource
+        $displayName = Get-SetupReviewActionDisplayName -Kind 'Resource' -Resource $resource -Target $target
+        $context = Get-SetupReviewActionContext `
+            -Kind 'Resource' `
+            -Resource $resource `
+            -Target $target `
+            -PublicationTarget $PublicationTarget
+        $parent = Get-SetupReviewActionParent `
+            -Kind 'Resource' `
+            -Resource $resource `
+            -Target $target `
+            -DisplayName $displayName `
+            -Details $details
+        $operationName = Get-SetupReviewActionOperationName `
+            -Kind 'Resource' `
+            -Action $action `
+            -Resource $resource `
+            -Details $details
+        $allItems.Add([pscustomobject]@{
+                Kind          = 'Resource'
+                Action        = $action
+                Resource      = $resource
+                Type          = $presentation.Type
+                Icon          = $presentation.Icon
+                DisplayName   = $displayName
+                ParentName    = $parent.Name
+                ParentIcon    = $parent.Icon
+                OperationName = $operationName
+                GroupName     = $context.Name
+                GroupIcon     = $context.Icon
+                Target        = $target
+                Label         = "$action $resource"
+                Summary       = $summary
+                Details       = $details
+                IsAlreadyApplied = ($action -eq 'Already applied')
+                IsReviewOnly    = ($action -eq 'Review')
+                IsOptionalAction = ($action -eq 'Optional')
+                Links         = @(Get-SetupReviewActionLinks -ResourceChange $change -PublicationTarget $PublicationTarget)
+                FileChange    = $null
+            })
+    }
+
+    $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryName')
+    $targetBranch = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'TargetBranch')
+    $publicationMode = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'Mode')
+    $sourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'SourceBranch')
+    $fileBranch = if ($publicationMode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($sourceBranch)) {
+        $sourceBranch
+    }
+    else {
+        $targetBranch
+    }
+    $repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
+    $fileTarget = if ([string]::IsNullOrWhiteSpace($fileBranch)) { $repositoryName } else { "$repositoryName / $fileBranch" }
+    $fileBranchLabel = if ([string]::IsNullOrWhiteSpace($fileBranch)) { '<not configured>' } else { $fileBranch }
+    $fileDetails = @(
+        "Repository: $repositoryName"
+        "Branch: $fileBranchLabel"
+        "Commit file changes to branch '$fileBranchLabel'."
+    ) -join [Environment]::NewLine
+
+    foreach ($change in @($FileChanges | Sort-Object Path -CaseSensitive)) {
+        $action = switch ([string]$change.Status) {
+            'Added' { 'Add' }
+            'Modified' { 'Update' }
+            'Deleted' { 'Delete' }
+            default { throw "Unrecognized repository file change status '$($change.Status)'." }
+        }
+        $summary = switch ($action) {
+            'Add' { "Commit this new file to branch '$fileBranchLabel'. Select to inspect the exact diff." }
+            'Update' { "Commit this file update to branch '$fileBranchLabel'. Select to inspect the exact diff." }
+            'Delete' { "Commit this file deletion to branch '$fileBranchLabel'. Select to inspect the exact diff." }
+        }
+        $links = @()
+        $parsedUrl = $null
+        if (
+            -not [string]::IsNullOrWhiteSpace($repositoryUrl) -and
+            [Uri]::TryCreate($repositoryUrl, [UriKind]::Absolute, [ref]$parsedUrl) -and
+            $parsedUrl.Scheme -in @('https', 'http')
+        ) {
+            $links = @([pscustomobject]@{
+                    Label = 'Open destination repository'
+                    Url   = $parsedUrl.AbsoluteUri
+                })
+        }
+        $presentation = Get-SetupReviewActionPresentation -Kind 'File' -Resource 'Repository file'
+        $displayName = Get-SetupReviewActionDisplayName `
+            -Kind 'File' `
+            -Resource 'Repository file' `
+            -Target $fileTarget `
+            -FilePath ([string]$change.Path)
+        $context = Get-SetupReviewActionContext `
+            -Kind 'File' `
+            -Resource 'Repository file' `
+            -Target $fileTarget `
+            -PublicationTarget $PublicationTarget
+        $parent = Get-SetupReviewActionParent `
+            -Kind 'File' `
+            -Resource 'Repository file' `
+            -Target $fileTarget `
+            -DisplayName $displayName `
+            -BranchName $(if ([string]::IsNullOrWhiteSpace($fileBranch)) { '<not configured>' } else { $fileBranch })
+        $operationName = Get-SetupReviewActionOperationName `
+            -Kind 'File' `
+            -Action $action `
+            -FilePath ([string]$change.Path)
+        $allItems.Add([pscustomobject]@{
+                Kind          = 'File'
+                Action        = $action
+                Resource      = 'Repository file'
+                Type          = $presentation.Type
+                Icon          = $presentation.Icon
+                DisplayName   = $displayName
+                ParentName    = $parent.Name
+                ParentIcon    = $parent.Icon
+                OperationName = $operationName
+                GroupName     = $context.Name
+                GroupIcon     = $context.Icon
+                Target        = $fileTarget
+                Label         = "$action $($change.Path)"
+                Summary       = $summary
+                Details       = $fileDetails
+                IsAlreadyApplied = $false
+                IsReviewOnly    = $false
+                IsOptionalAction = $false
+                Links         = $links
+                FileChange    = $change
+            })
+    }
+
+    if ($publicationMode -eq 'PullRequest' -and @($FileChanges).Count -gt 0) {
+        $sourceBranchName = if ([string]::IsNullOrWhiteSpace($sourceBranch)) { 'the setup branch' } else { $sourceBranch }
+        $pullRequestTarget = if ([string]::IsNullOrWhiteSpace($targetBranch)) { '<not configured>' } else { $targetBranch }
+        $publicationContext = Get-SetupReviewActionContext `
+            -Kind 'File' `
+            -Resource 'Repository file' `
+            -Target "$repositoryName / $sourceBranchName" `
+            -PublicationTarget $PublicationTarget
+        $publicationParent = Get-SetupReviewActionParent `
+            -Kind 'Publication' `
+            -Resource 'Pull request' `
+            -Target "$repositoryName / $sourceBranchName" `
+            -DisplayName "Pull request from $sourceBranchName" `
+            -BranchName $sourceBranchName
+        $pullRequestTitle = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'PullRequestTitle')
+        $pullRequestSummary = "Open or update a pull request from '$sourceBranchName' into '$pullRequestTarget'."
+        $pullRequestDetails = if ([string]::IsNullOrWhiteSpace($pullRequestTitle)) {
+            $pullRequestSummary
+        }
+        else {
+            "$pullRequestSummary Title: $pullRequestTitle"
+        }
+        $pullRequestResourceName = if ([string]::IsNullOrWhiteSpace($repositoryUrl)) {
+            'Azure DevOps pull request'
+        }
+        else {
+            'GitHub pull-request'
+        }
+        $allItems.Add([pscustomobject]@{
+                Kind          = 'Publication'
+                Action        = 'Open or update'
+                Resource      = 'Pull request'
+                Type          = 'Pull request'
+                Icon          = 'branch'
+                DisplayName   = 'Pull request'
+                ParentName    = $publicationParent.Name
+                ParentIcon    = $publicationParent.Icon
+                OperationName = Get-SetupReviewActionOperationName -Kind 'Publication'
+                GroupName     = $publicationContext.Name
+                GroupIcon     = $publicationContext.Icon
+                Target        = "$sourceBranchName -> $pullRequestTarget"
+                Label         = 'Open or update pull request'
+                Summary       = $pullRequestSummary
+                Details       = $pullRequestDetails
+                IsAlreadyApplied = $false
+                IsReviewOnly    = $false
+                IsOptionalAction = $false
+                Links         = @(Get-SetupReviewActionLinks `
+                        -ResourceChange ([pscustomobject]@{ Resource = $pullRequestResourceName; Target = $repositoryName }) `
+                        -PublicationTarget $PublicationTarget)
+                FileChange    = $null
+            })
+    }
+
+    $alreadyAppliedItems = @($allItems | Where-Object { $_.IsAlreadyApplied })
+    $items = @($allItems | Where-Object { -not $_.IsAlreadyApplied })
+    $groups = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in $items) {
+        $matchingGroups = @($groups | Where-Object { $_.Name -eq $item.GroupName })
+        if ($matchingGroups.Count -eq 0) {
+            $group = [pscustomobject]@{
+                Name    = [string]$item.GroupName
+                Icon    = [string]$item.GroupIcon
+                Targets = [System.Collections.Generic.List[object]]::new()
+            }
+            $groups.Add($group)
+        }
+        else {
+            $group = $matchingGroups[0]
+        }
+        $matchingTargets = @($group.Targets | Where-Object { $_.Name -eq $item.ParentName })
+        if ($matchingTargets.Count -eq 0) {
+            $targetGroup = [pscustomobject]@{
+                Name  = [string]$item.ParentName
+                Icon  = [string]$item.ParentIcon
+                Items = [System.Collections.Generic.List[object]]::new()
+            }
+            $group.Targets.Add($targetGroup)
+        }
+        else {
+            $targetGroup = $matchingTargets[0]
+        }
+        $targetGroup.Items.Add($item)
+    }
+
+    $actionCount = @($items | Where-Object { -not $_.IsOptionalAction -and -not $_.IsReviewOnly }).Count
+    $optionalActionCount = @($items | Where-Object { $_.IsOptionalAction }).Count
+    $reviewOnlyCount = @($items | Where-Object { $_.IsReviewOnly }).Count
+    return [pscustomobject]@{
+        Items               = $items
+        AllItems            = $allItems.ToArray()
+        Groups              = $groups.ToArray()
+        ActionCount         = $actionCount
+        OptionalActionCount = $optionalActionCount
+        AlreadyAppliedItems = $alreadyAppliedItems
+        ReviewOnlyCount     = $reviewOnlyCount
+    }
+}
+
+function Set-SetupReviewOutcomePlan {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][object]$ActionPlan
+    )
+
+    $script:SetupReviewOutcomePlan = $ActionPlan
+    $script:SetupReviewOutcomeFallback = @()
+    $script:SetupReviewOutcomeState = 'NotRun'
+    $script:SetupReviewOutcomeFailure = ''
+}
+
+function Set-SetupReviewOutcomeFallback {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$Steps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][bool[]]$CompletedSteps
+    )
+
+    $script:SetupReviewOutcomeFallback = @(
+        for ($index = 0; $index -lt $Steps.Count; $index++) {
+            $stepName = [string](Get-OptionalObjectPropertyValue -InputObject $Steps[$index] -PropertyName 'Name')
+            [pscustomobject]@{
+                Action   = 'Complete'
+                Resource = 'Setup step'
+                Type     = 'Setup step'
+                Icon     = 'settings'
+                DisplayName = "Setup step $stepName"
+                ParentName = "Setup step $stepName"
+                ParentIcon = 'settings'
+                OperationName = 'Complete step'
+                GroupName = 'Setup steps'
+                GroupIcon = 'settings'
+                Target   = $stepName
+                Label    = $stepName
+                Summary  = ''
+                Details  = ''
+                Outcome  = if ($CompletedSteps[$index]) { 'Completed step' } else { 'Not run' }
+                Links    = @()
+            }
+        }
+    )
+}
+
+function Set-SetupReviewOutcomeState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('NotRun', 'Succeeded', 'Failed')][string]$State,
+        [Parameter()][AllowEmptyString()][string]$FailureMessage = ''
+    )
+
+    $script:SetupReviewOutcomeState = $State
+    $script:SetupReviewOutcomeFailure = $FailureMessage
+}
+
+function Get-SetupReviewOutcomeReport {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param()
+
+    $actionPlan = Get-Variable -Name 'SetupReviewOutcomePlan' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $actionPlan) {
+        $fallbackVariable = Get-Variable -Name 'SetupReviewOutcomeFallback' -Scope Script -ErrorAction SilentlyContinue
+        $fallbackItems = @($fallbackVariable.Value)
+        if ($fallbackItems.Count -gt 0) {
+            return [pscustomobject]@{
+                Items   = $fallbackItems
+                Message = 'Preview was not completed. Completed setup steps are shown; any changes they made are not rolled back.'
+            }
+        }
+        return [pscustomobject]@{
+            Items   = @()
+            Message = 'Preview was not completed, so the detailed action list is unavailable. Changes completed during setup are not rolled back.'
+        }
+    }
+
+    $state = [string](Get-Variable -Name 'SetupReviewOutcomeState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $failureMessage = [string](Get-Variable -Name 'SetupReviewOutcomeFailure' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $items = @(
+        foreach ($item in $actionPlan.AllItems) {
+            $outcome = if ($item.IsAlreadyApplied) {
+                'Completed during setup'
+            }
+            elseif ($item.IsReviewOnly) {
+                'Review only'
+            }
+            elseif ($item.IsOptionalAction) {
+                'Optional; verify selection'
+            }
+            elseif ($state -eq 'Succeeded') {
+                'Completed'
+            }
+            elseif ($state -eq 'Failed') {
+                'Outcome not confirmed'
+            }
+            else {
+                'Not run'
+            }
+
+            [pscustomobject]@{
+                Action   = [string]$item.Action
+                Resource = [string]$item.Resource
+                Type     = [string]$item.Type
+                Icon     = [string]$item.Icon
+                DisplayName = [string]$item.DisplayName
+                ParentName = [string]$item.ParentName
+                ParentIcon = [string]$item.ParentIcon
+                OperationName = [string]$item.OperationName
+                GroupName = [string]$item.GroupName
+                GroupIcon = [string]$item.GroupIcon
+                Target   = [string]$item.Target
+                Label    = [string]$item.Label
+                Summary  = [string]$item.Summary
+                Details  = [string]$item.Details
+                Outcome  = $outcome
+                Links    = @($item.Links)
+            }
+        }
+    )
+
+    $message = switch ($state) {
+        'Succeeded' { 'The setup action sequence completed. Optional actions are identified separately.' }
+        'Failed' {
+            $failureNotice = 'Setup stopped during execution. Some changes may have completed and others may not have run; verify the affected resources before retrying.'
+            if (-not [string]::IsNullOrWhiteSpace($failureMessage)) {
+                "$failureNotice Failure: $failureMessage"
+            }
+            else {
+                $failureNotice
+            }
+        }
+        default { 'Actions marked Not run were not started. Changes completed during setup remain in place.' }
+    }
+
+    return [pscustomobject]@{
+        Items   = $items
+        Message = $message
+    }
+}
+
+function Show-SetupReviewActionDetails {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$ActionItem
+    )
+
+    Write-Host ''
+    Write-Host "Context: $($ActionItem.GroupName)"
+    Write-Host $ActionItem.ParentName -ForegroundColor Cyan
+    Write-Host $ActionItem.OperationName
+    if (-not [string]::IsNullOrWhiteSpace([string]$ActionItem.Summary)) {
+        Write-Host $ActionItem.Summary
+    }
+    if (
+        -not [string]::IsNullOrWhiteSpace([string]$ActionItem.Details) -and
+        [string]$ActionItem.Details -ne [string]$ActionItem.Summary
+    ) {
+        Write-Host ([string]$ActionItem.Details)
+    }
+    Write-Host "Target: $($ActionItem.Target)"
+    foreach ($link in @($ActionItem.Links)) {
+        Write-Host "$($link.Label): $($link.Url)" -ForegroundColor Blue
+    }
+}
+
 function Show-SetupChangeReview {
     <#
     .SYNOPSIS
-        Shows the setup summary and deferred resource plan, then offers selectable, single-file diffs.
+        Shows a unified action list with selectable details for resource and file changes.
     .DESCRIPTION
-        Resource changes describe deferred external mutations and must not contain secrets.
-        PreviewOnly uses the same file picker but writes each selected file diff without paging.
-        SkipReview prints only the summaries, for unattended ApplyConfig previews.
-        All changed files, including alm-config.psd1, use the same status-labeled choices;
-        Done reviewing is a separate action.
+        Resource changes must not contain secrets. Every resource and file action is
+        selectable; file actions open a diff and resource actions open their details.
+        SkipReview prints the complete action list for unattended ApplyConfig previews.
         SummaryAction runs synchronously in the caller's scope so it can resolve setup
         helpers and access the current setup-step state.
     #>
@@ -594,53 +1495,72 @@ function Show-SetupChangeReview {
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$FileChanges = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$ResourceChanges = @(),
-        [Parameter()][string]$ResourceChangeNote = 'Resources already provisioned earlier to support setup are excluded.',
+        [Parameter()][string]$ResourceChangeNote = 'The list shows only changes that remain to be made.',
+        [Parameter()][AllowNull()][object]$PublicationTarget,
         [Parameter(Mandatory)][scriptblock]$SummaryAction,
         [Parameter()][switch]$PreviewOnly,
         [Parameter()][switch]$SkipReview
     )
 
+    $actionPlan = Get-SetupReviewActionPlan `
+        -FileChanges $FileChanges `
+        -ResourceChanges $ResourceChanges `
+        -PublicationTarget $PublicationTarget
+    Set-SetupReviewOutcomePlan -ActionPlan $actionPlan
+
     while ($true) {
-    & $SummaryAction
-    Show-SetupResourceChangeSummary -ResourceChanges $ResourceChanges -Note $ResourceChangeNote
-    Show-SetupFileChangeSummary -FileChanges $FileChanges
-    if ($SkipReview) {
-        # Headless previews have no terminal for the interactive diff picker; the
-        # summaries above are the complete unattended output.
-        return
-    }
-    $repositoryFileChanges = @($FileChanges | Sort-Object Path -CaseSensitive)
-    $reviewMenuItems = [System.Collections.Generic.List[string]]::new()
-    foreach ($change in $repositoryFileChanges) {
-        $reviewMenuItems.Add("$($change.Status): $($change.Path)")
-    }
+        & $SummaryAction
+        if (-not [string]::IsNullOrWhiteSpace($ResourceChangeNote)) {
+            Write-Host $ResourceChangeNote -ForegroundColor DarkGray
+        }
+        $actionUnit = if ($actionPlan.ActionCount -eq 1) { 'action' } else { 'actions' }
+        Write-Host "Review plan: $($actionPlan.ActionCount) $actionUnit; $($actionPlan.OptionalActionCount) optional; $($actionPlan.ReviewOnlyCount) requiring review only."
+        if ($SkipReview) {
+            foreach ($item in $actionPlan.Items) {
+                Show-SetupReviewActionDetails -ActionItem $item
+            }
+            return
+        }
+
+        $reviewMenuItems = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in $actionPlan.Items) {
+            $reviewMenuItems.Add("$($item.GroupName) > $($item.ParentName) > $($item.OperationName)")
+        }
         $reviewMenuItems.Add('Done reviewing')
+        $reviewTitle = "Preview setup changes ($($actionPlan.ActionCount) $actionUnit)"
+        if ($actionPlan.OptionalActionCount -gt 0) {
+            $reviewTitle += ", $($actionPlan.OptionalActionCount) optional"
+        }
         $selection = Select-FromMenu `
-            -Title 'Review setup changes' `
+            -Title $reviewTitle `
             -Items $reviewMenuItems.ToArray() `
             -ActionItems @('Done reviewing') `
             -ActionSectionTitle '---' `
             -PromptGuidanceLines @(
-                'Each file is listed with its add, modify, or delete status.',
-                'Select a file to view its diff, then choose Done reviewing to return.'
+                'Select any action to inspect its details and affected resources.',
+                'File actions include a before/after diff, destination repository, branch, and pull-request outcome.',
+                'Choose Done reviewing after reviewing the complete plan.'
             )
 
         if ($null -eq $selection) {
             throw 'Setup change review was cancelled.'
         }
 
-        if ($selection -eq $repositoryFileChanges.Count) {
+        if ($selection -eq $actionPlan.Items.Count) {
             return
         }
-        if ($selection -lt 0 -or $selection -ge $repositoryFileChanges.Count) {
+        if ($selection -lt 0 -or $selection -ge $actionPlan.Items.Count) {
             throw "Unrecognized setup change review selection: $selection"
         }
 
-        $selectedChange = $repositoryFileChanges[$selection]
-        Show-SetupSideBySideDiff `
-            -Title 'Repository file changes' `
-            -FileChanges @($selectedChange) `
-            -NoPaging:$PreviewOnly
+        $selectedItem = $actionPlan.Items[$selection]
+        Show-SetupReviewActionDetails -ActionItem $selectedItem
+        if ($selectedItem.Kind -eq 'File') {
+            Show-SetupSideBySideDiff `
+                -Title 'Repository file changes' `
+                -FileChanges @($selectedItem.FileChange) `
+                -NoPaging:$PreviewOnly
+        }
     }
 }
 

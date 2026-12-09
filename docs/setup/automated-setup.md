@@ -150,9 +150,14 @@ and revisit them later. The terminal and browser show the activity log.
 ![Selecting a shared workflow repository when one is already configured](./screenshots/github-shared-workflow-repository-existing.png)
 
 > [!IMPORTANT]
-> Creating repositories or an Azure DevOps project happens immediately, before preview.
-> Azure DevOps also applies a selected shared-repository update immediately; GitHub
-> applies it when you choose **Apply changes**.
+> Repository and Azure DevOps project creation, Entra app registration/service-principal
+> creation, client-secret generation, and installation of missing Azure DevOps extensions
+> happen immediately during selection, before preview. These writes require explicit
+> default-No confirmations; a new Entra app, its service principal, and its initial
+> secret may be covered by one combined prompt. Azure DevOps shared-repository seeding or
+> history updates also happen during selection and require confirmation; GitHub
+> shared-workflow history updates are deferred until Apply. Preview marks completed
+> early operations as **Already applied**; it does not undo them.
 
 ### 2. Configure branches and environments
 
@@ -229,21 +234,147 @@ the relevant guide:
 ### 5. Preview and apply
 
 Choose **Preview changes** to review generated files, the configuration diff and
-external operations. The preview marks operations already performed during setup.
-Preview does not change the repository or target environments. It is optional;
-**Apply changes** becomes available when required steps are complete.
+external changes that remain to be made. Actions already completed during setup are
+omitted from Preview and shown in the final action results. Preview does not itself
+change the repository or target environments. A successful preview is required before
+**Apply changes** is enabled. Re-running any setup step invalidates the preview, so
+review again after changing the target, tenant, environments, identities, or any other
+setup scope.
 
-![GitHub setup change summary and review menu](./screenshots/github-setup-change-review.png)
+![GitHub setup preview showing the complete repository and external-resource plan](./screenshots/github-setup-change-review.png)
 
-Choose **Apply changes** to publish the files and perform the remaining operations. If
-any step still shows a warning, such as a deployment app or service account shared by
-several environments, setup lists the warnings first. Choose **Go back and review** to
-return to the steps, or continue to apply anyway.
+![Azure DevOps setup preview showing the complete repository and external-resource plan](./screenshots/azdo-setup-change-review.png)
+
+The review is grouped by provider project or repository, then by the named target
+(for example, GitHub environment **PROD** or Azure DevOps variable group
+**Environment-PROD**), with selectable operations at the lowest level. Resource type
+and icon appear in the target heading, and each operation has a brief summary.
+Repository file actions sit under **Branch: _name_ (commit to branch)**; in pull-request
+mode, a separate **Open or update pull request** action shares the source-branch parent
+and names the target branch. Select an action to inspect its full details and
+affected-resource links; select a file action to open its exact diff:
+
+![GitHub action details for a non-secret environment variable](./screenshots/github-setup-change-action-detail.png)
+
+![Azure DevOps action details for a non-secret variable-group variable](./screenshots/azdo-setup-change-action-detail.png)
+
+![Azure DevOps variable-group creation details showing seeded variable values](./screenshots/azdo-variable-group-seed-action-detail.png)
+
+Before Preview succeeds, **Apply changes** remains unavailable. Any edit after a
+successful Preview requires a new Preview:
+
+![GitHub Apply changes is blocked until Preview succeeds](./screenshots/github-apply-changes.png)
+
+![Azure DevOps Apply changes is blocked until Preview succeeds](./screenshots/azdo-apply-changes.png)
+
+#### Operations performed before Preview
+
+These are immediate writes, each with a point-of-action confirmation. They are omitted
+from Preview and shown as completed in the final action results:
+
+| Operation | Timing and confirmation | Final result entry |
+| --- | --- | --- |
+| Create a GitHub application repository or shared-workflow repository/fork, Azure DevOps project, main Azure Repos repository, or shared Azure Repos repository | During selection, before Preview; default-No confirmation names the repository/project and selected visibility/process where applicable. | Created repository/project and target are identified as completed during setup. |
+| Install a missing Azure DevOps extension | During Azure DevOps setup, before Preview; default-No confirmation names the extension and organization. | Installed extension is identified as completed during setup. |
+| Create an Entra app registration/service principal or generate a client secret | During credential selection, before Preview; default-No confirmation names the tenant and application. A new app and its service principal/initial secret can share a prompt; creating a secret for an existing app has its own prompt. | App registration, service principal, and any newly generated secret are shown separately as completed. Secret values are never shown or recoverable. |
+| Enable GitHub Actions to create and approve pull-request reviews | When pull-request publication is selected, before Preview; default-No confirmation names the repository and explains the immediate permission change. | If changed, shown as completed during setup, including the ability to approve reviews. |
+| Seed, fast-forward, rebase, or reset Azure DevOps shared-repository history | During shared-repository selection, before Preview; default-No confirmation names the repository, ref, and history action. | Completed update and selected strategy are identified as completed during setup. |
+| Create an Azure DevOps shared-repository backup branch | Offered only before a shared-repository Rebase or Reset, never for application-repository commits or pull requests. The default-No confirmation names the shared repository and source branch. | If created, the backup branch and source branch are shown as completed during setup. |
+
+Examples of default-No point-of-action confirmations:
+
+![Confirming creation of a GitHub application repository](./screenshots/github-repository-creation-confirmation.png)
+
+![Confirming creation of a GitHub shared-workflow fork](./screenshots/github-shared-workflow-repository-creation-confirmation.png)
+
+![Confirming a GitHub shared-workflow history reset before Apply](./screenshots/github-shared-history-confirmation.png)
+
+![Confirming creation of an Azure DevOps project](./screenshots/azdo-project-creation-confirmation.png)
+
+![Confirming creation of the main Azure Repos repository](./screenshots/azdo-repository-creation-confirmation.png)
+
+![Confirming creation of an Azure DevOps shared repository](./screenshots/azdo-shared-repository-creation-confirmation.png)
+
+![Confirming an Azure DevOps shared-repository history reset during selection](./screenshots/azdo-shared-history-confirmation.png)
+
+![Confirming an optional Azure DevOps shared-repository backup before a history rewrite](./screenshots/azdo-shared-history-backup-confirmation.png)
+
+![Confirming creation of an Entra app, service principal, and client secret](./screenshots/entra-app-creation-confirmation.png)
+
+![Confirming creation of a missing Entra service principal](./screenshots/entra-service-principal-confirmation.png)
+
+![Confirming a new client secret for an existing Entra app](./screenshots/entra-secret-creation-confirmation.png)
+
+![Confirming the GitHub Actions pull-request permission change](./screenshots/github-pull-request-permission-confirmation.png)
+
+![Confirming installation of the Azure DevOps extension](./screenshots/azdo-extension-install-confirmation.png)
+
+#### Planned changes in Preview
+
+Preview and the separate confirmation refer to the same action count and list each
+planned change with its target. GitHub changes are nested within their repository;
+Azure DevOps changes are nested within their project or repository. Targets are grouped
+within that context rather than split into provider and repository-file sections. Each
+item has a resource type and icon (for example, repository, file, environment, identity,
+variable, or secret). In particular, review the following provider actions:
+
+| Provider | Planned changes shown in Preview |
+| --- | --- |
+| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, an optional shared-repository backup before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
+| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
+
+![Confirming an optional GitHub shared-repository backup before a history rewrite](./screenshots/github-shared-history-backup-confirmation.png)
+
+For both providers, Preview identifies each affected Dataverse environment by its
+short name and URL, the tenant, application/client ID, service-account UPN, and relevant
+variable or secret names. Secret values are never displayed; provider secrets cannot be
+read back or backed up. Dataverse role changes are described as ensuring that both the
+application user and service account have **System Administrator**.
+
+After Preview, **Apply changes** asks for a separate default-No confirmation naming the
+provider repository/project, Entra tenant, affected Dataverse environments, repository
+file changes, and planned provider/Dataverse operations. Choose **No** to return to the
+wizard. A backup branch is offered only for the shared repository and only before a
+Rebase or Reset that rewrites or discards its history. It is not offered for commits to
+the application repository or pull-request publication. The backup preserves only the
+shared repository's current history; it does not back up secrets, Entra changes,
+Dataverse users, or role assignments.
+
+![GitHub Apply confirmation with the reviewed files, tenant, environments, and resource operations](./screenshots/github-apply-confirmation.png)
+
+![Azure DevOps Apply confirmation with the reviewed files, tenant, environments, and resource operations](./screenshots/azdo-apply-confirmation.png)
+
+Choose **Apply changes** to publish the reviewed files and perform the remaining
+changes. If any step still shows a warning, such as a deployment app or service
+account shared by several environments, setup lists the warnings first. Choose
+**Go back and review** to return to the steps, or continue to apply anyway.
 
 ![Warnings listed before applying changes](./screenshots/github-apply-warnings.png)
 
+#### Setup action results
+
+The final view uses the same project/repository and target hierarchy and resource types
+for successful actions, including work completed before Preview. If setup is stopped
+before an action starts, it is shown as **Not run**.
+If setup fails during execution and the exact per-resource state cannot be confirmed,
+the affected actions are shown as **Outcome not confirmed**; some changes may already
+have completed and others may not have run. Verify the target resources before retrying.
+Optional actions are identified separately and may need verification against the target.
+Completed changes are never rolled back automatically.
+
+![GitHub setup results showing completed setup and repository actions](./screenshots/github-setup-action-results.png)
+
+![Azure DevOps setup results showing completed setup and repository actions](./screenshots/azdo-setup-action-results.png)
+
+![Stopped setup results showing not-run and unconfirmed actions](./screenshots/setup-action-results-stopped.png)
+
 If Apply fails, correct the problem and retry; successful operations are not rolled back.
 Review and merge any pull request before continuing.
+
+The unattended `-ApplyConfig` path is limited to regenerating and publishing repository
+files from committed configuration; it does not provision provider or Dataverse
+resources. It uses a pull request for repository review rather than the interactive
+preview and confirmation flow.
 
 ## After Setup
 

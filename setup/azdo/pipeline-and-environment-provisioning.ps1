@@ -516,22 +516,12 @@ function Initialize-AzDoVariableGroupApproval {
 
     Write-Host "Ensuring Approval check on variable group '$VariableGroupName'..." -ForegroundColor DarkGray
 
-    # Check for existing checks
-    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/checks/configurations?resourceType=variablegroup&resourceId=$VariableGroupId&api-version=7.1-preview.1"
-    $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
-
-    $existingChecks = $null
-
-    $existingChecks = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers
-
-
+    $existingChecks = @(Get-AzDoVariableGroupChecks -Organization $Organization -Project $Project -VariableGroupId $VariableGroupId)
     $hasApproval = $false
-    if ($existingChecks -and $existingChecks.count -gt 0) {
-        foreach ($check in $existingChecks.value) {
-            if ($check.resource.type -eq 'variablegroup' -and [string]$check.resource.id -eq [string]$VariableGroupId -and $check.type -and $check.type.name -eq 'Approval') {
-                $hasApproval = $true
-                break
-            }
+    foreach ($check in $existingChecks) {
+        if ($check.resource.type -eq 'variablegroup' -and [string]$check.resource.id -eq [string]$VariableGroupId -and $check.type -and $check.type.name -eq 'Approval') {
+            $hasApproval = $true
+            break
         }
     }
 
@@ -593,20 +583,12 @@ function Initialize-AzDoVariableGroupExclusiveLock {
 
     Write-Host "Ensuring ExclusiveLock check on variable group '$VariableGroupName'..." -ForegroundColor DarkGray
 
-    # Check for existing checks
-    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/checks/configurations?resourceType=variablegroup&resourceId=$VariableGroupId&api-version=7.1-preview.1"
-    $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
-
-    $existingChecks = $null
-    $existingChecks = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers
-
+    $existingChecks = @(Get-AzDoVariableGroupChecks -Organization $Organization -Project $Project -VariableGroupId $VariableGroupId)
     $hasExclusiveLock = $false
-    if ($existingChecks -and $existingChecks.count -gt 0) {
-        foreach ($check in $existingChecks.value) {
-            if ($check.resource.type -eq 'variablegroup' -and [string]$check.resource.id -eq [string]$VariableGroupId -and $check.type -and $check.type.name -eq 'ExclusiveLock') {
-                $hasExclusiveLock = $true
-                break
-            }
+    foreach ($check in $existingChecks) {
+        if ($check.resource.type -eq 'variablegroup' -and [string]$check.resource.id -eq [string]$VariableGroupId -and $check.type -and $check.type.name -eq 'ExclusiveLock') {
+            $hasExclusiveLock = $true
+            break
         }
     }
 
@@ -636,6 +618,22 @@ function Initialize-AzDoVariableGroupExclusiveLock {
     Write-Host "ExclusiveLock check added."
 }
 
+function Get-AzDoEnvironmentByName {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
+    $encodedEnvironmentName = [Uri]::EscapeDataString($EnvironmentName)
+    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/environments?name=$encodedEnvironmentName&api-version=7.2-preview.1"
+    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers
+    return @($response.value | Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1)
+}
+
 function Initialize-AzDoEnvironment {
     # Return the named Azure Pipelines environment, creating it if absent.
     # Existing descriptions are preserved; lookup/create failures terminate provisioning.
@@ -651,12 +649,14 @@ function Initialize-AzDoEnvironment {
 
     $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
 
-    # List environments to check if it exists
-    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/environments?name=$EnvironmentName&api-version=7.2-preview.1"
-
     try {
-        $response = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers
-        $env = $response.value | Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
+        $env = @(Get-AzDoEnvironmentByName -Organization $Organization -Project $Project -EnvironmentName $EnvironmentName | Select-Object -First 1)
+        if ($env.Count -eq 0) {
+            $env = $null
+        }
+        else {
+            $env = $env[0]
+        }
 
         if ($env) {
             Write-Host "Environment '$EnvironmentName' already exists (id: $($env.id))."
@@ -680,6 +680,38 @@ function Initialize-AzDoEnvironment {
         Write-Host "Failed to ensure environment: $($_.Exception.Message)" -ForegroundColor Red
         throw
     }
+}
+
+function Test-AzDoPipelinePermissionAuthorized {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][string]$ResourceType,
+        [Parameter(Mandatory)][string]$ResourceId,
+        [Parameter(Mandatory)][int]$PipelineId
+    )
+
+    $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
+    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/pipelinePermissions/$ResourceType/$ResourceId`?api-version=7.1-preview.1"
+    try {
+        $response = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers -ErrorAction Stop
+    }
+    catch {
+        throw "Could not inspect whether pipeline '$PipelineId' is authorized for $ResourceType '$ResourceId' in '$Organization/$Project'. $($_.Exception.Message)"
+    }
+
+    foreach ($pipeline in @(Get-OptionalObjectPropertyValue -InputObject $response -PropertyName 'pipelines')) {
+        if (
+            [string](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'id') -eq [string]$PipelineId -and
+            [bool](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'authorized')
+        ) {
+            return $true
+        }
+    }
+
+    return $false
 }
 
 function Initialize-AzDoPipelinePermission {

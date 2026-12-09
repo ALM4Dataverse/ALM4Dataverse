@@ -166,7 +166,7 @@ function Test-SetupFederationChanged {
 
     $credentials = Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Credentials'
     $existingCredentials = Get-OptionalObjectPropertyValue -InputObject $ExistingConfiguration -PropertyName 'Credentials'
-    foreach ($propertyName in @('ShortName', 'ApplicationId')) {
+    foreach ($propertyName in @('ShortName', 'ApplicationId', 'AuthType')) {
         $selectedValue = if ($propertyName -eq 'ShortName') {
             Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName $propertyName
         }
@@ -211,6 +211,101 @@ function Test-SetupDataversePrincipalsChanged {
         -not [string]::Equals($applicationId, $existingApplicationId, [System.StringComparison]::OrdinalIgnoreCase) -or
         -not [string]::Equals($serviceAccount, $existingServiceAccount, [System.StringComparison]::OrdinalIgnoreCase)
     )
+}
+
+function Get-SetupDataversePrincipalChanges {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$ApplicationId,
+        [Parameter(Mandatory)][string]$ServiceAccountUPN,
+        [Parameter(Mandatory)][string]$TenantId
+    )
+
+    $connection = Get-DataverseConnection `
+        -Url $EnvironmentUrl `
+        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId)
+    if (-not $connection) {
+        throw "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl); the review cannot determine the changes."
+    }
+
+    $rootBusinessUnit = Get-DataverseRecord `
+        -Connection $connection `
+        -TableName 'businessunit' `
+        -FilterValues @{ parentbusinessunitid = $null } `
+        -Columns 'businessunitid' |
+        Select-Object -First 1
+    if (-not $rootBusinessUnit) {
+        throw "Could not inspect Dataverse users and roles in '$EnvironmentName': the root business unit was not found."
+    }
+
+    $role = Get-DataverseRecord `
+        -Connection $connection `
+        -TableName 'role' `
+        -FilterValues @{ name = 'System Administrator'; businessunitid = $rootBusinessUnit.businessunitid } `
+        -Columns 'roleid' |
+        Select-Object -First 1
+    if (-not $role) {
+        throw "Could not inspect Dataverse users and roles in '$EnvironmentName': the root business unit System Administrator role was not found."
+    }
+
+    $changes = [System.Collections.Generic.List[object]]::new()
+    $target = "$EnvironmentName ($EnvironmentUrl)"
+    $principals = @(
+        [pscustomobject]@{
+            Label      = 'application user'
+            Identifier = $ApplicationId
+            Filter     = @{ applicationid = $ApplicationId }
+        }
+        [pscustomobject]@{
+            Label      = 'service-account user'
+            Identifier = $ServiceAccountUPN
+            Filter     = @{ domainname = $ServiceAccountUPN }
+        }
+    )
+
+    foreach ($principal in $principals) {
+        $user = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'systemuser' `
+            -FilterValues $principal.Filter `
+            -Columns 'systemuserid' |
+            Select-Object -First 1
+
+        if (-not $user) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Create'
+                    Resource = "Dataverse $($principal.Label)"
+                    Target   = $target
+                    Details  = "Create $($principal.Label) '$($principal.Identifier)' in the root business unit."
+                })
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target   = $target
+                    Details  = "Assign the root-business-unit System Administrator role to the new $($principal.Label) '$($principal.Identifier)'."
+                })
+            continue
+        }
+
+        $association = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'systemuserroles' `
+            -FilterValues @{ systemuserid = $user.systemuserid; roleid = $role.roleid } `
+            -Top 1
+        if (-not $association) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target   = $target
+                    Details  = "Assign the root-business-unit System Administrator role to existing $($principal.Label) '$($principal.Identifier)'."
+                })
+        }
+    }
+
+    return @($changes.ToArray())
 }
 
 function Get-RepoChangePublishPlan {

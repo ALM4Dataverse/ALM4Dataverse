@@ -6,7 +6,8 @@ function Initialize-EntraIdServicePrincipal {
     param(
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][bool]$CreateIfMissing = $true
+        [Parameter()][bool]$CreateIfMissing = $true,
+        [Parameter()][bool]$SkipConfirmation = $false
     )
 
     $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
@@ -32,6 +33,18 @@ function Initialize-EntraIdServicePrincipal {
         throw "Service Principal for App '$ApplicationId' does not exist and the signed-in account cannot create one. Ask an Entra administrator to create the enterprise application, then run setup again."
     }
 
+    if (-not $SkipConfirmation -and -not (Read-YesNo `
+                -Prompt "Create Entra service principal for application '$ApplicationId' in tenant '$TenantId' now?" `
+                -PromptGuidanceLines @(
+                    'This creates an enterprise application (service principal) immediately, before preview.',
+                    'The service principal remains if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef `
+                -DefaultNo)) {
+        throw "Creation of the Entra service principal for '$ApplicationId' was not confirmed."
+    }
+
     # Create SP
     Write-Host "Creating Service Principal for App '$ApplicationId'..." -ForegroundColor Yellow
     $body = @{
@@ -41,6 +54,7 @@ function Initialize-EntraIdServicePrincipal {
     try {
         $sp = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
         Write-Host "Created Service Principal ($($sp.id))."
+        $sp | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
         start-sleep -Seconds 10 # Wait a bit for SP to be fully available
         return $sp
     }
@@ -157,11 +171,36 @@ function New-EntraIdApplication {
 
     $app = $null
     $createdApplication = $false
+    $applicationWriteConfirmed = $false
     if ($existing.value.Count -gt 0) {
         $app = $existing.value[0]
         Write-Host "Found existing App Registration '$DisplayName' ($($app.appId))."
     }
     else {
+        $secretWillBeCreated = $AuthType -ne 'WIF'
+        $operationDescription = if ($secretWillBeCreated) {
+            "Create Entra app registration '$DisplayName', its service principal, and a client secret"
+        }
+        else {
+            "Create Entra app registration '$DisplayName' and its service principal"
+        }
+        $guidance = @(
+            "Tenant: $TenantId.",
+            'These Entra resources are created immediately, before preview, and remain if setup is later stopped.'
+        )
+        if ($secretWillBeCreated) {
+            $guidance += 'A client secret will be generated; its value cannot be read back or backed up.'
+        }
+        if (-not (Read-YesNo `
+                    -Prompt "$operationDescription now?" `
+                    -PromptGuidanceLines $guidance `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Creation of Entra application '$DisplayName' was not confirmed."
+        }
+        $applicationWriteConfirmed = $true
+
         Write-Host "Creating App Registration '$DisplayName'..." -ForegroundColor Yellow
         # Request the Dataverse delegated scope used by the deployment token; an Entra
         # administrator must still grant consent for the tenant.
@@ -185,7 +224,26 @@ function New-EntraIdApplication {
         Write-Host "Created App Registration '$DisplayName' ($($app.appId))."
     }
 
-    [void](Initialize-EntraIdServicePrincipal -ApplicationId $app.appId -TenantId $TenantId)
+    $secretWillBeCreated = $AuthType -ne 'WIF'
+    if (-not $createdApplication -and $secretWillBeCreated) {
+        if (-not (Read-YesNo `
+                    -Prompt "Create a new client secret for Entra application '$DisplayName' ($($app.appId)) in tenant '$TenantId' now?" `
+                    -PromptGuidanceLines @(
+                        'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
+                        'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Client-secret creation for Entra application '$DisplayName' was not confirmed."
+        }
+        $applicationWriteConfirmed = $true
+    }
+
+    $servicePrincipal = Initialize-EntraIdServicePrincipal `
+        -ApplicationId $app.appId `
+        -TenantId $TenantId `
+        -SkipConfirmation:$applicationWriteConfirmed
 
     $result = [pscustomobject]@{
         Name = $DisplayName
@@ -196,12 +254,15 @@ function New-EntraIdApplication {
         AuthType = $AuthType
         IsExistingServiceConnection = $false
         CreatedDuringSetup = $createdApplication
+        ServicePrincipalCreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $servicePrincipal -PropertyName 'CreatedDuringSetup')
+        SecretCreatedDuringSetup = $false
     }
 
-    if ($AuthType -ne 'WIF') {
+    if ($secretWillBeCreated) {
         # Create secret for traditional authentication
         Write-Host "Creating client secret..." -ForegroundColor Yellow
         $result.ClientSecret = New-EntraIdApplicationSecret -ApplicationObjectId $app.id -TenantId $TenantId
+        $result.SecretCreatedDuringSetup = $true
     }
 
     return $result
@@ -771,6 +832,49 @@ function Get-AzDoVariableGroupByName {
     return $response.value
 }
 
+function Get-AzDoVariableGroupVariable {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowNull()][object]$VariableGroup,
+        [Parameter(Mandatory)][string]$VariableName
+    )
+
+    $variables = Get-OptionalObjectPropertyValue -InputObject $VariableGroup -PropertyName 'variables'
+    if ($variables -is [System.Collections.IDictionary]) {
+        foreach ($key in $variables.Keys) {
+            if ([string]$key -ieq $VariableName) {
+                return $variables[$key]
+            }
+        }
+        return $null
+    }
+
+    $variableProperty = $variables.PSObject.Properties |
+        Where-Object { $_.Name -ieq $VariableName } |
+        Select-Object -First 1
+    if ($variableProperty) {
+        return $variableProperty.Value
+    }
+
+    return $null
+}
+
+function Get-AzDoVariableGroupChecks {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][string]$VariableGroupId
+    )
+
+    $uri = "https://dev.azure.com/$Organization/$Project/_apis/pipelines/checks/configurations?resourceType=variablegroup&resourceId=$VariableGroupId&api-version=7.1-preview.1"
+    $headers = @{ Authorization = "Bearer $($adoAccessToken.Token)" }
+    $response = Invoke-RestMethod -Uri $uri -Method Get -Headers $headers
+    return @($response.value)
+}
+
 function Initialize-AzDoDataverseRuntimeValueState {
     [CmdletBinding()]
     param(
@@ -836,6 +940,20 @@ function Initialize-AzDoDataverseRuntimeValueState {
             -Value $value `
             -IsConfigured:$isConfigured `
             -IsSensitive:$isSensitive
+    }
+}
+
+function Get-AzDoDataverseVariableGroupSeedVariables {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$ServiceAccountUPN
+    )
+
+    return @{
+        'DATAVERSECONNREF_example_uniquename' = 'connectionid'
+        'DATAVERSEENVVAR_example_uniquename'  = 'value'
+        'DataverseServiceAccountUPN'          = $ServiceAccountUPN
     }
 }
 
@@ -951,6 +1069,36 @@ function Update-AzDoVariableGroup {
         if (-not $group) {
             Write-Warning "Variable group '$GroupName' not found. Cannot update."
             return $null
+        }
+
+        $hasChanges = $false
+        foreach ($variableName in $VariablesToDelete) {
+            if ($null -ne (Get-AzDoVariableGroupVariable -VariableGroup $group -VariableName $variableName)) {
+                $hasChanges = $true
+                break
+            }
+        }
+        if (-not $hasChanges) {
+            foreach ($variableName in $Variables.Keys) {
+                $existingVariable = Get-AzDoVariableGroupVariable -VariableGroup $group -VariableName ([string]$variableName)
+                $existingIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'isSecret')
+                $existingValue = Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'value'
+                if (
+                    $null -eq $existingVariable -or
+                    $existingIsSecret -or
+                    -not [string]::Equals([string]$existingValue, [string]$Variables[$variableName], [System.StringComparison]::Ordinal)
+                ) {
+                    $hasChanges = $true
+                    break
+                }
+            }
+        }
+        if ($SecretVariables.Count -gt 0) {
+            $hasChanges = $true
+        }
+        if (-not $hasChanges) {
+            Write-Host "Variable group '$GroupName' already has the requested values; no update is needed."
+            return $group
         }
 
         Write-Host "Updating variable group '$GroupName'..." -ForegroundColor DarkGray
@@ -1209,6 +1357,7 @@ function Set-AzDoSharedRepositoryState {
     $previousClonePath = [string]$RepositoryState.ClonePath
     $RepositoryState.Repository = $selectedSharedRepository
     $RepositoryState.Name = $selectedSharedRepositoryName
+    $RepositoryState.Id = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
     $RepositoryState.Ref = [string]$Initialization.SharedRepositoryRef
     $RepositoryState.CopyRoot = $newCopyRoot
     $RepositoryState.ClonePath = $newClonePath

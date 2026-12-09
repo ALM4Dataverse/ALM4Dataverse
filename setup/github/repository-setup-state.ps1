@@ -314,6 +314,44 @@ function Test-GitHubBranchRequiresPullRequest {
     }
 }
 
+function Get-GitHubSharedWorkflowAccessPolicyState {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo
+    )
+
+    $repository = Invoke-GhApi -Endpoint "repos/$Owner/$Repo"
+    if (-not $repository) {
+        throw "Could not retrieve shared workflow repository '$Owner/$Repo' to inspect its Actions access policy."
+    }
+    if (-not [bool](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'private')) {
+        return [pscustomobject]@{
+            IsPrivate = $false
+            DesiredAccessLevel = 'public'
+            CurrentAccessLevel = 'public'
+            ChangeRequired = $false
+        }
+    }
+
+    $ownerType = [string](Get-OptionalObjectPropertyValue `
+            -InputObject (Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'owner') `
+            -PropertyName 'type')
+    if ([string]::IsNullOrWhiteSpace($ownerType)) {
+        throw "Could not determine whether owner '$Owner' is a GitHub user or organization."
+    }
+    $desiredAccessLevel = if ($ownerType -eq 'Organization') { 'organization' } else { 'user' }
+    $currentPolicy = Invoke-GhApi -Endpoint "repos/$Owner/$Repo/actions/permissions/access" -AllowNotFound
+    $currentAccessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $currentPolicy -PropertyName 'access_level')
+    return [pscustomobject]@{
+        IsPrivate = $true
+        DesiredAccessLevel = $desiredAccessLevel
+        CurrentAccessLevel = $currentAccessLevel
+        ChangeRequired = $currentAccessLevel -ne $desiredAccessLevel
+    }
+}
+
 function Initialize-GitHubSharedWorkflowAccessPolicy {
     <#
     .SYNOPSIS
@@ -333,12 +371,12 @@ function Initialize-GitHubSharedWorkflowAccessPolicy {
     $repoDetails = Invoke-GhApi -Endpoint "repos/$Owner/$Repo"
     if (-not $repoDetails) {
         Write-Warning "Could not retrieve repository details for '$Owner/$Repo'; skipping Actions access policy check."
-        return
+        return [pscustomobject]@{ Verified = $false; Changed = $false; AccessLevel = $null }
     }
 
     if (-not $repoDetails.private) {
         Write-Host "Shared action repository '$Owner/$Repo' is public; no Actions access policy configuration required." -ForegroundColor DarkGray
-        return
+        return [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = 'public' }
     }
 
     # Private repo: set access_level so other repos owned by the same user/org can use its composite actions.
@@ -349,12 +387,13 @@ function Initialize-GitHubSharedWorkflowAccessPolicy {
     $currentPolicy = Invoke-GhApi -Endpoint "repos/$Owner/$Repo/actions/permissions/access" -AllowNotFound
     if ($currentPolicy -and $currentPolicy.access_level -eq $accessLevel) {
         Write-Host "Shared action repository '$Owner/$Repo' Actions access policy is already set to '$accessLevel'." -ForegroundColor DarkGray
-        return
+        return [pscustomobject]@{ Verified = $true; Changed = $false; AccessLevel = $accessLevel }
     }
 
     Write-Host "Setting Actions access policy on '$Owner/$Repo' to '$accessLevel' so its composite actions are accessible from other private repositories..." -ForegroundColor Yellow
     Invoke-GhApi -Endpoint "repos/$Owner/$Repo/actions/permissions/access" -Method 'PUT' -Body @{ access_level = $accessLevel } | Out-Null
     Write-Host "Actions access policy set to '$accessLevel' on '$Owner/$Repo'." -ForegroundColor Green
+    return [pscustomobject]@{ Verified = $true; Changed = $true; AccessLevel = $accessLevel }
 }
 
 function Initialize-GitHubPullRequestCreationPolicy {
@@ -369,6 +408,7 @@ function Initialize-GitHubPullRequestCreationPolicy {
         returns instead of failing setup. Other API failures propagate.
     #>
     [CmdletBinding()]
+    [OutputType([bool])]
     param(
         [Parameter(Mandatory)][string]$Owner,
         [Parameter(Mandatory)][string]$Repo
@@ -377,11 +417,25 @@ function Initialize-GitHubPullRequestCreationPolicy {
     $currentPolicy = Invoke-GhApi -Endpoint "repos/$Owner/$Repo/actions/permissions/workflow" -AllowForbidden
     if (-not $currentPolicy) {
         Write-Warning "Could not read the workflow permissions of '$Owner/$Repo' (the token may lack admin rights). Enable 'Allow GitHub Actions to create and approve pull requests' in the repository's Actions settings so apply-config can open pull requests."
-        return
+        return $false
     }
     if ($currentPolicy.can_approve_pull_request_reviews) {
         Write-Host "GitHub Actions can already create pull requests in '$Owner/$Repo'." -ForegroundColor DarkGray
-        return
+        return $false
+    }
+
+    if (-not (Read-YesNo `
+                -Prompt "Allow GitHub Actions to create and approve pull requests in '$Owner/$Repo' now?" `
+                -PromptGuidanceLines @(
+                    'This immediately changes the repository Actions permission before Preview.',
+                    'The existing default workflow-token permissions are preserved; the new setting also allows Actions to approve pull-request reviews.',
+                    'The permission remains enabled if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef `
+                -DefaultNo)) {
+        Write-Warning "GitHub Actions pull-request creation permission was not changed for '$Owner/$Repo'."
+        return $false
     }
 
     Write-Host "Allowing GitHub Actions to create and approve pull requests in '$Owner/$Repo'..." -ForegroundColor Yellow
@@ -398,9 +452,10 @@ function Initialize-GitHubPullRequestCreationPolicy {
             throw
         }
         Write-Warning "Could not change the workflow permissions of '$Owner/$Repo' (the token may lack admin rights). Enable 'Allow GitHub Actions to create and approve pull requests' in the repository's Actions settings so apply-config can open pull requests."
-        return
+        return $false
     }
     Write-Host "GitHub Actions can now create pull requests in '$Owner/$Repo'." -ForegroundColor Green
+    return $true
 }
 
 function Get-GitHubActionsVariableValue {

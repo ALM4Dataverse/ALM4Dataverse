@@ -2100,6 +2100,7 @@ function Enable-SetupWebOverride {
     $overrides = [ordered]@{
         'Select-FromMenu'                 = 'Read-SetupWebMenu'
         'Read-YesNo'                      = 'Read-SetupWebYesNo'
+        'Read-SetupApplyConfirmation'     = 'Read-SetupWebApplyConfirmation'
         'Read-TextWithDefault'            = 'Read-SetupWebTextWithDefault'
         'Read-MultilineText'              = 'Read-SetupWebMultilineText'
         'Read-SecretText'                 = 'Read-SetupWebSecretText'
@@ -3517,6 +3518,12 @@ function Invoke-SetupWebWizard {
         WebMenuActionDisabledReason explains why a disabled action is unavailable.
     .PARAMETER ApplyAction
         Final action after every step completes.
+    .PARAMETER RequirePreview
+        Requires a successfully completed preview before Apply. Re-running any setup
+        step invalidates that preview.
+    .PARAMETER ConfirmApplyAction
+        Optional callback that must return true to continue with Apply. It runs after
+        the readiness checks and immediately before PreApplyAction.
     .PARAMETER ReturnToCaller
         Hides the whole-setup exit action and returns null when the board is cancelled.
     #>
@@ -3529,6 +3536,8 @@ function Invoke-SetupWebWizard {
         [Parameter()][scriptblock]$ApplyAction,
         [Parameter()][string]$ApplyActionName = 'Apply changes',
         [Parameter()][string]$CancelActionName,
+        [Parameter()][switch]$RequirePreview,
+        [Parameter()][scriptblock]$ConfirmApplyAction,
         [Parameter()][scriptblock]$PreApplyAction,
         [Parameter()][switch]$IsNewRepository,
         [Parameter()][switch]$RequireSequentialSteps,
@@ -3539,6 +3548,9 @@ function Invoke-SetupWebWizard {
 
     if ($PreviewAction -and -not $ApplyAction) {
         throw 'PreviewAction requires ApplyAction.'
+    }
+    if ($RequirePreview -and -not $PreviewAction) {
+        throw 'RequirePreview requires PreviewAction.'
     }
     if ($ReturnToCaller -and -not $ApplyAction) {
         throw 'ReturnToCaller requires ApplyAction.'
@@ -3647,6 +3659,7 @@ function Invoke-SetupWebWizard {
     $lockedSteps = [bool[]]::new($Steps.Count)
     $completedSteps = [bool[]]::new($Steps.Count)
     $completedStepSignatures = [object[]]::new($Steps.Count)
+    $previewCompleted = $false
     for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
         $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
         $lockedSteps[$stepIndex] = $stepProperties -contains 'IsLocked' -and [bool]$Steps[$stepIndex].IsLocked
@@ -3683,6 +3696,7 @@ function Invoke-SetupWebWizard {
                 }
             )
             $allStepsCompleted = @($requiredStepIndexes | Where-Object { -not $completedSteps[$_] }).Count -eq 0
+            $applyReady = $allStepsCompleted -and (-not $RequirePreview -or $previewCompleted)
             $nextStepIndex = -1
             for ($candidateStepIndex = 0; $candidateStepIndex -lt $Steps.Count; $candidateStepIndex++) {
                 $candidateProperties = @($Steps[$candidateStepIndex].PSObject.Properties.Name)
@@ -3708,8 +3722,8 @@ function Invoke-SetupWebWizard {
                 id      = 'apply'
                 label   = $ApplyActionName
                 kind    = 'primary'
-                enabled = $allStepsCompleted
-                reason  = $(if ($allStepsCompleted) { '' } else { 'Complete every setup step before applying changes.' })
+                enabled = $applyReady
+                reason  = $(if ($applyReady) { '' } elseif (-not $allStepsCompleted) { 'Complete every setup step before applying changes.' } else { 'Successfully preview the current selections before applying changes.' })
             }
             if ($cancelActionIndex -ge 0) {
                 $actions += [ordered]@{
@@ -3822,6 +3836,7 @@ function Invoke-SetupWebWizard {
                     $script:SetupWebBusy = "Opening $($stepNames[$selectedStepIndex])..."
                     Publish-SetupWebState -Force
                     try {
+                        $previewCompleted = $false
                         & $Steps[$selectedStepIndex].Action | Out-Null
                     }
                     catch {
@@ -3916,6 +3931,7 @@ function Invoke-SetupWebWizard {
                     $script:SetupWebBusy = "Opening $($stepNames[$selectedStepIndex])..."
                     Publish-SetupWebState -Force
                     try {
+                        $previewCompleted = $false
                         & $Steps[$selectedStepIndex].Action $targets[$entryId] | Out-Null
                     }
                     catch {
@@ -3983,10 +3999,20 @@ function Invoke-SetupWebWizard {
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                     $script:SetupWebPrompt = $null
-                    $script:SetupWebBusy = 'Preparing the change preview...'
-                    Publish-SetupWebState -Force
                     try {
-                        & $PreviewAction | Out-Null
+                        $script:SetupWebBusy = 'Preparing the change preview...'
+                        Publish-SetupWebState -Force
+                        $previewResult = & $PreviewAction
+                        if ($previewResult -is [bool] -and -not $previewResult) {
+                            $previewCompleted = $false
+                            $notice = 'The preview did not complete successfully. Resolve the reported issue and preview again.'
+                            $noticeTone = 'error'
+                        }
+                        else {
+                            $previewCompleted = $true
+                            $notice = 'Preview completed. Apply is available for the reviewed selections.'
+                            $noticeTone = 'info'
+                        }
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
@@ -4006,6 +4032,10 @@ function Invoke-SetupWebWizard {
                         $notice = 'Complete every setup step before applying changes.'
                         break
                     }
+                    if ($RequirePreview -and -not $previewCompleted) {
+                        $notice = 'Successfully preview the current selections before applying changes.'
+                        break
+                    }
 
                     Set-SetupWizardContext `
                         -Title $Title `
@@ -4014,9 +4044,14 @@ function Invoke-SetupWebWizard {
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                     $script:SetupWebPrompt = $null
-                    $script:SetupWebBusy = "Applying $ApplyActionName..."
-                    Publish-SetupWebState -Force
                     try {
+                        if ($ConfirmApplyAction -and -not (& $ConfirmApplyAction)) {
+                            $notice = 'Apply was cancelled. Review the plan before applying changes.'
+                            $noticeTone = 'info'
+                            break
+                        }
+                        $script:SetupWebBusy = "Applying $ApplyActionName..."
+                        Publish-SetupWebState -Force
                         if ($PreApplyAction) {
                             & $PreApplyAction
                         }
@@ -4155,6 +4190,7 @@ function Show-SetupWebSideBySideDiff {
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$FileChanges = @(),
         [Parameter()][string]$Title = 'Repository file changes',
+        [Parameter()][AllowNull()][object]$PublicationTarget,
         [Parameter()][switch]$NoPaging
     )
 
@@ -4194,9 +4230,20 @@ function Show-SetupWebSideBySideDiff {
     )
 
     $prompt = Get-SetupWebPromptBase -Kind 'diff' -Title $Title
+    $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'TargetBranch')
+    if (
+        $PublicationTarget -and
+        [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'Mode') -eq 'PullRequest' -and
+        -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'SourceBranch'))
+    ) {
+        $branchName = [string]$PublicationTarget.SourceBranch
+    }
     $prompt['file'] = [ordered]@{
-        path   = [string]$change.Path
-        status = [string]$change.Status
+        path          = [string]$change.Path
+        status        = [string]$change.Status
+        repository    = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryName')
+        repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
+        branch        = $branchName
     }
     $prompt['rows'] = $rows
     $prompt['summary'] = if ($hasTextChanges) {
@@ -4217,20 +4264,187 @@ function Show-SetupWebSideBySideDiff {
     }
 }
 
+function Show-SetupWebReviewActionDetails {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$ActionItem
+    )
+
+    $prompt = Get-SetupWebPromptBase -Kind 'reviewItem' -Title ([string]$ActionItem.ParentName)
+    $prompt['titleIcon'] = [string]$ActionItem.ParentIcon
+    $prompt['message'] = [string]$ActionItem.Summary
+    $prompt['item'] = [ordered]@{
+        action   = [string]$ActionItem.Action
+        resource = [string]$ActionItem.Resource
+        type     = [string]$ActionItem.Type
+        icon     = [string]$ActionItem.Icon
+        displayName = [string]$ActionItem.DisplayName
+        groupName = [string]$ActionItem.GroupName
+        groupIcon = [string]$ActionItem.GroupIcon
+        target   = [string]$ActionItem.Target
+        operationName = [string]$ActionItem.OperationName
+        summary  = [string]$ActionItem.Summary
+        details  = [string]$ActionItem.Details
+        links    = @(
+            foreach ($link in @($ActionItem.Links)) {
+                [ordered]@{
+                    label = [string]$link.Label
+                    url   = [string]$link.Url
+                }
+            }
+        )
+    }
+    $promptId = Publish-SetupWebPrompt -Prompt $prompt
+
+    while ($true) {
+        $action = Read-SetupWebPromptAction -PromptId $promptId
+        switch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')) {
+            'reviewItem' { Complete-SetupWebPrompt; return }
+            'back' { Complete-SetupWebPrompt; return }
+            'cancel' { Invoke-SetupWebCancelNavigation }
+        }
+    }
+}
+
+function ConvertTo-SetupWebReviewActionItems {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$ActionPlan
+    )
+
+    return @(
+        foreach ($item in $ActionPlan.Items) {
+            [ordered]@{
+                kind     = [string]$item.Kind
+                action   = [string]$item.Action
+                resource = [string]$item.Resource
+                type     = [string]$item.Type
+                icon     = [string]$item.Icon
+                displayName = [string]$item.DisplayName
+                parentName = [string]$item.ParentName
+                parentIcon = [string]$item.ParentIcon
+                operationName = [string]$item.OperationName
+                groupName = [string]$item.GroupName
+                groupIcon = [string]$item.GroupIcon
+                target   = [string]$item.Target
+                label    = [string]$item.Label
+                summary  = [string]$item.Summary
+                details  = [string]$item.Details
+                status   = if ($item.FileChange) { [string]$item.FileChange.Status } else { '' }
+                links    = @(
+                    foreach ($link in @($item.Links)) {
+                        [ordered]@{
+                            label = [string]$link.Label
+                            url   = [string]$link.Url
+                        }
+                    }
+                )
+            }
+        }
+    )
+}
+
+function Read-SetupWebApplyConfirmation {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][object]$ActionPlan,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Context,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlanNotes = @(),
+        [Parameter()][AllowEmptyCollection()][string[]]$Warnings = @()
+    )
+
+    $contextValues = @(
+        foreach ($key in $Context.Keys) {
+            [ordered]@{
+                label = [string]$key
+                value = [string]$Context[$key]
+            }
+        }
+    )
+    $contextBlock = [ordered]@{
+        type    = 'keyvalue'
+        heading = 'Setup target'
+        values  = $contextValues
+    }
+    $reviewItems = @(ConvertTo-SetupWebReviewActionItems -ActionPlan $ActionPlan)
+    $navigation = Get-SetupWebPromptNavigation
+
+    while ($true) {
+        $promptEnvelope = Get-SetupWebPromptBase `
+            -Kind 'review' `
+            -Title $Prompt `
+            -Blocks @($contextBlock) `
+            -AllowBack:$navigation.AllowBack `
+            -CancelLabel $navigation.CancelLabel
+        $promptEnvelope['actions'] = $reviewItems
+        $promptEnvelope['actionCount'] = $ActionPlan.ActionCount
+        $promptEnvelope['optionalActionCount'] = $ActionPlan.OptionalActionCount
+        $promptEnvelope['reviewOnlyCount'] = $ActionPlan.ReviewOnlyCount
+        $promptEnvelope['planNote'] = 'This is the same action plan shown in Preview. Select any action to inspect its details.'
+        $promptEnvelope['planNotes'] = @($PlanNotes)
+        $promptEnvelope['warnings'] = @($Warnings)
+        $promptEnvelope['confirmation'] = $true
+        $promptId = Publish-SetupWebPrompt -Prompt $promptEnvelope
+
+        $republish = $false
+        while ($true) {
+            $action = Read-SetupWebPromptAction -PromptId $promptId
+            switch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')) {
+                'review' {
+                    $operation = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'operation')
+                    if ($operation -eq 'openItem') {
+                        $selectedIndex = -1
+                        $itemValue = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'index'
+                        if ([int]::TryParse([string]$itemValue, [ref]$selectedIndex) -and
+                            $selectedIndex -ge 0 -and $selectedIndex -lt $ActionPlan.Items.Count) {
+                            $selectedItem = $ActionPlan.Items[$selectedIndex]
+                            if ($selectedItem.Kind -eq 'File') {
+                                Show-SetupWebSideBySideDiff `
+                                    -Title 'Repository file changes' `
+                                    -FileChanges @($selectedItem.FileChange)
+                            }
+                            else {
+                                Show-SetupWebReviewActionDetails -ActionItem $selectedItem
+                            }
+                            $republish = $true
+                            break
+                        }
+                    }
+                }
+                'yes' {
+                    Complete-SetupWebPrompt
+                    return $true
+                }
+                'no' {
+                    Complete-SetupWebPrompt
+                    return $false
+                }
+                'back' { Invoke-SetupWebBackNavigation }
+                'cancel' { Invoke-SetupWebCancelNavigation }
+            }
+            if ($republish) {
+                break
+            }
+        }
+    }
+}
+
 function Show-SetupWebChangeReview {
     <#
     .SYNOPSIS
         Browser replacement for Show-SetupChangeReview.
     .DESCRIPTION
-        Captures the summary action's tables and the resource and file plans, then
-        renders a single review surface. Selecting a file opens its diff; Done returns.
-        SkipReview prints no interactive surface, matching unattended output.
+        Captures setup summary tables and renders one selectable action list for
+        provider-resource and repository-file changes.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$FileChanges = @(),
         [Parameter()][AllowEmptyCollection()][object[]]$ResourceChanges = @(),
-        [Parameter()][string]$ResourceChangeNote = 'Resources already provisioned earlier to support setup are excluded.',
+        [Parameter()][string]$ResourceChangeNote = 'The list shows only changes that remain to be made.',
+        [Parameter()][AllowNull()][object]$PublicationTarget,
         [Parameter(Mandatory)][scriptblock]$SummaryAction,
         [Parameter()][switch]$PreviewOnly,
         [Parameter()][switch]$SkipReview
@@ -4241,32 +4455,35 @@ function Show-SetupWebChangeReview {
     $script:SetupWebCaptureBlocks = $capture
     try {
         & $SummaryAction
-        Show-SetupWebResourceChangeSummary -ResourceChanges $ResourceChanges -Note $ResourceChangeNote
-        Show-SetupWebFileChangeSummary -FileChanges $FileChanges
     }
     finally {
         $script:SetupWebCaptureBlocks = $previousCapture
     }
 
-    $repositoryFileChanges = @($FileChanges | Sort-Object Path -CaseSensitive)
-    $fileList = @(
-        foreach ($change in $repositoryFileChanges) {
-            [ordered]@{
-                path   = [string]$change.Path
-                status = [string]$change.Status
-            }
-        }
-    )
+    $actionPlan = Get-SetupReviewActionPlan `
+        -FileChanges $FileChanges `
+        -ResourceChanges $ResourceChanges `
+        -PublicationTarget $PublicationTarget
+    Set-SetupReviewOutcomePlan -ActionPlan $actionPlan
+    $reviewItems = @(ConvertTo-SetupWebReviewActionItems -ActionPlan $actionPlan)
 
     if ($SkipReview) {
-        Add-SetupWebActivity -Text "Review prepared with $($repositoryFileChanges.Count) repository file change(s)." -Tone 'info'
+        $actionUnit = if ($actionPlan.ActionCount -eq 1) { 'action' } else { 'actions' }
+        Add-SetupWebActivity -Text "Review prepared with $($actionPlan.ActionCount) $actionUnit and $($actionPlan.OptionalActionCount) optional." -Tone 'info'
+        foreach ($item in $actionPlan.Items) {
+            Add-SetupWebActivity -Text "$($item.GroupName) > $($item.ParentName) > $($item.OperationName): $($item.Summary)" -Tone 'info'
+        }
         return
     }
 
     $reviewTitle = if ($PreviewOnly) { 'Preview setup changes' } else { 'Review setup changes' }
     while ($true) {
         $prompt = Get-SetupWebPromptBase -Kind 'review' -Title $reviewTitle -Blocks @($capture)
-        $prompt['files'] = $fileList
+        $prompt['actions'] = $reviewItems
+        $prompt['actionCount'] = $actionPlan.ActionCount
+        $prompt['optionalActionCount'] = $actionPlan.OptionalActionCount
+        $prompt['reviewOnlyCount'] = $actionPlan.ReviewOnlyCount
+        $prompt['planNote'] = $ResourceChangeNote
         $prompt['doneLabel'] = if ($PreviewOnly) { 'Done previewing' } else { 'Done reviewing' }
         $promptId = Publish-SetupWebPrompt -Prompt $prompt
 
@@ -4280,12 +4497,21 @@ function Show-SetupWebChangeReview {
                         Complete-SetupWebPrompt
                         return
                     }
-                    if ($operation -eq 'openFile') {
+                    if ($operation -eq 'openItem') {
                         $selectedIndex = -1
-                        $fileValue = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'index'
-                        if ([int]::TryParse([string]$fileValue, [ref]$selectedIndex) -and
-                            $selectedIndex -ge 0 -and $selectedIndex -lt $repositoryFileChanges.Count) {
-                            Show-SetupWebSideBySideDiff -Title 'Repository file changes' -FileChanges @($repositoryFileChanges[$selectedIndex])
+                        $itemValue = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'index'
+                        if ([int]::TryParse([string]$itemValue, [ref]$selectedIndex) -and
+                            $selectedIndex -ge 0 -and $selectedIndex -lt $actionPlan.Items.Count) {
+                            $selectedItem = $actionPlan.Items[$selectedIndex]
+                            if ($selectedItem.Kind -eq 'File') {
+                                Show-SetupWebSideBySideDiff `
+                                    -Title 'Repository file changes' `
+                                    -FileChanges @($selectedItem.FileChange) `
+                                    -PublicationTarget $PublicationTarget
+                            }
+                            else {
+                                Show-SetupWebReviewActionDetails -ActionItem $selectedItem
+                            }
                             $republish = $true
                             break
                         }
@@ -4299,6 +4525,41 @@ function Show-SetupWebChangeReview {
             }
         }
     }
+}
+
+function ConvertTo-SetupWebActionOutcome {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @()
+    )
+
+    return @(
+        foreach ($item in $ActionOutcomes) {
+            [ordered]@{
+                type     = [string]$item.Type
+                icon     = [string]$item.Icon
+                displayName = [string]$item.DisplayName
+                parentName = [string]$item.ParentName
+                parentIcon = [string]$item.ParentIcon
+                groupName = [string]$item.GroupName
+                groupIcon = [string]$item.GroupIcon
+                operationName = [string]$item.OperationName
+                label    = [string]$item.Label
+                target   = [string]$item.Target
+                summary  = [string]$item.Summary
+                details  = [string]$item.Details
+                outcome  = [string]$item.Outcome
+                links    = @(
+                    foreach ($link in @($item.Links)) {
+                        [ordered]@{
+                            label = [string]$link.Label
+                            url   = [string]$link.Url
+                        }
+                    }
+                )
+            }
+        }
+    )
 }
 
 function Show-SetupWebCompletionScreen {
@@ -4319,7 +4580,9 @@ function Show-SetupWebCompletionScreen {
         [Parameter(Mandatory)][string]$AccessLabel,
         [Parameter(Mandatory)][string]$AccessUrl,
         [Parameter()][hashtable]$SummaryValues,
-        [Parameter()][array]$NextStepLinks
+        [Parameter()][array]$NextStepLinks,
+        [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
+        [Parameter()][AllowEmptyString()][string]$OutcomeMessage = ''
     )
 
     $summary = @()
@@ -4384,6 +4647,8 @@ function Show-SetupWebCompletionScreen {
     $prompt = Get-SetupWebPromptBase -Kind 'complete' -Title $Heading -Eyebrow 'Setup finished' -Blocks @()
     $prompt['heading'] = $Heading
     $prompt['summary'] = $summary
+    $prompt['actionOutcomes'] = @(ConvertTo-SetupWebActionOutcome -ActionOutcomes $ActionOutcomes)
+    $prompt['outcomeMessage'] = $OutcomeMessage
     $prompt['access'] = [ordered]@{
         label = $AccessLabel
         url   = $AccessUrl
@@ -4455,17 +4720,31 @@ function Show-SetupWebStopScreen {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Title,
-        [Parameter(Mandatory)][string]$Message
+        [Parameter(Mandatory)][string]$Message,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$ActionOutcomes,
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$OutcomeMessage
     )
 
     if ($null -eq (Get-SetupWebHost)) {
         return
     }
 
+    if ($null -eq $ActionOutcomes -or $null -eq $OutcomeMessage) {
+        $outcomeReport = Get-SetupReviewOutcomeReport
+        if ($null -eq $ActionOutcomes) {
+            $ActionOutcomes = @($outcomeReport.Items)
+        }
+        if ($null -eq $OutcomeMessage) {
+            $OutcomeMessage = [string]$outcomeReport.Message
+        }
+    }
+
     $script:SetupWebPendingGuidance = $null
     $script:SetupWebPendingBlocks = @()
     $prompt = Get-SetupWebPromptBase -Kind 'stopped' -Title $Title -Eyebrow 'Setup stopped' -Blocks @()
     $prompt['message'] = $Message
+    $prompt['actionOutcomes'] = @(ConvertTo-SetupWebActionOutcome -ActionOutcomes $ActionOutcomes)
+    $prompt['outcomeMessage'] = $OutcomeMessage
     $script:SetupWebFinished = $true
     $script:SetupWebWizard = $null
     $script:SetupWebPrompt = $prompt

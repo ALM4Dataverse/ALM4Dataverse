@@ -953,11 +953,30 @@ function Get-GitHubSetupResourceChange {
         [Parameter(Mandatory)][bool]$UseGitHubEnvironments,
         [Parameter(Mandatory)][bool]$UseRepositoryVariablePrefix,
         [Parameter(Mandatory)][bool]$EnableEnvironmentApprovals,
+        [Parameter()][bool]$PullRequestCreationPolicyUpdatedDuringSetup = $false,
         [Parameter()][int[]]$RequiredReviewerIds = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][bool]$IsNewRepository = $false,
         [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState
     )
 
     $changes = [System.Collections.Generic.List[object]]::new()
+    if ($IsNewRepository) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Already applied'
+                Resource = 'GitHub application repository'
+                Target   = $RepoFullName
+                Details  = 'Created during repository selection before preview; the visibility selected at creation is shown in GitHub and is not changed by Apply.'
+            })
+    }
+    if ($PullRequestCreationPolicyUpdatedDuringSetup) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Already applied'
+                Resource = 'GitHub Actions pull-request creation permission'
+                Target   = $RepoFullName
+                Details  = 'Enabled before preview; this setting also allows GitHub Actions to approve pull-request reviews.'
+            })
+    }
     if ($SharedWorkflowRepositoryState) {
         $sharedRepository = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'Repository')
         $sharedReference = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'Reference')
@@ -975,31 +994,90 @@ function Get-GitHubSetupResourceChange {
                 })
         }
         elseif ($pendingUpdate) {
-            $strategyDescription = switch ($updateStrategy) {
-                'FastForward' { "Fast-forward to '$sharedReference' when you apply changes." }
-                'Rebase' { "Rebase onto '$sharedReference' when you apply changes." }
-                'Reset' { "Reset to '$sharedReference' (force push) when you apply changes." }
+            $strategyDetails = switch ($updateStrategy) {
+                'Seed' { [pscustomobject]@{ Action = 'Seed'; Details = "Seed the empty repository from '$sharedReference'." } }
+                'FastForward' { [pscustomobject]@{ Action = 'Fast-forward'; Details = "Fast-forward the shared repository to '$sharedReference'." } }
+                'Rebase' { [pscustomobject]@{ Action = 'Rebase'; Details = "Rebase the shared repository onto '$sharedReference'." } }
+                'Reset' { [pscustomobject]@{ Action = 'Reset'; Details = "Reset the shared repository to '$sharedReference' (force push)." } }
+                'LeaveUnchanged' { $null }
+                'None' { $null }
                 default {
                     if ($updateKind -eq 'Align') {
-                        "Reset to '$sharedReference' when you apply changes to align the repository."
+                        [pscustomobject]@{ Action = 'Review'; Details = "Reset to '$sharedReference' is required to align the repository. Choose an update strategy in the guided menu." }
                     }
                     else {
-                        "$updateStatus Choose the update strategy in the guided menu."
+                        [pscustomobject]@{ Action = 'Review'; Details = "$updateStatus Choose the update strategy in the guided menu." }
                     }
                 }
             }
+            if ($strategyDetails) {
+                $changes.Add([pscustomobject]@{
+                        Action   = $strategyDetails.Action
+                        Resource = 'Shared workflow repository history'
+                        Target   = "$sharedRepository@$sharedReference"
+                        Details  = $strategyDetails.Details
+                    })
+                if ($updateStrategy -in @('Rebase', 'Reset')) {
+                    $changes.Add([pscustomobject]@{
+                            Action   = 'Optional'
+                            Resource = 'Shared workflow repository backup branch'
+                            Target   = $sharedRepository
+                            Details  = "Before the $updateStrategy, setup will ask whether to create a backup branch from the current default branch. The default is No; the backup preserves only this shared repository's history."
+                        })
+                }
+            }
+        }
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'BackupBranchCreatedDuringSetup')) {
+            $backupBranch = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'BackupBranchName')
+            $backupSourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'BackupSourceBranch')
             $changes.Add([pscustomobject]@{
-                    Action   = 'Reconcile'
-                    Resource = 'Shared workflow repository'
-                    Target   = "$sharedRepository@$sharedReference"
-                    Details  = $strategyDescription
+                    Action   = 'Already applied'
+                    Resource = 'Shared workflow repository backup branch'
+                    Target   = "$sharedRepository/$backupBranch"
+                    Details  = "Created before Preview from shared repository branch '$backupSourceBranch'."
                 })
+        }
+        if (
+            -not [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'IsUpstreamRepository') -and
+            -not [string]::IsNullOrWhiteSpace($sharedRepository)
+        ) {
+            $policyChecked = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyCheckedDuringSetup')
+            $policyChanged = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyChangedDuringSetup')
+            if ($policyChanged) {
+                $accessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessLevel')
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Already applied'
+                        Resource = 'GitHub shared-workflow Actions access policy'
+                        Target   = $sharedRepository
+                        Details  = "Changed the private repository access level to '$accessLevel' during setup. This policy is already applied."
+                    })
+            }
+            elseif (
+                $policyChecked -and
+                [bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessPolicyChangeRequired')
+            ) {
+                $accessLevel = [string](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'ActionsAccessLevel')
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Update'
+                        Resource = 'GitHub shared-workflow Actions access policy'
+                        Target   = $sharedRepository
+                        Details  = "Set the private repository access level to '$accessLevel' so its composite actions can be used by other repositories owned by the same account or organization."
+                    })
+            }
+            elseif (-not $policyChecked) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Review'
+                        Resource = 'GitHub shared-workflow Actions access policy'
+                        Target   = $sharedRepository
+                        Details  = 'The current token could not verify the access policy. No change was made during setup.'
+                    })
+            }
         }
     }
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     if ($UseImmutableWifSubject -and $null -ne $currentImmutableSubject -and -not [bool]$currentImmutableSubject) {
         $changes.Add([pscustomobject]@{
-                Action   = 'Enable'
+                Action   = 'Update'
                 Resource = 'GitHub repository OIDC setting'
                 Target   = $RepoFullName
                 Details  = 'Enable immutable subject claims while preserving the existing claim-selection mode.'
@@ -1018,12 +1096,7 @@ function Get-GitHubSetupResourceChange {
     $configuredBuildEnvironmentNames = @()
     foreach ($branchState in $BranchStates) {
         $existingDevEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDevEnvironment'
-        if (
-            $branchState.DevEnvironmentConfiguration -and
-            (Test-SetupEnvironmentConfigurationChanged `
-                -Configuration $branchState.DevEnvironmentConfiguration `
-                -ExistingConfiguration $existingDevEnvironment)
-        ) {
+        if ($branchState.DevEnvironmentConfiguration) {
             $environmentTargets.Add([pscustomobject]@{
                     Role                       = 'DEV'
                     BranchName                 = [string]$branchState.BranchName
@@ -1037,12 +1110,7 @@ function Get-GitHubSetupResourceChange {
             $buildEnvironment = $branchState.BuildValidationEnvironmentConfiguration
             $existingBuildEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingBuildValidationEnvironment'
             $buildEnvironmentName = [string]$buildEnvironment.ShortName
-            if (
-                $configuredBuildEnvironmentNames -notcontains $buildEnvironmentName -and
-                (Test-SetupEnvironmentConfigurationChanged `
-                    -Configuration $buildEnvironment `
-                    -ExistingConfiguration $existingBuildEnvironment)
-            ) {
+            if ($configuredBuildEnvironmentNames -notcontains $buildEnvironmentName) {
                 $configuredBuildEnvironmentNames += $buildEnvironmentName
                 $environmentTargets.Add([pscustomobject]@{
                         Role                     = 'BUILD'
@@ -1062,20 +1130,64 @@ function Get-GitHubSetupResourceChange {
                         [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
                     }
             ) | Select-Object -First 1
-            if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
-                $environmentTargets.Add([pscustomobject]@{
-                        Role                     = 'Deployment'
-                        BranchName               = [string]$branchState.BranchName
-                        EnvironmentConfiguration = $environment
-                        ExistingConfiguration    = $existingDeploymentEnvironment
-                        EnableApprovals          = $EnableEnvironmentApprovals
-                    })
-            }
+            $environmentTargets.Add([pscustomobject]@{
+                    Role                     = 'Deployment'
+                    BranchName               = [string]$branchState.BranchName
+                    EnvironmentConfiguration = $environment
+                    ExistingConfiguration    = $existingDeploymentEnvironment
+                    EnableApprovals          = $EnableEnvironmentApprovals
+                })
         }
     }
 
     $requiredReviewerCount = @($RequiredReviewerIds | Where-Object { $_ -gt 0 }).Count
-    $annotatedCredentialTargets = @{}
+    $annotatedImmediateEntraWrites = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($environment in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates $BranchStates)) {
+        $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
+        if (-not $credentials) {
+            continue
+        }
+
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
+        $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
+        $credentialTarget = "$applicationName ($applicationId)"
+        $identityKey = "$tenantId|$applicationId"
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'CreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("application|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra app registration'
+                    Target   = $credentialTarget
+                    Details  = "Created in tenant '$tenantId' during credential selection before preview; Apply reuses it."
+                })
+        }
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ServicePrincipalCreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("service-principal|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra service principal'
+                    Target   = $credentialTarget
+                    Details  = "Created in tenant '$tenantId' during credential selection before preview; it remains if setup is stopped."
+                })
+        }
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'SecretCreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("secret|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra client secret'
+                    Target   = $credentialTarget
+                    Details  = "Generated for this application in tenant '$tenantId' before preview. Its value cannot be read back or backed up; any previous secret remains."
+                })
+        }
+    }
+
     foreach ($environmentTarget in $environmentTargets) {
         $environment = $environmentTarget.EnvironmentConfiguration
         $environmentName = [string]$environment.ShortName
@@ -1085,57 +1197,92 @@ function Get-GitHubSetupResourceChange {
         }
 
         $authType = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'AuthType')
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
+        $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
+        $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
         $hasClientSecret = -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret'))
         $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
-        $createdDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'CreatedDuringSetup')
-        if ($createdDuringSetup) {
-            $credentialTarget = "$($credentials.Name) ($($credentials.ApplicationId))"
-            if (-not $annotatedCredentialTargets.ContainsKey($credentialTarget)) {
-                $annotatedCredentialTargets[$credentialTarget] = $true
-                $changes.Add([pscustomobject]@{
-                        Action   = 'Already applied'
-                        Resource = 'Entra application'
-                        Target   = $credentialTarget
-                        Details  = 'Created during setup before preview; Apply reuses it and does not create another.'
-                    })
-            }
+        $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
+        if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
+            $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
         }
+        $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+        $existingCredentials = Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials'
+        $existingFederation = [string](Get-OptionalObjectPropertyValue -InputObject $existingCredentials -PropertyName 'AuthType') -eq 'WIF'
         if (
             $authType -eq 'WIF' -and
             -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationObjectId')) -and
             (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
         ) {
             $changes.Add([pscustomobject]@{
-                    Action   = 'Create or update'
+                    Action   = if ($existingFederation) { 'Update' } else { 'Create' }
                     Resource = 'Entra federated identity credential'
                     Target   = "$RepoFullName/$environmentName"
-                    Details  = 'Configure the GitHub Actions workload identity subject for this environment.'
+                    Details  = "Configure application '$applicationName' (client ID $applicationId, tenant $tenantId) for GitHub environment '$environmentName'."
                 })
         }
 
-        if ($UseGitHubEnvironments) {
-            $environmentDetails = 'Set variables AZURE_CLIENT_ID, AZURE_TENANT_ID, DATAVERSE_URL, and DATAVERSESERVICEACCOUNTUPN.'
-            if ($authType -eq 'Secret') {
-                if ($hasClientSecret) {
-                    $environmentDetails += ' Set AZURE_CLIENT_SECRET; its value is hidden.'
-                }
-                elseif ($rotateSecret) {
-                    $environmentDetails += ' Generate and set a new AZURE_CLIENT_SECRET when you apply; its value is hidden.'
-                }
-                else {
-                    $environmentDetails += ' No client-secret value was supplied, so any existing AZURE_CLIENT_SECRET is retained.'
-                }
-            }
-            if ($environmentTarget.EnableApprovals -and $requiredReviewerCount -gt 0) {
-                $environmentDetails += " Require approval from $requiredReviewerCount selected reviewer(s)."
-            }
+        $runtimeSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $runtimeSecretDeleteNames = @($runtimeValueWriteSet.SecretsToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
 
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Create or update'
-                    Resource = 'GitHub environment'
-                    Target   = "$RepoFullName/$environmentName"
-                    Details  = $environmentDetails
-                })
+        $repoParts = $RepoFullName.Split('/', 2)
+        if ($repoParts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($repoParts[0]) -or [string]::IsNullOrWhiteSpace($repoParts[1])) {
+            throw "GitHub repository '$RepoFullName' must use the owner/repository format to build a resource change plan."
+        }
+        $repoOwner = $repoParts[0]
+        $repoName = $repoParts[1]
+
+        $clientSecretWillBeWritten = $authType -eq 'Secret' -and ($hasClientSecret -or $rotateSecret)
+        $environmentWillBeNeeded = $UseGitHubEnvironments -or
+            $clientSecretWillBeWritten -or
+            $runtimeSecretNames.Count -gt 0 -or
+            $runtimeSecretDeleteNames.Count -gt 0
+        $selectedReviewerIds = @()
+        if ($environmentTarget.EnableApprovals) {
+            $selectedReviewerIds = @($RequiredReviewerIds | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
+        }
+        $githubEnvironmentState = $null
+        if ($environmentWillBeNeeded) {
+            $githubEnvironmentState = Get-GitHubEnvironmentState -Owner $repoOwner -Repo $repoName -EnvironmentName $environmentName
+            if ($null -eq $githubEnvironmentState) {
+                $environmentDetails = 'Create the GitHub environment'
+                if ($selectedReviewerIds.Count -gt 0) {
+                    $environmentDetails += " and require approval from reviewer ID(s) $($selectedReviewerIds -join ', ')"
+                }
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Create'
+                        Resource = 'GitHub environment'
+                        Target   = "$RepoFullName/$environmentName"
+                        Details  = "$environmentDetails."
+                    })
+            }
+            elseif (
+                $selectedReviewerIds.Count -gt 0 -and
+                -not (Test-GitHubEnvironmentReviewersMatch -EnvironmentState $githubEnvironmentState -ReviewerIds $selectedReviewerIds)
+            ) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Update'
+                        Resource = 'GitHub environment reviewers'
+                        Target   = "$RepoFullName/$environmentName"
+                        Details  = "Set the required-reviewer list to reviewer ID(s) $($selectedReviewerIds -join ', ')."
+                    })
+            }
+        }
+
+        $desiredVariables = [ordered]@{}
+        $variableEnvironmentName = ''
+        if ($UseGitHubEnvironments) {
+            $variableEnvironmentName = $environmentName
+            $desiredVariables['AZURE_CLIENT_ID'] = [string]$applicationId
+            $desiredVariables['AZURE_TENANT_ID'] = [string]$tenantId
+            $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
+            $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
+            foreach ($runtimeVariableName in $runtimeVariableNames) {
+                $desiredVariables[$runtimeVariableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
+            }
         }
         else {
             $prefix = if ($UseRepositoryVariablePrefix) {
@@ -1144,49 +1291,147 @@ function Get-GitHubSetupResourceChange {
             else {
                 ''
             }
-            $variableNames = @(
-                "${prefix}AZURE_CLIENT_ID",
-                "${prefix}AZURE_TENANT_ID",
-                "${prefix}DATAVERSE_URL",
-                "${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"
-            ) -join ', '
-            $variableDetails = "Set repository variables $variableNames."
-            if ($authType -eq 'Secret') {
-                if ($hasClientSecret) {
-                    $changes.Add([pscustomobject]@{
-                            Action   = 'Create or update'
-                            Resource = 'GitHub environment secret'
-                            Target   = "$RepoFullName/$environmentName"
-                            Details  = 'Ensure the environment and set AZURE_CLIENT_SECRET; its value is hidden.'
-                        })
-                }
-                elseif ($rotateSecret) {
-                    $changes.Add([pscustomobject]@{
-                            Action   = 'Create or update'
-                            Resource = 'GitHub environment secret'
-                            Target   = "$RepoFullName/$environmentName"
-                            Details  = 'Generate and set a new AZURE_CLIENT_SECRET when you apply; its value is hidden.'
-                        })
-                }
-                else {
-                    $variableDetails += ' No client-secret value was supplied, so any existing AZURE_CLIENT_SECRET is retained.'
-                }
+            $desiredVariables["${prefix}AZURE_CLIENT_ID"] = [string]$applicationId
+            $desiredVariables["${prefix}AZURE_TENANT_ID"] = [string]$tenantId
+            $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
+            $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
+            foreach ($runtimeVariableName in $runtimeVariableNames) {
+                $variableName = if ($UseRepositoryVariablePrefix) { "${prefix}$runtimeVariableName" } else { $runtimeVariableName }
+                $desiredVariables[$variableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
             }
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Set or update'
-                    Resource = 'GitHub repository variables'
-                    Target   = "$RepoFullName/$environmentName"
-                    Details  = $variableDetails
-                })
         }
 
-        if (Test-SetupDataversePrincipalsChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Ensure'
-                    Resource = 'Dataverse application and service-account users'
-                    Target   = $environmentName
-                    Details  = 'Ensure both configured users have the System Administrator role.'
+        $variableResource = if ($UseGitHubEnvironments) { 'GitHub environment variable' } else { 'GitHub repository variable' }
+        $variableTarget = if ($UseGitHubEnvironments) { "$RepoFullName/$environmentName" } else { $RepoFullName }
+        foreach ($variableName in $desiredVariables.Keys) {
+            $variableParameters = @{
+                Owner        = $repoOwner
+                Repo         = $repoName
+                VariableName = [string]$variableName
+            }
+            if (-not [string]::IsNullOrWhiteSpace($variableEnvironmentName)) {
+                $variableParameters.EnvironmentName = $variableEnvironmentName
+            }
+            $existingValue = Get-GitHubActionsVariableValue @variableParameters
+            if (-not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
+                $valueDisplay = ConvertTo-Json -InputObject ([string]$desiredVariables[$variableName]) -Compress
+                $changes.Add([pscustomobject]@{
+                        Action   = if ($null -eq $existingValue) { 'Create' } else { 'Update' }
+                        Resource = $variableResource
+                        Target   = $variableTarget
+                        Details  = "Set variable '$variableName' to $valueDisplay."
+                    })
+            }
+        }
+
+        $variableRemovals = [System.Collections.Generic.List[object]]::new()
+        foreach ($runtimeName in @($runtimeValueWriteSet.SensitiveVariableNames)) {
+            $variableRemovals.Add([pscustomobject]@{ Name = [string]$runtimeName; Scope = 'Environment' })
+            $variableRemovals.Add([pscustomobject]@{ Name = [string]$runtimeName; Scope = 'Repository' })
+            $variableRemovals.Add([pscustomobject]@{
+                    Name  = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $environmentName)$runtimeName"
+                    Scope = 'Repository'
                 })
+        }
+        foreach ($runtimeName in $runtimeValueWriteSet.VariablesToDelete) {
+            if ($runtimeValueWriteSet.SensitiveVariableNames -contains [string]$runtimeName) {
+                continue
+            }
+            if ($UseGitHubEnvironments) {
+                $variableRemovals.Add([pscustomobject]@{ Name = [string]$runtimeName; Scope = 'Environment' })
+                $variableRemovals.Add([pscustomobject]@{ Name = [string]$runtimeName; Scope = 'Repository' })
+            }
+            else {
+                $variableRemovals.Add([pscustomobject]@{
+                        Name  = "$(Get-GitHubEnvironmentPrefix -EnvironmentName $environmentName)$runtimeName"
+                        Scope = 'Repository'
+                    })
+                $variableRemovals.Add([pscustomobject]@{ Name = [string]$runtimeName; Scope = 'Repository' })
+            }
+        }
+        $plannedVariableRemovals = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($removal in $variableRemovals) {
+            $removalKey = "$($removal.Scope)|$($removal.Name)"
+            if (-not $plannedVariableRemovals.Add($removalKey)) {
+                continue
+            }
+            $variableParameters = @{
+                Owner        = $repoOwner
+                Repo         = $repoName
+                VariableName = [string]$removal.Name
+            }
+            $removalTarget = $RepoFullName
+            if ($removal.Scope -eq 'Environment') {
+                $variableParameters.EnvironmentName = $environmentName
+                $removalTarget = "$RepoFullName/$environmentName"
+            }
+            $existingValue = Get-GitHubActionsVariableValue @variableParameters
+            if ($null -ne $existingValue) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Remove'
+                        Resource = if ($removal.Scope -eq 'Environment') { 'GitHub environment variable' } else { 'GitHub repository variable' }
+                        Target   = $removalTarget
+                        Details  = "Remove obsolete runtime variable '$($removal.Name)'."
+                    })
+            }
+        }
+
+        if ($clientSecretWillBeWritten) {
+            $existingClientSecret = Test-GitHubActionSecretExistence `
+                -Owner $repoOwner `
+                -Repo $repoName `
+                -EnvironmentName $environmentName `
+                -SecretName 'AZURE_CLIENT_SECRET'
+            $secretDetails = if ($rotateSecret -and -not $hasClientSecret) {
+                "Generate and set a new secret 'AZURE_CLIENT_SECRET' for Entra application '$applicationId' in tenant '$tenantId' when you apply."
+            }
+            else {
+                "Set secret 'AZURE_CLIENT_SECRET' for Entra application '$applicationId' in tenant '$tenantId'."
+            }
+            $changes.Add([pscustomobject]@{
+                    Action   = if ($existingClientSecret) { 'Update' } else { 'Create' }
+                    Resource = 'GitHub environment secret'
+                    Target   = "$RepoFullName/$environmentName"
+                    Details  = "$secretDetails Its value is hidden and cannot be compared with the existing value."
+                })
+        }
+        foreach ($runtimeSecretName in $runtimeSecretNames) {
+            $runtimeSecretExists = Test-GitHubActionSecretExistence `
+                -Owner $repoOwner `
+                -Repo $repoName `
+                -EnvironmentName $environmentName `
+                -SecretName $runtimeSecretName
+            $changes.Add([pscustomobject]@{
+                    Action   = if ($runtimeSecretExists) { 'Update' } else { 'Create' }
+                    Resource = 'GitHub environment secret'
+                    Target   = "$RepoFullName/$environmentName"
+                    Details  = "Set Dataverse runtime secret '$runtimeSecretName'; its value is hidden and GitHub does not allow it to be compared with the existing value."
+                })
+        }
+        foreach ($runtimeSecretName in $runtimeSecretDeleteNames) {
+            $runtimeSecretExists = Test-GitHubActionSecretExistence `
+                -Owner $repoOwner `
+                -Repo $repoName `
+                -EnvironmentName $environmentName `
+                -SecretName $runtimeSecretName
+            if ($runtimeSecretExists) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Remove'
+                        Resource = 'GitHub environment secret'
+                        Target   = "$RepoFullName/$environmentName"
+                        Details  = "Remove obsolete Dataverse runtime secret '$runtimeSecretName'; its value cannot be read back or backed up."
+                    })
+            }
+        }
+
+        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl ([string]$environment.Url) `
+                -EnvironmentName $environmentName `
+                -ApplicationId $applicationId `
+                -ServiceAccountUPN $serviceAccountUPN `
+                -TenantId $tenantId)
+        foreach ($principalChange in $principalChanges) {
+            $changes.Add($principalChange)
         }
     }
 

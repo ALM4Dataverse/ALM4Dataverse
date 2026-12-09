@@ -840,6 +840,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
     ) {
         $script:identityExisting = $Existing
         Mock New-EntraIdApplicationSecret { 'fake-secret' }
+        Mock Read-YesNo { $true }
         $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType $AuthType
         $result.ApplicationId | Should -Be app-id
         $result.ApplicationObjectId | Should -Be object-id
@@ -847,6 +848,8 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $creates = if ($Existing) { 0 } else { 1 }
         Should -Invoke Invoke-RestMethod -Times $creates -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/applications' }
         Should -Invoke Invoke-RestMethod -Times $creates -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/servicePrincipals' }
+        $confirmations = if ($Existing -and $AuthType -eq 'WIF') { 0 } else { 1 }
+        Should -Invoke Read-YesNo -Times $confirmations -Exactly -ParameterFilter { $DefaultNo }
         if (-not $Existing) {
             Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
                 if ($Method -ne 'Post' -or $Uri -notlike '*/applications') { return $false }

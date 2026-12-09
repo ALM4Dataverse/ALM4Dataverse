@@ -384,7 +384,7 @@ Describe 'Dataverse setup authentication callbacks in <ScriptName>' -ForEach @(
 Describe 'Azure DevOps lookup failure handling' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
-        foreach ($name in @('Get-PowerPlatformSCCredential', 'Get-AzDoVariableGroupByName', 'Initialize-AzDoVariableGroup', 'Initialize-AzDoDataverseRuntimeValueState', 'Update-AzDoVariableGroup')) {
+        foreach ($name in @('Get-PowerPlatformSCCredential', 'Get-AzDoVariableGroupByName', 'Get-AzDoVariableGroupVariable', 'Initialize-AzDoVariableGroup', 'Initialize-AzDoDataverseRuntimeValueState', 'Update-AzDoVariableGroup')) {
             $definition = $ast.Find({
                 param($node)
                 $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -554,6 +554,33 @@ Describe 'Azure DevOps lookup failure handling' {
         Should -Invoke Update-VSTeamVariableGroup -Times 0 -Exactly
     }
 
+    It 'does not submit an unchanged variable group update' {
+        Mock Invoke-VSTeamRequest {
+            [pscustomobject]@{
+                value = @([pscustomobject]@{
+                    id = 7
+                    description = 'existing group'
+                    variables = [pscustomobject]@{
+                        Existing = [pscustomobject]@{ value = 'same'; isSecret = $false }
+                    }
+                })
+            }
+        } -ParameterFilter {
+            $Method -eq 'GET' -and $Area -eq 'distributedtask' -and $Resource -eq 'variablegroups'
+        }
+
+        $result = Update-AzDoVariableGroup `
+            -ProjectName project `
+            -GroupName Environment-TEST `
+            -Variables @{ Existing = 'same' } `
+            -Confirm:$false
+
+        $result.id | Should -Be 7
+        Should -Invoke Invoke-VSTeamRequest -Times 0 -Exactly -ParameterFilter {
+            $Method -eq 'PUT' -and $Area -eq 'distributedtask' -and $Resource -eq 'variablegroups'
+        }
+    }
+
     It 'treats a blank Azure variable-group value as missing' {
         Mock Get-AzDoVariableGroupByName {
             [pscustomobject]@{
@@ -669,6 +696,7 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
     BeforeAll {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
         foreach ($name in @(
+                'Get-AzDoDataverseVariableGroupSeedVariables'
                 'Set-AzDoEnvironmentConfiguration'
                 'Initialize-AzDoVariableGroup'
                 'Update-AzDoVariableGroup'

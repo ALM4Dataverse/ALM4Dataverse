@@ -820,10 +820,13 @@ function Initialize-EntraIdServicePrincipalForSetupCredential {
 
     $canCreateApplications = Get-OptionalObjectPropertyValue -InputObject $ApplicationManagementState -PropertyName 'CanCreateApplications'
     $createServicePrincipal = -not ($hasServicePrincipal -eq $false -and $canCreateApplications -eq $false)
-    [void](Initialize-EntraIdServicePrincipal `
+    $servicePrincipal = Initialize-EntraIdServicePrincipal `
         -ApplicationId ([string](Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'ApplicationId')) `
         -TenantId $TenantId `
-        -CreateIfMissing:$createServicePrincipal)
+        -CreateIfMissing:$createServicePrincipal
+    if ([bool](Get-OptionalObjectPropertyValue -InputObject $servicePrincipal -PropertyName 'CreatedDuringSetup')) {
+        $SetupResult | Add-Member -NotePropertyName ServicePrincipalCreatedDuringSetup -NotePropertyValue $true -Force
+    }
 }
 
 function Get-EntraIdApplicationManagementState {

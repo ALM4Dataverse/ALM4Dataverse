@@ -88,15 +88,61 @@ function Invoke-GhApi {
     return $null
 }
 
+function Get-GitHubEnvironmentState {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Repo,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    $encodedEnvironmentName = [Uri]::EscapeDataString($EnvironmentName)
+    return Invoke-GhApi -Endpoint "repos/$Owner/$Repo/environments/$encodedEnvironmentName" -AllowNotFound
+}
+
+function Test-GitHubEnvironmentReviewersMatch {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][object]$EnvironmentState,
+        [Parameter(Mandatory)][AllowEmptyCollection()][int[]]$ReviewerIds
+    )
+
+    $desiredIds = @($ReviewerIds | Where-Object { $_ -gt 0 } | Sort-Object -Unique | ForEach-Object { [string]$_ })
+    if ($desiredIds.Count -eq 0) {
+        return $true
+    }
+
+    $actualReviewerIds = [System.Collections.Generic.List[string]]::new()
+    foreach ($rule in @(Get-OptionalObjectPropertyValue -InputObject $EnvironmentState -PropertyName 'protection_rules')) {
+        if ([string](Get-OptionalObjectPropertyValue -InputObject $rule -PropertyName 'type') -ne 'required_reviewers') {
+            continue
+        }
+
+        foreach ($reviewer in @(Get-OptionalObjectPropertyValue -InputObject $rule -PropertyName 'reviewers')) {
+            $reviewerIdentity = Get-OptionalObjectPropertyValue -InputObject $reviewer -PropertyName 'reviewer'
+            $reviewerId = Get-OptionalObjectPropertyValue -InputObject $reviewerIdentity -PropertyName 'id'
+            if ($null -eq $reviewerId) {
+                $reviewerId = Get-OptionalObjectPropertyValue -InputObject $reviewer -PropertyName 'id'
+            }
+            if ($null -ne $reviewerId) {
+                $actualReviewerIds.Add([string]$reviewerId)
+            }
+        }
+    }
+    $actualIds = @($actualReviewerIds | Sort-Object -Unique)
+
+    return [string]::Join(',', $desiredIds) -ceq [string]::Join(',', $actualIds)
+}
+
 function Initialize-GitHubEnvironment {
     <#
     .SYNOPSIS
         Ensures a GitHub repository environment exists and optionally configures approvals.
     .DESCRIPTION
-        Always PUTs the environment, even when it already exists, and returns the API
-        response. RequiredReviewerIds are user IDs; only positive IDs are submitted
-        when EnableApprovals is set. Without valid IDs no reviewer body is sent.
-        This helper performs remote writes without a ShouldProcess guard.
+        Creates a missing environment or updates it when requested reviewer IDs differ.
+        Existing reviewer rules are preserved when approvals are not requested.
     #>
     [CmdletBinding()]
     param(
@@ -109,25 +155,28 @@ function Initialize-GitHubEnvironment {
 
     Write-Host "Ensuring GitHub environment '$EnvironmentName'..." -ForegroundColor DarkGray
 
-    $existing = Invoke-GhApi -Endpoint "repos/$Owner/$Repo/environments/$([Uri]::EscapeDataString($EnvironmentName))" -AllowNotFound
+    $existing = Get-GitHubEnvironmentState -Owner $Owner -Repo $Repo -EnvironmentName $EnvironmentName
 
     $body = $null
     $appliedApprovals = $false
+    $reviewerIds = @($RequiredReviewerIds | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
     if ($EnableApprovals) {
         $reviewers = @()
-        foreach ($reviewerId in @($RequiredReviewerIds)) {
-            if ($reviewerId -gt 0) {
-                $reviewers += @{ type = 'User'; id = $reviewerId }
-            }
+        foreach ($reviewerId in $reviewerIds) {
+            $reviewers += @{ type = 'User'; id = $reviewerId }
         }
 
         if ($reviewers.Count -gt 0) {
             $body = @{ reviewers = $reviewers }
-            $appliedApprovals = $true
-        }
-        else {
+            $appliedApprovals = $null -eq $existing -or -not (Test-GitHubEnvironmentReviewersMatch -EnvironmentState $existing -ReviewerIds $reviewerIds)
+        } elseif ($reviewerIds.Count -eq 0) {
             Write-Host "Approvals were requested but no valid reviewer IDs were supplied; configuring environment without required reviewers." -ForegroundColor Yellow
         }
+    }
+
+    if ($existing -and -not $appliedApprovals) {
+        Write-Host "GitHub environment '$EnvironmentName' already exists with the requested settings; no update is needed." -ForegroundColor DarkGray
+        return $existing
     }
 
     $action = if ($existing) { 'Updating' } else { 'Creating' }

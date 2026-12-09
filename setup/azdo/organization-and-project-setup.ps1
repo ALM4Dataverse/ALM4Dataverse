@@ -78,6 +78,18 @@ function New-AzDoProject {
         throw "Unable to resolve selected process '$selectedProcessName'."
     }
 
+    if (-not (Read-YesNo `
+                -Prompt "Create Azure DevOps project '$ProjectName' in '$Organization' now?" `
+                -PromptGuidanceLines @(
+                    "Process template: $selectedProcessName.",
+                    'Project creation happens immediately, before preview. If setup is later stopped, the project remains.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef `
+                -DefaultNo)) {
+        throw "Creation of Azure DevOps project '$ProjectName' was not confirmed."
+    }
+
     # Use VSTeam command to create project - it handles async operation polling automatically
     try {
         # Note: Add-VSTeamProject uses -ProjectName instead of -Name and doesn't have VersionControlSource

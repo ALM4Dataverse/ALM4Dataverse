@@ -256,15 +256,129 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-apply-changes'
             Provider = 'azdo'
-            ExpectedText = 'Apply changes - Ready'
+            ExpectedText = 'Apply changes (preview changes first) - Not ready'
             Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'github-apply-changes'
             Provider = 'github'
-            ExpectedText = 'Apply changes - Ready'
+            ExpectedText = 'Apply changes (preview changes first) - Not ready'
             Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-apply-confirmation'
+            Provider = 'common'
+            ExpectedText = 'Apply these 20 reviewed actions now?'
+            Rows = 34
+            Interactions = @()
+            WebViewportHeight = 1120
+        },
+        [pscustomobject]@{
+            Name = 'azdo-apply-confirmation'
+            Provider = 'common'
+            ExpectedText = 'Apply these 22 reviewed actions now?'
+            Rows = 34
+            Interactions = @()
+            WebViewportHeight = 1120
+        },
+        [pscustomobject]@{
+            Name = 'entra-app-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create Entra app registration 'Example deployment app', its service principal, and a client secret now?"
+            Rows = 24
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'entra-service-principal-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create Entra service principal for application 'example-app' in tenant 'example.invalid' now?"
+            Rows = 24
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'entra-secret-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create a new client secret for Entra application 'Example deployment app' (example-app) in tenant 'example.invalid' now?"
+            Rows = 24
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-pull-request-permission-confirmation'
+            Provider = 'common'
+            ExpectedText = "Allow GitHub Actions to create and approve pull requests in 'example-org/sample-app' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-extension-install-confirmation'
+            Provider = 'common'
+            ExpectedText = "Extension 'ALM4Dataverse.alm4dataverse-azdo-extensions' not found. Install it now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-repository-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create GitHub repository 'example-org/sample-app' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-shared-workflow-repository-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create public fork 'example-org/ALM4Dataverse' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-shared-history-confirmation'
+            Provider = 'common'
+            ExpectedText = "Reset shared workflow repository 'example-org/ALM4Dataverse' to 'v1.34.0' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'github-shared-history-backup-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create a backup branch before rewriting shared workflow repository 'example-org/ALM4Dataverse'?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-project-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create Azure DevOps project 'Contoso ALM' in 'example-org' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-repository-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create Azure Repos repository 'Contoso ALM/contoso-dataverse' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-shared-repository-creation-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create shared repository 'ALM4Dataverse' in project 'Contoso ALM' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-shared-history-confirmation'
+            Provider = 'common'
+            ExpectedText = "Reset Azure DevOps shared repository 'ALM4Dataverse' to 'v1.34.0' now?"
+            Rows = 26
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-shared-history-backup-confirmation'
+            Provider = 'common'
+            ExpectedText = "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?"
+            Rows = 26
             Interactions = @()
         },
         [pscustomobject]@{
@@ -1638,16 +1752,67 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-setup-change-review'
             Provider = 'common'
-            ExpectedText = 'Modified: alm-config.psd1'
+            ExpectedText = 'Review setup changes'
             Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
-            Name = 'azdo-setup-change-review'
+            Name = 'github-setup-change-action-detail'
             Provider = 'common'
-            ExpectedText = 'Modified: alm-config.psd1'
+            ExpectedText = 'Action details'
             Rows = 32
             Interactions = @()
+            WebActions = @([ordered]@{ clickText = 'Create variable AZURE_CLIENT_ID' })
+            WebWaitText = 'Affected resource'
+        },
+        [pscustomobject]@{
+            Name = 'azdo-setup-change-review'
+            Provider = 'azdo'
+            ExpectedText = 'Review setup changes'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'azdo-setup-change-action-detail'
+            Provider = 'azdo'
+            ExpectedText = 'Action details'
+            Rows = 32
+            Interactions = @()
+            WebActions = @([ordered]@{ clickText = 'Update variable DATAVERSEENVVAR_contoso_apiurl' })
+            WebWaitText = 'Affected resource'
+        },
+        [pscustomobject]@{
+            Name = 'azdo-variable-group-seed-action-detail'
+            Provider = 'azdo'
+            ExpectedText = 'Action details'
+            Rows = 32
+            Interactions = @()
+            WebActions = @([ordered]@{ clickText = 'Create variable group' })
+            WebWaitText = 'Affected resource'
+        },
+        [pscustomobject]@{
+            Name = 'github-setup-action-results'
+            Provider = 'common'
+            ExpectedText = 'Setup action results'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Setup action results'
+        },
+        [pscustomobject]@{
+            Name = 'azdo-setup-action-results'
+            Provider = 'common'
+            ExpectedText = 'Setup action results'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Setup action results'
+        },
+        [pscustomobject]@{
+            Name = 'setup-action-results-stopped'
+            Provider = 'common'
+            ExpectedText = 'Setup stopped'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Setup action results'
         },
         [pscustomobject]@{
             Name = 'setup-change-side-by-side-diff'
@@ -2158,11 +2323,14 @@ $script:newRepositoryBranchMenuStates = @(
 $script:existingRepositoryBranchMenuStates = @(
     [pscustomobject]@{
         BranchName = 'main'
+        DevEnvironmentConfiguration = $developmentEnvironment
+        ExistingDevEnvironment = $null
         DeploymentEnvironments = @($productionEnvironment)
     }
     [pscustomobject]@{
         BranchName = 'develop'
         DevEnvironmentConfiguration = $developBranchDevEnvironment
+        ExistingDevEnvironment = $null
         DeploymentEnvironments = @($testEnvironment)
     }
 )
@@ -2487,7 +2655,8 @@ switch ($scene) {
             -Title 'Azure DevOps ALM4Dataverse setup' `
             -Steps $completedSteps `
             -PreviewAction {} `
-            -ApplyAction {} | Out-Null
+            -ApplyAction {} `
+            -RequirePreview | Out-Null
     }
     'github-apply-warnings' {
         Confirm-SetupWizardApplyWarning `
@@ -2521,7 +2690,7 @@ switch ($scene) {
                 Name = 'Advanced'
                 Summary = 'PAC CLI: shared default; Node.js: shared default; Modules: shared defaults; NuGet: shared defaults; OIDC subjects: immutable; Version 1.0; export parallel (max 2/4); build parallel (max 2, collision guard on); import timeout 10800s'
                 IsComplete = $true
-IsOptional = $true
+                IsOptional = $true
                 Action = {}
             }
         )
@@ -2529,7 +2698,440 @@ IsOptional = $true
             -Title 'GitHub Actions ALM4Dataverse setup' `
             -Steps $completedSteps `
             -PreviewAction {} `
-            -ApplyAction {} | Out-Null
+            -ApplyAction {} `
+            -RequirePreview | Out-Null
+    }
+    'github-apply-confirmation' {
+        Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'example-org/sample-app' `
+            -TenantId 'example.invalid' `
+            -EnvironmentConfigurations @($developmentEnvironment, $testEnvironment, $productionEnvironment) `
+            -FileChanges @(
+                [pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Modified' }
+                [pscustomobject]@{ Path = '.github/workflows/BUILD.yml'; Status = 'Modified' }
+                [pscustomobject]@{ Path = '.github/workflows/DEPLOY-develop.yml'; Status = 'Deleted' }
+                [pscustomobject]@{ Path = '.github/workflows/DEPLOY-main.yml'; Status = 'Added' }
+            ) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Entra app registration'
+                    Target = 'Example deployment app (example-app-id)'
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Entra service principal'
+                    Target = 'Example deployment app (example-app-id)'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub repository OIDC setting'
+                    Target = 'example-org/sample-app'
+                }
+                [pscustomobject]@{
+                    Action = 'Rebase'
+                    Resource = 'Shared workflow repository history'
+                    Target = 'example-org/ALM4Dataverse'
+                }
+                [pscustomobject]@{
+                    Action = 'Optional'
+                    Resource = 'Shared workflow repository backup branch'
+                    Target = 'example-org/ALM4Dataverse'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub shared-workflow Actions access policy'
+                    Target = 'example-org/ALM4Dataverse'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment'
+                    Target = 'example-org/sample-app/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment reviewers'
+                    Target = 'example-org/sample-app/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''AZURE_CLIENT_ID'' to "example-app-id".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''AZURE_TENANT_ID'' to "example.invalid".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''DATAVERSE_URL'' to "https://contoso-production.crm.dynamics.com".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment secret'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set secret ''AZURE_CLIENT_SECRET'' for Entra application ''example-app-id'' in tenant ''example.invalid''. Its value is hidden and cannot be compared with the current secret.'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Entra federated identity credential'
+                    Target = 'example-org/sample-app/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse application user'
+                    Target = 'PROD (https://contoso-production.crm.dynamics.com)'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing application user 'example-app-id'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse service-account user'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing service-account user 'automation@example.invalid'."
+                }
+            ) `
+            -PublicationTarget (Get-SetupReviewPublicationTarget `
+                -RepositoryName 'example-org/sample-app' `
+                -RepositoryUrl 'https://github.com/example-org/sample-app' `
+                -PublishPlan ([pscustomobject]@{
+                    Mode = 'PullRequest'
+                    BranchName = 'setup/alm4dataverse-review'
+                    TargetBranch = 'main'
+                })) | Out-Null
+    }
+    'azdo-apply-confirmation' {
+        Confirm-SetupApplyPlan `
+            -ProviderName 'Azure DevOps' `
+            -TargetName 'Example project/contoso-dataverse' `
+            -TenantId 'example.invalid' `
+            -EnvironmentConfigurations @($developmentEnvironment, $testEnvironment, $productionEnvironment) `
+            -FileChanges @(
+                [pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Modified' }
+                [pscustomobject]@{ Path = 'pipelines/BUILD.yml'; Status = 'Modified' }
+                [pscustomobject]@{ Path = 'pipelines/DEPLOY-develop.yml'; Status = 'Deleted' }
+                [pscustomobject]@{ Path = 'pipelines/DEPLOY-main.yml'; Status = 'Added' }
+            ) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Azure DevOps organization extension'
+                    Target = 'ALM4Dataverse.alm4dataverse-azdo-extensions'
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Shared repository history'
+                    Target = 'ALM4Dataverse@main'
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Shared repository backup branch'
+                    Target = 'ALM4Dataverse/alm4dataverse-setup-backup/main/20250101T120000000Z-a1b2c3d4'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps YAML pipeline'
+                    Target = 'Example project/sample-app-DEPLOY-main'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Azure DevOps Build Service permission'
+                    Target = 'Example project/contoso-dataverse'
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline repository permission'
+                    Target = 'Example project/contoso-dataverse/sample-app-DEPLOY-main'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps service connection'
+                    Target = 'Example project/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline service connection permission'
+                    Target = 'Example project/PROD/sample-app-DEPLOY-main'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps environment'
+                    Target = 'Example project/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline environment permission'
+                    Target = 'Example project/PROD/sample-app-DEPLOY-main'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps variable group'
+                    Target = 'Example project/Environment-PROD'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps variable group variable'
+                    Target = 'Example project/Environment-PROD'
+                    Details = "Set runtime variable 'DATAVERSEENVVAR_contoso_apiurl' to `"https://api.contoso.example/v1`" for Dataverse URL 'https://contoso-production.crm.dynamics.com'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps variable group secret'
+                    Target = 'Example project/Environment-PROD'
+                    Details = "Set runtime secret 'CONTOSO_API_KEY'; its value is hidden and cannot be compared with the existing value."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps ExclusiveLock check'
+                    Target = 'Example project/Environment-PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps approval check'
+                    Target = 'Example project/Environment-PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline variable group permission'
+                    Target = 'Example project/Environment-PROD/sample-app-DEPLOY-main'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Entra federated identity credential'
+                    Target = 'Example project/PROD'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse application user'
+                    Target = 'PROD (https://contoso-production.crm.dynamics.com)'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing application user 'example-app-id'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse service-account user'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing service-account user 'automation@example.invalid'."
+                }
+            ) `
+            -PublicationTarget (Get-SetupReviewPublicationTarget `
+                -RepositoryName 'Example project/contoso-dataverse' `
+                -RepositoryUrl 'https://dev.azure.com/example-org/Example%20project/_git/contoso-dataverse' `
+                -ProjectUrl 'https://dev.azure.com/example-org/Example%20project' `
+                -PublishPlan ([pscustomobject]@{
+                    Mode = 'Direct'
+                    BranchName = 'main'
+                    TargetBranch = 'main'
+                })) | Out-Null
+    }
+    'github-shared-history-backup-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create a backup branch before rewriting shared workflow repository 'example-org/ALM4Dataverse'?" `
+                -PromptGuidanceLines @(
+                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main'.",
+                    'It preserves only the shared workflow repository history before a Rebase or Reset.',
+                    'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                ) `
+                -DefaultNo)
+    }
+    'azdo-shared-history-backup-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
+                -PromptGuidanceLines @(
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
+                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                ) `
+                -DefaultNo)
+    }
+    'entra-app-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create Entra app registration 'Example deployment app', its service principal, and a client secret now?" `
+                -PromptGuidanceLines @(
+                    'Tenant: example.invalid.',
+                    'These Entra resources are created immediately, before preview, and remain if setup is later stopped.',
+                    'A client secret will be generated; its value cannot be read back or backed up.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'entra-service-principal-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create Entra service principal for application 'example-app' in tenant 'example.invalid' now?" `
+                -PromptGuidanceLines @(
+                    'This creates an enterprise application (service principal) immediately, before preview.',
+                    'The service principal remains if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'entra-secret-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create a new client secret for Entra application 'Example deployment app' (example-app) in tenant 'example.invalid' now?" `
+                -PromptGuidanceLines @(
+                    'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
+                    'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'github-pull-request-permission-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Allow GitHub Actions to create and approve pull requests in 'example-org/sample-app' now?" `
+                -PromptGuidanceLines @(
+                    'This immediately changes the repository Actions permission before Preview.',
+                    'The existing default workflow-token permissions are preserved; the new setting also allows Actions to approve pull-request reviews.',
+                    'The permission remains enabled if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-extension-install-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Extension 'ALM4Dataverse.alm4dataverse-azdo-extensions' not found. Install it now?" `
+                -PromptGuidanceLines @(
+                    "This installs Azure DevOps extension 'ALM4Dataverse.alm4dataverse-azdo-extensions' in organization 'example-org' immediately, before preview.",
+                    'The extension remains installed if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'github-repository-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create GitHub repository 'example-org/sample-app' now?" `
+                -PromptGuidanceLines @(
+                    'Visibility: private.',
+                    'Repository creation happens immediately, before preview. If setup is later stopped, the repository remains.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'github-shared-workflow-repository-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create public fork 'example-org/ALM4Dataverse' now?" `
+                -PromptGuidanceLines @(
+                    'Creating the shared workflow repository is an immediate write; it is not deferred until Apply.',
+                    'Choose No to return to the repository selection menu without creating anything.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'github-shared-history-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Reset shared workflow repository 'example-org/ALM4Dataverse' to 'v1.34.0' now?" `
+                -PromptGuidanceLines @(
+                    'This immediately discards divergent shared workflow history and force-pushes the selected ref.',
+                    'The operation is not rolled back if setup later fails or is stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'github-shared-history-backup-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create a backup branch before rewriting shared workflow repository 'example-org/ALM4Dataverse'?" `
+                -PromptGuidanceLines @(
+                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main'.",
+                    'It preserves only the shared workflow repository history before a Rebase or Reset.',
+                    'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-project-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create Azure DevOps project 'Contoso ALM' in 'example-org' now?" `
+                -PromptGuidanceLines @(
+                    'Process template: Agile.',
+                    'Project creation happens immediately, before preview. If setup is later stopped, the project remains.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-repository-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create Azure Repos repository 'Contoso ALM/contoso-dataverse' now?" `
+                -PromptGuidanceLines @(
+                    'Repository creation happens immediately, before preview.',
+                    'The reviewed setup files will be published only after preview and final confirmation.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-shared-repository-creation-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create shared repository 'ALM4Dataverse' in project 'Contoso ALM' now?" `
+                -PromptGuidanceLines @(
+                    'Creating the shared repository is an immediate write; it is not deferred until Apply.',
+                    'Choose No to enter a different repository name.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-shared-history-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Reset Azure DevOps shared repository 'ALM4Dataverse' to 'v1.34.0' now?" `
+                -PromptGuidanceLines @(
+                    'This immediately discards divergent history from the shared repository and force-pushes the selected ref.',
+                    'The operation is not rolled back if setup later fails or is stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
+    }
+    'azdo-shared-history-backup-confirmation' {
+        [void](Read-YesNo `
+                -Prompt "Create a backup branch before rewriting shared repository 'ALM4Dataverse'?" `
+                -PromptGuidanceLines @(
+                    "The backup will be created on 'ALM4Dataverse' from branch 'main'.",
+                    'It preserves only the shared repository history before a Rebase or Reset.',
+                    'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $script:ALM4DataverseRef `
+                -DefaultNo)
     }
     'solutions-dev-environment' {
         Select-DataverseEnvironment `
@@ -3817,10 +4419,15 @@ IsOptional = $true
             -ApplyAction {} `
             -IsNewRepository:($scene -like '*new-repository')
     }
-    { $_ -in @('github-setup-change-review', 'azdo-setup-change-review') } {
-        # Build the review menu from the same file-change shape the real review uses so
-        # selecting a file still opens its diff for the scene capture.
-        $isGitHubReview = $scene -eq 'github-setup-change-review'
+    { $_ -in @(
+            'github-setup-change-review',
+            'azdo-setup-change-review',
+            'github-setup-change-action-detail',
+            'azdo-setup-change-action-detail',
+            'azdo-variable-group-seed-action-detail'
+        ) } {
+        # Show a complete file and resource plan; detail scenes open a selected action.
+        $isGitHubReview = $scene -like 'github-*'
         $workflowRoot = if ($isGitHubReview) { '.github/workflows' } else { 'pipelines' }
         $fileChanges = @(
             [pscustomobject]@{
@@ -3848,21 +4455,430 @@ IsOptional = $true
                 AfterContent = "stages:`n- template: pipelines/templates/deploy.yml@ALM4Dataverse"
             }
         )
-        $reviewMenuItems = @($fileChanges | ForEach-Object { "$($_.Status): $($_.Path)" })
-        $reviewMenuItems += 'Done reviewing'
-        $selection = Select-FromMenu `
-            -Title 'Review setup changes' `
-            -Items $reviewMenuItems `
-            -ActionItems @('Done reviewing') `
-            -ActionSectionTitle '---' `
-            -PromptGuidanceLines @(
-                'Each file is listed with its add, modify, or delete status.'
-                'Select a file to view its diff, then choose Done reviewing to return.'
-            ) `
-            -PromptGuidanceDocRelativePath $(if ($isGitHubReview) { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
-            -PromptGuidanceRef $script:ALM4DataverseRef
-        if ($null -ne $selection -and $selection -ge 0 -and $selection -lt $fileChanges.Count) {
-            Show-SetupSideBySideDiff -Title 'Repository file changes' -FileChanges @($fileChanges[$selection])
+        $targetName = if ($isGitHubReview) { 'example-org/sample-app' } else { 'Example project/contoso-dataverse' }
+        $resourceChanges = if ($isGitHubReview) {
+            @(
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Entra app registration'
+                    Target = 'Example deployment app (example-app-id)'
+                    Details = "Created in tenant 'example.invalid' before Preview; it remains if setup is stopped."
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Entra service principal'
+                    Target = 'Example deployment app (example-app-id)'
+                    Details = "Created in tenant 'example.invalid' before Preview; it remains if setup is stopped."
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub repository OIDC setting'
+                    Target = $targetName
+                    Details = 'Enable immutable subject claims while preserving the existing claim-selection mode.'
+                }
+                [pscustomobject]@{
+                    Action = 'Rebase'
+                    Resource = 'Shared workflow repository history'
+                    Target = 'example-org/ALM4Dataverse'
+                    Details = "Rebase shared workflow repository 'example-org/ALM4Dataverse' onto 'v1.34.0' when Apply is confirmed."
+                }
+                [pscustomobject]@{
+                    Action = 'Optional'
+                    Resource = 'Shared workflow repository backup branch'
+                    Target = 'example-org/ALM4Dataverse'
+                    Details = 'Before the Rebase, setup asks whether to create a backup branch from main. The default is No; the backup preserves only this shared repository history.'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub shared-workflow Actions access policy'
+                    Target = 'example-org/ALM4Dataverse'
+                    Details = 'Change the private repository access level to organization so other repositories owned by example-org can use its composite actions.'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment'
+                    Target = "$targetName/PROD"
+                    Details = "Create deployment environment 'PROD' in '$targetName'."
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment reviewers'
+                    Target = "$targetName/PROD"
+                    Details = 'Set the required reviewers to the selected production approver.'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''AZURE_CLIENT_ID'' to "example-app-id".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''AZURE_TENANT_ID'' to "example.invalid".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''DATAVERSE_URL'' to "https://contoso-production.crm.dynamics.com".'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment secret'
+                    Target = "$targetName/PROD"
+                    Details = 'Set secret ''AZURE_CLIENT_SECRET'' for Entra application ''example-app-id'' in tenant ''example.invalid''. Its value is hidden and cannot be compared with the current secret.'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Entra federated identity credential'
+                    Target = "$targetName/PROD"
+                    Details = "Configure application 'example-app-id' in tenant 'example.invalid' for GitHub environment 'PROD'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse application user'
+                    Target = 'PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Create the application user for Entra application 'example-app-id' in tenant 'example.invalid'."
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing application user 'example-app-id'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse service-account user'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = 'Create the licensed service-account user in the production Dataverse environment.'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing service-account user 'automation@example.invalid'."
+                }
+            )
+        }
+        else {
+            @(
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Azure DevOps organization extension'
+                    Target = 'ALM4Dataverse.alm4dataverse-azdo-extensions'
+                    Details = 'Installed before Preview; it remains if setup is stopped.'
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Shared repository history'
+                    Target = 'ALM4Dataverse@main'
+                    Details = "Updated during repository selection using 'FastForward' to ref 'v1.34.0'; Apply uses the updated template source."
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Shared repository backup branch'
+                    Target = 'ALM4Dataverse/alm4dataverse-setup-backup/main/20250101T120000000Z-a1b2c3d4'
+                    Details = "Created before Preview from the shared repository's 'main' branch."
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps YAML pipeline'
+                    Target = 'Example project/sample-app-DEPLOY-main'
+                    Details = "Retarget the pipeline to 'pipelines/DEPLOY-main.yml' in repository 'contoso-dataverse' on branch 'main'."
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Azure DevOps Build Service permission'
+                    Target = 'Example project/contoso-dataverse'
+                    Details = 'Grant Build Service Contribute, CreateBranch, and PullRequestContribute on the application repository.'
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline repository permission'
+                    Target = 'Example project/contoso-dataverse/sample-app-DEPLOY-main'
+                    Details = "Authorize pipeline 'sample-app-DEPLOY-main' to access repository 'contoso-dataverse'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps service connection'
+                    Target = 'Example project/PROD'
+                    Details = "Create the WIF service connection for Dataverse URL 'https://contoso-production.crm.dynamics.com' using Entra application 'example-app-id' in tenant 'example.invalid'."
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline service connection permission'
+                    Target = 'Example project/PROD/sample-app-DEPLOY-main'
+                    Details = "Authorize pipeline 'sample-app-DEPLOY-main' to use service connection 'PROD'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps environment'
+                    Target = 'Example project/PROD'
+                    Details = "Create the deployment environment 'PROD' and authorize pipeline 'sample-app-DEPLOY-main'."
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline environment permission'
+                    Target = 'Example project/PROD/sample-app-DEPLOY-main'
+                    Details = "Authorize pipeline 'sample-app-DEPLOY-main' to use environment 'PROD'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps variable group'
+                    Target = 'Example project/Environment-PROD'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps variable group variable'
+                    Target = 'Example project/Environment-PROD'
+                    Details = "Set runtime variable 'DATAVERSEENVVAR_contoso_apiurl' to `"https://api.contoso.example/v1`" for Dataverse URL 'https://contoso-production.crm.dynamics.com'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps variable group secret'
+                    Target = 'Example project/Environment-PROD'
+                    Details = "Set runtime secret 'CONTOSO_API_KEY'; its value is hidden and cannot be compared with the existing value."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps ExclusiveLock check'
+                    Target = 'Example project/Environment-PROD'
+                    Details = 'Add an ExclusiveLock check to serialize use of the environment variable group.'
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps approval check'
+                    Target = 'Example project/Environment-PROD'
+                    Details = "Create the deployment-approver team and add an Approval check for pipeline 'sample-app-DEPLOY-main'."
+                }
+                [pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = 'Azure DevOps pipeline variable group permission'
+                    Target = 'Example project/Environment-PROD/sample-app-DEPLOY-main'
+                    Details = "Authorize pipeline 'sample-app-DEPLOY-main' to use variable group 'Environment-PROD'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Entra federated identity credential'
+                    Target = 'Example project/PROD'
+                    Details = "Configure application 'example-app-id' in tenant 'example.invalid' for the Azure DevOps service connection."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse application user'
+                    Target = 'PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Create the application user for Entra application 'example-app-id' in tenant 'example.invalid'."
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing application user 'example-app-id'."
+                }
+                [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Dataverse service-account user'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = 'Create the licensed service-account user in the production Dataverse environment.'
+                }
+                [pscustomobject]@{
+                    Action = 'Grant'
+                    Resource = 'Dataverse System Administrator role'
+                    Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                    Details = "Assign the root-business-unit System Administrator role to existing service-account user 'automation@example.invalid'."
+                }
+            )
+        }
+        $publicationPlan = if ($isGitHubReview) {
+            [pscustomobject]@{
+                Mode = 'PullRequest'
+                BranchName = 'setup/alm4dataverse-review'
+                TargetBranch = 'main'
+                PullRequestTitle = 'Add ALM4Dataverse workflows'
+            }
+        }
+        else {
+            [pscustomobject]@{
+                Mode = 'Direct'
+                BranchName = 'main'
+                TargetBranch = 'main'
+            }
+        }
+        $publicationTarget = Get-SetupReviewPublicationTarget `
+            -RepositoryName $targetName `
+            -RepositoryUrl $(if ($isGitHubReview) { 'https://github.com/example-org/sample-app' } else { 'https://dev.azure.com/example-org/Example%20project/_git/contoso-dataverse' }) `
+            -ProjectUrl $(if ($isGitHubReview) { '' } else { 'https://dev.azure.com/example-org/Example%20project' }) `
+            -PublishPlan $publicationPlan
+        $summaryAction = {
+            Show-KeyValueSummaryTable -Heading 'Setup summary' -Values ([ordered]@{
+                'Repository/project' = $targetName
+                'Entra tenant' = 'example.invalid'
+                'DEV environment' = 'Dev-main (https://contoso-development.crm.dynamics.com)'
+                'Deployment environment' = 'PROD (https://contoso-production.crm.dynamics.com)'
+            })
+        }
+        Show-SetupChangeReview `
+            -FileChanges $fileChanges `
+            -ResourceChanges $resourceChanges `
+            -PublicationTarget $publicationTarget `
+            -SummaryAction $summaryAction
+    }
+    { $_ -in @(
+            'github-setup-action-results',
+            'azdo-setup-action-results',
+            'setup-action-results-stopped'
+        ) } {
+        $actionOutcomes = if ($scene -eq 'azdo-setup-action-results') {
+            @(
+                [pscustomobject]@{
+                    Type = 'Extension'
+                    Icon = 'settings'
+                    DisplayName = 'Azure DevOps organization extension ALM4Dataverse.alm4dataverse-azdo-extensions'
+                    GroupName = 'Azure DevOps organization'
+                    GroupIcon = 'project'
+                    Label = 'Create Azure DevOps organization extension'
+                    Target = 'ALM4Dataverse.alm4dataverse-azdo-extensions'
+                    Summary = 'Install the extension selected during setup.'
+                    Details = 'Installed before Preview.'
+                    Outcome = 'Completed during setup'
+                    Links = @()
+                }
+                [pscustomobject]@{
+                    Type = 'Variable group'
+                    Icon = 'settings'
+                    DisplayName = 'Azure DevOps variable group Environment-PROD'
+                    ParentName = 'Azure DevOps variable group Environment-PROD'
+                    ParentIcon = 'settings'
+                    OperationName = 'Create variable group'
+                    GroupName = 'Azure DevOps project: Example project'
+                    GroupIcon = 'project'
+                    Label = 'Create Azure DevOps variable group'
+                    Target = 'Example project/Environment-PROD'
+                    Summary = 'Create the production variable group and its checks.'
+                    Details = 'The group contains non-secret variable names and protected secret values.'
+                    Outcome = 'Completed'
+                    Links = @([pscustomobject]@{ Label = 'Open project'; Url = 'https://dev.azure.com/example-org/Example%20project' })
+                }
+                [pscustomobject]@{
+                    Type = 'File'
+                    Icon = 'file'
+                    DisplayName = 'File pipelines/BUILD.yml'
+                    ParentName = 'Branch: main (commit to branch)'
+                    ParentIcon = 'branch'
+                    OperationName = 'Update pipelines/BUILD.yml'
+                    GroupName = 'Azure DevOps repository: Example project/contoso-dataverse'
+                    GroupIcon = 'repo'
+                    Label = 'Update pipelines/BUILD.yml'
+                    Target = 'Example project/contoso-dataverse / main'
+                    Summary = "Commit this file update to branch 'main'."
+                    Details = "Commit file changes to branch 'main'."
+                    Outcome = 'Completed'
+                    Links = @()
+                }
+            )
+        }
+        else {
+            @(
+                [pscustomobject]@{
+                    Type = 'App registration'
+                    Icon = 'identity'
+                    DisplayName = 'Entra app registration example-app-id'
+                    ParentName = 'Entra app registration example-app-id'
+                    ParentIcon = 'identity'
+                    OperationName = 'Create app registration'
+                    GroupName = 'GitHub repository: example-org/sample-app'
+                    GroupIcon = 'repo'
+                    Label = 'Create Entra app registration'
+                    Target = 'example-app-id / tenant example.invalid'
+                    Summary = 'Create the app registration used for GitHub federation.'
+                    Details = 'Created before Preview; it is not rolled back if setup stops.'
+                    Outcome = 'Completed during setup'
+                    Links = @()
+                }
+                [pscustomobject]@{
+                    Type = 'Environment'
+                    Icon = 'environment'
+                    DisplayName = 'GitHub environment PROD'
+                    ParentName = 'GitHub environment PROD'
+                    ParentIcon = 'environment'
+                    OperationName = 'Create environment'
+                    GroupName = 'GitHub repository: example-org/sample-app'
+                    GroupIcon = 'repo'
+                    Label = 'Create GitHub environment'
+                    Target = 'example-org/sample-app/PROD'
+                    Summary = 'Create the production deployment environment.'
+                    Details = 'Configure the selected reviewers and environment-scoped values.'
+                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Not run' } else { 'Completed' }
+                    Links = @([pscustomobject]@{ Label = 'Open repository environment settings'; Url = 'https://github.com/example-org/sample-app/settings/environments' })
+                }
+                [pscustomobject]@{
+                    Type = 'File'
+                    Icon = 'file'
+                    DisplayName = 'File .github/workflows/BUILD.yml'
+                    ParentName = 'Branch: setup/alm4dataverse-review (commit to branch)'
+                    ParentIcon = 'branch'
+                    OperationName = 'Update .github/workflows/BUILD.yml'
+                    GroupName = 'GitHub repository: example-org/sample-app'
+                    GroupIcon = 'repo'
+                    Label = 'Update .github/workflows/BUILD.yml'
+                    Target = 'example-org/sample-app / setup/alm4dataverse-review'
+                    Summary = "Commit this file update to branch 'setup/alm4dataverse-review'."
+                    Details = "Commit file changes to branch 'setup/alm4dataverse-review'."
+                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Completed' }
+                    Links = @([pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' })
+                }
+                [pscustomobject]@{
+                    Type = 'Pull request'
+                    Icon = 'branch'
+                    DisplayName = 'Pull request'
+                    ParentName = 'Branch: setup/alm4dataverse-review (commit to branch)'
+                    ParentIcon = 'branch'
+                    OperationName = 'Open or update pull request'
+                    GroupName = 'GitHub repository: example-org/sample-app'
+                    GroupIcon = 'repo'
+                    Label = 'Open or update pull request'
+                    Target = 'setup/alm4dataverse-review -> main'
+                    Summary = "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'."
+                    Details = 'The pull request contains the reviewed repository file changes.'
+                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Completed' }
+                    Links = @([pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' })
+                }
+            )
+        }
+
+        $outcomeMessage = if ($scene -eq 'setup-action-results-stopped') {
+            'Setup stopped after an execution failure. Completed changes may remain; review the target before retrying.'
+        }
+        else {
+            'Completed actions are shown alongside changes performed before Preview.'
+        }
+        if ($scene -eq 'setup-action-results-stopped') {
+            Show-SetupWebStopScreen `
+                -Title 'GitHub setup stopped' `
+                -Message 'Repository publication failed before setup could finish.' `
+                -ActionOutcomes $actionOutcomes `
+                -OutcomeMessage $outcomeMessage
+        }
+        else {
+            $providerName = if ($scene -eq 'azdo-setup-action-results') { 'Azure DevOps' } else { 'GitHub Actions' }
+            $completedTarget = if ($scene -eq 'azdo-setup-action-results') { 'Example project/contoso-dataverse' } else { 'example-org/sample-app' }
+            $completedActionCount = if ($scene -eq 'azdo-setup-action-results') { '3' } else { '4' }
+            Show-SetupWebCompletionScreen `
+                -Heading "$providerName setup completed successfully!" `
+                -AccessLabel 'Open setup target' `
+                -AccessUrl $(if ($scene -eq 'azdo-setup-action-results') { 'https://dev.azure.com/example-org/Example%20project/_build' } else { 'https://github.com/example-org/sample-app/actions' }) `
+                -SummaryValues ([ordered]@{ Target = $completedTarget; Actions = $completedActionCount }) `
+                -ActionOutcomes $actionOutcomes `
+                -OutcomeMessage $outcomeMessage
         }
     }
     'setup-change-side-by-side-diff' {

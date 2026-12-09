@@ -513,13 +513,18 @@ Describe 'Azure DevOps repository selection and working trees' {
         @('newrepo', 'otherrepo') | ForEach-Object { $script:repositoryNames.Enqueue($_) }
         Mock Read-TextWithDefault { $script:repositoryNames.Dequeue() }
         $script:createConfirmations = [System.Collections.Generic.Queue[bool]]::new()
+        $script:createConfirmationDefaults = @()
         @($false, $true) | ForEach-Object { $script:createConfirmations.Enqueue($_) }
-        Mock Read-YesNo { $script:createConfirmations.Dequeue() }
+        Mock Read-YesNo {
+            $script:createConfirmationDefaults += [bool]$DefaultNo
+            $script:createConfirmations.Dequeue()
+        }
 
         $result = Select-AzDoSharedRepository -ProjectName project -PreferredRepositoryName shared -ExcludeRepositoryName main
 
         $result.Name | Should -Be otherrepo
         Should -Invoke Read-YesNo -Times 2 -Exactly
+        $script:createConfirmationDefaults | Should -Be @($true, $true)
         Should -Invoke Add-VSTeamGitRepository -Times 1 -Exactly -ParameterFilter { $ProjectName -eq 'project' -and $Name -eq 'otherrepo' }
     }
 
@@ -709,7 +714,10 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:divergenceSelection = 2
         Mock Write-Section {}
         Mock Write-SetupGuidance {}
-        Mock Read-YesNo { $true }
+        Mock Read-YesNo {
+            if ($Prompt -like 'Create a backup branch before rewriting*') { return $false }
+            $true
+        }
         Mock Read-TextWithDefault { if ($Prompt -like '*owner*') { $DefaultValue } else { 'shared' } }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
@@ -717,13 +725,25 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             if ($Title -like '*diverged*') { $script:divergenceSelection }
             else { $script:repositorySelection }
         }
-        Mock git { $global:LASTEXITCODE = 0; if ($args -contains 'ls-remote') { 'abcdef refs/heads/stable' } }
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains '--show-current') { 'main' }
+            elseif ($args -contains 'ls-remote') { 'abcdef refs/heads/stable' }
+        }
         Mock gh { $global:LASTEXITCODE = 0 }
         if ($Provider -eq 'GitHub') {
             Mock Get-GitHubAccessibleForksOfRepository { [pscustomobject]@{ full_name = 'owner/shared' } }
             Mock Get-GitHubAccessibleRepository { [pscustomobject]@{ full_name = 'owner/shared' }; [pscustomobject]@{ full_name = 'owner/other' } }
             Mock Get-GitHubRepo { [pscustomobject]@{ name = $Repo; nameWithOwner = "$Owner/$Repo"; defaultBranchRef = [pscustomobject]@{ name = 'main' } } }
             Mock Get-GitHubForkSyncState { $script:sync }
+            Mock Get-GitHubSharedWorkflowAccessPolicyState {
+                [pscustomobject]@{
+                    IsPrivate = $true
+                    DesiredAccessLevel = 'organization'
+                    CurrentAccessLevel = 'organization'
+                    ChangeRequired = $false
+                }
+            }
         }
         else {
             Mock Get-VSTeamProject { [pscustomobject]@{ Name = 'project'; Id = 'project-id' } }
@@ -1449,14 +1469,16 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             else { 1 }
         }
         $script:creationConfirmed = $false
-        Mock Read-YesNo { $script:creationConfirmed = $true; $true }
+        Mock Read-YesNo { $script:creationConfirmed = [bool]$DefaultNo; $true }
         Mock gh { $global:LASTEXITCODE = 0 }
 
         $result = Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner main-org -UpstreamGitSource $repoRoot -Reference stable
 
         $result.nameWithOwner | Should -Be 'main-org/shared'
         $script:creationConfirmed | Should -BeTrue
-        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -like 'Create private repository*' }
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $Prompt -like 'Create private repository*' -and $DefaultNo
+        }
     }
 
     It 'cancels GitHub shared workflow repository creation when the confirmation is declined' -Skip:($Provider -ne 'GitHub') {
@@ -2833,6 +2855,94 @@ Describe 'GitHub repository OIDC metadata access' {
 
         $identity.OidcSettingsAvailable | Should -BeTrue
         $identity.UseImmutableSubject | Should -BeTrue
+    }
+}
+
+Describe 'GitHub shared workflow Actions access policy preview' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    It 'detects an access-policy update without writing provider state' {
+        $script:accessPolicyEndpoints = @()
+        Mock Invoke-GhApi {
+            $script:accessPolicyEndpoints += $Endpoint
+            if ($Endpoint -eq 'repos/owner/shared') {
+                return [pscustomobject]@{
+                    private = $true
+                    owner = [pscustomobject]@{ type = 'Organization' }
+                }
+            }
+            [pscustomobject]@{ access_level = 'user' }
+        }
+
+        $state = Get-GitHubSharedWorkflowAccessPolicyState -Owner owner -Repo shared
+
+        $state.IsPrivate | Should -BeTrue
+        $state.DesiredAccessLevel | Should -Be organization
+        $state.CurrentAccessLevel | Should -Be user
+        $state.ChangeRequired | Should -BeTrue
+        $script:accessPolicyEndpoints | Should -Be @(
+            'repos/owner/shared'
+            'repos/owner/shared/actions/permissions/access'
+        )
+        Should -Invoke Invoke-GhApi -Times 2 -Exactly -ParameterFilter { $Method -ne 'PUT' }
+    }
+}
+
+Describe 'GitHub Actions pull-request creation permission' {
+    BeforeAll {
+        $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-github.ps1'
+        foreach ($definition in $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+            Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
+        }
+    }
+
+    It 'does not enable the permission when the default-No confirmation is declined' {
+        $script:permissionWriteCount = 0
+        Mock Invoke-GhApi {
+            if ($Method -eq 'PUT') {
+                $script:permissionWriteCount++
+            }
+            [pscustomobject]@{
+                default_workflow_permissions = 'read'
+                can_approve_pull_request_reviews = $false
+            }
+        }
+        Mock Read-YesNo { $false }
+
+        $result = Initialize-GitHubPullRequestCreationPolicy -Owner owner -Repo application
+
+        $result | Should -BeFalse
+        $script:permissionWriteCount | Should -Be 0
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $DefaultNo }
+    }
+
+    It 'records an approved permission change and preserves default workflow permissions' {
+        $script:permissionWriteCount = 0
+        $script:permissionUpdateBody = $null
+        Mock Invoke-GhApi {
+            if ($Method -eq 'PUT') {
+                $script:permissionWriteCount++
+                $script:permissionUpdateBody = $Body
+                return
+            }
+            [pscustomobject]@{
+                default_workflow_permissions = 'read'
+                can_approve_pull_request_reviews = $false
+            }
+        }
+        Mock Read-YesNo { $true }
+
+        $result = Initialize-GitHubPullRequestCreationPolicy -Owner owner -Repo application
+
+        $result | Should -BeTrue
+        $script:permissionWriteCount | Should -Be 1
+        $script:permissionUpdateBody.default_workflow_permissions | Should -Be 'read'
+        $script:permissionUpdateBody.can_approve_pull_request_reviews | Should -BeTrue
     }
 }
 
