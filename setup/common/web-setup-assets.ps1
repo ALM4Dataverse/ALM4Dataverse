@@ -220,14 +220,6 @@ $script:SetupWebUiHtml = @'
     </footer>
   </div>
 
-  <div id="busy-indicator" class="busy-indicator" role="status" aria-live="polite" hidden>
-    <svg class="busy-spinner" viewBox="0 0 48 48" aria-hidden="true">
-      <circle class="busy-spinner-track" cx="24" cy="24" r="19"></circle>
-      <circle class="busy-spinner-arc" cx="24" cy="24" r="19"></circle>
-    </svg>
-    <span id="busy-message">Working on the next step...</span>
-  </div>
-
   <aside id="activity-drawer" class="activity-drawer" aria-label="Setup activity">
     <header class="activity-head">
       <div>
@@ -2964,19 +2956,30 @@ body.device-signin #stage {
   text-align: center;
 }
 
-.working-card .lede {
-  margin-left: auto;
-  margin-right: auto;
-}
-
-.working-thinking {
+.working-status {
+  display: flex;
+  align-items: center;
   justify-content: center;
+  gap: 12px;
+  max-width: 100%;
   margin-top: 20px;
+  text-align: left;
 }
 
 .working-card .busy-spinner {
   width: 36px;
   height: 36px;
+  flex: 0 0 auto;
+  transform-origin: center;
+  animation: spin 0.9s linear infinite;
+}
+
+.working-latest-output {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--neutral-foreground-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .working-output {
@@ -2994,11 +2997,27 @@ body.device-signin #stage {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--neutral-stroke-2);
   color: var(--neutral-foreground-3);
   font-size: 12px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.working-output-head::-webkit-details-marker {
+  display: none;
+}
+
+.working-output[open] > .working-output-head {
+  border-bottom: 1px solid var(--neutral-stroke-2);
+}
+
+.working-output-toggle {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .working-output-log {
@@ -3161,36 +3180,6 @@ body.device-signin #stage {
   overflow-wrap: anywhere;
 }
 
-.busy-indicator {
-  position: fixed;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 46;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  width: min(360px, calc(100vw - 40px));
-  padding: 28px 30px 26px;
-  border: 1px solid var(--neutral-stroke-2);
-  border-radius: var(--radius-xlarge);
-  background: var(--neutral-background-1);
-  color: var(--neutral-foreground-1);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.45;
-  text-align: center;
-  box-shadow: var(--shadow-16);
-}
-
-.busy-indicator .busy-spinner {
-  width: 48px;
-  height: 48px;
-  transform-origin: center;
-  animation: spin 0.9s linear infinite;
-}
-
 .busy-spinner-track,
 .busy-spinner-arc {
   fill: none;
@@ -3207,31 +3196,8 @@ body.device-signin #stage {
   stroke-dasharray: 78 200;
 }
 
-body.busy-overlay::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 45;
-  background: var(--busy-scrim);
-  backdrop-filter: blur(2px);
-  animation: busy-scrim-in 120ms ease-out;
-}
-
-body.busy-overlay #stage {
-  pointer-events: none;
-}
-
-@keyframes busy-scrim-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .busy-indicator .busy-spinner {
+  .working-card .busy-spinner {
     animation-duration: 2.4s;
   }
 }
@@ -3341,8 +3307,6 @@ $script:SetupWebUiJavaScript = @'
   var deviceMessage = document.getElementById('device-message');
   var deviceLink = document.getElementById('device-link');
   var deviceCopy = document.getElementById('device-copy');
-  var busyIndicator = document.getElementById('busy-indicator');
-  var busyMessage = document.getElementById('busy-message');
   var activityFab = document.getElementById('activity-fab');
   var activityDrawer = document.getElementById('activity-drawer');
   var activityLog = document.getElementById('activity-log');
@@ -3354,6 +3318,8 @@ $script:SetupWebUiJavaScript = @'
   var lastVersion = -1;
   var lastInteractiveVersion = 0;
   var actionInteractiveVersion = 0;
+  var lastRenderedState = null;
+  var lastRenderedPayload = null;
   var lastDeviceCode = '';
   var lastActivitySignature = '';
   var currentPromptId = null;
@@ -3578,38 +3544,6 @@ $script:SetupWebUiJavaScript = @'
     }
   }
 
-  // The action response only confirms the queue. Setup may run for seconds before
-  // it publishes the next state, so progress must start on the click.
-  function showBusy(message) {
-    if (stage.querySelector('.working-card')) {
-      return;
-    }
-    // Sign-in is its own modal and must stay above busy progress.
-    if (!deviceBanner.hidden) {
-      return;
-    }
-    if (busyMessage) {
-      busyMessage.textContent = message || 'Working on the next step...';
-    }
-    if (busyIndicator) {
-      busyIndicator.hidden = false;
-    }
-    document.body.classList.add('busy-overlay');
-  }
-
-  function hideBusy() {
-    if (busyIndicator) {
-      busyIndicator.hidden = true;
-    }
-    document.body.classList.remove('busy-overlay');
-  }
-
-  function updateBusyMessage(message) {
-    if (promptBusy && busyMessage && message) {
-      busyMessage.textContent = message;
-    }
-  }
-
   function setDashboardInlineLoading(isLoading, message) {
     var status = stage.querySelector('.dashboard-inline-status');
     if (!status) {
@@ -3639,7 +3573,10 @@ $script:SetupWebUiJavaScript = @'
     } else if (!quiet) {
       promptBusy = true;
       actionInteractiveVersion = lastInteractiveVersion;
-      showBusy('Working on the next step...');
+      var progressState = lastRenderedState || {};
+      currentPromptId = null;
+      currentRenderSignature = getWorkingRenderSignature(progressState);
+      renderWorking(progressState);
     }
     try {
       var response = await fetch('api/action?token=' + encodeURIComponent(token), {
@@ -3665,7 +3602,9 @@ $script:SetupWebUiJavaScript = @'
         scheduleDashboardRefresh();
       } else if (!quiet) {
         promptBusy = false;
-        hideBusy();
+        if (lastRenderedPayload) {
+          render(lastRenderedPayload);
+        }
         showToast(error && error.message ? error.message : 'Could not reach setup.');
       }
     }
@@ -3705,7 +3644,6 @@ $script:SetupWebUiJavaScript = @'
           promptBusy = false;
           lastInteractiveVersion = interactiveVersion;
           lastVersion = payload.version;
-          hideBusy();
           render(payload);
           polling = false;
           if (!finished) {
@@ -3715,26 +3653,18 @@ $script:SetupWebUiJavaScript = @'
         }
 
         lastInteractiveVersion = interactiveVersion;
-        if (payload.busy) {
-          // The working screen owns the spinner once setup publishes work.
-          hideBusy();
-        } else {
-          // Activity updates can arrive before setup clears the old prompt. Keep the
-          // progress pill so the stale screen is never shown as if it were current.
-          showBusy(payload.busy);
-        }
         if (payload.version !== lastVersion) {
           lastVersion = payload.version;
           render(payload);
         } else {
-          updateBusyMessage(payload.busy);
+          updateWorkingStatusLine(state);
         }
       } else if (payload.version !== lastVersion) {
         lastVersion = payload.version;
         lastInteractiveVersion = interactiveVersion;
         render(payload);
       } else {
-        updateBusyMessage(payload.busy);
+        updateWorkingStatusLine(state);
       }
     } catch (error) {
       setConnection(false);
@@ -3747,6 +3677,8 @@ $script:SetupWebUiJavaScript = @'
 
   function render(payload) {
     var state = payload.state || {};
+    lastRenderedPayload = payload;
+    lastRenderedState = state;
     document.title = (state.title || 'Setup') + ' - ALM4Dataverse';
     providerPill.textContent = state.app || 'Setup';
     versionPill.textContent = state.version || 'Development';
@@ -3769,8 +3701,11 @@ $script:SetupWebUiJavaScript = @'
 
     var prompt = state.prompt || null;
     var wizard = state.wizard || null;
+    var isWorking = promptBusy || (!prompt && (!wizard || !!state.busy));
     var signature;
-    if (prompt) {
+    if (isWorking) {
+      signature = getWorkingRenderSignature(state);
+    } else if (prompt) {
       signature = 'prompt:' + prompt.id;
     } else if (wizard) {
       signature = 'wizard:' + JSON.stringify(wizard);
@@ -3780,7 +3715,10 @@ $script:SetupWebUiJavaScript = @'
 
     if (signature !== currentRenderSignature) {
       currentRenderSignature = signature;
-      if (prompt) {
+      if (isWorking) {
+        currentPromptId = null;
+        renderWorking(state);
+      } else if (prompt) {
         if (prompt.kind === 'dashboard') {
           dashboardActionPending = false;
         }
@@ -3795,8 +3733,8 @@ $script:SetupWebUiJavaScript = @'
       }
     }
 
-    if (!prompt && !wizard) {
-      hideBusy();
+    if (isWorking) {
+      updateWorkingStatusLine(state);
       updateWorkingOutput(state.activity);
     }
 
@@ -3841,8 +3779,6 @@ $script:SetupWebUiJavaScript = @'
     var wasHidden = deviceBanner.hidden;
     deviceBanner.hidden = false;
     document.body.classList.add('device-signin');
-    // Sign-in owns the modal layer; busy progress must not cover its instructions.
-    hideBusy();
     deviceMessage.textContent = message;
     var match = message.match(/https?:\/\/[^\s]+/i);
     if (match) {
@@ -4706,21 +4642,45 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function renderWorking(state) {
-    // The working card owns the progress surface; never stack the click-time pill on it.
-    hideBusy();
-    var message = state.busy || 'Working through the next setup action...';
+    var existingOutput = stage.querySelector('.working-output');
+    var outputIsOpen = existingOutput ? existingOutput.open : false;
     stage.innerHTML = '<div class="stage-inner stage-inner-working"><section class="card hero-card working-card">' +
       '<p class="eyebrow">' + escapeHtml(state.app || 'ALM4Dataverse setup') + '</p>' +
       '<h1>' + escapeHtml(state.section || 'Preparing setup') + '</h1>' +
-      '<p class="lede">' + escapeHtml(message) + '</p>' +
-      '<div class="thinking working-thinking">' +
+      '<div class="thinking working-status" role="status" aria-live="polite">' +
       '<svg class="busy-spinner" viewBox="0 0 48 48" aria-hidden="true">' +
       '<circle class="busy-spinner-track" cx="24" cy="24" r="19"></circle>' +
       '<circle class="busy-spinner-arc" cx="24" cy="24" r="19"></circle>' +
-      '</svg><span>This page updates automatically.</span></div>' +
-      '<div class="working-output"><div class="working-output-head"><span>Console output</span><span>Live</span></div>' +
-      '<div class="working-output-log" id="working-output-log" role="log" aria-live="polite"></div></div>' +
+      '</svg><span class="working-latest-output" id="working-latest-output"></span></div>' +
+      '<details class="working-output"' + (outputIsOpen ? ' open' : '') + '>' +
+      '<summary class="working-output-head"><span>Console output</span><span class="working-output-toggle">' + (outputIsOpen ? 'Hide details' : 'Show details') + '</span></summary>' +
+      '<div class="working-output-log" id="working-output-log" role="log" aria-live="polite"></div></details>' +
       '</section></div>';
+    var outputDetails = stage.querySelector('.working-output');
+    outputDetails.addEventListener('toggle', function () {
+      var toggle = outputDetails.querySelector('.working-output-toggle');
+      if (toggle) {
+        toggle.textContent = outputDetails.open ? 'Hide details' : 'Show details';
+      }
+    });
+    updateWorkingStatusLine(state);
+    updateWorkingOutput(state.activity);
+  }
+
+  function getWorkingRenderSignature(state) {
+    return 'working:' + (state.section || '') + ':' + (promptBusy ? 'pending' : state.busy ? 'busy' : 'idle');
+  }
+
+  function updateWorkingStatusLine(state) {
+    var line = document.getElementById('working-latest-output');
+    if (!line) {
+      return;
+    }
+    var entries = asArray(state.activity);
+    var latest = entries.length ? entries[entries.length - 1] : null;
+    var message = latest && latest.text ? latest.text : state.busy || 'Working on the next step...';
+    line.textContent = message;
+    line.title = message;
   }
 
   function updateWorkingOutput(entries) {
