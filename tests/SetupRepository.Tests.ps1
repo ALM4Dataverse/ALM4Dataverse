@@ -355,6 +355,9 @@ Describe 'Azure DevOps repository selection and working trees' {
                 $destination = [string]$args[-1]
                 New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
             }
+            elseif ($args -contains 'show-ref') {
+                $global:LASTEXITCODE = 1
+            }
         }
         $state = [ordered]@{
             Repository = $null
@@ -390,6 +393,56 @@ Describe 'Azure DevOps repository selection and working trees' {
                 $args -contains 'checkout' -and
                 $args -contains '--detach' -and
                 $args -contains 'v1.2.3'
+            }
+        }
+        finally {
+            if ($state.ClonePath -and (Test-Path -LiteralPath $state.ClonePath)) {
+                Remove-Item -LiteralPath $state.ClonePath -Recurse -Force
+            }
+        }
+    }
+
+    It 'checks out a GitHub shared-source branch using its remote-tracking ref' {
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'clone') {
+                $destination = [string]$args[-1]
+                New-Item -ItemType Directory -Path (Join-Path $destination 'copy-to-your-repo') -Force | Out-Null
+            }
+        }
+        $state = [ordered]@{
+            Repository = $null
+            Name = ''
+            Ref = ''
+            CopyRoot = $null
+            ClonePath = $null
+            UsesLocalCopyRoot = $false
+        }
+        $initialization = [pscustomobject]@{
+            SharedRepo = $script:workingRepository
+            SharedRepoName = 'shared'
+            SharedRepositoryRef = 'main'
+        }
+
+        try {
+            $result = Set-AzDoSharedRepositoryState `
+                -RepositoryState $state `
+                -Initialization $initialization `
+                -AccessToken fake-token `
+                -UpstreamGitSource https://example.invalid/upstream `
+                -SharedSourceProvider GitHub `
+                -SharedSourceRepository example/shared `
+                -SharedSourceRef agents/ppbt-review-safety-controls
+
+            $result.Name | Should -Be shared
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'show-ref' -and
+                $args -contains 'refs/remotes/origin/agents/ppbt-review-safety-controls'
+            }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '--detach' -and
+                $args -contains 'refs/remotes/origin/agents/ppbt-review-safety-controls'
             }
         }
         finally {

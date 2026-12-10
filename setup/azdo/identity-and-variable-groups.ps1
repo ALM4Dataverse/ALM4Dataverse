@@ -1235,7 +1235,26 @@ function Set-AzDoSharedRepositoryState {
                 if ($LASTEXITCODE -ne 0) {
                     throw "Git clone of GitHub shared source failed with exit code $LASTEXITCODE."
                 }
-                & git -C $newClonePath checkout --detach $SharedSourceRef
+                $checkoutRef = $SharedSourceRef
+                if ($SharedSourceRef.StartsWith('refs/heads/', [StringComparison]::Ordinal)) {
+                    $checkoutRef = "refs/remotes/origin/$($SharedSourceRef.Substring('refs/heads/'.Length))"
+                }
+                elseif (-not $SharedSourceRef.StartsWith('refs/', [StringComparison]::Ordinal)) {
+                    $checkoutRef = "refs/remotes/origin/$SharedSourceRef"
+                }
+
+                if ($checkoutRef -cne $SharedSourceRef) {
+                    # git checkout --detach does not resolve an unqualified remote branch name.
+                    & git -C $newClonePath show-ref --verify --quiet $checkoutRef
+                    if ($LASTEXITCODE -eq 1) {
+                        $checkoutRef = $SharedSourceRef
+                    }
+                    elseif ($LASTEXITCODE -ne 0) {
+                        throw "Could not resolve GitHub shared-source ref '$SharedSourceRef'."
+                    }
+                }
+
+                & git -C $newClonePath checkout --detach $checkoutRef
                 if ($LASTEXITCODE -ne 0) {
                     throw "Could not check out GitHub shared-source ref '$SharedSourceRef'."
                 }
