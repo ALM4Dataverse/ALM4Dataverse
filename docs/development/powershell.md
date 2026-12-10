@@ -252,6 +252,15 @@ The only global exclusion is `PSAvoidUsingWriteHost`. Host output is intentional
 for Azure DevOps logging commands, GitHub workflow commands, and interactive
 setup progress. Data returned to callers should still use the success output stream.
 
+Rules that resolve command metadata, such as `PSAvoidUsingCmdletAliases` and
+`PSShouldProcess`, treat every project-local function and test stub as an unresolved
+command name. PowerShell answers each miss by scanning `PSModulePath` for a module
+that might export it, which dominated a full-repository run. The validator therefore
+analyzes with `PSModulePath` limited to `$PSHOME/Modules` and restores the caller's
+value afterward, so findings and runtime do not depend on which modules a developer
+or runner has installed. A rule that needs installed modules for its own profile must
+not be added as a default rule while this restriction applies.
+
 Naming, aliases, unused parameters, output types, empty catches, encoding,
 whitespace, and state-changing function checks remain enabled. A high finding
 count is not justification for excluding a rule. Contract-specific false positives

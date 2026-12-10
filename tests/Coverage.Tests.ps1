@@ -112,6 +112,14 @@ Describe 'Modified PowerShell file selection' {
         @(Get-ModifiedPowerShellFile -RepositoryRoot $repositoryRoot) | Should -Be @('added.psm1', 'existing.ps1', 'untracked.ps1')
     }
 
+    It 'includes an untracked module when tracked files also changed' {
+        # The untracked list is a separate git call; a path merged into the previous
+        # output would silently escape the coverage gate.
+        Add-Content -LiteralPath (Join-Path $repositoryRoot 'existing.ps1') -Value "Write-Output 'modified'"
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'only-untracked.psm1') -Value "Write-Output 'new'"
+        @(Get-ModifiedPowerShellFile -RepositoryRoot $repositoryRoot) | Should -Be @('existing.ps1', 'only-untracked.psm1')
+    }
+
     It 'compares committed changes and includes rename targets rather than deleted files' {
         & git -C $repositoryRoot mv existing.ps1 renamed.psm1
         & git -C $repositoryRoot rm --quiet removed.ps1
