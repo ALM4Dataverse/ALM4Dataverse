@@ -7,7 +7,7 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
-## Unreleased
+## v1.34.0
 
 ### Generated Workflows And Pipelines Need Regeneration
 
