@@ -1100,7 +1100,10 @@ function Get-AzDoSetupResourceChange {
         if (
             -not [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection') -and
             $authType -eq 'WIF' -and
-            (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+            (
+                [bool]$serviceEndpointPlan.WillChange -or
+                (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+            )
         ) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create'

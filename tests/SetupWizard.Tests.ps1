@@ -2398,6 +2398,33 @@ Describe 'Provider setup artifact preview scopes' {
         $changes.Resource | Should -Contain 'Azure DevOps approval check'
         $changes.Resource | Should -Contain 'Dataverse application user'
         $changes.Resource | Should -Contain 'Dataverse System Administrator role'
+
+        $unchangedWifDeployment = [pscustomobject]@{
+            ShortName = 'PROD'
+            Url = 'https://prod.example.invalid'
+            Credentials = $wifCredentials
+            ServiceAccountUPN = 'automation@example.invalid'
+        }
+        $unchangedWifChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates @([pscustomobject]@{
+                    BranchName = 'main'
+                    ExistingDevEnvironment = $branchStates[0].DevEnvironmentConfiguration
+                    DevEnvironmentConfiguration = $branchStates[0].DevEnvironmentConfiguration
+                    BuildValidationEnabled = $false
+                    ExistingBuildValidationEnvironment = $null
+                    BuildValidationEnvironmentConfiguration = $null
+                    ExistingDeploymentEnvironments = @($unchangedWifDeployment)
+                    DeploymentEnvironments = @($unchangedWifDeployment)
+                }) `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState $sharedRepositoryState)
+        @($unchangedWifChanges | Where-Object {
+                $_.Resource -eq 'Entra federated identity credential' -and $_.Target -eq 'example-project/PROD'
+            }).Action | Should -Be 'Create'
+
         $productionVariableGroupChange = $changes |
             Where-Object { $_.Resource -eq 'Azure DevOps variable group' -and $_.Target -like '*/Environment-PROD' } |
             Select-Object -First 1
