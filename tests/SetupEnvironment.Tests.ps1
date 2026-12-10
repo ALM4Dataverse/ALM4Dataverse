@@ -142,6 +142,16 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         Should -Invoke New-EntraIdApplication -Times 1 -Exactly -ParameterFilter { $AuthType -eq $ExpectedAuth }
     }
 
+    It 'ignores endpoint entries without a name while selecting Azure DevOps credentials' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-VSTeamServiceEndpoint { [pscustomobject]@{ id = 'unnamed-endpoint' } }
+        $script:credentialAnswers.Enqueue(0)
+        $script:credentialAnswers.Enqueue(0)
+
+        $result = & $CredentialHelper @script:credentialParameters
+
+        $result.AuthType | Should -Be 'WIF'
+    }
+
     It 'reuses cached credentials by identity' {
         $script:credentialAnswers.Enqueue(4)
         $script:credentialParameters.ExistingCredentials = @($script:environmentCredential)
@@ -1216,6 +1226,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         else {
             Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
             Mock Get-VSTeamServiceEndpoint {
+                [pscustomobject]@{ id = 'unnamed-endpoint' }
                 [pscustomobject]@{ name = 'TEST'; id = 'endpoint-id'; url = 'https://TEST.example.com/'; authorization = [pscustomobject]@{ scheme = $(if ($AuthType -eq 'WIF') { 'WorkloadIdentityFederation' } else { 'None' }); parameters = [pscustomobject]@{ applicationId = 'app-id'; tenantId = 'example.com' } } }
             }
             $result = Get-AzDoExistingEnvironmentState -ProjectName project -EnvironmentName TEST -TenantId example.com

@@ -302,7 +302,9 @@ function Get-PowerPlatformSCCredential {
     $existingWifSubject = $null
     try {
         $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
-        $existingEndpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
+        $existingEndpoint = $endpoints |
+            Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $EnvironmentName } |
+            Select-Object -First 1
         if ($existingEndpoint -and $existingEndpoint.authorization -and $existingEndpoint.authorization.parameters) {
             $endpointParameters = $existingEndpoint.authorization.parameters
             if ($endpointParameters.PSObject.Properties.Name -contains 'applicationId') {

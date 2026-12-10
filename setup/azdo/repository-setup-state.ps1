@@ -758,7 +758,9 @@ function Get-AzDoExistingEnvironmentState {
     $endpoint = $null
     try {
         $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
-        $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentName } | Select-Object -First 1
+        $endpoint = $endpoints |
+            Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $EnvironmentName } |
+            Select-Object -First 1
     }
     catch {
         if (Test-SetupResourceNotFound -ErrorRecord $_) {

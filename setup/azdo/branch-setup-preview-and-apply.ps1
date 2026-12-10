@@ -132,7 +132,9 @@ function Set-AzDoEnvironmentConfiguration {
     else {
         try {
             $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
-            $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentConfiguration.ShortName } | Select-Object -First 1
+            $endpoint = $endpoints |
+                Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $EnvironmentConfiguration.ShortName } |
+                Select-Object -First 1
         }
         catch {
             if (Test-SetupPermissionDenied -ErrorRecord $_) {

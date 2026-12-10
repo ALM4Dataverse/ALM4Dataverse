@@ -813,7 +813,9 @@ function Initialize-AzDoServiceEndpoint {
             throw
         }
     }
-    $existing = $endpoints | Where-Object { $_.name -eq $ServiceEndpointName } | Select-Object -First 1
+    $existing = $endpoints |
+        Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $ServiceEndpointName } |
+        Select-Object -First 1
 
     if ($existing) {
         $existingAuthParameters = $existing.authorization.parameters
@@ -894,7 +896,7 @@ function Initialize-AzDoServiceEndpoint {
         $fetched = $null
         try {
             $fetched = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop) |
-                Where-Object { $_.name -eq $ServiceEndpointName } |
+                Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $ServiceEndpointName } |
                 Select-Object -First 1
         }
         catch {

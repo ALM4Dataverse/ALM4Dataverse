@@ -3449,6 +3449,30 @@ Describe 'Azure DevOps pipeline and endpoint reconciliation' {
         }
     }
 
+    It 'creates a service connection when endpoint results contain unnamed entries' {
+        $script:endpointLookupCount = 0
+        Mock Get-VSTeamServiceEndpoint {
+            $script:endpointLookupCount++
+            if ($script:endpointLookupCount -eq 1) {
+                return [pscustomobject]@{ id = 'unnamed-endpoint' }
+            }
+            return $script:apiEndpoint
+        }
+
+        $result = Initialize-AzDoServiceEndpoint `
+            -ProjectName project `
+            -ServiceEndpointName TEST `
+            -EnvironmentUrl 'https://test.example.com' `
+            -ApplicationId app-id `
+            -TenantId example.com `
+            -AuthType WIF
+
+        $result.id | Should -Be 8
+        Should -Invoke Add-VSTeamServiceEndpoint -Times 1 -Exactly -ParameterFilter {
+            $EndpointType -eq 'powerplatform-spn' -and $Object.url -eq 'https://test.example.com'
+        }
+    }
+
     It 'updates a pipeline when the YAML path or branch has changed' {
         $script:apiExists = $true
         Initialize-AzDoYamlPipelineDefinition -Project project -Repository ([pscustomobject]@{ Id = 'repo-id'; Name = 'repo' }) -DefinitionName BUILD -YamlPath pipelines/BUILD-new.yml -DefinitionBranch release -QueueId 1
