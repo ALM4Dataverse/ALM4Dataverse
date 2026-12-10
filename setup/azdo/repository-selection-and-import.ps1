@@ -236,6 +236,19 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
         try {
             Write-Host "Repository '$RepositoryName' has no commits. Seeding it from the upstream repo..." -ForegroundColor Yellow
 
+            $upstreamSource = $UpstreamGitSource
+            if ([System.IO.Directory]::Exists($UpstreamGitSource)) {
+                $isShallowSource = [string](& git -C $UpstreamGitSource rev-parse --is-shallow-repository 2>$null)
+                $sourceGitExitCode = $LASTEXITCODE
+                if ($sourceGitExitCode -eq 0 -and $isShallowSource.Trim() -eq 'true') {
+                    $upstreamSource = [string](& git -C $UpstreamGitSource remote get-url origin 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upstreamSource)) {
+                        throw "The shallow upstream source for '$RepositoryName' has no origin remote; complete history is required to seed it."
+                    }
+                    $upstreamSource = $upstreamSource.Trim()
+                }
+            }
+
             $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-Init-" + [guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
 
@@ -245,7 +258,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 & git init --initial-branch=main | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git init failed with exit code $LASTEXITCODE" }
 
-                & git remote add origin $UpstreamGitSource | Out-Null
+                & git remote add origin $upstreamSource | Out-Null
                 & git fetch origin | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git fetch failed with exit code $LASTEXITCODE" }
 

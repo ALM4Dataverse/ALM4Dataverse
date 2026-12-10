@@ -727,6 +727,8 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:repositorySelection = 0
         $script:ghUser = 'owner'
         $script:divergenceSelection = 2
+        $script:upstreamSourceIsShallow = $false
+        $script:upstreamSourceOrigin = 'https://example.invalid/upstream'
         Mock Write-Section {}
         Mock Write-SetupGuidance {}
         Mock Read-YesNo {
@@ -742,7 +744,11 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
         Mock git {
             $global:LASTEXITCODE = 0
-            if ($args -contains '--show-current') { 'main' }
+            if ($args -contains '--is-shallow-repository') {
+                if ($script:upstreamSourceIsShallow) { 'true' } else { 'false' }
+            }
+            elseif ($args -contains 'get-url') { $script:upstreamSourceOrigin }
+            elseif ($args -contains '--show-current') { 'main' }
             elseif ($args -contains 'ls-remote') { 'abcdef refs/heads/stable' }
         }
         Mock gh { $global:LASTEXITCODE = 0 }
@@ -1891,6 +1897,29 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
                 $args -contains 'origin/stable'
             }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
+        }
+    }
+
+    It 'uses the origin remote when seeding from a shallow local Azure DevOps upstream' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:upstreamSourceIsShallow = $true
+
+        Initialize-AzDoSharedRepositoryFromUpstream `
+            -RepositoryName shared `
+            -RepositoryRemoteUrl 'https://example.invalid/shared' `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -AccessToken fake-token
+
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+            $args -contains 'remote' -and
+            $args -contains 'add' -and
+            $args -contains 'origin' -and
+            $args -contains 'https://example.invalid/upstream'
+        }
+        Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+            $args -contains 'checkout' -and
+            $args -contains '-B' -and
+            $args -contains 'origin/stable'
         }
     }
 
