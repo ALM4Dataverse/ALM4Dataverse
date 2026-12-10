@@ -2375,6 +2375,19 @@ Describe 'Provider setup artifact preview scopes' {
                 -SharedRepositoryName ALM4Dataverse `
                 -SharedRepositoryState $sharedRepositoryState)
 
+        $emptyRepository = [pscustomobject]@{ Name = 'sample-app'; Id = '10'; defaultBranch = '' }
+        $emptyRepositoryChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $emptyRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState $sharedRepositoryState)
+        $emptyRepositoryChanges | Should -Not -BeNullOrEmpty
+        Should -Invoke Get-AzDoSetupPipelineDefinitionPlan -Times 1 -Exactly -ParameterFilter {
+            $DefaultBranch -eq 'main' -and [string]::IsNullOrWhiteSpace([string]$Repository.defaultBranch)
+        }
+
         $changes.Resource | Should -Contain 'Azure DevOps YAML pipeline'
         $changes.Resource | Should -Contain 'Azure DevOps Build Service permission'
         $changes.Resource | Should -Contain 'Azure DevOps pipeline repository permission'

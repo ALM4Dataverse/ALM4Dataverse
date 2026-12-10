@@ -933,11 +933,16 @@ function Get-AzDoSetupResourceChange {
     }
     $pipelineNames = @($yamlFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
 
+    $pipelineDefaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'defaultBranch')
+    if ([string]::IsNullOrWhiteSpace($pipelineDefaultBranch)) {
+        $pipelineDefaultBranch = 'main'
+    }
+
     $pipelinePlan = Get-AzDoSetupPipelineDefinitionPlan `
         -ProjectName $SelectedProject.Name `
         -Repository $MainRepo `
         -YamlFiles $yamlFiles `
-        -DefaultBranch ([string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'defaultBranch'))
+        -DefaultBranch $pipelineDefaultBranch
     foreach ($pipelineChange in $pipelinePlan.Changes) {
         $changes.Add($pipelineChange)
     }
