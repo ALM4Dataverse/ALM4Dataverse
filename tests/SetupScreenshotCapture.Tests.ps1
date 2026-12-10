@@ -193,9 +193,9 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-menu-new-repository').ExpectedText |
             Should -Be 'main'
         ($scenes | Where-Object Name -eq 'github-menu-existing-repository').ExpectedText |
-            Should -Be 'Deployment: PROD -'
+            Should -Be 'msdyn_SalesApp'
         ($scenes | Where-Object Name -eq 'azdo-menu-existing-repository').ExpectedText |
-            Should -Be 'Deployment: PROD -'
+            Should -Be 'msdyn_SalesApp'
         ($scenes | Where-Object Name -eq 'github-menu-unavailable-shared-repository').ExpectedText |
             Should -Be 'Unavailable:'
         ($scenes | Where-Object Name -eq 'azdo-menu-unavailable-shared-repository').ExpectedText |
