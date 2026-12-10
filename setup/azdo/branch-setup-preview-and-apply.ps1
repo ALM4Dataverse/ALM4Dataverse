@@ -1438,6 +1438,7 @@ function Invoke-AzDoSetupPostApply {
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $exportPipeline `
                         -DeployPipeline $deployPipeline `
+                        -AnalysisPipeline $analysisPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements
                 } | Out-Null
         }

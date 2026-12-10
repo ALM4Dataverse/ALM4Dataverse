@@ -1428,7 +1428,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             $ResourceType -eq 'repository' -and $PipelineId -eq 4
         }
         Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly
-        Should -Invoke Set-AzDoEnvironmentConfiguration -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Set-AzDoEnvironmentConfiguration -Times 2 -Exactly -ParameterFilter {
             $AnalysisPipeline.id -eq 4
         }
     }
