@@ -6,6 +6,9 @@
     Dataverse environment. Parallel mode exports managed and unmanaged packages to a
     working directory under TempDirectory before unpacking into the source tree.
     ArtifactStagingDirectory receives export diagnostics, not deployment packages.
+    Configured Dynamics 365 app packages with no minimumVersion are read from the connected
+    development environment and written to alm-config.psd1 before the solution export.
+    The export pipeline commits these configuration changes with the other exported files.
 
     After exporting, it unpacks each solution into the source directory's solution folders.
     If any changes are detected in the unpacked solutions or configured repository-relative
@@ -48,6 +51,9 @@
     to push reservation tags to origin. The default connection is captured before
     package workers start and restored after workers finish so main-runspace hooks
     and Dataverse commands can continue using it.
+    When d365Apps entries omit minimumVersion, the identity also needs Power Platform
+    EnvironmentManagement.Environments.Read and AppManagement.ApplicationPackages.Read
+    access to resolve the connected environment and read its installed packages.
     Changed solutions reserve a version before updating source XML and Dataverse.
     Failures do not roll back tags or source changes.
     Parallel worker resources are released in finally; diagnostics describe overall
@@ -79,6 +85,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'parallel-export.ps1')
 
 $exportClock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -88,6 +95,7 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+$null = Export-AlmD365AppMinimumVersion -Config $solutionsConfig -SourceDirectory $SourceDirectory
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
 $exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
 foreach ($set in $exportableSharePointPnpSets) {

@@ -29,6 +29,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'branches'                         = 'Managed'
         'solutions'                        = 'Managed'
         'modules'                          = 'Managed'
+        'd365Apps'                         = 'Managed'
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
         'assets'                           = 'Managed'
@@ -68,6 +69,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
         'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
+        'd365Apps'                    = @('uniqueName', 'minimumVersion')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
@@ -154,10 +156,14 @@ function Get-SetupConfigurationOwnership {
     foreach ($key in @($Configuration.Keys | Sort-Object)) {
         $keyName = [string]$key
         $status = if ($definitions.Contains($keyName)) { [string]$definitions[$keyName] } else { 'Unsupported' }
-        $description = switch ($status) {
+        $description = if ($keyName -eq 'd365Apps') {
+            'Guided setup can select Dynamics 365 app packages and set minimum versions. EXPORT fills omitted minimum versions from the selected development environment.'
+        } else {
+            switch ($status) {
             'Managed' { 'Setup may edit this setting.' }
             'Preserved' { 'Supported configuration; edit it manually because setup does not expose it.' }
             default { 'Unknown setting. Setup reports it and leaves it unchanged.' }
+            }
         }
         $records.Add((Get-SetupConfigurationOwnershipMember -Path $keyName -Status $status -Description $description))
     }
@@ -221,6 +227,26 @@ function Get-SetupConfigurationOwnership {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if ($Configuration.Contains('d365Apps') -and
+        $Configuration.d365Apps -is [System.Collections.IEnumerable] -and
+        $Configuration.d365Apps -isnot [System.Collections.IDictionary] -and
+        $Configuration.d365Apps -isnot [string]) {
+        $applicationIndex = 0
+        foreach ($application in @($Configuration.d365Apps)) {
+            $applicationIndex++
+            if ($application -isnot [System.Collections.IDictionary]) { continue }
+            $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'uniqueName')
+            if ([string]::IsNullOrWhiteSpace($applicationName)) { $applicationName = "#$applicationIndex" }
+            foreach ($property in @($application.Keys | Sort-Object)) {
+                if ([string]$property -in $nested['d365Apps']) { continue }
+                $records.Add((Get-SetupConfigurationOwnershipMember `
+                            -Path "d365Apps[$applicationName].$property" `
+                            -Status 'Preserved' `
+                            -Description 'Unknown Dynamics 365 app property. Setup reports it and preserves it.'))
             }
         }
     }
