@@ -137,7 +137,7 @@ function Add-EntraIdFederatedCredential {
 function New-EntraIdApplication {
     <#
     .SYNOPSIS
-    Reuses the first display-name match or creates an application, and ensures its service principal.
+    Reuses the first display-name match unless CreateNew is specified, and ensures its service principal.
     .OUTPUTS
     System.Management.Automation.PSCustomObject. Credential metadata including client ID,
     application object ID, tenant, auth type, CreatedDuringSetup and optional plaintext
@@ -151,7 +151,8 @@ function New-EntraIdApplication {
     param(
         [Parameter(Mandatory)][string]$DisplayName,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'Secret'
+        [Parameter()][string]$AuthType = 'Secret',
+        [Parameter()][switch]$CreateNew
     )
 
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
@@ -164,10 +165,18 @@ function New-EntraIdApplication {
     }
 
     # Check if app exists
-    $filter = "displayName eq '$DisplayName'"
+    $escapedDisplayName = $DisplayName.Replace("'", "''")
+    $filter = [Uri]::EscapeDataString("displayName eq '$escapedDisplayName'")
     $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter"
 
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
+
+    if ($CreateNew -and $existing.value.Count -gt 0) {
+        $originalDisplayName = $DisplayName
+        $DisplayName = Get-UniqueEntraIdApplicationDisplayName -DisplayName $DisplayName -Headers $headers
+        Write-Host "An App Registration named '$originalDisplayName' already exists. Creating a new one as '$DisplayName'." -ForegroundColor Yellow
+        $existing = [pscustomobject]@{ value = @() }
+    }
 
     $app = $null
     $createdApplication = $false
@@ -617,13 +626,15 @@ function Get-PowerPlatformSCCredential {
                 return New-EntraIdApplication `
                     -DisplayName $appName `
                     -TenantId $TenantId `
-                    -AuthType 'WIF'
+                    -AuthType 'WIF' `
+                    -CreateNew
             }
             else {
                 return New-EntraIdApplication `
                     -DisplayName $appName `
                     -TenantId $TenantId `
-                    -AuthType 'Secret'
+                    -AuthType 'Secret' `
+                    -CreateNew
             }
         }
         elseif ($action.Type -eq 'ExistingSCApp') {

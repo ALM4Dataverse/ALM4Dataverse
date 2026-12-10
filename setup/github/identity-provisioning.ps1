@@ -195,7 +195,8 @@ function New-EntraIdApplication {
     .SYNOPSIS
         Reuses or creates a tenant app registration and ensures its service principal.
     .DESCRIPTION
-        Reuses the first exact display-name query result. Returns Name, ApplicationId,
+        Reuses the first exact display-name query result unless CreateNew is specified.
+        Returns Name, ApplicationId,
         ApplicationObjectId, TenantId, AuthType, ClientSecret and CreatedDuringSetup.
         AuthType Secret creates a fresh secret even for a reused application; other
         values leave ClientSecret null. CreatedDuringSetup is true only when this call
@@ -205,7 +206,8 @@ function New-EntraIdApplication {
     param(
         [Parameter(Mandatory)][string]$DisplayName,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'WIF'
+        [Parameter()][string]$AuthType = 'WIF',
+        [Parameter()][switch]$CreateNew
     )
 
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
@@ -220,6 +222,13 @@ function New-EntraIdApplication {
     $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter"
 
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
+
+    if ($CreateNew -and $existing.value.Count -gt 0) {
+        $originalDisplayName = $DisplayName
+        $DisplayName = Get-UniqueEntraIdApplicationDisplayName -DisplayName $DisplayName -Headers $headers
+        Write-Host "An App Registration named '$originalDisplayName' already exists. Creating a new one as '$DisplayName'." -ForegroundColor Yellow
+        $existing = [pscustomobject]@{ value = @() }
+    }
 
     $app = $null
     $createdApplication = $false
@@ -581,7 +590,7 @@ function Get-GitHubCredentialsForEnvironment {
 
             $appName = "$RepoName - $EnvironmentName - deployment"
 
-            return New-EntraIdApplication -DisplayName $appName -TenantId $TenantId -AuthType $authType
+            return New-EntraIdApplication -DisplayName $appName -TenantId $TenantId -AuthType $authType -CreateNew
         }
         elseif ($action.Type -eq 'Manual') {
             Write-Host "Enter App Registration details:" -ForegroundColor Cyan

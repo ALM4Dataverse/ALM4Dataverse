@@ -139,7 +139,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         $script:credentialAnswers.Enqueue($AuthIndex)
         $result = & $CredentialHelper @script:credentialParameters
         $result.AuthType | Should -Be $ExpectedAuth
-        Should -Invoke New-EntraIdApplication -Times 1 -Exactly -ParameterFilter { $AuthType -eq $ExpectedAuth }
+        Should -Invoke New-EntraIdApplication -Times 1 -Exactly -ParameterFilter { $AuthType -eq $ExpectedAuth -and $CreateNew }
     }
 
     It 'ignores endpoint entries without a name while selecting Azure DevOps credentials' -Skip:($Provider -ne 'Azure DevOps') {
@@ -875,6 +875,35 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         }
         if ($AuthType -eq 'Secret') { $result.ClientSecret | Should -Be fake-secret }
         else { $result.ClientSecret | Should -BeNullOrEmpty }
+    }
+
+    It 'creates a new application with an unused name when CreateNew finds an exact-name match' {
+        Mock Invoke-RestMethod {
+            if ($Method -eq 'Get') {
+                if ($Uri -like '*federatedIdentityCredentials*') {
+                    return [pscustomobject]@{ value = @($script:federatedCredentials) }
+                }
+                if ($Uri -like '*servicePrincipals*') {
+                    return [pscustomobject]@{ value = @() }
+                }
+                $decodedUri = [Uri]::UnescapeDataString($Uri)
+                if ($decodedUri -match "displayName eq 'App \(2\)'") {
+                    return [pscustomobject]@{ value = @() }
+                }
+                return [pscustomobject]@{ value = @($script:identityApp) }
+            }
+            return $script:identityApp
+        }
+        Mock Read-YesNo { $true }
+
+        $result = New-EntraIdApplication -DisplayName App -TenantId example.com -AuthType WIF -CreateNew
+
+        $result.Name | Should -Be 'App (2)'
+        $result.CreatedDuringSetup | Should -BeTrue
+        $result.ServicePrincipalCreatedDuringSetup | Should -BeTrue
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/applications' }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Method -eq 'Post' -and $Uri -like '*/servicePrincipals' }
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -like "*App (2)*" -and $DefaultNo }
     }
 
     It 'creates or reuses a federated credential for the exact issuer and subject' -ForEach @(

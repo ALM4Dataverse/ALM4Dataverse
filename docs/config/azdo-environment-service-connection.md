@@ -83,6 +83,9 @@ cannot be selected:
   registration and its enterprise application. The Application Administrator,
   Cloud Application Administrator, Global Administrator and Application Developer
   roles grant it; otherwise the tenant must allow users to register applications.
+  If the generated display name is already in use, setup chooses the next available
+  numeric suffix rather than silently reusing that registration; the confirmation
+  shows the actual name.
 - **Generate a new client secret when changes are applied** adds a password
   credential, and choosing **Workload Identity Federation** for an existing app
   registration adds a federated identity credential. Both need ownership of the app

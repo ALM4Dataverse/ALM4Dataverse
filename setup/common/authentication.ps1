@@ -1486,6 +1486,35 @@ function Find-EntraIdApplicationByDisplayName {
     }
 }
 
+function Get-UniqueEntraIdApplicationDisplayName {
+    <#
+    .SYNOPSIS
+        Finds an unused numeric suffix for a new Entra application display name.
+    .DESCRIPTION
+        Checks exact names with Microsoft Graph. Lookup failures propagate so a new
+        application is never silently replaced by reuse of an existing registration.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$DisplayName,
+        [Parameter(Mandatory)][hashtable]$Headers
+    )
+
+    for ($suffix = 2; $suffix -lt 10000; $suffix++) {
+        $candidate = "$DisplayName ($suffix)"
+        $escapedName = $candidate.Replace("'", "''")
+        $filter = [Uri]::EscapeDataString("displayName eq '$escapedName'")
+        $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter&`$select=id"
+        $response = Invoke-RestMethod -Uri $uri -Headers $Headers -Method Get
+        if (@($response.value).Count -eq 0) {
+            return $candidate
+        }
+    }
+
+    throw "Could not find an unused display name for Entra application '$DisplayName'."
+}
+
 function Get-SetupEntraIdApplicationCreationGuidance {
     <#
     .SYNOPSIS
