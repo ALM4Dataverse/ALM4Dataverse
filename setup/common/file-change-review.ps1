@@ -1306,6 +1306,7 @@ function Get-SetupReviewActionPlan {
     $optionalActionCount = @($items | Where-Object { $_.IsOptionalAction }).Count
     $reviewOnlyCount = @($items | Where-Object { $_.IsReviewOnly }).Count
     return [pscustomobject]@{
+        PublicationTarget   = $PublicationTarget
         Items               = $items
         AllItems            = $allItems.ToArray()
         Groups              = $groups.ToArray()

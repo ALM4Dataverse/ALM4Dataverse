@@ -4406,7 +4406,8 @@ function Read-SetupWebApplyConfirmation {
                             if ($selectedItem.Kind -eq 'File') {
                                 Show-SetupWebSideBySideDiff `
                                     -Title 'Repository file changes' `
-                                    -FileChanges @($selectedItem.FileChange)
+                                    -FileChanges @($selectedItem.FileChange) `
+                                    -PublicationTarget $ActionPlan.PublicationTarget
                             }
                             else {
                                 Show-SetupWebReviewActionDetails -ActionItem $selectedItem

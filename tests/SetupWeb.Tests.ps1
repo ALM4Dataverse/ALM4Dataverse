@@ -1327,21 +1327,36 @@ Describe 'Browser change review and display helpers' {
     }
 
     It 'confirms Apply with the same selectable action plan as Preview' {
-        $actionPlan = Get-SetupReviewActionPlan -ResourceChanges @(
-            [pscustomobject]@{
-                Action = 'Update'
-                Resource = 'GitHub environment variable'
-                Target = 'owner/repo/PROD/DATAVERSE_API_URL'
-                Summary = 'Update: Set DATAVERSE_API_URL to "https://api.example.com/v1".'
-                Details = 'Set the production API URL to "https://api.example.com/v1".'
-            }
-        )
+        $publicationTarget = [pscustomobject]@{
+            RepositoryName = 'owner/repo'
+            RepositoryUrl = 'https://github.com/owner/repo'
+            TargetBranch = 'main'
+        }
+        $actionPlan = Get-SetupReviewActionPlan `
+            -FileChanges @([pscustomobject]@{
+                Path = '.github/workflows/BUILD.yml'
+                Status = 'Modified'
+                BeforeContent = 'before'
+                AfterContent = 'after'
+            }) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment variable'
+                    Target = 'owner/repo/PROD/DATAVERSE_API_URL'
+                    Summary = 'Update: Set DATAVERSE_API_URL to "https://api.example.com/v1".'
+                    Details = 'Set the production API URL to "https://api.example.com/v1".'
+                }
+            ) `
+            -PublicationTarget $publicationTarget
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'openItem'; index = 0 })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'reviewItem' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'openItem'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'diff'; operation = 'close' })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'yes' })
 
         $confirmed = Read-SetupWebApplyConfirmation `
-            -Prompt 'Apply these 1 reviewed action now?' `
+            -Prompt 'Apply these 2 reviewed actions now?' `
             -ActionPlan $actionPlan `
             -Context ([ordered]@{
                 'Repository/project' = 'owner/repo'
@@ -1355,11 +1370,12 @@ Describe 'Browser change review and display helpers' {
             )
 
         $confirmed | Should -BeTrue
-        $script:publishedPrompts.Count | Should -Be 3
+        $script:publishedPrompts.Count | Should -Be 5
         $applyPrompt = $script:publishedPrompts[0]
         $applyPrompt.kind | Should -Be 'review'
-        $applyPrompt.title | Should -Be 'Apply these 1 reviewed action now?'
+        $applyPrompt.title | Should -Be 'Apply these 2 reviewed actions now?'
         $applyPrompt.confirmation | Should -BeTrue
+        $applyPrompt.actions[1].type | Should -Be 'File'
         $applyPrompt.blocks[0].type | Should -Be 'keyvalue'
         $applyPrompt.blocks[0].heading | Should -Be 'Setup target'
         $applyPrompt.blocks[0].values[0].value | Should -Be 'owner/repo'
@@ -1369,7 +1385,11 @@ Describe 'Browser change review and display helpers' {
         $applyPrompt.warnings | Should -Contain 'Setup can leave partial changes if it fails or is interrupted.'
         $script:publishedPrompts[1].kind | Should -Be 'reviewItem'
         $script:publishedPrompts[1].item.details | Should -Be 'Set the production API URL to "https://api.example.com/v1".'
-        $script:publishedPrompts[2].confirmation | Should -BeTrue
+        $script:publishedPrompts[3].kind | Should -Be 'diff'
+        $script:publishedPrompts[3].file.repository | Should -Be 'owner/repo'
+        $script:publishedPrompts[3].file.repositoryUrl | Should -Be 'https://github.com/owner/repo'
+        $script:publishedPrompts[3].file.branch | Should -Be 'main'
+        $script:publishedPrompts[4].confirmation | Should -BeTrue
     }
 
     It 'does not apply when the user declines the Apply confirmation' {
