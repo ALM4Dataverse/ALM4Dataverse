@@ -627,6 +627,7 @@ Describe 'Setup E2E launcher and completion' {
         }
         finally {
             if ($null -ne $session) {
+                $null = Complete-SetupE2eRecorder -Recorder $session.Recorder -Outcome 'Test completed'
                 $session.Terminal.Dispose()
                 $session.Window.Close()
             }
