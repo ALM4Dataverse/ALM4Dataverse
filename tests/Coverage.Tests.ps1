@@ -1,5 +1,6 @@
 BeforeAll {
-    . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/coverage.ps1')
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'scripts/coverage.ps1')
 }
 
 Describe 'Per-file coverage threshold' {
@@ -62,9 +63,11 @@ Describe 'Module fixture' {
     It 'returns its value' { Get-FixtureValue | Should -Be 42 }
 }
 '@
-        Set-Content -LiteralPath (Join-Path $fixtureRoot 'Run-Fixture.ps1') -Value @'
+        # The nested run must use the pinned Pester, so read the version from the policy
+        # instead of repeating it in the generated fixture.
+        Set-Content -LiteralPath (Join-Path $fixtureRoot 'Run-Fixture.ps1') -Value (@'
 $ErrorActionPreference = 'Stop'
-Import-Module Pester -RequiredVersion 5.7.1
+Import-Module Pester -RequiredVersion __PESTER_VERSION__
 $configuration = New-PesterConfiguration
 $configuration.Run.Path = Join-Path $PSScriptRoot 'Fixture.Tests.ps1'
 $configuration.Run.PassThru = $true
@@ -75,7 +78,7 @@ $configuration.CodeCoverage.OutputPath = Join-Path $PSScriptRoot 'coverage.xml'
 $result = Invoke-Pester -Configuration $configuration
 if ($result.FailedCount -gt 0) { throw 'Module fixture failed.' }
 $result.CodeCoverage | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $PSScriptRoot 'coverage.json')
-'@
+'@.Replace('__PESTER_VERSION__', (Import-PowerShellDataFile (Join-Path $repoRoot 'scripts/powershell-validation.psd1')).Tools.Pester))
         & pwsh -NoProfile -File (Join-Path $fixtureRoot 'Run-Fixture.ps1') | Out-Null
         $LASTEXITCODE | Should -Be 0
         $coverage = Get-Content -LiteralPath (Join-Path $fixtureRoot 'coverage.json') -Raw | ConvertFrom-Json

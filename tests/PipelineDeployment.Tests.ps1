@@ -2,6 +2,7 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $script:deployScript = Join-Path $repoRoot 'pipelines/scripts/deploy.ps1'
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+    . (Join-Path $PSScriptRoot 'helpers/PesterMockHelpers.ps1')
 
     function Import-DataverseSolution {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
@@ -88,6 +89,12 @@ BeforeAll {
 
 Describe 'Deployment options' {
     BeforeEach {
+        # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
+        # capture those commands and let catch-alls delegate unlisted calls.
+        $null = Get-PesterRealCommand -Name Get-Command
+        $null = Get-PesterRealCommand -Name Copy-Item
+        Mock Get-Command { Invoke-PesterRealCommand -Name Get-Command -Parameters $PesterBoundParameters }
+        Mock Copy-Item { Invoke-PesterRealCommand -Name Copy-Item -Parameters $PesterBoundParameters }
         $script:savedDefaultUpn = $env:DATAVERSESERVICEACCOUNTUPN
         $script:savedCustomUpn = $env:CUSTOMUPN
         $env:DATAVERSESERVICEACCOUNTUPN = 'default@example.com'
@@ -486,6 +493,9 @@ Describe 'Deployment options' {
     It 'imports source by building artifacts and deploying unmanaged packages without upgrades' {
         Write-DeploymentConfig -VersionCollisionGuard $true
         New-Item -ItemType Directory -Path (Join-Path $TestDrive 'data'), (Join-Path $TestDrive 'solutions/Example'), (Join-Path $TestDrive 'artifacts/solutions') -Force | Out-Null
+        # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
+        # capture it and delegate through the capture.
+        $null = Get-PesterRealCommand -Name Test-Path
         Mock Compress-DataverseSolutionFile { Set-Content -LiteralPath $OutputPath -Value 'packed' }
         Mock Register-AlmSolutionContent { throw 'IMPORT must not claim a solution version.' }
         Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
@@ -497,6 +507,7 @@ Describe 'Deployment options' {
         } -ParameterFilter { $Name -in @('Az.Accounts', 'Rnwood.Dataverse.Data.PowerShell') }
         Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-DeploymentTestDotnet' } } -ParameterFilter { $Name -eq 'dotnet' }
         Mock Test-Path { $true } -ParameterFilter { $Path -match '[\\/]\.alm4dataverse[\\/]tools$' }
+        Mock Test-Path { Invoke-PesterRealCommand -Name Test-Path -Parameters $PesterBoundParameters }
         Mock Invoke-DeploymentTestDotnet { $global:LASTEXITCODE = 0; 'microsoft.powerapps.cli.tool 2.16.1 pac' }
         $savedExitCode = $global:LASTEXITCODE
         try {

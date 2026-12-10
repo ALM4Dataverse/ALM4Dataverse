@@ -127,6 +127,25 @@ helpers, assert resulting artifacts and decisions, and mock external service and
 command boundaries. Temporary configurations, archives, and Git repositories
 isolate test cases. Tests restore environment values and working directories.
 
+The pinned Pester version comes from `scripts/powershell-validation.psd1`. Pester 6
+changed two mock behaviours that test authors must account for:
+
+- A mock with a `-ParameterFilter` no longer calls the original command when no filter
+  matches; it throws. Add a catch-all `Mock <command> { ... }` for the calls a test does
+  not simulate.
+- A module-qualified call such as `Microsoft.PowerShell.Management\Set-Content` inside a
+  mock body reaches that mock again and recurses. Capture the real command before mocking
+  it and delegate the calls a scenario does not simulate.
+
+`tests/helpers/PesterMockHelpers.ps1` provides both: `Get-PesterRealCommand` captures a
+command, and a catch-all mock delegates with
+`Invoke-PesterRealCommand -Name <command> -Parameters $PesterBoundParameters`. The capture
+lives in a process-wide static because a mock body runs in the scope of its caller, and
+production scripts invoked with `&` get their own script scope. A mock body also runs once
+per pipeline item, so a command that must receive the whole pipeline, such as the real
+`ForEach-Object -Parallel` cases, cannot be mocked and delegated; keep those tests in a
+suite that does not mock that command.
+
 Run a specific suite while iterating:
 
 ```powershell

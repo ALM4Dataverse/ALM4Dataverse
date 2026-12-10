@@ -2,6 +2,7 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     $script:buildScript = Join-Path $repoRoot 'pipelines/scripts/build.ps1'
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+    . (Join-Path $PSScriptRoot 'helpers/PipelineBuildFixture.ps1')
     # Capture XML during packing: production removes the generated mapping file before
     # assertions run, so retaining its path alone cannot verify directives or escaping.
     if (-not ('AlmBuildMappingTestCapture' -as [type])) {
@@ -229,93 +230,7 @@ Describe 'Infrastructure module deployment' {
 
 Describe 'Build artifacts and solution-check helpers' {
     BeforeEach {
-        $script:savedEnvironment = @{
-            GITHUB_STEP_SUMMARY             = $env:GITHUB_STEP_SUMMARY
-            TF_BUILD                        = $env:TF_BUILD
-            ALM_BUILD_TEST_REAL_PARALLEL    = $env:ALM_BUILD_TEST_REAL_PARALLEL
-            ALM_BUILD_TEST_MODULE_PATH      = $env:ALM_BUILD_TEST_MODULE_PATH
-            ALM_BUILD_TEST_REQUIRE_PACK_COMMAND = $env:ALM_BUILD_TEST_REQUIRE_PACK_COMMAND
-            ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED
-            ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE
-            ALM_BUILD_TEST_PACKAGE_DIRECTORY = $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY
-            sub                             = $env:sub
-            rg                              = $env:rg
-        }
-        $env:ALM_BUILD_TEST_REAL_PARALLEL = $null
-        $env:ALM_BUILD_TEST_MODULE_PATH = $null
-        $env:ALM_BUILD_TEST_REQUIRE_PACK_COMMAND = $null
-        $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = $null
-        $env:ALM_BUILD_TEST_PARALLEL_COMMAND_STAGE = $null
-        $env:ALM_BUILD_TEST_PACKAGE_DIRECTORY = $null
-        $env:sub = 'test-subscription'
-        $env:rg = 'test-resource-group'
-        $script:savedExitCode = $global:LASTEXITCODE
-        $fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-        $script:sourceDirectory = Join-Path $fixtureRoot 'source'
-        $script:artifactDirectory = Join-Path $fixtureRoot 'artifacts'
-        New-Item -ItemType Directory -Path (Join-Path $script:sourceDirectory 'data'), (Join-Path $script:sourceDirectory 'solutions/Example/Other'), (Join-Path $script:sourceDirectory 'plugins'), (Join-Path $script:artifactDirectory 'solutions') -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'solutions/Example/Other/Solution.xml') -Value '<ImportExportXml><SolutionManifest><Version>1.0.0.0</Version></SolutionManifest></ImportExportXml>'
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'data/example.txt') -Value 'asset'
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'plugins/Example.dll') -Value 'plugin'
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'plugins/Second.dll') -Value 'plugin'
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
-@{
-    solutions = @(@{ name = 'Example'; solutionCheck = @{} })
-    assets = @('data')
-    hooks = @{}
-}
-'@
-        $env:GITHUB_STEP_SUMMARY = Join-Path $fixtureRoot 'job-summary.md'
-        $env:TF_BUILD = 'True'
-        Mock Compress-DataverseSolutionFile {
-            if (-not [string]::IsNullOrWhiteSpace($MappingFile)) {
-                [AlmBuildMappingTestCapture]::MappingPath = $MappingFile
-                [AlmBuildMappingTestCapture]::MappingXml = Get-Content -LiteralPath $MappingFile -Raw
-            }
-            $archive = [System.IO.Compression.ZipFile]::Open($OutputPath, [System.IO.Compression.ZipArchiveMode]::Create)
-            try {
-                $entry = $archive.CreateEntry('Other/Solution.xml')
-                $writer = [System.IO.StreamWriter]::new($entry.Open())
-                try { $writer.Write('<Solution/>') }
-                finally { $writer.Dispose() }
-            }
-            finally { $archive.Dispose() }
-        }
-        Mock Register-AlmSolutionContent {}
-        Mock Copy-Item { New-Item -ItemType Directory -Path $Destination -Force | Out-Null } -ParameterFilter { $Destination -match '[\\/]alm$' }
-        Mock Get-Module {
-            if ($env:ALM_BUILD_TEST_REQUIRE_PACK_COMMAND -eq 'true' -and $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED -ne 'true') {
-                throw 'Pack command was not resolved before module lookup.'
-            }
-            [pscustomobject]@{
-                Path        = $env:ALM_BUILD_TEST_MODULE_PATH
-                Version     = [version]'3.0.4'
-                PrivateData = @{ PSData = @{ Prerelease = 'preview.1' } }
-            }
-        } -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
-        Mock Get-Module {
-            [pscustomobject]@{
-                Path        = ''
-                Version     = [version]'5.5.0'
-                PrivateData = @{ PSData = @{} }
-            }
-        } -ParameterFilter { $Name -eq 'Az.Accounts' }
-        Mock Get-Command {
-            $env:ALM_BUILD_TEST_PACK_COMMAND_RESOLVED = 'true'
-            [pscustomobject]@{
-                Name = 'Compress-DataverseSolutionFile'
-                Parameters = @{ MappingFile = [pscustomobject]@{ Name = 'MappingFile' } }
-            }
-        } -ParameterFilter { $Name -eq 'Compress-DataverseSolutionFile' }
-        Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-TestDotnet' } } -ParameterFilter { $Name -eq 'dotnet' }
-        Mock Test-Path { $true } -ParameterFilter {
-            $candidatePath = if ($null -ne $LiteralPath) { [string]$LiteralPath } else { [string]$Path }
-            $candidatePath -match '[\\/]\.alm4dataverse[\\/]tools$'
-        }
-        Mock Invoke-TestDotnet { $global:LASTEXITCODE = 0; 'microsoft.powerapps.cli.tool 2.16.1+build pac' }
-        Mock Get-Command { [pscustomobject]@{ Source = 'Invoke-TestPac' } } -ParameterFilter { $Name -eq 'pac' }
-        Mock Invoke-TestPac { $global:LASTEXITCODE = 0; 'Critical: 0'; 'High: 1'; 'Low: 2' }
-        Mock Initialize-PacAuthentication {}
+        Initialize-BuildArtifactsFixture
         # Most cases keep work in Pester's runspace so mocks remain visible. Both overlap cases
         # opt out and supply an importable pack module to exercise actual worker isolation.
         Mock ForEach-Object {
@@ -332,12 +247,7 @@ Describe 'Build artifacts and solution-check helpers' {
     }
 
     AfterEach {
-        foreach ($name in $script:savedEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $script:savedEnvironment[$name])
-        }
-        $global:LASTEXITCODE = $script:savedExitCode
-        Remove-Variable -Name ALM_BUILD_TEST_PAC_PACK_ARGUMENTS -Scope Global -ErrorAction SilentlyContinue
-        Remove-Variable -Name ALM_BUILD_TEST_CAPTURED_MAPPING_PATH, ALM_BUILD_TEST_CAPTURED_MAPPING_XML -Scope Global -ErrorAction SilentlyContinue
+        Restore-BuildArtifactsFixture
     }
 
     It 'packs solutions, copies assets/configuration, and locks actual installed versions' {
@@ -862,75 +772,6 @@ Set-Content -LiteralPath $OutputPath -Value built
         Should -Invoke Compress-DataverseSolutionFile -Times 0 -Exactly
     }
 
-    It 'runs configured parallel build commands concurrently within the build limit' {
-        $barrierDirectory = Join-Path $TestDrive 'build-command-barrier'
-        New-Item -ItemType Directory -Path $barrierDirectory -Force | Out-Null
-        $commandWorkerScript = Join-Path $TestDrive 'build-command-worker.ps1'
-        # Child build commands must both reach their markers before either exits; this proves
-        # overlap independently of pack-worker concurrency and fails with bounded waiting.
-        Set-Content -LiteralPath $commandWorkerScript -Value @'
-param([string]$BarrierDirectory, [string]$Name)
-$marker = Join-Path $BarrierDirectory "$Name.started"
-Set-Content -LiteralPath $marker -Value started
-$deadline = [datetime]::UtcNow.AddSeconds(10)
-while ([datetime]::UtcNow -lt $deadline) {
-    if ((Test-Path (Join-Path $BarrierDirectory 'First.started')) -and (Test-Path (Join-Path $BarrierDirectory 'Second.started'))) {
-        exit 0
-    }
-    Start-Sleep -Milliseconds 25
-}
-throw "Build command '$Name' did not overlap with the other command."
-'@
-        $packModulePath = Join-Path $TestDrive 'Rnwood.Dataverse.Data.PowerShell.psm1'
-        # This pack stub only completes the pipeline; the separate worker script above is
-        # the concurrency probe, unlike the pack-overlap fixture later in this suite.
-        Set-Content -LiteralPath $packModulePath -Value @'
-function Compress-DataverseSolutionFile {
-    param($Path, $OutputPath, $PackageType, $MappingFile)
-    Set-Content -LiteralPath $OutputPath -Value packed
-}
-Export-ModuleMember -Function Compress-DataverseSolutionFile
-'@
-        $commandExecutable = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
-@{
-    solutions = @(@{
-        name = 'Example'
-        mappings = @(
-            @{
-                type = 'FileToFile'
-                source = 'plugins/Example.dll'
-                destination = 'PluginAssemblies/Example.dll'
-                buildCommand = @{ executable = '$commandExecutable'; arguments = @('-NoProfile', '-File', '$commandWorkerScript', '$barrierDirectory', 'First') }
-            }
-            @{
-                type = 'FileToFile'
-                source = 'plugins/Second.dll'
-                destination = 'PluginAssemblies/Second.dll'
-                buildCommand = @{ executable = '$commandExecutable'; arguments = @('-NoProfile', '-File', '$commandWorkerScript', '$barrierDirectory', 'Second') }
-            }
-        )
-    })
-    build = @{ versionCollisionGuard = `$false }
-    assets = @('data')
-    hooks = @{}
-}
-"@
-        $previousRealParallelSetting = $env:ALM_BUILD_TEST_REAL_PARALLEL
-        $previousModulePath = $env:ALM_BUILD_TEST_MODULE_PATH
-        try {
-            $env:ALM_BUILD_TEST_MODULE_PATH = $packModulePath
-            $env:ALM_BUILD_TEST_REAL_PARALLEL = 'true'
-            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-        }
-        finally {
-            $env:ALM_BUILD_TEST_REAL_PARALLEL = $previousRealParallelSetting
-            $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
-        }
-
-        Test-Path (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
-    }
-
     It 'fails before packing when the installed module lacks mapping support' {
         Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
 @{
@@ -1129,56 +970,6 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         { Get-CodeAppRuntimeManifest -CodeAppPath $codeAppPath } | Should -Throw '*reparse*'
     }
 
-    It 'packs multiple solutions concurrently through real parallel runspaces' {
-        $solutionRoot = Join-Path $script:sourceDirectory 'solutions'
-        New-Item -ItemType Directory -Path (Join-Path $solutionRoot 'First'), (Join-Path $solutionRoot 'Second') -Force | Out-Null
-        $barrierDirectory = Join-Path $TestDrive 'pack-worker-barrier'
-        New-Item -ItemType Directory -Path $barrierDirectory -Force | Out-Null
-        $script:packWorkerModulePath = Join-Path $TestDrive 'Rnwood.Dataverse.Data.PowerShell.psm1'
-        # Each embedded pack invocation must observe its peer's marker before returning;
-        # sequential execution therefore fails instead of passing a timing-only assertion.
-        Set-Content -LiteralPath $script:packWorkerModulePath -Value @"
-function Compress-DataverseSolutionFile {
-    param([string]`$Path, [string]`$OutputPath, [string]`$PackageType)
-    `$solutionName = Split-Path -Path `$Path -Leaf
-    Set-Content -LiteralPath (Join-Path '$barrierDirectory' "`$solutionName.started") -Value started
-    `$deadline = [datetime]::UtcNow.AddSeconds(15)
-    while ([datetime]::UtcNow -lt `$deadline) {
-        if ((Test-Path (Join-Path '$barrierDirectory' 'First.started')) -and (Test-Path (Join-Path '$barrierDirectory' 'Second.started'))) {
-            Set-Content -LiteralPath `$OutputPath -Value "packed `$solutionName"
-            return
-        }
-        Start-Sleep -Milliseconds 25
-    }
-    throw "Pack worker for '`$solutionName' did not overlap with the other solution."
-}
-Export-ModuleMember -Function Compress-DataverseSolutionFile
-"@
-        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
-@{
-    solutions = @(@{ name = 'First' }, @{ name = 'Second' })
-    build = @{ versionCollisionGuard = $false }
-    assets = @('data')
-    hooks = @{}
-}
-'@
-
-        $previousRealParallelSetting = $env:ALM_BUILD_TEST_REAL_PARALLEL
-        $previousModulePath = $env:ALM_BUILD_TEST_MODULE_PATH
-        try {
-            $env:ALM_BUILD_TEST_MODULE_PATH = $script:packWorkerModulePath
-            $env:ALM_BUILD_TEST_REAL_PARALLEL = 'true'
-            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
-        }
-        finally {
-            $env:ALM_BUILD_TEST_REAL_PARALLEL = $previousRealParallelSetting
-            $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
-        }
-
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/First.zip') -Raw).Trim() | Should -Be 'packed First'
-        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Second.zip') -Raw).Trim() | Should -Be 'packed Second'
-    }
-
     It 'resolves unique exclusions and skips null, empty, and unmatched patterns' {
         . $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
         $filePath = Join-Path $script:sourceDirectory 'solutions/Example/script.js'
@@ -1260,4 +1051,135 @@ Export-ModuleMember -Function Compress-DataverseSolutionFile
         { & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory } | Should -Throw '*excludedFiles*must be a string or array*'
         Should -Invoke Invoke-TestPac -Times 0 -Exactly
     }
+}
+
+Describe 'Build parallelism' {
+    BeforeEach {
+        Initialize-BuildArtifactsFixture
+    }
+
+    AfterEach {
+        Restore-BuildArtifactsFixture
+    }
+
+    It 'runs configured parallel build commands concurrently within the build limit' {
+        $barrierDirectory = Join-Path $TestDrive 'build-command-barrier'
+        New-Item -ItemType Directory -Path $barrierDirectory -Force | Out-Null
+        $commandWorkerScript = Join-Path $TestDrive 'build-command-worker.ps1'
+        # Child build commands must both reach their markers before either exits; this proves
+        # overlap independently of pack-worker concurrency and fails with bounded waiting.
+        Set-Content -LiteralPath $commandWorkerScript -Value @'
+param([string]$BarrierDirectory, [string]$Name)
+$marker = Join-Path $BarrierDirectory "$Name.started"
+Set-Content -LiteralPath $marker -Value started
+$deadline = [datetime]::UtcNow.AddSeconds(10)
+while ([datetime]::UtcNow -lt $deadline) {
+    if ((Test-Path (Join-Path $BarrierDirectory 'First.started')) -and (Test-Path (Join-Path $BarrierDirectory 'Second.started'))) {
+        exit 0
+    }
+    Start-Sleep -Milliseconds 25
+}
+throw "Build command '$Name' did not overlap with the other command."
+'@
+        $packModulePath = Join-Path $TestDrive 'Rnwood.Dataverse.Data.PowerShell.psm1'
+        # This pack stub only completes the pipeline; the separate worker script above is
+        # the concurrency probe, unlike the pack-overlap fixture later in this suite.
+        Set-Content -LiteralPath $packModulePath -Value @'
+function Compress-DataverseSolutionFile {
+    param($Path, $OutputPath, $PackageType, $MappingFile)
+    Set-Content -LiteralPath $OutputPath -Value packed
+}
+Export-ModuleMember -Function Compress-DataverseSolutionFile
+'@
+        $commandExecutable = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{
+        name = 'Example'
+        mappings = @(
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Example.dll'
+                destination = 'PluginAssemblies/Example.dll'
+                buildCommand = @{ executable = '$commandExecutable'; arguments = @('-NoProfile', '-File', '$commandWorkerScript', '$barrierDirectory', 'First') }
+            }
+            @{
+                type = 'FileToFile'
+                source = 'plugins/Second.dll'
+                destination = 'PluginAssemblies/Second.dll'
+                buildCommand = @{ executable = '$commandExecutable'; arguments = @('-NoProfile', '-File', '$commandWorkerScript', '$barrierDirectory', 'Second') }
+            }
+        )
+    })
+    build = @{ versionCollisionGuard = `$false }
+    assets = @('data')
+    hooks = @{}
+}
+"@
+        $previousRealParallelSetting = $env:ALM_BUILD_TEST_REAL_PARALLEL
+        $previousModulePath = $env:ALM_BUILD_TEST_MODULE_PATH
+        try {
+            $env:ALM_BUILD_TEST_MODULE_PATH = $packModulePath
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = 'true'
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        }
+        finally {
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = $previousRealParallelSetting
+            $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
+        }
+
+        Test-Path (Join-Path $script:artifactDirectory 'solutions/Example.zip') | Should -BeTrue
+    }
+
+
+    It 'packs multiple solutions concurrently through real parallel runspaces' {
+        $solutionRoot = Join-Path $script:sourceDirectory 'solutions'
+        New-Item -ItemType Directory -Path (Join-Path $solutionRoot 'First'), (Join-Path $solutionRoot 'Second') -Force | Out-Null
+        $barrierDirectory = Join-Path $TestDrive 'pack-worker-barrier'
+        New-Item -ItemType Directory -Path $barrierDirectory -Force | Out-Null
+        $script:packWorkerModulePath = Join-Path $TestDrive 'Rnwood.Dataverse.Data.PowerShell.psm1'
+        # Each embedded pack invocation must observe its peer's marker before returning;
+        # sequential execution therefore fails instead of passing a timing-only assertion.
+        Set-Content -LiteralPath $script:packWorkerModulePath -Value @"
+function Compress-DataverseSolutionFile {
+    param([string]`$Path, [string]`$OutputPath, [string]`$PackageType)
+    `$solutionName = Split-Path -Path `$Path -Leaf
+    Set-Content -LiteralPath (Join-Path '$barrierDirectory' "`$solutionName.started") -Value started
+    `$deadline = [datetime]::UtcNow.AddSeconds(15)
+    while ([datetime]::UtcNow -lt `$deadline) {
+        if ((Test-Path (Join-Path '$barrierDirectory' 'First.started')) -and (Test-Path (Join-Path '$barrierDirectory' 'Second.started'))) {
+            Set-Content -LiteralPath `$OutputPath -Value "packed `$solutionName"
+            return
+        }
+        Start-Sleep -Milliseconds 25
+    }
+    throw "Pack worker for '`$solutionName' did not overlap with the other solution."
+}
+Export-ModuleMember -Function Compress-DataverseSolutionFile
+"@
+        Set-Content -LiteralPath (Join-Path $script:sourceDirectory 'alm-config.psd1') -Value @'
+@{
+    solutions = @(@{ name = 'First' }, @{ name = 'Second' })
+    build = @{ versionCollisionGuard = $false }
+    assets = @('data')
+    hooks = @{}
+}
+'@
+
+        $previousRealParallelSetting = $env:ALM_BUILD_TEST_REAL_PARALLEL
+        $previousModulePath = $env:ALM_BUILD_TEST_MODULE_PATH
+        try {
+            $env:ALM_BUILD_TEST_MODULE_PATH = $script:packWorkerModulePath
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = 'true'
+            & $script:buildScript -SourceDirectory $script:sourceDirectory -ArtifactStagingDirectory $script:artifactDirectory
+        }
+        finally {
+            $env:ALM_BUILD_TEST_REAL_PARALLEL = $previousRealParallelSetting
+            $env:ALM_BUILD_TEST_MODULE_PATH = $previousModulePath
+        }
+
+        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/First.zip') -Raw).Trim() | Should -Be 'packed First'
+        (Get-Content -LiteralPath (Join-Path $script:artifactDirectory 'solutions/Second.zip') -Raw).Trim() | Should -Be 'packed Second'
+    }
+
 }
