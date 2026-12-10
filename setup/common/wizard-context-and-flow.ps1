@@ -447,11 +447,14 @@ function Invoke-SetupWizard {
         with an unchanged signature remain complete. Steps without a summary show
         Complete or Not configured.
     .PARAMETER PreviewAction
-        Adds an optional preview action, separate from required setup steps. It is
-        available only after every setup step is complete and selecting it does not
-        change setup completion.
+        Adds a preview action separate from required setup steps. It is available
+        only after every setup step is complete and selecting it does not change setup
+        completion. RequirePreview makes it mandatory before Apply.
     .PARAMETER PreviewActionName
         Label for the optional preview action.
+    .PARAMETER RequirePreview
+        Requires a successfully completed preview before Apply. Re-running any setup
+        step invalidates that preview.
     .PARAMETER ApplyAction
         When supplied, adds an Apply changes action in a separate menu group. It is
         ready only after all setup steps are complete. Failed applies are reported and
@@ -464,6 +467,9 @@ function Invoke-SetupWizard {
         context switches to the apply step. Use it to reconcile resources that setup
         must not change while the user is still reviewing the preview. A failure is
         reported like an apply failure and returns to the menu; a preview never runs it.
+    .PARAMETER ConfirmApplyAction
+        Optional callback that must return true to continue with Apply. It runs after
+        the readiness checks and immediately before PreApplyAction.
     .PARAMETER IsNewRepository
         Restricts new repositories to the furthest step reached, while still allowing
         users to revisit earlier steps.
@@ -483,8 +489,9 @@ function Invoke-SetupWizard {
         Without ApplyAction, a back marker repeats the preceding step; if the first
         step has no predecessor, setup is cancelled. With ApplyAction, step selection
         is menu-driven and all setup steps must complete before previewing or applying.
-        PreviewAction is optional and does not change setup completion. Setup and action
-        choices are grouped separately in the menu. Exit without applying changes is
+        PreviewAction does not change setup completion; RequirePreview makes a
+        successful preview mandatory before Apply. Setup and action choices are
+        grouped separately in the menu. Exit without applying changes is
         always available with ApplyAction and asks for confirmation before leaving.
         PreApplyAction runs only after the user chooses Apply, so reconciliation that
         depends on the final selection is deferred until then. Escape in a step returns
@@ -504,6 +511,8 @@ function Invoke-SetupWizard {
         [Parameter()][scriptblock]$ApplyAction,
         [Parameter()][string]$ApplyActionName = 'Apply changes',
         [Parameter()][string]$CancelActionName,
+        [Parameter()][switch]$RequirePreview,
+        [Parameter()][scriptblock]$ConfirmApplyAction,
         [Parameter()][scriptblock]$PreApplyAction,
         [Parameter()][switch]$IsNewRepository,
         [Parameter()][switch]$RequireSequentialSteps,
@@ -514,6 +523,9 @@ function Invoke-SetupWizard {
 
     if ($PreviewAction -and -not $ApplyAction) {
         throw 'PreviewAction requires ApplyAction.'
+    }
+    if ($RequirePreview -and -not $PreviewAction) {
+        throw 'RequirePreview requires PreviewAction.'
     }
     if ($ReturnToCaller -and -not $ApplyAction) {
         throw 'ReturnToCaller requires ApplyAction.'
@@ -526,6 +538,7 @@ function Invoke-SetupWizard {
     $stepNames = @($Steps | ForEach-Object { [string]$_.Name })
 
     if ($ApplyAction) {
+        Set-SetupReviewOutcomePlan -ActionPlan $null
         $previewActionIndex = -1
         $cancelActionIndex = -1
         $exitActionName = 'Exit without applying changes'
@@ -548,6 +561,7 @@ function Invoke-SetupWizard {
         $completedSteps = [bool[]]::new($Steps.Count)
         $lockedSteps = [bool[]]::new($Steps.Count)
         $completedStepSignatures = [object[]]::new($Steps.Count)
+        $previewCompleted = $false
         for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
             $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
             $lockedSteps[$stepIndex] = $stepProperties -contains 'IsLocked' -and [bool]$Steps[$stepIndex].IsLocked
@@ -724,8 +738,12 @@ function Invoke-SetupWizard {
                     }
                 )
                 $allStepsCompleted = @($requiredStepIndexes | Where-Object { -not $completedSteps[$_] }).Count -eq 0
-                $applyMenuLabel = if ($allStepsCompleted) {
+                $applyReady = $allStepsCompleted -and (-not $RequirePreview -or $previewCompleted)
+                $applyMenuLabel = if ($applyReady) {
                     "$ApplyActionName - Ready"
+                }
+                elseif ($allStepsCompleted -and $RequirePreview) {
+                    "$ApplyActionName (preview changes first) - Not ready"
                 }
                 else {
                     "$ApplyActionName (finish all setup steps first) - Not ready"
@@ -820,9 +838,19 @@ function Invoke-SetupWizard {
                     $promptGuidanceLines += 'Select an indented branch or environment to jump to its configuration.'
                 }
                 if ($PreviewAction) {
-                    $promptGuidanceLines += "$PreviewActionName is optional, is available after every setup step is complete, and does not complete a setup step."
+                    if ($RequirePreview) {
+                        $promptGuidanceLines += "Complete $PreviewActionName successfully before applying. Re-running any setup step requires a new preview."
+                    }
+                    else {
+                        $promptGuidanceLines += "$PreviewActionName is available after every setup step is complete and does not complete a setup step."
+                    }
                 }
-                $promptGuidanceLines += "$ApplyActionName is available after every setup step has been completed."
+                $promptGuidanceLines += if ($RequirePreview) {
+                    "$ApplyActionName is available after every setup step has been completed and the current selections have been previewed."
+                }
+                else {
+                    "$ApplyActionName is available after every setup step has been completed."
+                }
                 if ($cancelActionIndex -ge 0) {
                     $promptGuidanceLines += "Choose $CancelActionName to return without completing this configuration."
                 }
@@ -857,6 +885,7 @@ function Invoke-SetupWizard {
                     if ($ReturnToCaller) {
                         return $null
                     }
+                    Set-SetupReviewOutcomeFallback -Steps $Steps -CompletedSteps $completedSteps
                     throw 'Setup cancelled before changes were applied.'
                 }
 
@@ -888,6 +917,7 @@ function Invoke-SetupWizard {
 
                     if ($exitWithoutApplying) {
                         Write-Host 'Exiting setup without applying changes.' -ForegroundColor Yellow
+                        Set-SetupReviewOutcomeFallback -Steps $Steps -CompletedSteps $completedSteps
                         throw 'Setup exited without applying changes.'
                     }
 
@@ -903,12 +933,17 @@ function Invoke-SetupWizard {
                         $promptNotice = 'Complete every setup step before applying changes.'
                         continue
                     }
+                    if ($RequirePreview -and -not $previewCompleted) {
+                        $promptNotice = "Successfully complete $PreviewActionName for the current selections before applying changes."
+                        continue
+                    }
 
                     $confirmApplyWarningCommand = Get-SetupCommandBinding -Name Confirm-SetupWizardApplyWarning
                     if (-not (& $confirmApplyWarningCommand -Warning $warningNotices -ApplyActionName $ApplyActionName)) {
                         continue
                     }
 
+                    $applyAttempted = $false
                     try {
                         $currentStepIndex = $applyActionIndex
                         Set-SetupWizardContext `
@@ -917,19 +952,32 @@ function Invoke-SetupWizard {
                             -CurrentStepIndex $applyActionIndex `
                             -HelpDocRelativePath $HelpDocRelativePath `
                             -HelpRef $HelpRef
+                        if ($ConfirmApplyAction -and -not (& $ConfirmApplyAction)) {
+                            $promptNotice = 'Apply was cancelled. Review the plan before applying changes.'
+                            continue
+                        }
+                        $applyAttempted = $true
                         if ($PreApplyAction) {
                             & $PreApplyAction
                         }
-                        return (& $ApplyAction)
+                        $applyResult = & $ApplyAction
+                        Set-SetupReviewOutcomeState -State 'Succeeded'
+                        return $applyResult
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
                             continue
                         }
                         if (Test-IsUserInterruptException -Exception $_.Exception) {
+                            if ($applyAttempted) {
+                                Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                            }
                             throw
                         }
 
+                        if ($applyAttempted) {
+                            Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                        }
                         Write-SetupWizardApplyFailure -OperationName $ApplyActionName -ErrorRecord $_
                         continue
                     }
@@ -949,7 +997,14 @@ function Invoke-SetupWizard {
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                     try {
-                        & $PreviewAction | Out-Null
+                        $previewResult = & $PreviewAction
+                        if ($previewResult -is [bool] -and -not $previewResult) {
+                            $previewCompleted = $false
+                            $promptNotice = 'The preview did not complete successfully. Resolve the reported issue and preview again.'
+                        }
+                        else {
+                            $previewCompleted = $true
+                        }
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
@@ -998,6 +1053,8 @@ function Invoke-SetupWizard {
                     -HelpDocRelativePath $stepHelpDocRelativePath `
                     -HelpRef $stepHelpRef
                 try {
+                    $previewCompleted = $false
+                    Set-SetupReviewOutcomePlan -ActionPlan $null
                     if ($selectedMenuTarget.HasTarget) {
                         & $Steps[$selectedStepIndex].Action $selectedMenuTarget.Target | Out-Null
                     }
@@ -1127,6 +1184,175 @@ function Confirm-SetupWizardApplyWarning {
     return ($choice -eq 1)
 }
 
+function Confirm-SetupApplyPlan {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$ProviderName,
+        [Parameter(Mandatory)][string]$TargetName,
+        [Parameter()][AllowEmptyString()][string]$TenantId,
+        [Parameter()][AllowEmptyCollection()][object[]]$EnvironmentConfigurations = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$FileChanges = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$ResourceChanges = @(),
+        [Parameter()][AllowNull()][object]$PublicationTarget
+    )
+
+    $actionPlan = Get-SetupReviewActionPlan `
+        -FileChanges $FileChanges `
+        -ResourceChanges $ResourceChanges `
+        -PublicationTarget $PublicationTarget
+    $actionUnit = if ($actionPlan.ActionCount -eq 1) { 'action' } else { 'actions' }
+    $tenantName = if ([string]::IsNullOrWhiteSpace($TenantId)) { '<not applicable>' } else { $TenantId }
+    $optionalNotes = @()
+    if ($actionPlan.OptionalActionCount -gt 0) {
+        $optionalActionCount = $actionPlan.OptionalActionCount
+        $optionalActionGuidance = if ($optionalActionCount -eq 1) {
+            "$optionalActionCount optional action is listed in Preview and requires separate confirmation."
+        }
+        else {
+            "$optionalActionCount optional actions are listed in Preview and require separate confirmation."
+        }
+        $optionalNotes += $optionalActionGuidance
+    }
+
+    $seenEnvironmentUrls = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $environmentNames = [System.Collections.Generic.List[string]]::new()
+    foreach ($environment in $EnvironmentConfigurations) {
+        $shortName = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
+        $url = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
+        $identity = if ([string]::IsNullOrWhiteSpace($url)) { $shortName } else { $url.TrimEnd('/') }
+        if ([string]::IsNullOrWhiteSpace($identity) -or -not $seenEnvironmentUrls.Add($identity)) {
+            continue
+        }
+        $environmentNames.Add("$shortName ($url)")
+    }
+    $environmentSummary = if ($environmentNames.Count -eq 0) { 'None' } else { $environmentNames -join '; ' }
+    $context = [ordered]@{
+        Provider                             = $ProviderName
+        'Repository/project'                 = $TargetName
+        'Entra tenant'                       = $tenantName
+        'Affected Dataverse environments'    = $environmentSummary
+    }
+    $warnings = @(
+        'Secret values are intentionally omitted.'
+        'Setup can leave partial changes if it fails or is interrupted.'
+        'You are responsible for being able to roll back any changes if needed; check your backups before proceeding.'
+    )
+    $confirmed = Read-SetupApplyConfirmation `
+        -Prompt "Apply these $($actionPlan.ActionCount) reviewed $actionUnit now?" `
+        -ActionPlan $actionPlan `
+        -Context $context `
+        -PlanNotes $optionalNotes `
+        -Warnings $warnings
+
+    return [pscustomobject]@{
+        Confirmed       = [bool]$confirmed
+        ActionCount     = [int]$actionPlan.ActionCount
+    }
+}
+
+function New-SetupRepositoryBackupBranch {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$TargetBranch,
+        [Parameter()][AllowEmptyString()][string]$AccessToken = ''
+    )
+
+    & git check-ref-format --branch $TargetBranch 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cannot create a repository backup because target branch '$TargetBranch' is invalid."
+    }
+
+    $branchSlug = ($TargetBranch -replace '[^A-Za-z0-9._-]+', '-').Trim('-')
+    if ($branchSlug.Length -gt 48) {
+        $branchSlug = $branchSlug.Substring(0, 48)
+    }
+    if ([string]::IsNullOrWhiteSpace($branchSlug)) {
+        $branchSlug = 'target'
+    }
+    $backupBranch = "alm4dataverse-setup-backup/$branchSlug/$([DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ'))-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+    if (-not $PSCmdlet.ShouldProcess("$RepositoryRoot/$TargetBranch", "Create backup branch '$backupBranch' on origin")) {
+        return
+    }
+
+    Push-Location $RepositoryRoot
+    try {
+        $gitConfigArguments = @()
+        if (-not [string]::IsNullOrWhiteSpace($AccessToken)) {
+            $gitConfigArguments = @('-c', "http.extraheader=AUTHORIZATION: bearer $AccessToken")
+        }
+
+        $trackingRef = "refs/remotes/origin/$TargetBranch"
+        $fetchRefspec = "+refs/heads/$TargetBranch`:$trackingRef"
+        $fetchOutput = @(& git @gitConfigArguments fetch --no-tags origin $fetchRefspec 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $fetchDetails = ($fetchOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+            throw "Could not fetch target branch '$TargetBranch' to create a backup branch. No setup changes were published. $fetchDetails"
+        }
+
+        $targetCommit = (& git rev-parse --verify --quiet "$trackingRef^{commit}" 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($targetCommit)) {
+            throw "Target branch '$TargetBranch' has no commit to back up. No setup changes were published."
+        }
+
+        $backupRefspec = "$trackingRef`:refs/heads/$backupBranch"
+        $pushOutput = @(& git @gitConfigArguments push origin $backupRefspec 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            $pushDetails = ($pushOutput | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+            throw "Could not create backup branch '$backupBranch' on origin. No setup changes were published. $pushDetails"
+        }
+
+        Write-Host "Created repository backup branch '$backupBranch' at $targetCommit." -ForegroundColor Green
+        return [pscustomobject]@{
+            TargetBranch = $TargetBranch
+            BackupBranch = $backupBranch
+            Commit = $targetCommit
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+function Test-SetupRepositoryBackupAvailable {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$TargetBranch,
+        [Parameter()][AllowEmptyString()][string]$AccessToken = ''
+    )
+
+    & git check-ref-format --branch $TargetBranch 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Cannot check backup availability because target branch '$TargetBranch' is invalid."
+    }
+
+    Push-Location $RepositoryRoot
+    try {
+        $gitConfigArguments = @()
+        if (-not [string]::IsNullOrWhiteSpace($AccessToken)) {
+            $gitConfigArguments = @('-c', "http.extraheader=AUTHORIZATION: bearer $AccessToken")
+        }
+
+        $output = @(& git @gitConfigArguments ls-remote --exit-code --heads origin "refs/heads/$TargetBranch" 2>&1)
+        if ($LASTEXITCODE -eq 0) {
+            return $true
+        }
+        if ($LASTEXITCODE -eq 2) {
+            return $false
+        }
+
+        $details = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        throw "Could not check whether target branch '$TargetBranch' can be backed up. $details"
+    }
+    finally {
+        Pop-Location
+    }
+}
+
 function Get-SetupStepHelpText {
     <#
     .SYNOPSIS
@@ -1152,7 +1378,7 @@ function Get-SetupStepHelpText {
         'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'
         'Configure classic Power Pages sites'              = 'Optional. Choose classic Power Pages sites to export from development and upload to each environment, with a deployment profile per environment.'
         'Advanced'                                         = 'Tool versions, speed and timeouts. The defaults suit most teams, so change these only if you need to.'
-        'Preview changes'                                  = 'See the files and changes setup would make before anything is applied. This is optional and changes nothing.'
+        'Preview changes'                                  = 'Review the files and provider changes setup plans before anything is applied. Preview changes nothing.'
     }
     if ($help.ContainsKey($Name)) { return [string]$help[$Name] }
     return ''

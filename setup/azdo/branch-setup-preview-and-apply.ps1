@@ -132,7 +132,9 @@ function Set-AzDoEnvironmentConfiguration {
     else {
         try {
             $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
-            $endpoint = $endpoints | Where-Object { $_.name -eq $EnvironmentConfiguration.ShortName } | Select-Object -First 1
+            $endpoint = $endpoints |
+                Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $EnvironmentConfiguration.ShortName } |
+                Select-Object -First 1
         }
         catch {
             if (Test-SetupPermissionDenied -ErrorRecord $_) {
@@ -180,11 +182,7 @@ function Set-AzDoEnvironmentConfiguration {
     Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId
 
     $groupName = "Environment-$($EnvironmentConfiguration.ShortName)"
-    $variables = @{
-        'DATAVERSECONNREF_example_uniquename' = 'connectionid'
-        'DATAVERSEENVVAR_example_uniquename'  = 'value'
-        'DataverseServiceAccountUPN' = $serviceAccountUPN
-    }
+    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN
 
     $varGroup = Initialize-AzDoVariableGroup `
         -Organization $OrganizationName `
@@ -511,6 +509,343 @@ function Invoke-AzDoBranchAwareSetupApply {
     }
 }
 
+function Get-AzDoSetupPipelineDefinitionPlan {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][object]$Repository,
+        [Parameter(Mandatory)][string[]]$YamlFiles,
+        [Parameter(Mandatory)][string]$DefaultBranch
+    )
+
+    $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'Name')
+    $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'Id')
+    if ([string]::IsNullOrWhiteSpace($repositoryName) -or [string]::IsNullOrWhiteSpace($repositoryId)) {
+        throw 'Azure DevOps pipeline planning requires the selected repository name and ID.'
+    }
+
+    $defaultBranchName = if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'defaultBranch'))) {
+        $DefaultBranch
+    }
+    else {
+        ConvertFrom-GitRefToBranchName -Ref ([string]$Repository.defaultBranch)
+    }
+    if ([string]::IsNullOrWhiteSpace($defaultBranchName)) {
+        $defaultBranchName = 'main'
+    }
+
+    $folderPath = "\$repositoryName"
+    $allDefinitions = @(Get-VSTeamBuildDefinition -ProjectName $ProjectName -ErrorAction Stop)
+    $definitions = [System.Collections.Generic.List[object]]::new()
+    $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($yamlFile in $YamlFiles) {
+        $yamlPath = ([string]$yamlFile).TrimStart('/')
+        $legacyName = [System.IO.Path]::GetFileNameWithoutExtension($yamlPath)
+        $pipelineName = Get-AzDoPipelineDefinitionName -RepositoryName $repositoryName -PipelineName $legacyName
+        $pipelineBranch = $defaultBranchName
+        if ($yamlPath -match '^pipelines/DEPLOY-(.+)\.yml$') {
+            $pipelineBranch = [string]$Matches[1]
+        }
+        $branchRef = "refs/heads/$pipelineBranch"
+
+        $definition = $allDefinitions |
+            Where-Object { $_.name -eq $pipelineName -and $_.path -eq $folderPath } |
+            Select-Object -First 1
+        $legacyDefinition = $false
+        if (-not $definition -and $legacyName -ne $pipelineName) {
+            $definition = $allDefinitions |
+                Where-Object {
+                    $_.name -eq $legacyName -and
+                    $_.path -eq $folderPath -and
+                    $_.repository -and
+                    [string]$_.repository.id -eq $repositoryId
+                } |
+                Select-Object -First 1
+            $legacyDefinition = $null -ne $definition
+        }
+
+        if (-not $definition) {
+            $definitions.Add([pscustomobject]@{
+                    Name = $pipelineName
+                    Id = $null
+                    YamlPath = $yamlPath
+                })
+            $changes.Add([pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'Azure DevOps YAML pipeline'
+                    Target = "$ProjectName/$pipelineName"
+                    Details = "Register '$yamlPath' from repository '$repositoryName' on branch '$pipelineBranch'."
+                })
+            continue
+        }
+
+        $definitionId = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($definitionId)) {
+            throw "Could not determine the ID of Azure DevOps pipeline '$($definition.name)' in '$ProjectName'."
+        }
+        $fullDefinition = Get-VSTeamBuildDefinition -ProjectName $ProjectName -Id $definitionId -ErrorAction Stop
+        $process = Get-OptionalObjectPropertyValue -InputObject $fullDefinition -PropertyName 'process'
+        $definitionRepository = Get-OptionalObjectPropertyValue -InputObject $fullDefinition -PropertyName 'repository'
+        $needsUpdate = (
+            $legacyDefinition -or
+            [int](Get-OptionalObjectPropertyValue -InputObject $process -PropertyName 'type') -ne 2 -or
+            [string](Get-OptionalObjectPropertyValue -InputObject $process -PropertyName 'yamlFilename') -cne $yamlPath -or
+            (
+                -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $definitionRepository -PropertyName 'id')) -and
+                [string](Get-OptionalObjectPropertyValue -InputObject $definitionRepository -PropertyName 'id') -cne $repositoryId
+            ) -or
+            [string](Get-OptionalObjectPropertyValue -InputObject $definitionRepository -PropertyName 'defaultBranch') -cne $branchRef
+        )
+        $definitions.Add([pscustomobject]@{
+                Name = $pipelineName
+                Id = [int]$definitionId
+                YamlPath = $yamlPath
+            })
+        if ($needsUpdate) {
+            $renameNote = if ($legacyDefinition) { " Rename the existing '$legacyName' definition." } else { '' }
+            $changes.Add([pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps YAML pipeline'
+                    Target = "$ProjectName/$pipelineName"
+                    Details = "Point the definition at '$yamlPath' in repository '$repositoryName' on branch '$pipelineBranch'.$renameNote"
+                })
+        }
+    }
+
+    return [pscustomobject]@{
+        Definitions = $definitions.ToArray()
+        Changes = $changes.ToArray()
+    }
+}
+
+function Get-AzDoSetupBuildServicePermissionChange {
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][object]$SelectedProject,
+        [Parameter(Mandatory)][object]$Repository
+    )
+
+    $projectId = [string](Get-OptionalObjectPropertyValue -InputObject $SelectedProject -PropertyName 'Id')
+    $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $Repository -PropertyName 'Id')
+    if ([string]::IsNullOrWhiteSpace($projectId) -or [string]::IsNullOrWhiteSpace($repositoryId)) {
+        throw 'Azure DevOps Build Service permission planning requires the selected project and repository IDs.'
+    }
+
+    $descriptor = (Get-AzDoBuildServiceIdentity -ProjectId $projectId -ProjectName $SelectedProject.Name).Trim()
+    $securityNamespace = Get-AzDoSecurityNamespaceByName -Name 'Git Repositories'
+    $actionNames = @('Contribute', 'CreateBranch', 'PullRequestContribute')
+    $requiredMask = [long]0
+    foreach ($actionName in $actionNames) {
+        $requiredMask = $requiredMask -bor [long](Get-AzDoSecurityNamespaceActionBit -Namespace $securityNamespace -ActionName $actionName)
+    }
+
+    $token = "repoV2/$projectId/$repositoryId"
+    $existing = Get-AzDoAccessControlEntry -NamespaceId $securityNamespace.Id -Token $token -Descriptor $descriptor
+    $existingAllow = [long](Get-OptionalObjectPropertyValue -InputObject $existing -PropertyName 'allow')
+    $existingDeny = [long](Get-OptionalObjectPropertyValue -InputObject $existing -PropertyName 'deny')
+    $missingAllow = ($existingAllow -band $requiredMask) -ne $requiredMask
+    $hasDeny = ($existingDeny -band $requiredMask) -ne 0
+    if (-not $missingAllow -and -not $hasDeny) {
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Action = if ($hasDeny) { 'Update' } else { 'Grant' }
+        Resource = 'Azure DevOps Build Service permission'
+        Target = "$($SelectedProject.Name)/$($Repository.Name)"
+        Details = "Grant Build Service $($actionNames -join ', ') on the repository$(if ($hasDeny) { ' and clear any conflicting deny bits' })."
+    }
+}
+
+function Get-AzDoSetupPipelinePermissionChanges {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns repository access changes for multiple pipeline definitions.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][object]$SelectedProject,
+        [Parameter(Mandatory)][object[]]$PipelineDefinitions,
+        [Parameter(Mandatory)][object[]]$Repositories
+    )
+
+    $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($repository in $Repositories) {
+        $repositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Id')
+        $repositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'Name')
+        if ([string]::IsNullOrWhiteSpace($repositoryId) -or [string]::IsNullOrWhiteSpace($repositoryName)) {
+            throw 'Azure DevOps pipeline permission planning requires repository names and IDs.'
+        }
+
+        $resourceId = "$($SelectedProject.Id).$repositoryId"
+        foreach ($pipeline in $PipelineDefinitions) {
+            $pipelineId = [int](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'Id')
+            $authorized = $false
+            if ($pipelineId -gt 0) {
+                $authorized = Test-AzDoPipelinePermissionAuthorized `
+                    -Organization $OrganizationName `
+                    -Project $SelectedProject.Name `
+                    -ResourceType 'repository' `
+                    -ResourceId $resourceId `
+                    -PipelineId $pipelineId
+            }
+            if (-not $authorized) {
+                $changes.Add([pscustomobject]@{
+                        Action = 'Authorize'
+                        Resource = 'Azure DevOps pipeline repository permission'
+                        Target = "$($SelectedProject.Name)/$repositoryName/$($pipeline.Name)"
+                        Details = "Authorize pipeline '$($pipeline.Name)' to access repository '$repositoryName'."
+                    })
+            }
+        }
+    }
+
+    return $changes.ToArray()
+}
+
+function Get-AzDoSetupServiceEndpointPlan {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$ProjectName,
+        [Parameter(Mandatory)][object]$EnvironmentConfiguration
+    )
+
+    $credentials = Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'Credentials'
+    $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ShortName')
+    $authType = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'AuthType')
+    $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
+    $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'Url')
+    $clientSecret = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret')
+    $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
+    $isExistingServiceConnection = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection')
+
+    $endpoints = @()
+    try {
+        $endpoints = @(Get-VSTeamServiceEndpoint -ProjectName $ProjectName -ErrorAction Stop)
+    }
+    catch {
+        if (-not (Test-SetupResourceNotFound -ErrorRecord $_)) {
+            throw
+        }
+    }
+    $existingEndpoint = $endpoints |
+        Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'name') -eq $environmentName } |
+        Select-Object -First 1
+
+    if ($isExistingServiceConnection) {
+        $change = if ($existingEndpoint) {
+            $null
+        }
+        else {
+            [pscustomobject]@{
+                Action = 'Review'
+                Resource = 'Azure DevOps service connection'
+                Target = "$ProjectName/$environmentName"
+                Details = "The selected existing service connection '$environmentName' was not found. Setup will not create or replace it; verify the connection and authorize its pipelines."
+            }
+        }
+        return [pscustomobject]@{
+            Endpoint = $existingEndpoint
+            Change = $change
+            WillChange = $false
+        }
+    }
+
+    $action = 'Create'
+    $details = "Create the $authType service connection '$environmentName' for Dataverse URL '$environmentUrl' using Entra application '$applicationId'."
+    if ($existingEndpoint) {
+        $existingAuthorization = Get-OptionalObjectPropertyValue -InputObject $existingEndpoint -PropertyName 'authorization'
+        $existingParameters = Get-OptionalObjectPropertyValue -InputObject $existingAuthorization -PropertyName 'parameters'
+        $existingApplicationId = [string](Get-OptionalObjectPropertyValue -InputObject $existingParameters -PropertyName 'applicationId')
+        if ([string]::IsNullOrWhiteSpace($existingApplicationId)) {
+            $existingApplicationId = [string](Get-OptionalObjectPropertyValue -InputObject $existingParameters -PropertyName 'serviceprincipalid')
+        }
+        $existingAuthType = if ([string](Get-OptionalObjectPropertyValue -InputObject $existingAuthorization -PropertyName 'scheme') -eq 'WorkloadIdentityFederation') {
+            'WIF'
+        }
+        else {
+            'Secret'
+        }
+        $existingUrl = [string](Get-OptionalObjectPropertyValue -InputObject $existingEndpoint -PropertyName 'url')
+        $bindingChanged = (
+            (ConvertTo-NormalizedEnvironmentUrl -Url $existingUrl) -ne
+            (ConvertTo-NormalizedEnvironmentUrl -Url $environmentUrl) -or
+            $existingApplicationId -ne $applicationId -or
+            $existingAuthType -ne $authType
+        )
+        $secretWillBeWritten = $authType -eq 'Secret' -and (
+            -not [string]::IsNullOrWhiteSpace($clientSecret) -or $rotateSecret
+        )
+        if (-not $bindingChanged -and -not $secretWillBeWritten) {
+            return [pscustomobject]@{
+                Endpoint = $existingEndpoint
+                Change = $null
+                WillChange = $false
+            }
+        }
+
+        $action = 'Update'
+        $details = "Replace service connection '$environmentName' for Dataverse URL '$environmentUrl' using Entra application '$applicationId'. The current connection will be removed before its replacement is created."
+    }
+
+    if ($authType -eq 'Secret' -and ($rotateSecret -or -not [string]::IsNullOrWhiteSpace($clientSecret))) {
+        $details += ' A client secret will be stored; its value is hidden and cannot be compared with the current secret.'
+    }
+    $change = [pscustomobject]@{
+        Action = $action
+        Resource = 'Azure DevOps service connection'
+        Target = "$ProjectName/$environmentName"
+        Details = $details
+    }
+    return [pscustomobject]@{
+        Endpoint = $existingEndpoint
+        Change = $change
+        WillChange = $true
+    }
+}
+
+function Get-AzDoSetupResourcePipelinePermissionChanges {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns resource access changes for multiple pipeline definitions.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$OrganizationName,
+        [Parameter(Mandatory)][object]$SelectedProject,
+        [Parameter(Mandatory)][ValidateSet('endpoint', 'environment', 'variablegroup')][string]$ResourceType,
+        [Parameter(Mandatory)][string]$ResourceName,
+        [Parameter(Mandatory)][string]$Target,
+        [Parameter()][AllowEmptyString()][string]$ResourceId,
+        [Parameter()][bool]$ForceAuthorize = $false,
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$PipelineDefinitions
+    )
+
+    $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($pipeline in $PipelineDefinitions) {
+        $pipelineName = [string](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'Name')
+        $pipelineId = [int](Get-OptionalObjectPropertyValue -InputObject $pipeline -PropertyName 'Id')
+        $authorized = $false
+        if (-not $ForceAuthorize -and $pipelineId -gt 0 -and -not [string]::IsNullOrWhiteSpace($ResourceId)) {
+            $authorized = Test-AzDoPipelinePermissionAuthorized `
+                -Organization $OrganizationName `
+                -Project $SelectedProject.Name `
+                -ResourceType $ResourceType `
+                -ResourceId $ResourceId `
+                -PipelineId $pipelineId
+        }
+        if (-not $authorized) {
+            $changes.Add([pscustomobject]@{
+                    Action = 'Authorize'
+                    Resource = "Azure DevOps pipeline $ResourceName permission"
+                    Target = "$Target/$pipelineName"
+                    Details = "Authorize pipeline '$pipelineName' to use $ResourceName '$Target'."
+                })
+        }
+    }
+    return $changes.ToArray()
+}
+
 function Get-AzDoSetupResourceChange {
     <#
     .SYNOPSIS
@@ -524,14 +859,42 @@ function Get-AzDoSetupResourceChange {
     [OutputType([object[]])]
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$BranchStates,
+        [Parameter(Mandatory)][string]$OrganizationName,
         [Parameter(Mandatory)][object]$SelectedProject,
         [Parameter(Mandatory)][object]$MainRepo,
         [Parameter(Mandatory)][string]$SharedRepositoryName,
         [Parameter()][System.Collections.IDictionary]$SharedRepositoryState,
-        [Parameter()][bool]$PipelineConfigurationChanged = $true
+        [Parameter()][AllowEmptyCollection()][string[]]$InstalledExtensionsDuringSetup = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][bool]$IsNewRepository = $false
     )
 
     $changes = [System.Collections.Generic.List[object]]::new()
+    foreach ($extension in $InstalledExtensionsDuringSetup | Select-Object -Unique) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Already applied'
+                Resource = 'Azure DevOps organization extension'
+                Target   = $extension
+                Details  = 'Installed during setup before preview; the extension remains if setup is stopped.'
+            })
+    }
+
+    if ([bool](Get-OptionalObjectPropertyValue -InputObject $SelectedProject -PropertyName 'CreatedDuringSetup')) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Already applied'
+                Resource = 'Azure DevOps project'
+                Target   = $SelectedProject.Name
+                Details  = 'Created during project selection before preview; the selected process template and visibility are not changed by Apply.'
+            })
+    }
+    if ($IsNewRepository) {
+        $changes.Add([pscustomobject]@{
+                Action   = 'Already applied'
+                Resource = 'Azure Repos application repository'
+                Target   = "$($SelectedProject.Name)/$($MainRepo.Name)"
+                Details  = 'Created during repository selection before preview; Apply publishes the reviewed setup files to this repository.'
+            })
+    }
     if ($SharedRepositoryState) {
         $sharedName = if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Name'))) {
             $SharedRepositoryName
@@ -549,11 +912,13 @@ function Get-AzDoSetupResourceChange {
         }
         $versionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'VersionUpdatedDuringSetup')
         if ($versionUpdatedDuringSetup) {
+            $updateStrategy = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStrategy')
+            $updateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'UpdateStatus')
             $changes.Add([pscustomobject]@{
                     Action   = 'Already applied'
                     Resource = 'Shared repository history'
                     Target   = $sharedName
-                    Details  = 'Checked and reconciled during setup before preview; Apply uses the updated template source.'
+                    Details  = "Updated during setup before preview using strategy '$updateStrategy' ($updateStatus); Apply uses the updated template source."
                 })
         }
     }
@@ -565,39 +930,62 @@ function Get-AzDoSetupResourceChange {
     $yamlFiles += @($BranchStates |
         Where-Object { @($_.DeploymentEnvironments).Count -gt 0 } |
         ForEach-Object { "pipelines/DEPLOY-$($_.BranchName).yml" })
+    if (@($BranchStates | Where-Object { @($_.DeploymentEnvironments).Count -gt 0 }).Count -gt 0) {
+        $yamlFiles += 'pipelines/COMPARE.yml'
+    }
     $pipelineNames = @($yamlFiles | ForEach-Object { [System.IO.Path]::GetFileNameWithoutExtension($_) } | Select-Object -Unique)
 
-    $projectRepositoryTarget = "$($SelectedProject.Name)/$($MainRepo.Name)"
-    if ($PipelineConfigurationChanged) {
-        $changes.Add([pscustomobject]@{
-                Action   = 'Create or retarget'
-                Resource = 'Azure DevOps YAML pipelines'
-                Target   = $projectRepositoryTarget
-                Details  = "Register $($pipelineNames -join ', ') from the generated YAML files."
-            })
-        $changes.Add([pscustomobject]@{
-                Action   = 'Ensure'
-                Resource = 'Azure DevOps Build Service permission'
-                Target   = $projectRepositoryTarget
-                Details  = "Grant the project's Build Service Contribute permission on the main repository."
-            })
-        $changes.Add([pscustomobject]@{
-                Action   = 'Authorize'
-                Resource = 'Azure DevOps pipeline repository permissions'
-                Target   = "$($MainRepo.Name) and $SharedRepositoryName"
-                Details  = "Allow the generated pipelines ($($pipelineNames -join ', ')) to access both repositories."
-            })
+    $pipelineDefaultBranch = [string](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'defaultBranch')
+    if ([string]::IsNullOrWhiteSpace($pipelineDefaultBranch)) {
+        $pipelineDefaultBranch = 'main'
+    }
+
+    $pipelinePlan = Get-AzDoSetupPipelineDefinitionPlan `
+        -ProjectName $SelectedProject.Name `
+        -Repository $MainRepo `
+        -YamlFiles $yamlFiles `
+        -DefaultBranch $pipelineDefaultBranch
+    foreach ($pipelineChange in $pipelinePlan.Changes) {
+        $changes.Add($pipelineChange)
+    }
+    $buildServicePermissionChange = Get-AzDoSetupBuildServicePermissionChange -SelectedProject $SelectedProject -Repository $MainRepo
+    if ($buildServicePermissionChange) {
+        $changes.Add($buildServicePermissionChange)
+    }
+
+    $sharedRepositoryObject = Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Repository'
+    $sharedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Id')
+    if ([string]::IsNullOrWhiteSpace($sharedRepositoryId)) {
+        $sharedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $sharedRepositoryObject -PropertyName 'Id')
+    }
+    if ([string]::IsNullOrWhiteSpace($sharedRepositoryId)) {
+        $sharedRepositoryObject = @(Get-VSTeamGitRepository -ProjectName $SelectedProject.Name -ErrorAction Stop |
+                Where-Object { $_.Name -eq $SharedRepositoryName } |
+                Select-Object -First 1)
+        if ($sharedRepositoryObject.Count -gt 0) {
+            $sharedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $sharedRepositoryObject[0] -PropertyName 'Id')
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($sharedRepositoryId)) {
+        throw "Could not determine the Azure DevOps shared repository ID for '$SharedRepositoryName' in project '$($SelectedProject.Name)'."
+    }
+    $repositoryPermissionTargets = @(
+        $MainRepo
+        [pscustomobject]@{ Name = $SharedRepositoryName; Id = $sharedRepositoryId }
+    )
+    $repositoryPermissionChanges = @(Get-AzDoSetupPipelinePermissionChanges `
+            -OrganizationName $OrganizationName `
+            -SelectedProject $SelectedProject `
+            -PipelineDefinitions @($pipelinePlan.Definitions) `
+            -Repositories $repositoryPermissionTargets)
+    foreach ($permissionChange in $repositoryPermissionChanges) {
+        $changes.Add($permissionChange)
     }
 
     $environmentTargets = [System.Collections.Generic.List[object]]::new()
     foreach ($branchState in $BranchStates) {
         $existingDevEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingDevEnvironment'
-        if (
-            $branchState.DevEnvironmentConfiguration -and
-            (Test-SetupEnvironmentConfigurationChanged `
-                -Configuration $branchState.DevEnvironmentConfiguration `
-                -ExistingConfiguration $existingDevEnvironment)
-        ) {
+        if ($branchState.DevEnvironmentConfiguration) {
             $environmentTargets.Add([pscustomobject]@{
                     Role                     = 'DEV'
                     EnvironmentConfiguration = $branchState.DevEnvironmentConfiguration
@@ -611,19 +999,15 @@ function Get-AzDoSetupResourceChange {
 
         if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
             $existingBuildEnvironment = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'ExistingBuildValidationEnvironment'
-            if (Test-SetupEnvironmentConfigurationChanged `
-                    -Configuration $branchState.BuildValidationEnvironmentConfiguration `
-                    -ExistingConfiguration $existingBuildEnvironment) {
-                $environmentTargets.Add([pscustomobject]@{
-                        Role                     = 'BUILD validation'
-                        EnvironmentConfiguration = $branchState.BuildValidationEnvironmentConfiguration
-                        ExistingConfiguration    = $existingBuildEnvironment
-                        PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
-                        IsDevelopmentEnvironment = $false
-                        IsBuildValidationEnvironment = $true
-                        RequireDeploymentApproval = $false
-                    })
-            }
+            $environmentTargets.Add([pscustomobject]@{
+                    Role                     = 'BUILD validation'
+                    EnvironmentConfiguration = $branchState.BuildValidationEnvironmentConfiguration
+                    ExistingConfiguration    = $existingBuildEnvironment
+                    PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'BUILD'
+                    IsDevelopmentEnvironment = $false
+                    IsBuildValidationEnvironment = $true
+                    RequireDeploymentApproval = $false
+                })
         }
 
         foreach ($environment in @($branchState.DeploymentEnvironments)) {
@@ -634,21 +1018,65 @@ function Get-AzDoSetupResourceChange {
                         [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
                     }
             ) | Select-Object -First 1
-            if (Test-SetupEnvironmentConfigurationChanged -Configuration $environment -ExistingConfiguration $existingDeploymentEnvironment) {
-                $environmentTargets.Add([pscustomobject]@{
-                        Role                     = 'Deployment'
-                        EnvironmentConfiguration = $environment
-                        ExistingConfiguration    = $existingDeploymentEnvironment
-                        PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName "DEPLOY-$($branchState.BranchName)"
-                        IsDevelopmentEnvironment = $false
-                        IsBuildValidationEnvironment = $false
-                        RequireDeploymentApproval = $true
-                    })
-            }
+            $environmentTargets.Add([pscustomobject]@{
+                    Role                     = 'Deployment'
+                    EnvironmentConfiguration = $environment
+                    ExistingConfiguration    = $existingDeploymentEnvironment
+                    PipelineName             = Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName "DEPLOY-$($branchState.BranchName)"
+                    IsDevelopmentEnvironment = $false
+                    IsBuildValidationEnvironment = $false
+                    RequireDeploymentApproval = $true
+                })
         }
     }
 
-    $annotatedCredentialTargets = @{}
+    $annotatedImmediateEntraWrites = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($environment in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates $BranchStates)) {
+        $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
+        if (-not $credentials) {
+            continue
+        }
+
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
+        $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
+        $credentialTarget = "$applicationName ($applicationId)"
+        $identityKey = "$tenantId|$applicationId"
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'CreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("application|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra app registration'
+                    Target   = $credentialTarget
+                    Details  = "Created in tenant '$tenantId' during credential selection before preview; Apply reuses it."
+                })
+        }
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ServicePrincipalCreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("service-principal|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra service principal'
+                    Target   = $credentialTarget
+                    Details  = "Created in tenant '$tenantId' during credential selection before preview; it remains if setup is stopped."
+                })
+        }
+        if (
+            [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'SecretCreatedDuringSetup') -and
+            $annotatedImmediateEntraWrites.Add("secret|$identityKey")
+        ) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Already applied'
+                    Resource = 'Entra client secret'
+                    Target   = $credentialTarget
+                    Details  = "Generated for this application in tenant '$tenantId' before preview. Its value cannot be read back or backed up; any previous secret remains."
+                })
+        }
+    }
+
     foreach ($environmentTarget in $environmentTargets) {
         $environment = $environmentTarget.EnvironmentConfiguration
         $environmentName = [string]$environment.ShortName
@@ -657,88 +1085,225 @@ function Get-AzDoSetupResourceChange {
             throw "No credentials were captured for Azure DevOps environment '$environmentName'."
         }
 
-        $isExistingServiceConnection = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection')
         $authType = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'AuthType')
-        $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
-        $createdDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'CreatedDuringSetup')
-        if ($createdDuringSetup) {
-            $credentialTarget = "$($credentials.Name) ($($credentials.ApplicationId))"
-            if (-not $annotatedCredentialTargets.ContainsKey($credentialTarget)) {
-                $annotatedCredentialTargets[$credentialTarget] = $true
-                $changes.Add([pscustomobject]@{
-                        Action   = 'Already applied'
-                        Resource = 'Entra application'
-                        Target   = $credentialTarget
-                        Details  = 'Created during setup before preview; Apply reuses it and does not create another.'
-                    })
-            }
-        }
-        $credentialsChanged = Test-SetupEnvironmentCredentialsChanged `
-            -SelectedAuthConfig $credentials `
-            -ExistingAuthConfig (Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials')
-        if ($credentialsChanged -and -not $isExistingServiceConnection) {
-            $connectionDetails = "Create or reconcile the Power Platform service connection using $authType authentication."
-            if ($authType -eq 'Secret') {
-                if ($rotateSecret) {
-                    $connectionDetails += ' Generate and store a new client secret when you apply; its value is hidden.'
-                }
-                else {
-                    $connectionDetails += ' The client-secret value is hidden.'
-                }
-            }
-            $connectionAction = 'Create or reconcile'
-            $connectionDetails += " Authorize pipeline '$($environmentTarget.PipelineName)' to use it when that pipeline exists."
-            $changes.Add([pscustomobject]@{
-                    Action   = $connectionAction
-                    Resource = 'Azure DevOps service connection'
-                    Target   = "$($SelectedProject.Name)/$environmentName"
-                    Details  = $connectionDetails
-                })
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ApplicationId')
+        $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
+        $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+        $serviceEndpointPlan = Get-AzDoSetupServiceEndpointPlan `
+            -ProjectName $SelectedProject.Name `
+            -EnvironmentConfiguration $environment
+        if ($serviceEndpointPlan.Change) {
+            $changes.Add($serviceEndpointPlan.Change)
         }
 
         if (
-            -not $isExistingServiceConnection -and
+            -not [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'IsExistingServiceConnection') -and
             $authType -eq 'WIF' -and
-            (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+            (
+                [bool]$serviceEndpointPlan.WillChange -or
+                (Test-SetupFederationChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration)
+            )
         ) {
             $changes.Add([pscustomobject]@{
-                    Action   = 'Create or update'
+                    Action   = 'Create'
                     Resource = 'Entra federated identity credential'
                     Target   = "$($SelectedProject.Name)/$environmentName"
-                    Details  = 'Use the issuer and subject returned by the Azure DevOps workload-identity service connection.'
+                    Details  = "Configure Entra app '$applicationName' (client ID $applicationId, tenant $tenantId) for service connection '$environmentName' and Dataverse URL '$($environment.Url)'. Azure DevOps generates the issuer and subject when the service connection is created."
                 })
         }
 
-        if ($null -eq $environmentTarget.ExistingConfiguration -and -not $environmentTarget.IsDevelopmentEnvironment) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Ensure'
+        $permissionPipelineNames = @($environmentTarget.PipelineName)
+        if ($pipelineNames -contains 'COMPARE') {
+            $permissionPipelineNames += Get-AzDoPipelineDefinitionName -RepositoryName $MainRepo.Name -PipelineName 'COMPARE'
+        }
+        $permissionPipelineNames = @($permissionPipelineNames | Select-Object -Unique)
+        $permissionPipelines = @($pipelinePlan.Definitions |
+            Where-Object { $permissionPipelineNames -contains [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name') })
+        $serviceEndpointId = [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Endpoint -PropertyName 'id')
+        $isMissingSelectedEndpoint = (
+            $serviceEndpointPlan.Change -and
+            [string](Get-OptionalObjectPropertyValue -InputObject $serviceEndpointPlan.Change -PropertyName 'Action') -eq 'Review'
+        )
+        $endpointPermissionChanges = if ($isMissingSelectedEndpoint) {
+            @()
+        }
+        else {
+            @(Get-AzDoSetupResourcePipelinePermissionChanges `
+                    -OrganizationName $OrganizationName `
+                    -SelectedProject $SelectedProject `
+                    -ResourceType 'endpoint' `
+                    -ResourceName 'service connection' `
+                    -Target "$($SelectedProject.Name)/$environmentName" `
+                    -ResourceId $serviceEndpointId `
+                    -ForceAuthorize ([bool]$serviceEndpointPlan.WillChange) `
+                    -PipelineDefinitions $permissionPipelines)
+        }
+        foreach ($permissionChange in $endpointPermissionChanges) {
+            $changes.Add($permissionChange)
+        }
+
+        if (-not $environmentTarget.IsDevelopmentEnvironment) {
+            $existingPipelineEnvironment = @(Get-AzDoEnvironmentByName `
+                    -Organization $OrganizationName `
+                    -Project $SelectedProject.Name `
+                    -EnvironmentName $environmentName | Select-Object -First 1)
+            if ($existingPipelineEnvironment.Count -eq 0) {
+                $changes.Add([pscustomobject]@{
+                    Action   = 'Create'
                     Resource = 'Azure DevOps environment'
                     Target   = "$($SelectedProject.Name)/$environmentName"
-                    Details  = "Create the environment if missing and authorize pipeline '$($environmentTarget.PipelineName)' when available."
+                    Details  = "Create the environment and authorize pipeline '$($environmentTarget.PipelineName)' when available."
                 })
+            }
+            $environmentId = ''
+            if ($existingPipelineEnvironment.Count -gt 0) {
+                $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $existingPipelineEnvironment[0] -PropertyName 'id')
+            }
+            $environmentPermissionChanges = @(Get-AzDoSetupResourcePipelinePermissionChanges `
+                    -OrganizationName $OrganizationName `
+                    -SelectedProject $SelectedProject `
+                    -ResourceType 'environment' `
+                    -ResourceName 'environment' `
+                    -Target "$($SelectedProject.Name)/$environmentName" `
+                    -ResourceId $environmentId `
+                    -ForceAuthorize ($existingPipelineEnvironment.Count -eq 0) `
+                    -PipelineDefinitions $permissionPipelines)
+            foreach ($permissionChange in $environmentPermissionChanges) {
+                $changes.Add($permissionChange)
+            }
         }
 
         $variableGroupName = "Environment-$environmentName"
-        $variableGroupDetails = 'Create the variable group if missing with the scaffold connection/environment variables and service-account UPN; existing variable values are not overwritten. Ensure an exclusive lock and authorize the relevant pipeline.'
-        if ($environmentTarget.RequireDeploymentApproval) {
-            $variableGroupDetails += ' Ensure the deployment-approver team and approval check.'
+        $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
+        if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
+            $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+        }
+        $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+        $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $runtimeSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
+        $existingVariableGroup = @(Get-AzDoVariableGroupByName -ProjectName $SelectedProject.Name -GroupName $variableGroupName -ErrorAction Stop | Select-Object -First 1)
+        if ($existingVariableGroup.Count -eq 0) {
+            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN'))
+            $seedValuesDisplay = ($seedVariables.Keys | Sort-Object | ForEach-Object {
+                    $valueDisplay = ConvertTo-Json -InputObject ([string]$seedVariables[$_]) -Compress
+                    "'$_' = $valueDisplay"
+                }) -join '; '
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Create'
+                    Resource = 'Azure DevOps variable group'
+                    Target   = "$($SelectedProject.Name)/$variableGroupName"
+                    Details  = "Create variable group '$variableGroupName' with seed values: $seedValuesDisplay. Runtime variable and secret changes are listed separately."
+                })
+        }
+        foreach ($runtimeVariableName in $runtimeVariableNames) {
+            $existingVariable = if ($existingVariableGroup.Count -gt 0) {
+                Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName $runtimeVariableName
+            } else {
+                $null
+            }
+            $existingValue = Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'value'
+            $existingIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'isSecret')
+            if (
+                $null -eq $existingVariable -or
+                $existingIsSecret -or
+                -not [string]::Equals([string]$existingValue, [string]$runtimeValueWriteSet.Variables[$runtimeVariableName], [System.StringComparison]::Ordinal)
+            ) {
+                $valueDisplay = ConvertTo-Json -InputObject ([string]$runtimeValueWriteSet.Variables[$runtimeVariableName]) -Compress
+                $changes.Add([pscustomobject]@{
+                        Action   = if ($null -eq $existingVariable) { 'Create' } else { 'Update' }
+                        Resource = 'Azure DevOps variable group variable'
+                        Target   = "$($SelectedProject.Name)/$variableGroupName"
+                        Details  = "Set runtime variable '$runtimeVariableName' to $valueDisplay for Dataverse URL '$($environment.Url)'."
+                    })
+            }
+        }
+
+        foreach ($runtimeVariableName in $runtimeSecretNames) {
+            $existingVariable = if ($existingVariableGroup.Count -gt 0) {
+                Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName $runtimeVariableName
+            } else {
+                $null
+            }
+            $changes.Add([pscustomobject]@{
+                    Action   = if ($null -eq $existingVariable) { 'Create' } else { 'Update' }
+                    Resource = 'Azure DevOps variable group secret'
+                    Target   = "$($SelectedProject.Name)/$variableGroupName"
+                    Details  = "Set runtime secret '$runtimeVariableName'; its value is hidden and cannot be compared with the existing value."
+                })
+        }
+
+        foreach ($runtimeVariableName in $runtimeDeleteNames) {
+            $existingVariable = if ($existingVariableGroup.Count -gt 0) {
+                Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName $runtimeVariableName
+            } else {
+                $null
+            }
+            if ($null -ne $existingVariable) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Remove'
+                        Resource = if ([bool](Get-OptionalObjectPropertyValue -InputObject $existingVariable -PropertyName 'isSecret')) { 'Azure DevOps variable group secret' } else { 'Azure DevOps variable group variable' }
+                        Target   = "$($SelectedProject.Name)/$variableGroupName"
+                        Details  = "Remove obsolete runtime value '$runtimeVariableName'."
+                    })
+            }
+        }
+
+        if ($existingVariableGroup.Count -gt 0) {
+            $groupId = [string](Get-OptionalObjectPropertyValue -InputObject $existingVariableGroup[0] -PropertyName 'id')
+            $existingChecks = @(Get-AzDoVariableGroupChecks `
+                    -Organization $OrganizationName `
+                    -Project $SelectedProject.Name `
+                    -VariableGroupId $groupId)
         }
         else {
-            $variableGroupDetails += ' Existing approval checks are retained; do not add a new deployment-approval check.'
+            $existingChecks = @()
         }
-        $changes.Add([pscustomobject]@{
-                Action   = 'Ensure'
-                Resource = 'Azure DevOps variable group and checks'
-                Target   = "$($SelectedProject.Name)/$variableGroupName"
-                Details  = $variableGroupDetails
-            })
-        if (Test-SetupDataversePrincipalsChanged -Configuration $environment -ExistingConfiguration $environmentTarget.ExistingConfiguration) {
+        $hasExclusiveLock = @($existingChecks | Where-Object { $_.type.name -eq 'ExclusiveLock' }).Count -gt 0
+        if (-not $hasExclusiveLock) {
             $changes.Add([pscustomobject]@{
-                    Action   = 'Ensure'
-                    Resource = 'Dataverse application and service-account users'
-                    Target   = $environmentName
-                    Details  = 'Ensure both configured users have the System Administrator role.'
+                    Action   = 'Create'
+                    Resource = 'Azure DevOps ExclusiveLock check'
+                    Target   = "$($SelectedProject.Name)/$variableGroupName"
+                    Details  = 'Add an ExclusiveLock check to serialize use of the environment variable group.'
                 })
+        }
+        $hasApproval = @($existingChecks | Where-Object { $_.type.name -eq 'Approval' }).Count -gt 0
+        if ($environmentTarget.RequireDeploymentApproval -and -not $hasApproval) {
+            $changes.Add([pscustomobject]@{
+                    Action   = 'Create'
+                    Resource = 'Azure DevOps approval check'
+                    Target   = "$($SelectedProject.Name)/$variableGroupName"
+                    Details  = "Create the deployment-approver team if missing, add the signed-in user, and add an Approval check for pipeline '$($environmentTarget.PipelineName)'."
+                })
+        }
+        $variableGroupId = if ($existingVariableGroup.Count -gt 0) {
+            [string](Get-OptionalObjectPropertyValue -InputObject $existingVariableGroup[0] -PropertyName 'id')
+        }
+        else {
+            ''
+        }
+        $variableGroupPermissionChanges = @(Get-AzDoSetupResourcePipelinePermissionChanges `
+                -OrganizationName $OrganizationName `
+                -SelectedProject $SelectedProject `
+                -ResourceType 'variablegroup' `
+                -ResourceName 'variable group' `
+                -Target "$($SelectedProject.Name)/$variableGroupName" `
+                -ResourceId $variableGroupId `
+                -ForceAuthorize ($existingVariableGroup.Count -eq 0) `
+                -PipelineDefinitions $permissionPipelines)
+        foreach ($permissionChange in $variableGroupPermissionChanges) {
+            $changes.Add($permissionChange)
+        }
+        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl ([string]$environment.Url) `
+                -EnvironmentName $environmentName `
+                -ApplicationId $applicationId `
+                -ServiceAccountUPN $serviceAccountUPN `
+                -TenantId $tenantId)
+        foreach ($principalChange in $principalChanges) {
+            $changes.Add($principalChange)
         }
     }
 
@@ -873,6 +1438,7 @@ function Invoke-AzDoSetupPostApply {
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $exportPipeline `
                         -DeployPipeline $deployPipeline `
+                        -AnalysisPipeline $analysisPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements
                 } | Out-Null
         }

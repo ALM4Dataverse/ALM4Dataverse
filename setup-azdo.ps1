@@ -1321,6 +1321,9 @@ catch {
 # with branch choices intact. Earlier branch publications are not rolled back.
 $providerOptions = [ordered]@{
     azDOUseAlm4DataverseExtension = [bool]$script:useAlm4DataverseExtension
+    InstalledExtensionsDuringSetup = @(
+        Get-OptionalObjectPropertyValue -InputObject $script:initialization -PropertyName 'InstalledExtensionsDuringSetup'
+    )
     runner = Get-SetupRunnerConfiguration -Configuration $existingConfiguration
 }
 try {
@@ -1366,8 +1369,18 @@ catch {
         (Test-IsSetupWizardBackException -Exception $_.Exception)
     ) {
         Write-Host 'Azure DevOps setup exited before applying changes.' -ForegroundColor Yellow
+        $actionOutcomeReport = Get-SetupReviewOutcomeReport
         if ($webMode) {
-            Show-SetupWebStopScreen -Title 'Azure DevOps setup stopped' -Message 'Setup exited before applying changes. The repository was not published.'
+            Show-SetupWebStopScreen `
+                -Title 'Azure DevOps setup stopped' `
+                -Message 'Setup exited before applying changes. Changes completed during setup are not rolled back.' `
+                -ActionOutcomes @($actionOutcomeReport.Items) `
+                -OutcomeMessage $actionOutcomeReport.Message
+        }
+        else {
+            Show-SetupActionOutcomeSummary `
+                -ActionOutcomes @($actionOutcomeReport.Items) `
+                -OutcomeMessage $actionOutcomeReport.Message
         }
         if ($mainRepoWorkingRoot -and (Test-Path -LiteralPath $mainRepoWorkingRoot)) {
             try { Remove-Item -LiteralPath $mainRepoWorkingRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the main repository clone; continuing cleanup.' }
@@ -1379,6 +1392,10 @@ catch {
         Close-SetupWebHost
         return
     }
+    $actionOutcomeReport = Get-SetupReviewOutcomeReport
+    Show-SetupActionOutcomeSummary `
+        -ActionOutcomes @($actionOutcomeReport.Items) `
+        -OutcomeMessage $actionOutcomeReport.Message
     throw
 }
 finally {
@@ -1413,6 +1430,7 @@ if ($PreviewOnly) {
     return
 }
 
+$actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'Azure DevOps setup completed successfully!' `
     -AccessLabel 'Open your Azure DevOps project' `
@@ -1428,6 +1446,8 @@ Show-SetupCompletionScreen `
         'BUILD validation environments' = $(if ($enabledBuildBranchStates.Count -gt 0) { @($enabledBuildBranchStates | ForEach-Object { "$($_.BranchName): $($_.BuildValidationEnvironmentName)" }) -join '; ' } else { '<none>' })
         'Configured environments' = [string]$allConfiguredEnvironments.Count
     }) `
+    -ActionOutcomes @($actionOutcomeReport.Items) `
+    -OutcomeMessage $actionOutcomeReport.Message `
     -NextStepLinks @(
         $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
             @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }

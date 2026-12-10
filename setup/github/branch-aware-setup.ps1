@@ -1,7 +1,7 @@
 function Invoke-GitHubBranchAwareSetup {
     <#
     .SYNOPSIS
-        Runs guided branch configuration with an optional preview and repository publication.
+        Runs guided branch configuration with mandatory preview and repository publication.
     .PARAMETER PostApplyAction
         Runs provider-specific settings after repository publication. Failures return
         to the guided menu so the user can retry with the current selections.
@@ -20,8 +20,10 @@ function Invoke-GitHubBranchAwareSetup {
     .DESCRIPTION
         ExistingSetupState seeds editable branch records; callbacks share wizardState
         so revisiting steps retains choices. Configuration and workflow previews use
-        temporary copies. Preview is optional, available after all setup steps are
-        complete, and does not gate Apply. Apply publishes configured branches, then
+        temporary copies. Preview is available after all setup steps are complete and
+        must succeed before Apply. Apply requires explicit confirmation of the reviewed
+        repository, tenant, affected environments, files and provider operations. Apply
+        publishes configured branches, then
         runs the optional provider-setup callback before returning per-branch BUILD
         settings. In interactive setup, incomplete GitHub deployment environments keep
         the branch step incomplete until their required details are configured.
@@ -178,6 +180,11 @@ function Invoke-GitHubBranchAwareSetup {
             ComponentCandidates = @()
             ComponentMappingsChanged = $false
             PublishPlan = $null
+            PreviewFileChanges = @()
+            PreviewResourceChanges = @()
+            PreviewEnvironments = @()
+            PreviewPublicationTarget = $null
+            PullRequestCreationPolicyUpdatedDuringSetup = $false
         }
         $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
         if ($existingConfiguration.Contains('sharepointpnp')) {
@@ -1450,22 +1457,22 @@ function Invoke-GitHubBranchAwareSetup {
                             Where-Object { $_.Severity -eq 'Error' })
                     if ($runtimeDependencyErrors.Count -gt 0) {
                         Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
-                        return
+                        return $false
                     }
                     $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
                     if ($moduleErrors.Count -gt 0) {
                         Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
-                        return
+                        return $false
                     }
                     $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
                     if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
                         Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
-                        return
+                        return $false
                     }
                     $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
                     if ($tuningErrors.Count -gt 0) {
                         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
-                        return
+                        return $false
                     }
 
                     Show-SetupConfigurationOwnershipForPath `
@@ -1512,10 +1519,21 @@ function Invoke-GitHubBranchAwareSetup {
                                 -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
                                 -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix']) `
                                 -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
+                                -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
+                                -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements') `
+                                -IsNewRepository:$IsNewRepository `
                                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
-                        'Changes already applied during setup are marked; the remaining rows are deferred until Apply.'
+                        'The list shows only changes that remain to be made.'
                     }
+
+                    $wizardState.PreviewFileChanges = @($artifactPreview.FileChanges)
+                    $wizardState.PreviewResourceChanges = @($resourceChanges)
+                    $wizardState.PreviewEnvironments = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
+                    $wizardState.PreviewPublicationTarget = Get-SetupReviewPublicationTarget `
+                        -RepositoryName $RepoFullName `
+                        -RepositoryUrl "https://github.com/$RepoFullName" `
+                        -PublishPlan $wizardState.PublishPlan
 
                     $summaryAction = {
                         Write-Section -Message 'Review setup changes'
@@ -1573,21 +1591,7 @@ function Invoke-GitHubBranchAwareSetup {
                         Show-BranchEnvironmentMappingTable -BranchMappings $branchMappingsForReview
                         Write-Host ''
                         foreach ($branchState in @($wizardState.BranchStates)) {
-                            $publishPlan = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PublishPlan'
-                            $publishSummary = if ($publishPlan -and $publishPlan.Mode -eq 'PullRequest') {
-                                "Pull request into $($publishPlan.TargetBranch) from $($publishPlan.BranchName)"
-                            }
-                            elseif ($publishPlan) {
-                                "Direct commit to $($publishPlan.BranchName)"
-                            }
-                            elseif ($PreviewOnly) {
-                                '<not selected in preview-only mode>'
-                            }
-                            else {
-                                '<not configured>'
-                            }
                             Show-KeyValueSummaryTable -Heading "Branch '$($branchState.BranchName)'" -Values ([ordered]@{
-                                'Publish mode'             = $publishSummary
                                 'DEV environment'          = $(if ($branchState.DevEnvironmentConfiguration) { $branchState.DevEnvironmentConfiguration.ShortName } else { '<none>' })
                                 'Deployment environments'  = [string]@($branchState.DeploymentEnvironments).Count
                                 'BUILD validation'         = $(if ($branchState.BuildValidationEnabled) { [string]$branchState.BuildValidationEnvironmentName } else { 'Disabled' })
@@ -1610,9 +1614,11 @@ function Invoke-GitHubBranchAwareSetup {
                         -FileChanges @($artifactPreview.FileChanges) `
                         -ResourceChanges $resourceChanges `
                         -ResourceChangeNote $resourceChangeNote `
+                        -PublicationTarget $wizardState.PreviewPublicationTarget `
                         -SummaryAction $summaryAction `
                         -PreviewOnly:$PreviewOnly `
                         -SkipReview:$SkipChangeReview
+                    return $true
                 }
             }
         )
@@ -1655,7 +1661,9 @@ function Invoke-GitHubBranchAwareSetup {
 
                 if ($wizardState.PublishPlan.Mode -eq 'PullRequest') {
                     $repoParts = $RepoFullName.Split('/', 2)
-                    Initialize-GitHubPullRequestCreationPolicy -Owner $repoParts[0] -Repo $repoParts[1]
+                    $wizardState.PullRequestCreationPolicyUpdatedDuringSetup = Initialize-GitHubPullRequestCreationPolicy `
+                        -Owner $repoParts[0] `
+                        -Repo $repoParts[1]
                 }
             }
         }
@@ -1667,7 +1675,9 @@ function Invoke-GitHubBranchAwareSetup {
         }
 
         if ($PreviewOnly) {
-            & $previewStep.Action
+            if (-not (& $previewStep.Action)) {
+                throw 'The preview did not complete successfully.'
+            }
             Write-Host 'Preview-only complete; no changes were published.' -ForegroundColor Cyan
             return [pscustomobject]@{
                 BranchStates            = @($wizardState.BranchStates)
@@ -1717,6 +1727,18 @@ function Invoke-GitHubBranchAwareSetup {
             -Steps $setupSteps `
             -PreviewAction $previewStep.Action `
             -PreviewActionName $previewStep.Name `
+            -RequirePreview `
+            -ConfirmApplyAction {
+                $confirmation = Confirm-SetupApplyPlan `
+                    -ProviderName 'GitHub Actions' `
+                    -TargetName $RepoFullName `
+                    -TenantId $TenantId `
+                    -EnvironmentConfigurations @($wizardState.PreviewEnvironments) `
+                    -FileChanges @($wizardState.PreviewFileChanges) `
+                    -ResourceChanges @($wizardState.PreviewResourceChanges) `
+                    -PublicationTarget $wizardState.PreviewPublicationTarget
+                return [bool]$confirmation.Confirmed
+            } `
             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $ALM4DataverseRef `
             -PreApplyAction $PreApplyAction `

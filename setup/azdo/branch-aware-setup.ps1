@@ -1,7 +1,7 @@
 function Invoke-AzDoBranchAwareSetup {
     <#
     .SYNOPSIS
-    Runs guided branch configuration with an optional preview and repository publication.
+    Runs guided branch configuration with mandatory preview and repository publication.
     .PARAMETER PostApplyAction
     Runs provider-specific pipeline and environment setup after repository publication.
     Failures return to the guided menu with selections retained.
@@ -22,10 +22,11 @@ function Invoke-AzDoBranchAwareSetup {
     Branch callbacks take allMappings then mappingToEdit positionally. Completed
     branch editing suppresses the separate DEV/deployment steps. Only DEV-configured
     branches can supply solution discovery; otherwise SolutionData stays null so
-    publication preserves existing solution lists. Preview is optional, available
-    after all setup steps are complete, and does not gate Apply. ApplyConfig limits
-    the menu to publication planning and preview, using committed config. Publication
-    is not transactional.
+    publication preserves existing solution lists. Preview is available after all
+    setup steps are complete and must succeed before Apply. Apply requires explicit
+    confirmation of the reviewed repository, tenant, affected environments, files and
+    provider operations. ApplyConfig limits the menu to publication planning and
+    preview, using committed config. Publication is not transactional.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'allMappings', Justification = 'Required first positional argument in the nested branch-editor callback contracts.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'environmentNameToEdit', Justification = 'Focused editor target retained in the nested branch-editor callback contracts.')]
@@ -68,6 +69,15 @@ function Invoke-AzDoBranchAwareSetup {
             Ref = $SharedRepositoryRef
             CopyRoot = $CopyRoot
         }
+    }
+    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Name'))) {
+        $SharedRepositoryState['Name'] = $SharedRepositoryName
+    }
+    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Ref'))) {
+        $SharedRepositoryState['Ref'] = $SharedRepositoryRef
+    }
+    if ([string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'CopyRoot'))) {
+        $SharedRepositoryState['CopyRoot'] = $CopyRoot
     }
 
     $credentialsCache = @()
@@ -160,6 +170,10 @@ function Invoke-AzDoBranchAwareSetup {
         ComponentCandidates = @()
         ComponentMappingsChanged = $false
         PublishPlan = $null
+        PreviewFileChanges = @()
+        PreviewResourceChanges = @()
+        PreviewEnvironments = @()
+        PreviewPublicationTarget = $null
     }
     $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
     if ($existingConfiguration.Contains('sharepointpnp')) {
@@ -1155,22 +1169,22 @@ function Invoke-AzDoBranchAwareSetup {
                         Where-Object { $_.Severity -eq 'Error' })
                 if ($runtimeDependencyErrors.Count -gt 0) {
                     Write-Host "Fix the Advanced runtime dependencies before previewing: $($runtimeDependencyErrors[0].Message)" -ForegroundColor Yellow
-                    return
+                    return $false
                 }
                 $moduleErrors = @(Get-SetupModuleConfigurationIssue -Configuration $wizardState.Modules | Where-Object Severity -eq 'Error')
                 if ($moduleErrors.Count -gt 0) {
                     Write-Host "Fix the Bicep and Terraform modules before previewing: $($moduleErrors[0].Message)" -ForegroundColor Yellow
-                    return
+                    return $false
                 }
                 $dataJobSettingError = Get-SetupDataJobSettingError -Settings $wizardState.DataJobSettings
                 if (-not [string]::IsNullOrWhiteSpace($dataJobSettingError)) {
                     Write-Host "Fix the data scheduling setting before previewing: $dataJobSettingError" -ForegroundColor Yellow
-                    return
+                    return $false
                 }
                 $tuningErrors = @(Get-SetupBuildExportTuningIssue -Settings $wizardState.BuildExportTuning | Where-Object { $_.Severity -eq 'Error' })
                 if ($tuningErrors.Count -gt 0) {
                     Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
-                    return
+                    return $false
                 }
 
                 Show-SetupConfigurationOwnershipForPath `
@@ -1204,18 +1218,27 @@ function Invoke-AzDoBranchAwareSetup {
                     'ApplyConfig only modifies repository files; it does not provision Azure DevOps, Entra ID, or Dataverse resources.'
                 }
                 else {
-                    $pipelineConfigurationChanged = @(
-                        $artifactPreview.FileChanges | Where-Object { [string]$_.Path -match '^pipelines/' }
-                    ).Count -gt 0
                     $resourceChanges = @(Get-AzDoSetupResourceChange `
                             -BranchStates @($wizardState.BranchStates) `
+                            -OrganizationName $OrganizationName `
                             -SelectedProject $SelectedProject `
                             -MainRepo $MainRepo `
                             -SharedRepositoryName $SharedRepositoryState.Name `
                             -SharedRepositoryState $SharedRepositoryState `
-                            -PipelineConfigurationChanged:$pipelineConfigurationChanged)
-                    'Changes already applied during setup are marked; the remaining rows are deferred until Apply.'
+                            -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
+                            -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'RuntimeValueRequirements') `
+                            -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
+                    'The list shows only changes that remain to be made.'
                 }
+
+                $wizardState.PreviewFileChanges = @($artifactPreview.FileChanges)
+                $wizardState.PreviewResourceChanges = @($resourceChanges)
+                $wizardState.PreviewEnvironments = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))
+                $wizardState.PreviewPublicationTarget = Get-SetupReviewPublicationTarget `
+                    -RepositoryName "$OrganizationName/$($SelectedProject.Name)/$($MainRepo.Name)" `
+                    -RepositoryUrl "https://dev.azure.com/$([Uri]::EscapeDataString($OrganizationName))/$([Uri]::EscapeDataString($SelectedProject.Name))/_git/$([Uri]::EscapeDataString($MainRepo.Name))" `
+                    -ProjectUrl "https://dev.azure.com/$([Uri]::EscapeDataString($OrganizationName))/$([Uri]::EscapeDataString($SelectedProject.Name))" `
+                    -PublishPlan $wizardState.PublishPlan
 
                 $summaryAction = {
                     Write-Section -Message 'Review Dataverse environment configuration'
@@ -1272,21 +1295,7 @@ function Invoke-AzDoBranchAwareSetup {
                         }
                     })
                     foreach ($branchState in @($wizardState.BranchStates)) {
-                        $publishPlan = Get-OptionalObjectPropertyValue -InputObject $wizardState -PropertyName 'PublishPlan'
-                        if ($null -eq $publishPlan) {
-                            $publishPlan = Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'PublishPlan'
-                        }
-                        $publishSummary = if ($publishPlan) {
-                            Get-SetupSinglePublishPlanSummary -PublishPlan $publishPlan
-                        }
-                        elseif ($PreviewOnly) {
-                            '<not selected in preview-only mode>'
-                        }
-                        else {
-                            'Not configured'
-                        }
                         Show-KeyValueSummaryTable -Heading "Branch '$($branchState.BranchName)'" -Values ([ordered]@{
-                            'Publish mode'             = $publishSummary
                             'DEV environment'          = $(if ($branchState.DevEnvironmentConfiguration) { $branchState.DevEnvironmentConfiguration.ShortName } else { '<none>' })
                             'BUILD validation'         = $(if ($branchState.BuildValidationEnabled) { [string]$branchState.BuildValidationEnvironmentName } else { 'Disabled' })
                             'BUILD validation baseline' = $(if ([string]::IsNullOrWhiteSpace([string]$branchState.BuildValidationBaselineRelease)) { '<none>' } else { [string]$branchState.BuildValidationBaselineRelease })
@@ -1306,9 +1315,11 @@ function Invoke-AzDoBranchAwareSetup {
                     -FileChanges @($artifactPreview.FileChanges) `
                     -ResourceChanges $resourceChanges `
                     -ResourceChangeNote $resourceChangeNote `
+                    -PublicationTarget $wizardState.PreviewPublicationTarget `
                     -SummaryAction $summaryAction `
                     -PreviewOnly:$PreviewOnly `
                     -SkipReview:$SkipChangeReview
+                return $true
             }
         }
     )
@@ -1358,7 +1369,10 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     if ($PreviewOnly) {
-        & $previewStep.Action
+        $previewResult = & $previewStep.Action
+        if ($previewResult -is [bool] -and -not $previewResult) {
+            throw 'The preview did not complete successfully.'
+        }
         Write-Host 'Preview-only complete; no changes were published.' -ForegroundColor Cyan
         return [pscustomobject]@{
             BranchStates            = @($wizardState.BranchStates)
@@ -1409,6 +1423,18 @@ function Invoke-AzDoBranchAwareSetup {
         -Steps $setupSteps `
         -PreviewAction $previewStep.Action `
         -PreviewActionName $previewStep.Name `
+        -RequirePreview `
+        -ConfirmApplyAction {
+            $confirmation = Confirm-SetupApplyPlan `
+                -ProviderName 'Azure DevOps' `
+                -TargetName "$OrganizationName/$($SelectedProject.Name)/$($MainRepo.Name)" `
+                -TenantId $TenantId `
+                -EnvironmentConfigurations @($wizardState.PreviewEnvironments) `
+                -FileChanges @($wizardState.PreviewFileChanges) `
+                -ResourceChanges @($wizardState.PreviewResourceChanges) `
+                -PublicationTarget $wizardState.PreviewPublicationTarget
+            return [bool]$confirmation.Confirmed
+        } `
         -HelpDocRelativePath 'docs/setup/automated-setup.md' `
         -HelpRef $ALM4DataverseRef `
         -PreApplyAction $PreApplyAction `

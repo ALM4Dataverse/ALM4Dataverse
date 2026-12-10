@@ -148,8 +148,16 @@
             @{ Action = 'Wait'; Text = 'How should the Azure DevOps changes for branch' }
             @{ Action = 'Select'; Text = "Commit directly to 'develop'" }
             @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+            @{ Action = 'Select'; Text = 'Preview changes' }
+            @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Capture'; Label = 'preview-changes' }
+            @{ Action = 'Select'; Text = 'Done reviewing' }
+            @{ Action = 'Wait'; Text = 'Azure DevOps ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
             @{ Action = 'Capture'; Label = 'ready-to-apply' }
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'Ready to open'; TimeoutSeconds = 1200 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -304,7 +312,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings' }
             @{ Action = 'Select'; Text = 'GitHub OIDC subject format' }
             @{ Action = 'Wait'; Text = 'GitHub OIDC subject format for' }
@@ -320,9 +328,17 @@
             @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
             @{ Action = 'Select'; Text = "Commit directly to 'develop'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+            @{ Action = 'Select'; Text = 'Preview changes' }
+            @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Capture'; Label = 'preview-changes' }
+            @{ Action = 'Select'; Text = 'Done reviewing' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
             @{ Action = 'Capture'; Label = 'ready-to-apply' }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -348,6 +364,7 @@
             @{ Action = 'Wait'; Text = 'Select the repository to set up ALM4Dataverse in'; TimeoutSeconds = 300 }
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
@@ -498,7 +515,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Back to setup' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
@@ -510,6 +527,9 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -534,62 +554,47 @@
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
-            @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; Keys = '{DOWN}{DOWN}{ENTER}'; TimeoutSeconds = 180 }
+            @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; Keys = '{DOWN}{DOWN}{ENTER}'; TimeoutSeconds = 30 }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
+            @{ Action = 'Select'; Text = 'Configure GitHub deployment strategy' }
+            @{ Action = 'Wait'; Text = 'GitHub deployment strategy'; TimeoutSeconds = 60 }
+            @{ Action = 'Select'; Text = 'Done' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            # Complete publication planning before branch edits, which invalidate later steps.
             @{ Action = 'Select'; Text = 'Choose publication method' }
             @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
             @{ Action = 'Select'; Text = "Commit directly to 'main'" }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+
+            # Revisit each saved target: an environment can have complete values but
+            # still need its provider-configuration state confirmed before preview.
+            @{ Action = 'Select'; Text = 'DEV:' }
+            @{ Action = 'Wait'; Text = "Configure DEV environment for branch 'main'"; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done - Ready' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'BUILD validation:' }
+            @{ Action = 'Wait'; Text = "Configure BUILD validation for branch 'main'"; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done - Ready' }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Deployment:' }
+            @{ Action = 'Wait'; Text = 'Configure deployment environment'; TimeoutSeconds = 120 }
+            @{ Action = 'Select'; Text = 'Done - Ready' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Include '; Keys = '{ENTER}'; TimeoutSeconds = 15 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
             @{ Action = 'Select'; Text = 'Choose branches and environments' }
             @{ Action = 'Wait'; Text = 'Configure deployment branch mappings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Configure environment settings' }
-            @{ Action = 'Wait'; Text = 'Manage organization and Power Platform settings'; TimeoutSeconds = 120 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Configure solutions' }
-            @{ Action = 'Wait'; Text = 'Select your DEV environment'; TimeoutSeconds = 60 }
-            @{ Action = 'Sleep'; Milliseconds = 2000 }
-            @{ Action = 'Select'; Text = 'Use existing environment: {{dataverse.dev.name}}' }
-            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 120 }
-            @{ Action = 'Sleep'; Milliseconds = 1000 }
-            @{ Action = 'Select'; Text = '{{solutionName}}' }
-            @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 30 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Configure Solution Checker' }
-            @{ Action = 'Wait'; Text = 'Fail threshold:'; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Configure plug-ins, Code Apps and web resources' }
-            @{ Action = 'Wait'; Text = 'Add a custom plug-in or web resource mapping'; TimeoutSeconds = 180 }
-            @{ Action = 'Sleep'; Milliseconds = 1000 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Configure data' }
-            @{ Action = 'Wait'; Text = 'Configure configuration data'; TimeoutSeconds = 180 }
-            @{ Action = 'Sleep'; Milliseconds = 1000 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Configure assets and hooks' }
-            @{ Action = 'Wait'; Text = 'Configure deployment assets and hooks'; TimeoutSeconds = 120 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
-
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
             @{ Action = 'Capture'; Label = 'advanced-menu' }
 
@@ -651,10 +656,20 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
             @{ Action = 'Select'; Text = 'Preview changes' }
-            @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
+            @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 180 }
             @{ Action = 'Sleep'; Milliseconds = 2000 }
             @{ Action = 'Capture'; Label = 'preview-changes' }
-            @{ Action = 'Select'; Text = 'alm-config.psd1' }
+            @{ Action = 'Assert'; Text = 'Preview setup changes (7 actions)' }
+            @{ Action = 'Assert'; Text = 'GitHub repository: rnwood/ALM4DataverseTest4' }
+            @{ Action = 'Assert'; Text = 'Branch: main (commit to branch)' }
+            @{ Action = 'Assert'; Text = 'APPLY-CONFIG.yml' }
+            @{ Action = 'Assert'; Text = 'BUILD.yml' }
+            @{ Action = 'Assert'; Text = 'COMPARE.yml' }
+            @{ Action = 'Assert'; Text = 'DEPLOY-main.yml' }
+            @{ Action = 'Assert'; Text = 'EXPORT.yml' }
+            @{ Action = 'Assert'; Text = 'IMPORT.yml' }
+            @{ Action = 'Assert'; Text = 'alm-config.psd1' }
+            @{ Action = 'Select'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}} > Branch: main (commit to branch) > Update alm-config.psd1' }
             # Building the side-by-side rows takes longer than a fixed sleep, so wait
             # for the diff heading before capturing it.
             @{ Action = 'Wait'; Text = 'Repository file changes'; TimeoutSeconds = 120 }
@@ -665,6 +680,9 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -687,6 +705,7 @@
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
             @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; Keys = '{DOWN}{DOWN}{ENTER}'; TimeoutSeconds = 180 }
@@ -708,15 +727,7 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
             @{ Action = 'Select'; Text = 'Configure solutions' }
-            @{ Action = 'Wait'; Text = 'Select your DEV environment'; TimeoutSeconds = 60 }
-            @{ Action = 'Sleep'; Milliseconds = 2000 }
-            @{ Action = 'Select'; Text = 'Use existing environment: {{dataverse.dev.name}}' }
-            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 120 }
-            @{ Action = 'Sleep'; Milliseconds = 1000 }
-            @{ Action = 'Select'; Text = '{{solutionName}}' }
-            @{ Action = 'Wait'; Text = "Manage solution '{{solutionName}}'"; TimeoutSeconds = 60 }
-            @{ Action = 'Select'; Text = 'Done' }
-            @{ Action = 'Wait'; Text = 'Add a solution'; TimeoutSeconds = 30 }
+            @{ Action = 'Wait'; Text = 'Configure solution order'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
@@ -742,7 +753,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
             @{ Action = 'Select'; Text = 'PAC CLI version -' }
             @{ Action = 'Wait'; Text = 'PAC CLI version (current:'; TimeoutSeconds = 60 }
@@ -785,7 +796,7 @@
             @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
             @{ Action = 'Sleep'; Milliseconds = 2000 }
             @{ Action = 'Capture'; Label = 'preview-changes' }
-            @{ Action = 'Select'; Text = 'alm-config.psd1' }
+            @{ Action = 'Select'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}} > Branch: main (commit to branch) > Update alm-config.psd1' }
             # Building the side-by-side rows takes longer than a fixed sleep, so wait
             # for the diff heading before capturing it.
             @{ Action = 'Wait'; Text = 'Repository file changes'; TimeoutSeconds = 120 }
@@ -796,6 +807,9 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -818,6 +832,7 @@
             @{ Action = 'Sleep'; Milliseconds = 1500 }
             @{ Action = 'Select'; Text = 'Use existing repository: {{github.owner}}/{{github.applicationRepository}}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Define shared repository update strategy' }
             @{ Action = 'AnswerIfPresent'; Text = 'Choose how to update shared workflow repository'; Keys = '{DOWN}{DOWN}{ENTER}'; TimeoutSeconds = 180 }
@@ -833,7 +848,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
             @{ Action = 'Capture'; Label = 'advanced-menu' }
 
@@ -896,7 +911,7 @@
             @{ Action = 'Select'; Text = 'Preview changes' }
             @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
             @{ Action = 'Capture'; Label = 'preview-changes' }
-            @{ Action = 'Select'; Text = 'alm-config.psd1' }
+            @{ Action = 'Select'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}} > Branch: main (commit to branch) > Update alm-config.psd1' }
             @{ Action = 'Wait'; Text = 'Repository file changes'; TimeoutSeconds = 120 }
             @{ Action = 'Capture'; Label = 'config-diff' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
@@ -905,6 +920,9 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )
@@ -942,7 +960,7 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            @{ Action = 'Select'; Text = 'Advanced' }
+            @{ Action = 'Select'; Text = 'Advanced - GitHub OIDC subjects' }
             @{ Action = 'Wait'; Text = 'Advanced GitHub settings'; TimeoutSeconds = 120 }
 
             @{ Action = 'Select'; Text = 'Version base and branch overrides -' }
@@ -995,7 +1013,7 @@
 
             @{ Action = 'Select'; Text = 'Preview changes' }
             @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 1200 }
-            @{ Action = 'Select'; Text = 'alm-config.psd1' }
+            @{ Action = 'Select'; Text = 'GitHub repository: {{github.owner}}/{{github.applicationRepository}} > Branch: main (commit to branch) > Update alm-config.psd1' }
             @{ Action = 'Wait'; Text = 'Repository file changes'; TimeoutSeconds = 120 }
             @{ Action = 'Capture'; Label = 'config-diff' }
             @{ Action = 'Keys'; Keys = '{ENTER}' }
@@ -1004,6 +1022,9 @@
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Apply changes' }
+            @{ Action = 'AnswerIfPresent'; Text = 'Warnings to review before applying'; Keys = '{DOWN}{ENTER}'; TimeoutSeconds = 5 }
+            @{ Action = 'Wait'; Text = 'Apply these '; TimeoutSeconds = 120 }
+            @{ Action = 'Keys'; Keys = 'y{ENTER}' }
             @{ Action = 'Wait'; Text = 'GitHub Actions setup completed successfully'; TimeoutSeconds = 1800 }
             @{ Action = 'Capture'; Label = 'setup-complete' }
         )

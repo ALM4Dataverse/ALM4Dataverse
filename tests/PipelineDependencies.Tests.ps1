@@ -28,8 +28,12 @@ public static class AlmDependencyImportCapture
             [Parameter(Mandatory)][string]$Target
         )
 
-        $itemType = if ($IsWindows) { 'HardLink' } else { 'SymbolicLink' }
-        New-Item -ItemType $itemType -Path $Path -Target $Target | Out-Null
+        if ($IsWindows) {
+            Copy-Item -LiteralPath $Target -Destination $Path
+            return
+        }
+
+        New-Item -ItemType SymbolicLink -Path $Path -Target $Target | Out-Null
     }
     function Get-TestNodeRuntime {
         $nodeCommand = Get-Command node -ErrorAction Stop

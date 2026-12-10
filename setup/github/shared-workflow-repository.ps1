@@ -182,8 +182,21 @@ function Select-GitHubSharedWorkflowRepositoryState {
         $selectedReference = [string]$RepositoryState.Reference
     }
 
+    if ($selectedRepository -ine $previousRepository) {
+        foreach ($stateKey in @(
+                'BackupBranchCreatedDuringSetup',
+                'BackupBranchName',
+                'BackupSourceBranch',
+                'ActionsAccessPolicyCheckedDuringSetup',
+                'ActionsAccessPolicyChangedDuringSetup',
+                'ActionsAccessLevel'
+            )) {
+            [void]$RepositoryState.Remove($stateKey)
+        }
+    }
     $RepositoryState.Repository = $selectedRepository
     $RepositoryState.Reference = $selectedReference
+    $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
     $RepositoryState.ValidationError = ''
     $RepositoryState.NewlyCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'NewlyCreated')
     return $RepositoryState
@@ -226,6 +239,7 @@ function Update-GitHubSharedWorkflowRepositoryState {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][switch]$CheckOnly,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
+        [Parameter()][switch]$PromptForBackup,
         [Parameter()][switch]$ContinueOnCheckError
     )
 
@@ -244,6 +258,7 @@ function Update-GitHubSharedWorkflowRepositoryState {
     }
     if ($currentRepository -ieq $UpstreamFullName) {
         $RepositoryState.Reference = $Reference
+        $RepositoryState.IsUpstreamRepository = $true
         $RepositoryState.UpdateKind = 'UpToDate'
         $RepositoryState.PendingUpdate = $false
         $RepositoryState.UpdateStatus = "Using the upstream repository directly at '$Reference'; the source repository will not be modified."
@@ -293,9 +308,11 @@ function Update-GitHubSharedWorkflowRepositoryState {
                 -UpstreamGitSource $UpstreamGitSource `
                 -Reference $Reference `
                 -CheckOnly:$CheckOnly `
-                -UpdateStrategy $UpdateStrategy
+                -UpdateStrategy $UpdateStrategy `
+                -PromptForBackup:$PromptForBackup
 
             $RepositoryState.Repository = $selectedRepository
+            $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
             $RepositoryState.UpdateKind = [string]$syncResult.UpdateKind
             $RepositoryState.PendingUpdate = [bool]$syncResult.PendingUpdate
             $RepositoryState.UpdateStatus = [string]$syncResult.UpdateStatus
@@ -303,8 +320,28 @@ function Update-GitHubSharedWorkflowRepositoryState {
             $RepositoryState.IsAhead = [bool]$syncResult.IsAhead
             $RepositoryState.MatchesCanonicalUpstreamDefault = [bool]$syncResult.MatchesCanonicalUpstreamDefault
             $RepositoryState.Changed = [bool]$syncResult.Changed
+            $RepositoryState.BackupBranchCreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchCreated')
+            $RepositoryState.BackupBranchName = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupBranchName')
+            $RepositoryState.BackupSourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $syncResult -PropertyName 'BackupSourceBranch')
             if ($CheckOnly) {
                 $RepositoryState.UpdateStrategy = if ([bool]$syncResult.PendingUpdate) { '' } else { 'None' }
+                if (-not $RepositoryState.IsUpstreamRepository) {
+                    $selectedRepositoryParts = $selectedRepository.Split('/', 2)
+                    if ($selectedRepositoryParts.Count -ne 2) {
+                        throw 'Shared workflow repository check did not return a valid owner/repository name.'
+                    }
+                    $accessPolicyState = Get-GitHubSharedWorkflowAccessPolicyState `
+                        -Owner $selectedRepositoryParts[0] `
+                        -Repo $selectedRepositoryParts[1]
+                    $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = $true
+                    $RepositoryState.ActionsAccessPolicyChangedDuringSetup = $false
+                    $RepositoryState.ActionsAccessPolicyChangeRequired = [bool]$accessPolicyState.ChangeRequired
+                    $RepositoryState.ActionsAccessLevel = [string]$accessPolicyState.DesiredAccessLevel
+                }
+                else {
+                    $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = $false
+                    $RepositoryState.ActionsAccessPolicyChangeRequired = $false
+                }
             }
         }
         catch {
@@ -321,6 +358,8 @@ function Update-GitHubSharedWorkflowRepositoryState {
             $RepositoryState.IsAhead = $false
             $RepositoryState.MatchesCanonicalUpstreamDefault = $false
             $RepositoryState.Changed = $false
+            $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = $false
+            $RepositoryState.ActionsAccessPolicyChangeRequired = $false
             return $RepositoryState
         }
     }
@@ -340,9 +379,13 @@ function Update-GitHubSharedWorkflowRepositoryState {
             throw 'Shared workflow repository update did not return a valid owner/repository name.'
         }
 
-        Invoke-WithSpectreStatus -Status "Checking Actions access policy on shared workflow repository '$($RepositoryState.Repository)'..." -ScriptBlock {
+        $accessPolicyResult = Invoke-WithSpectreStatus -Status "Checking Actions access policy on shared workflow repository '$($RepositoryState.Repository)'..." -ScriptBlock {
             Initialize-GitHubSharedWorkflowAccessPolicy -Owner $selectedRepositoryParts[0] -Repo $selectedRepositoryParts[1]
-        } | Out-Null
+        }
+        $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = [bool]$accessPolicyResult.Verified
+        $RepositoryState.ActionsAccessPolicyChangedDuringSetup = [bool]$accessPolicyResult.Changed
+        $RepositoryState.ActionsAccessLevel = [string]$accessPolicyResult.AccessLevel
+        $RepositoryState.ActionsAccessPolicyChangeRequired = $false
     }
 
     return $RepositoryState

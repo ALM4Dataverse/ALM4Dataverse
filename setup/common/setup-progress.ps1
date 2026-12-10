@@ -326,6 +326,69 @@ function Invoke-WithErrorHandling {
     }
 }
 
+function Show-SetupActionOutcomeSummary {
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
+        [Parameter()][AllowEmptyString()][string]$OutcomeMessage = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($OutcomeMessage)) {
+        Write-Host $OutcomeMessage -ForegroundColor DarkGray
+    }
+    if ($ActionOutcomes.Count -eq 0) {
+        return
+    }
+
+    Write-Host ''
+    Write-Host 'Setup action results' -ForegroundColor Cyan
+    foreach ($contextGroup in @($ActionOutcomes | Group-Object {
+                $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'GroupName')
+                if ([string]::IsNullOrWhiteSpace($contextName)) {
+                    $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Category')
+                }
+                if ([string]::IsNullOrWhiteSpace($contextName)) {
+                    $contextName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Target')
+                }
+                $contextName
+            })) {
+        Write-Host $contextGroup.Name -ForegroundColor White
+        foreach ($targetGroup in @($contextGroup.Group | Group-Object {
+                    $parentName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ParentName')
+                    if ([string]::IsNullOrWhiteSpace($parentName)) {
+                        $parentName = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Target')
+                    }
+                    $parentName
+                })) {
+            Write-Host "  $($targetGroup.Name)" -ForegroundColor DarkCyan
+            foreach ($item in $targetGroup.Group) {
+                $outcomeColor = switch ([string]$item.Outcome) {
+                    'Completed' { 'Green' }
+                    'Completed during setup' { 'Green' }
+                    'Review only' { 'DarkGray' }
+                    'Not run' { 'Yellow' }
+                    'Outcome not confirmed' { 'Red' }
+                    default { 'Yellow' }
+                }
+                $operationName = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'OperationName')
+                if ([string]::IsNullOrWhiteSpace($operationName)) {
+                    $operationName = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'Label')
+                }
+                Write-Host "    $($item.Outcome): $operationName" -ForegroundColor $outcomeColor
+                if (-not [string]::IsNullOrWhiteSpace([string]$item.Summary)) {
+                    Write-Host "      $($item.Summary)" -ForegroundColor DarkGray
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$item.Details)) {
+                    Write-Host "      $($item.Details)" -ForegroundColor DarkGray
+                }
+                foreach ($link in @($item.Links)) {
+                    Write-Host "      $($link.Label): $($link.Url)" -ForegroundColor Blue
+                }
+            }
+        }
+    }
+}
+
 function Show-SetupCompletionScreen {
     <#
     .SYNOPSIS
@@ -343,7 +406,9 @@ function Show-SetupCompletionScreen {
         [Parameter(Mandatory)][string]$AccessLabel,
         [Parameter(Mandatory)][string]$AccessUrl,
         [Parameter()][hashtable]$SummaryValues,
-        [Parameter()][array]$NextStepLinks
+        [Parameter()][array]$NextStepLinks,
+        [Parameter()][AllowEmptyCollection()][object[]]$ActionOutcomes = @(),
+        [Parameter()][AllowEmptyString()][string]$OutcomeMessage = ''
     )
 
     Initialize-SpectreConsole
@@ -356,6 +421,8 @@ function Show-SetupCompletionScreen {
         [Spectre.Console.AnsiConsole]::Write((New-SpectrePanel -Content (New-SpectreInfoGrid -Values $SummaryValues -LabelWidth 18) -Header 'Result summary' -BorderColor 'deepskyblue1' -Expand))
         [Spectre.Console.AnsiConsole]::WriteLine()
     }
+
+    Show-SetupActionOutcomeSummary -ActionOutcomes $ActionOutcomes -OutcomeMessage $OutcomeMessage
 
     $heroLines = @(
         '[grey]The guided setup has finished and the generated automation assets are ready for review.[/]',

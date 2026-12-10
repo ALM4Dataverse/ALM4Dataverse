@@ -174,6 +174,7 @@ function Select-BranchEnvironmentMapping {
         }
     }
 
+    $bootstrappedBranchStrategy = $false
     if ($IsNewRepository -and $branchMappings.Count -eq 0) {
         $prsRequired = ($PullRequestsRequired -eq $true)
         $strategyItems = if ($prsRequired) {
@@ -227,6 +228,7 @@ function Select-BranchEnvironmentMapping {
                 }
             }
         )
+        $bootstrappedBranchStrategy = $true
 
         for ($bootstrapIndex = 0; $bootstrapIndex -lt $branchMappings.Count; $bootstrapIndex++) {
             $bootstrapMapping = $branchMappings[$bootstrapIndex]
@@ -252,6 +254,13 @@ function Select-BranchEnvironmentMapping {
                 $branchMappings[$bootstrapIndex] = $bootstrapMapping
             }
         }
+    }
+
+    if (
+        $bootstrappedBranchStrategy -and
+        [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'Kind') -eq 'AddBranch'
+    ) {
+        return @($branchMappings)
     }
 
     $focusedBranchIndex = -1

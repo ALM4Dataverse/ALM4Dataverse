@@ -137,6 +137,22 @@ $script:SetupWebUiHtml = @'
       <path d="M5 2.5A1.5 1.5 0 0 1 6.5 1h4.9L16 5.6v11.9a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 5 17.5z" fill="currentColor" opacity="0.85"/>
       <path d="M11.4 1.2 16 5.8h-3.1a1.5 1.5 0 0 1-1.5-1.5z" fill="currentColor"/>
     </symbol>
+    <symbol id="icon-identity" viewBox="0 0 20 20">
+      <circle cx="10" cy="6.5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M4.5 17c0-3.1 2.4-5.5 5.5-5.5s5.5 2.4 5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-key" viewBox="0 0 20 20">
+      <circle cx="6.5" cy="10" r="3.25" fill="none" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M9.75 10h7m-2.5 0v2m-2.5-2v1.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 20 20">
+      <path d="M10 2.5 16 4.7v4.6c0 3.7-2.4 6.7-6 8.2-3.6-1.5-6-4.5-6-8.2V4.7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="m7.2 9.8 1.8 1.8 3.8-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="icon-project" viewBox="0 0 20 20">
+      <path d="M3 17.5V4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v13z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M6 6h2v2H6zm6 0h2v2h-2zM6 10h2v2H6zm6 0h2v2h-2zM9 17.5v-3h2v3" fill="currentColor"/>
+    </symbol>
     <symbol id="icon-mapping" viewBox="0 0 20 20">
       <path d="M7.2 4.1 5.8 5.5l3.2 3.2H3.5v2h5.5l-3.2 3.2 1.4 1.4 5.6-5.6zm5.6 1.4-1.4 1.4 1.4 1.4H15v4H7.5v2H17v-8h-.3z" fill="currentColor"/>
     </symbol>
@@ -670,6 +686,27 @@ h3 {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
+}
+
+.prompt-title-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.prompt-title-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+}
+
+.prompt-title-icon .icon {
+  width: 20px;
+  height: 20px;
 }
 
 .prompt-kind {
@@ -2407,6 +2444,358 @@ h3 {
   outline-offset: 1px;
 }
 
+.review-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.review-plan-notes {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--neutral-foreground-2);
+}
+
+.apply-confirmation-warnings {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+}
+
+.apply-confirmation-warnings .block-title {
+  margin-top: 0;
+}
+
+.apply-confirmation-warnings ul {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--neutral-foreground-2);
+}
+
+.review-action-list,
+.review-item-links {
+  display: grid;
+  gap: 6px;
+}
+
+.review-action-group {
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+}
+
+.review-action-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--neutral-foreground-1);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.review-group-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--neutral-foreground-2);
+}
+
+.review-group-icon .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.review-action-target-groups {
+  display: grid;
+  gap: 8px;
+  padding: 0 10px 10px;
+}
+
+.review-action-target-group {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-1);
+}
+
+.review-action-target-group > summary {
+  display: flex;
+  align-items: center;
+  padding: 2px 2px 8px;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.review-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-action:hover {
+  background: var(--neutral-background-2);
+  border-color: var(--neutral-stroke-1);
+}
+
+.review-action:focus-visible {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: 1px;
+}
+
+.review-action-main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+
+.review-action-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.review-action-icon,
+.outcome-action-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+  color: var(--neutral-foreground-2);
+}
+
+.review-action-icon .icon,
+.outcome-action-icon .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.review-action-label {
+  flex: 1;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-action-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.review-list-status {
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+  text-align: right;
+}
+
+.review-item-detail {
+  display: grid;
+  gap: 12px;
+}
+
+.review-item-detail p {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.review-item-description {
+  padding: 12px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  color: var(--neutral-foreground-2);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.outcome-groups,
+.outcome-target-groups,
+.outcome-target-group,
+.outcome-action-list {
+  display: grid;
+  gap: 8px;
+}
+
+.outcome-group {
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+}
+
+.outcome-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--neutral-foreground-1);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.outcome-target-groups {
+  padding: 0 10px 10px;
+}
+
+.outcome-group-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--neutral-foreground-2);
+}
+
+.outcome-group-icon .icon {
+  width: 17px;
+  height: 17px;
+}
+
+.outcome-target-group {
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-2);
+}
+
+.outcome-target-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--neutral-foreground-1);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  cursor: pointer;
+}
+
+.outcome-target-group {
+  margin: 0;
+  background: var(--neutral-background-1);
+}
+
+.outcome-action-list {
+  padding: 0 8px 8px;
+}
+
+.outcome-action {
+  padding: 8px 10px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-1);
+}
+
+.outcome-action > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.outcome-group > summary::before,
+.outcome-target-group > summary::before,
+.outcome-action > summary::before {
+  content: '>';
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  color: var(--neutral-foreground-3);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.outcome-group[open] > summary::before,
+.outcome-target-group[open] > summary::before,
+.outcome-action[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.outcome-action-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.outcome-action-title strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outcome-action-summary {
+  margin: 0 0 8px;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.outcome-status {
+  flex: none;
+  color: var(--neutral-foreground-2);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.outcome-status.is-complete {
+  color: var(--success-foreground);
+}
+
+.outcome-status.is-pending {
+  color: var(--warning-foreground);
+}
+
+.outcome-status.is-uncertain {
+  color: var(--danger-foreground);
+}
+
+.outcome-action-content {
+  padding: 8px 0 0 10px;
+  color: var(--neutral-foreground-2);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.outcome-action-content p {
+  margin: 5px 0;
+}
+
 .status-dot {
   flex: none;
   width: 8px;
@@ -3501,6 +3890,12 @@ $script:SetupWebUiJavaScript = @'
     return '<svg class="icon' + (className ? ' ' + className : '') + '" aria-hidden="true"><use href="#icon-' + name + '"></use></svg>';
   }
 
+  function reviewIcon(name) {
+    var supported = ['branch', 'data', 'environment', 'file', 'identity', 'key', 'project', 'repo', 'settings', 'shield'];
+    var safeName = supported.indexOf(String(name || '')) >= 0 ? String(name) : 'settings';
+    return icon(safeName);
+  }
+
   function escapeHtml(value) {
     return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (character) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character];
@@ -3900,9 +4295,12 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function promptHeader(prompt, kindLabel) {
+    var titleIcon = prompt.titleIcon ?
+      '<span class="prompt-title-icon">' + reviewIcon(prompt.titleIcon) + '</span>' : '';
     return '<div class="prompt-head"><div>' +
       (prompt.eyebrow ? '<p class="eyebrow">' + escapeHtml(prompt.eyebrow) + '</p>' : '') +
-      '<h1>' + escapeHtml(prompt.title || 'Setup') + '</h1>' +
+      '<h1' + (prompt.titleIcon ? ' class="prompt-title-with-icon"' : '') + '>' +
+      titleIcon + escapeHtml(prompt.title || 'Setup') + '</h1>' +
       (prompt.message ? '<p class="lede">' + escapeHtml(prompt.message) + '</p>' : '') +
       '</div>' +
       (kindLabel ? '<span class="prompt-kind">' + escapeHtml(kindLabel) + '</span>' : '') +
@@ -3963,6 +4361,9 @@ $script:SetupWebUiJavaScript = @'
         break;
       case 'review':
         html += renderReview(prompt);
+        break;
+      case 'reviewItem':
+        html += renderReviewItem(prompt);
         break;
       case 'diff':
         html += renderDiff(prompt);
@@ -4210,30 +4611,166 @@ $script:SetupWebUiJavaScript = @'
 
   function renderReview(prompt) {
     var blocks = asArray(prompt.blocks);
-    var files = asArray(prompt.files);
+    var actions = asArray(prompt.actions);
+    var confirmation = prompt.confirmation === true;
     var body = blocks.map(function (block) {
-      if (block.type === 'files' && files.length) {
+      if (block.type === 'files' || block.type === 'resources') {
         return '';
       }
       return renderBlock(block);
     }).join('');
-    if (files.length) {
-      body += '<section><p class="block-title">Repository files (' + files.length + ')</p><div class="file-list">' +
-        files.map(function (file, index) {
-          return '<button class="file-row" type="button" data-file-index="' + index + '">' +
-            '<span class="status-dot status-' + escapeAttribute(file.status) + '"></span>' +
-            '<span class="file-path">' + escapeHtml(file.path) + '</span>' +
-            '<span class="status-chip">' + escapeHtml(file.status) + '</span>' +
-            '<span class="next-link-arrow" aria-hidden="true">&rsaquo;</span></button>';
-        }).join('') + '</div></section>';
+    if (prompt.planNote) {
+      body += '<p class="field-hint">' + escapeHtml(prompt.planNote) + '</p>';
     }
-    return '<section class="card">' + promptHeader(prompt, 'Review') + '<div class="blocks">' + body + '</div>' +
-      '<div class="prompt-actions"><button class="btn btn-primary" type="button" data-review-done>' + escapeHtml(prompt.doneLabel || 'Done reviewing') + '</button></div></section>';
+    var planNotes = asArray(prompt.planNotes);
+    if (planNotes.length) {
+      body += '<ul class="review-plan-notes">' + planNotes.map(function (note) {
+        return '<li>' + escapeHtml(note) + '</li>';
+      }).join('') + '</ul>';
+    }
+    if (actions.length) {
+      var actionCount = Number(prompt.actionCount) || 0;
+      var actionUnit = actionCount === 1 ? ' action' : ' actions';
+      var reviewStatus = [escapeHtml(actionCount) + actionUnit];
+      if (prompt.optionalActionCount) {
+        reviewStatus.push(escapeHtml(prompt.optionalActionCount) + ' optional');
+      }
+      if (prompt.reviewOnlyCount) {
+        reviewStatus.push(escapeHtml(prompt.reviewOnlyCount) + ' for review only');
+      }
+      body += '<section><div class="review-list-heading"><p class="block-title">Setup actions (' + actions.length + ')</p>' +
+        '<span class="review-list-status">' + reviewStatus.join(' · ') + '</span></div>' +
+        '<div class="review-action-list">' + renderReviewActionGroups(actions) + '</div></section>';
+    }
+    if (confirmation && asArray(prompt.warnings).length) {
+      body += '<aside class="apply-confirmation-warnings"><p class="block-title">Before applying</p><ul>' +
+        asArray(prompt.warnings).map(function (warning) {
+          return '<li>' + escapeHtml(warning) + '</li>';
+        }).join('') + '</ul></aside>';
+    }
+    var footerButtons = confirmation ?
+      '<button class="btn btn-secondary" type="button" data-confirm="yes">Yes, apply changes</button>' +
+      '<button class="btn btn-primary" type="button" data-confirm="no">No, go back</button>' :
+      '<button class="btn btn-primary" type="button" data-review-done>' + escapeHtml(prompt.doneLabel || 'Done reviewing') + '</button>';
+    return '<section class="card">' + promptHeader(prompt, confirmation ? 'Apply confirmation' : 'Review') +
+      '<div class="blocks">' + body + '</div>' + promptFooter(prompt, footerButtons) + '</section>';
+  }
+
+  function renderReviewActionGroups(actions) {
+    var groups = [];
+    actions.forEach(function (item, index) {
+      var groupName = String(item.groupName || item.target || item.resource || 'Setup changes');
+      var target = String(item.parentName || item.displayName || item.target || item.resource || 'Setup changes');
+      var group = groups.find(function (entry) { return entry.name === groupName; });
+      if (!group) {
+        group = { name: groupName, icon: item.groupIcon, targets: [] };
+        groups.push(group);
+      }
+      var targetGroup = group.targets.find(function (entry) { return entry.name === target; });
+      if (!targetGroup) {
+        targetGroup = { name: target, icon: item.parentIcon || item.icon, items: [] };
+        group.targets.push(targetGroup);
+      }
+      targetGroup.items.push({ item: item, index: index });
+    });
+
+    return groups.map(function (group) {
+      return '<details class="review-action-group" open><summary><span class="review-group-icon">' + reviewIcon(group.icon) + '</span>' +
+        escapeHtml(group.name) + '</summary><div class="review-action-target-groups">' +
+        group.targets.map(function (targetGroup) {
+          return '<details class="review-action-target-group" open><summary><span class="review-group-icon">' +
+            reviewIcon(targetGroup.icon) + '</span>' + escapeHtml(targetGroup.name) + '</summary>' +
+            '<div class="review-action-list">' + targetGroup.items.map(function (entry) {
+              var item = entry.item;
+              return '<button class="review-action" type="button" data-action-index="' + entry.index + '">' +
+                '<span class="review-action-main"><span class="review-action-header">' +
+                '<span class="review-action-label">' + escapeHtml(item.operationName || item.label || item.resource || 'Setup action') + '</span></span>' +
+                (item.summary ? '<span class="review-action-summary">' + escapeHtml(item.summary) + '</span>' : '') + '</span>' +
+                '<span class="next-link-arrow" aria-hidden="true">&rsaquo;</span></button>';
+            }).join('') + '</div></details>';
+        }).join('') + '</div></details>';
+    }).join('');
+  }
+
+  function renderReviewItem(prompt) {
+    var item = prompt.item || {};
+    var links = asArray(item.links);
+    var details = item.details && item.details !== item.summary ?
+      '<div class="review-item-description">' + escapeHtml(item.details) + '</div>' : '';
+    return '<section class="card">' + promptHeader(prompt, 'Action details') +
+      '<div class="review-item-detail">' +
+      (item.operationName ? '<p><span class="eyebrow">Planned change</span><strong>' + escapeHtml(item.operationName) + '</strong></p>' : '') +
+      (item.groupName ? '<p><span class="eyebrow">Project or repository</span><strong>' + escapeHtml(item.groupName) + '</strong></p>' : '') +
+      '<p><span class="eyebrow">Affected resource</span><strong>' + escapeHtml(item.target || '') + '</strong></p>' +
+      details +
+      (links.length ? '<div class="review-item-links"><p class="block-title">Affected resources</p>' +
+        links.map(function (link) {
+          return '<a class="next-link" href="' + escapeAttribute(link.url) + '" target="_blank" rel="noopener noreferrer">' +
+            '<span>' + escapeHtml(link.label || 'Open resource') + '</span><span class="next-link-arrow" aria-hidden="true">&rsaquo;</span></a>';
+        }).join('') + '</div>' : '') +
+      '</div><div class="prompt-actions"><button class="btn btn-primary" type="button" data-review-item-close>Back to review</button></div></section>';
+  }
+
+  function renderOutcomeGroups(prompt) {
+    var outcomes = asArray(prompt.actionOutcomes);
+    var groups = [];
+    outcomes.forEach(function (item) {
+      var groupName = String(item.groupName || item.target || 'Setup changes');
+      var target = String(item.parentName || item.displayName || item.target || 'Setup changes');
+      var group = groups.find(function (entry) { return entry.name === groupName; });
+      if (!group) {
+        group = { name: groupName, icon: item.groupIcon, targets: [] };
+        groups.push(group);
+      }
+      var targetGroup = group.targets.find(function (entry) { return entry.name === target; });
+      if (!targetGroup) {
+        targetGroup = { name: target, icon: item.parentIcon || item.icon, items: [] };
+        group.targets.push(targetGroup);
+      }
+      targetGroup.items.push(item);
+    });
+
+    var message = prompt.outcomeMessage ?
+      '<p class="field-hint">' + escapeHtml(prompt.outcomeMessage) + '</p>' : '';
+    if (!groups.length) {
+      return message;
+    }
+
+    return '<section style="margin-top:24px"><p class="block-title">Setup action results</p>' + message +
+      '<div class="outcome-groups">' + groups.map(function (group) {
+        return '<details class="outcome-group" open><summary><span class="outcome-group-icon">' + reviewIcon(group.icon) + '</span>' +
+          escapeHtml(group.name) + '</summary><div class="outcome-target-groups">' +
+          group.targets.map(function (targetGroup) {
+            return '<details class="outcome-target-group" open><summary><span class="outcome-group-icon">' +
+              reviewIcon(targetGroup.icon) + '</span>' + escapeHtml(targetGroup.name) + '</summary>' +
+              '<div class="outcome-action-list">' + targetGroup.items.map(function (item) {
+                var statusClass = item.outcome === 'Completed' || item.outcome === 'Completed during setup' ?
+                  'is-complete' : (item.outcome === 'Outcome not confirmed' ? 'is-uncertain' : 'is-pending');
+                var links = asArray(item.links);
+                return '<details class="outcome-action"><summary><span class="outcome-action-title"><span class="outcome-status ' + statusClass + '">' +
+                  escapeHtml(item.outcome || 'Unknown') + '</span>' +
+                  '<strong>' + escapeHtml(item.operationName || item.label || item.resource || 'Setup action') + '</strong></span></summary>' +
+                  '<div class="outcome-action-content">' +
+                  (item.summary ? '<p class="outcome-action-summary">' + escapeHtml(item.summary) + '</p>' : '') +
+                  '<p>' + escapeHtml(item.target || '') + '</p>' +
+                  (item.details ? '<p>' + escapeHtml(item.details) + '</p>' : '') +
+                  (links.length ? links.map(function (link) {
+                    return '<p><a href="' + escapeAttribute(safeUrl(link.url)) + '" target="_blank" rel="noopener noreferrer">' +
+                      escapeHtml(link.label || 'Open resource') + '</a></p>';
+                  }).join('') : '') + '</div></details>';
+              }).join('') + '</div></details>';
+          }).join('') + '</div></details>';
+      }).join('') + '</div></section>';
   }
 
   function renderDiff(prompt) {
     var rows = asArray(prompt.rows);
     var file = prompt.file || {};
+    var fileContext = file.repository ?
+      '<p class="diff-context">' + (file.repositoryUrl ?
+        '<a href="' + escapeAttribute(safeUrl(file.repositoryUrl)) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(file.repository) + '</a>' :
+        escapeHtml(file.repository)) +
+      (file.branch ? ' · Branch: <code>' + escapeHtml(file.branch) + '</code> (commit to branch)' : '') + '</p>' : '';
     var rowsHtml = rows.map(function (row) {
       var type = String(row.type || 'Context').toLowerCase();
       return '<div class="diff-row is-' + escapeAttribute(type) + '">' +
@@ -4244,6 +4781,7 @@ $script:SetupWebUiJavaScript = @'
     return '<section class="card"><div class="diff-head"><div><p class="eyebrow">File diff</p><h1>' + escapeHtml(file.status || 'Changed') + '</h1>' +
       '<p class="diff-file">' + escapeHtml(file.path || '') + '</p></div>' +
       '<div class="diff-legend"><span>BEFORE</span><span>AFTER</span></div></div>' +
+      fileContext +
       (prompt.summary ? '<p class="lede">' + escapeHtml(prompt.summary) + '</p>' : '') +
       '<div class="diff-scroll"><div class="diff-table"><div class="diff-header"><span>Before</span><span>After</span></div>' + rowsHtml + '</div></div>' +
       '<div class="prompt-actions"><button class="btn btn-primary" type="button" data-diff-close>Back to review</button></div></section>';
@@ -4267,6 +4805,7 @@ $script:SetupWebUiJavaScript = @'
         return '<div class="summary-item"><dt class="summary-label">' + escapeHtml(entry.label) + '</dt><dd class="summary-value">' + escapeHtml(entry.value) + '</dd></div>';
       }).join('') + '</dl>';
     }
+    html += renderOutcomeGroups(prompt);
     if (access.url) {
       html += '<div class="prompt-actions" style="justify-content:center"><a class="btn btn-primary" href="' + escapeAttribute(safeUrl(access.url)) + '" target="_blank" rel="noreferrer noopener">' + escapeHtml(access.label || 'Open') + '</a></div>';
     }
@@ -4283,7 +4822,8 @@ $script:SetupWebUiJavaScript = @'
     return '<section class="card"><div class="complete-hero"><div class="complete-tick" style="background:var(--warning-background);color:var(--warning-foreground)" aria-hidden="true">' + icon('dismiss') + '</div>' +
       '<p class="eyebrow">Setup stopped</p><h1>' + escapeHtml(prompt.title || 'Setup stopped') + '</h1>' +
       (prompt.message ? '<p class="lede" style="margin-left:auto;margin-right:auto">' + escapeHtml(prompt.message) + '</p>' : '') +
-      '</div><p class="finished-note">Nothing was applied by this screen. Review the setup window for details.</p></section>';
+      '</div>' + renderOutcomeGroups(prompt) +
+      '<p class="finished-note">Completed changes may remain even when setup stops.</p></section>';
   }
 
   function renderBlock(block) {
@@ -4718,6 +5258,8 @@ $script:SetupWebUiJavaScript = @'
       element = stage.querySelector('#browse-filter') || stage.querySelector('.browse-tile') || stage.querySelector('[data-browse-use]');
     } else if (prompt.kind === 'review') {
       element = stage.querySelector('[data-review-done]');
+    } else if (prompt.kind === 'reviewItem') {
+      element = stage.querySelector('[data-review-item-close]');
     } else if (prompt.kind === 'diff') {
       element = stage.querySelector('[data-diff-close]');
     } else if (prompt.kind === 'error') {
@@ -4951,8 +5493,12 @@ $script:SetupWebUiJavaScript = @'
         postAction({ action: 'review', operation: 'done' });
         return;
       }
-      if (target.hasAttribute('data-file-index')) {
-        postAction({ action: 'review', operation: 'openFile', index: Number(target.getAttribute('data-file-index')) });
+      if (target.hasAttribute('data-action-index')) {
+        postAction({ action: 'review', operation: 'openItem', index: Number(target.getAttribute('data-action-index')) });
+        return;
+      }
+      if (target.hasAttribute('data-review-item-close')) {
+        postAction({ action: 'reviewItem', operation: 'close' });
         return;
       }
       if (target.hasAttribute('data-diff-close')) {

@@ -141,6 +141,29 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'data-entry-menu'
         $scenes.Name | Should -Contain 'azdo-apply-changes'
         $scenes.Name | Should -Contain 'github-apply-changes'
+        $scenes.Name | Should -Contain 'azdo-apply-confirmation'
+        $scenes.Name | Should -Contain 'github-apply-confirmation'
+        $scenes.Name | Should -Contain 'github-shared-history-backup-confirmation'
+        $scenes.Name | Should -Contain 'azdo-shared-history-backup-confirmation'
+        $scenes.Name | Should -Contain 'github-setup-change-action-detail'
+        $scenes.Name | Should -Contain 'azdo-setup-change-action-detail'
+        $scenes.Name | Should -Contain 'azdo-variable-group-seed-action-detail'
+        $scenes.Name | Should -Contain 'github-setup-action-results'
+        $scenes.Name | Should -Contain 'azdo-setup-action-results'
+        $scenes.Name | Should -Contain 'setup-action-results-stopped'
+        $scenes.Name | Should -Not -Contain 'setup-backup-confirmation'
+        $scenes.Name | Should -Contain 'entra-app-creation-confirmation'
+        $scenes.Name | Should -Contain 'entra-service-principal-confirmation'
+        $scenes.Name | Should -Contain 'entra-secret-creation-confirmation'
+        $scenes.Name | Should -Contain 'github-pull-request-permission-confirmation'
+        $scenes.Name | Should -Contain 'azdo-extension-install-confirmation'
+        $scenes.Name | Should -Contain 'github-repository-creation-confirmation'
+        $scenes.Name | Should -Contain 'github-shared-workflow-repository-creation-confirmation'
+        $scenes.Name | Should -Contain 'github-shared-history-confirmation'
+        $scenes.Name | Should -Contain 'azdo-project-creation-confirmation'
+        $scenes.Name | Should -Contain 'azdo-repository-creation-confirmation'
+        $scenes.Name | Should -Contain 'azdo-shared-repository-creation-confirmation'
+        $scenes.Name | Should -Contain 'azdo-shared-history-confirmation'
         $scenes.Name | Should -Contain 'github-manual-instructions'
         $scenes.Name | Should -Contain 'azdo-manual-instructions'
         $scenes.Name | Should -Contain 'azdo-validation-wrong-federated-credential'
@@ -182,7 +205,39 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-deployment-short-name').ExpectedText |
             Should -Be 'Enter a short name for this environment >'
         ($scenes | Where-Object Name -eq 'azdo-setup-change-review').ExpectedText |
-            Should -Be 'Modified: alm-config.psd1'
+            Should -Be 'Review setup changes'
+        ($scenes | Where-Object Name -eq 'github-setup-change-action-detail').WebActions[0].clickText |
+            Should -Be 'Create variable AZURE_CLIENT_ID'
+        ($scenes | Where-Object Name -eq 'azdo-setup-change-action-detail').WebActions[0].clickText |
+            Should -Be 'Update variable DATAVERSEENVVAR_contoso_apiurl'
+        ($scenes | Where-Object Name -eq 'azdo-variable-group-seed-action-detail').WebActions[0].clickText |
+            Should -Be 'Create variable group'
+        ($scenes | Where-Object Name -eq 'github-setup-action-results').WebWaitText |
+            Should -Be 'Setup action results'
+        ($scenes | Where-Object Name -eq 'azdo-setup-action-results').WebWaitText |
+            Should -Be 'Setup action results'
+        ($scenes | Where-Object Name -eq 'setup-action-results-stopped').ExpectedText |
+            Should -Be 'Setup stopped'
+        ($scenes | Where-Object Name -eq 'github-apply-changes').ExpectedText |
+            Should -Be 'Apply changes (preview changes first) - Not ready'
+        ($scenes | Where-Object Name -eq 'azdo-apply-changes').ExpectedText |
+            Should -Be 'Apply changes (preview changes first) - Not ready'
+        ($scenes | Where-Object Name -eq 'github-apply-confirmation').ExpectedText |
+            Should -Be 'Apply these 20 reviewed actions now?'
+        ($scenes | Where-Object Name -eq 'azdo-apply-confirmation').ExpectedText |
+            Should -Be 'Apply these 22 reviewed actions now?'
+        ($scenes | Where-Object Name -eq 'github-repository-creation-confirmation').ExpectedText |
+            Should -Be "Create GitHub repository 'example-org/sample-app' now?"
+        ($scenes | Where-Object Name -eq 'github-shared-history-confirmation').ExpectedText |
+            Should -Be "Reset shared workflow repository 'example-org/ALM4Dataverse' to 'v1.34.0' now?"
+        ($scenes | Where-Object Name -eq 'azdo-project-creation-confirmation').ExpectedText |
+            Should -Be "Create Azure DevOps project 'Contoso ALM' in 'example-org' now?"
+        ($scenes | Where-Object Name -eq 'azdo-repository-creation-confirmation').ExpectedText |
+            Should -Be "Create Azure Repos repository 'Contoso ALM/contoso-dataverse' now?"
+        ($scenes | Where-Object Name -eq 'azdo-shared-repository-creation-confirmation').ExpectedText |
+            Should -Be "Create shared repository 'ALM4Dataverse' in project 'Contoso ALM' now?"
+        ($scenes | Where-Object Name -eq 'azdo-shared-history-confirmation').ExpectedText |
+            Should -Be "Reset Azure DevOps shared repository 'ALM4Dataverse' to 'v1.34.0' now?"
         ($scenes | Where-Object Name -eq 'setup-change-side-by-side-diff').ExpectedText |
             Should -Be 'Up/Down=scroll'
     }
@@ -628,6 +683,9 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'azdo-build-validation'
         $listedScenes | Should -Contain 'github-setup-change-review'
         $listedScenes | Should -Contain 'azdo-setup-change-review'
+        $listedScenes | Should -Contain 'github-setup-change-action-detail'
+        $listedScenes | Should -Contain 'azdo-setup-change-action-detail'
+        $listedScenes | Should -Contain 'azdo-variable-group-seed-action-detail'
         $listedScenes | Should -Contain 'setup-change-side-by-side-diff'
         $listedScenes | Should -Contain 'azdo-extension-mode'
         $listedScenes | Should -Contain 'azdo-shared-repository-update'

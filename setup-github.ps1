@@ -1023,6 +1023,7 @@ Write-Host "Shared workflow reference: $sharedWorkflowReference" -ForegroundColo
 $script:sharedWorkflowRepositoryState = [ordered]@{
     Repository                      = $sharedWorkflowRepository
     Reference                       = $sharedWorkflowReference
+    IsUpstreamRepository            = ($sharedWorkflowRepository -ieq $upstreamWorkflowRepoFullName)
     ValidationError                 = $sharedWorkflowRepositoryValidationError
     NewlyCreated                    = $false
     UpdateKind                      = 'Unknown'
@@ -1400,7 +1401,8 @@ if (-not $ApplyConfig -and -not $useConfiguredSource) {
             -DefaultOwner $repoOwner `
             -UpstreamGitSource $upstreamGitSource `
             -Reference $ALM4DataverseRef `
-            -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy))
+            -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy) `
+            -PromptForBackup)
         $script:sharedWorkflowRepository = [string]$script:sharedWorkflowRepositoryState.Repository
         $script:sharedWorkflowReference = [string]$script:sharedWorkflowRepositoryState.Reference
     }
@@ -1440,8 +1442,18 @@ catch {
         (Test-IsSetupWizardBackException -Exception $_.Exception)
     ) {
         Write-Host 'GitHub setup exited before applying changes.' -ForegroundColor Yellow
+        $actionOutcomeReport = Get-SetupReviewOutcomeReport
         if ($webMode) {
-            Show-SetupWebStopScreen -Title 'GitHub setup stopped' -Message 'Setup exited before applying changes. The repository was not published.'
+            Show-SetupWebStopScreen `
+                -Title 'GitHub setup stopped' `
+                -Message 'Setup exited before applying changes. Changes completed during setup are not rolled back.' `
+                -ActionOutcomes @($actionOutcomeReport.Items) `
+                -OutcomeMessage $actionOutcomeReport.Message
+        }
+        else {
+            Show-SetupActionOutcomeSummary `
+                -ActionOutcomes @($actionOutcomeReport.Items) `
+                -OutcomeMessage $actionOutcomeReport.Message
         }
         if ($cloneRoot -and (Test-Path -LiteralPath $cloneRoot)) {
             try { Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the repository clone; continuing cleanup.' }
@@ -1453,6 +1465,10 @@ catch {
         Close-SetupWebHost
         return
     }
+    $actionOutcomeReport = Get-SetupReviewOutcomeReport
+    Show-SetupActionOutcomeSummary `
+        -ActionOutcomes @($actionOutcomeReport.Items) `
+        -OutcomeMessage $actionOutcomeReport.Message
     throw
 }
 
@@ -1482,6 +1498,7 @@ if ($PreviewOnly) {
     return
 }
 
+$actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'GitHub Actions setup completed successfully!' `
     -AccessLabel 'Open your GitHub Actions page' `
@@ -1498,6 +1515,8 @@ Show-SetupCompletionScreen `
         'BUILD validation environments' = $(if ($enabledBuildBranchStates.Count -gt 0) { @($enabledBuildBranchStates | ForEach-Object { "$($_.BranchName): $($_.BuildValidationEnvironmentName)" }) -join '; ' } else { '<none>' })
         'Configured environments' = [string]$allConfiguredEnvironments.Count
     }) `
+    -ActionOutcomes @($actionOutcomeReport.Items) `
+    -OutcomeMessage $actionOutcomeReport.Message `
     -NextStepLinks @(
         $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
             @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }

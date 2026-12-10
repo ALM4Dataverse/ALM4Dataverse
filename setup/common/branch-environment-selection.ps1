@@ -1647,13 +1647,13 @@ function Get-SetupSinglePublishPlanSummary {
     if ($mode -eq 'PullRequest') {
         $sourceBranch = [string](Get-OptionalObjectPropertyValue -InputObject $PublishPlan -PropertyName 'BranchName')
         if ([string]::IsNullOrWhiteSpace($sourceBranch)) {
-            return "$targetBranch`: pull request for all branches"
+            return "Open or update a pull request from the setup branch into '$targetBranch' for all configured branches"
         }
-        return "$targetBranch`: PR from $sourceBranch for all branches"
+        return "Open or update a pull request from '$sourceBranch' into '$targetBranch' for all configured branches"
     }
 
-    if ($mode -eq 'Direct') {
-        return "$targetBranch`: direct commit for all branches"
+    if ($mode -in @('Direct', 'DirectCommit')) {
+        return "Directly commit all configured branch changes to '$targetBranch'"
     }
 
     if ([string]::IsNullOrWhiteSpace($targetBranch)) {

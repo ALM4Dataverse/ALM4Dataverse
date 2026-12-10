@@ -236,6 +236,26 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
         try {
             Write-Host "Repository '$RepositoryName' has no commits. Seeding it from the upstream repo..." -ForegroundColor Yellow
 
+            $upstreamSource = $UpstreamGitSource
+            $selectedSourceCommit = $null
+            if ([System.IO.Directory]::Exists($UpstreamGitSource)) {
+                $isShallowSource = [string](& git -C $UpstreamGitSource rev-parse --is-shallow-repository 2>$null)
+                $sourceGitExitCode = $LASTEXITCODE
+                if ($sourceGitExitCode -eq 0 -and $isShallowSource.Trim() -eq 'true') {
+                    $selectedSourceCommit = [string](& git -C $UpstreamGitSource rev-parse --verify ($Reference + '^{commit}') 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($selectedSourceCommit)) {
+                        throw "Selected reference '$Reference' cannot be resolved in the shallow upstream source for '$RepositoryName'."
+                    }
+                    $selectedSourceCommit = $selectedSourceCommit.Trim()
+
+                    $upstreamSource = [string](& git -C $UpstreamGitSource remote get-url origin 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upstreamSource)) {
+                        throw "The shallow upstream source for '$RepositoryName' has no origin remote; complete history is required to seed it."
+                    }
+                    $upstreamSource = $upstreamSource.Trim()
+                }
+            }
+
             $workRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("ALM4Dataverse-Init-" + [guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $workRoot -Force | Out-Null
 
@@ -245,7 +265,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 & git init --initial-branch=main | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git init failed with exit code $LASTEXITCODE" }
 
-                & git remote add origin $UpstreamGitSource | Out-Null
+                & git remote add origin $upstreamSource | Out-Null
                 & git fetch origin | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git fetch failed with exit code $LASTEXITCODE" }
 
@@ -275,7 +295,14 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                     $targetRef = $Reference
                 }
 
-                & git checkout -b main $targetRef | Out-Null
+                if ($null -ne $selectedSourceCommit) {
+                    $fetchedSourceCommit = [string](& git rev-parse --verify ($targetRef + '^{commit}') 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or $fetchedSourceCommit.Trim() -ne $selectedSourceCommit) {
+                        throw "The origin reference '$Reference' does not match the selected local commit; cannot seed '$RepositoryName' from incomplete or outdated history."
+                    }
+                }
+
+                & git checkout -B main $targetRef | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git checkout failed with exit code $LASTEXITCODE" }
 
                 & git remote set-url origin $RepositoryRemoteUrl | Out-Null
@@ -515,6 +542,21 @@ function Invoke-AzDoSharedRepositorySync {
                 throw "Shared repository '$RepositoryName' is empty; choose Seed from '$Reference'."
             }
 
+            if (
+                $PromptForStrategy -and
+                -not (Read-YesNo `
+                        -Prompt "Seed Azure DevOps shared repository '$RepositoryName' from '$Reference' now?" `
+                        -PromptGuidanceLines @(
+                            'This immediately pushes the shared workflow history before setup preview.',
+                            'The seeded history remains if setup is later stopped.'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                        -PromptGuidanceRef $ALM4DataverseRef `
+                        -DefaultNo)
+            ) {
+                throw "Seeding shared repository '$RepositoryName' was not confirmed."
+            }
+
             [void](Initialize-AzDoSharedRepositoryFromUpstream `
                 -RepositoryName $RepositoryName `
                 -RepositoryRemoteUrl $RepositoryRemoteUrl `
@@ -552,7 +594,15 @@ function Invoke-AzDoSharedRepositorySync {
                         $effectiveStrategy = 'None'
                     }
                     'FastForward' {
-                        $effectiveStrategy = if (Read-YesNo -Prompt "Updates are available from the shared repo (fast-forward). Update '$RepositoryName'?" ) {
+                        $effectiveStrategy = if (Read-YesNo `
+                                -Prompt "Updates are available from the shared repo (fast-forward). Update '$RepositoryName'?" `
+                                -PromptGuidanceLines @(
+                                    "This immediately pushes the shared repository to ref '$Reference' before setup preview.",
+                                    'The update remains if setup is later stopped.'
+                                ) `
+                                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                                -PromptGuidanceRef $ALM4DataverseRef `
+                                -DefaultNo) {
                             'FastForward'
                         }
                         else {
@@ -596,6 +646,59 @@ function Invoke-AzDoSharedRepositorySync {
                     Write-Host "Leaving shared repository unchanged." -ForegroundColor Yellow
                 }
                 return $result
+            }
+
+            if ($PromptForStrategy -and $effectiveStrategy -in @('Rebase', 'Reset')) {
+                $operationDescription = if ($effectiveStrategy -eq 'Rebase') {
+                    "Rebase Azure DevOps shared repository '$RepositoryName' onto '$Reference' now?"
+                }
+                else {
+                    "Reset Azure DevOps shared repository '$RepositoryName' to '$Reference' now?"
+                }
+                $warning = if ($effectiveStrategy -eq 'Rebase') {
+                    'This immediately rewrites and force-pushes shared repository history before setup preview.'
+                }
+                else {
+                    'This immediately discards divergent history from the shared repository and force-pushes the selected ref.'
+                }
+                if (-not (Read-YesNo `
+                            -Prompt $operationDescription `
+                            -PromptGuidanceLines @(
+                                $warning,
+                                'The operation is not rolled back if setup later fails or is stopped.'
+                            ) `
+                            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                            -PromptGuidanceRef $ALM4DataverseRef `
+                            -DefaultNo)) {
+                    throw "Updating shared repository '$RepositoryName' with strategy '$effectiveStrategy' was not confirmed."
+                }
+            }
+
+            if (
+                $PromptForStrategy -and
+                $effectiveStrategy -in @('Rebase', 'Reset') -and
+                $result.UpdateKind -notin @('UpToDate', 'Ahead')
+            ) {
+                $backupTargetBranch = (& git -C $workRoot branch --show-current 2>$null | Out-String).Trim()
+                if ([string]::IsNullOrWhiteSpace($backupTargetBranch)) {
+                    throw "Could not identify the default branch of shared repository '$RepositoryName' for a backup."
+                }
+                $createBackup = Read-YesNo `
+                    -Prompt "Create a backup branch before rewriting shared repository '$RepositoryName'?" `
+                    -PromptGuidanceLines @(
+                        "The backup will be created on '$RepositoryName' from branch '$backupTargetBranch'.",
+                        "It preserves only the shared repository's current history before the '$effectiveStrategy' operation.",
+                        'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo
+                if ($createBackup) {
+                    [void](New-SetupRepositoryBackupBranch `
+                            -RepositoryRoot $workRoot `
+                            -TargetBranch $backupTargetBranch `
+                            -AccessToken $AccessToken)
+                }
             }
 
             switch ($effectiveStrategy) {
@@ -801,6 +904,8 @@ function Initialize-AzDoProjectAndRepository {
         throw 'DashboardOnly cannot be combined with ApplyConfig or SharedRepositoryOnly.'
     }
 
+    $installedExtensionsDuringSetup = [System.Collections.Generic.List[string]]::new()
+
     if (
         $DeferSharedRepositorySelection -and
         (-not $ExistingSetupMode -or $ApplyConfig -or $SharedRepositoryOnly -or -not $SkipSharedRepositoryVersionUpdate)
@@ -938,6 +1043,7 @@ function Initialize-AzDoProjectAndRepository {
             throw "Project creation completed, but the project could not be resolved for selection."
         }
 
+        $selectedProject | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
         Write-Host "Created and selected project: $($selectedProject.Name)"
     }
     else {
@@ -1053,7 +1159,15 @@ function Initialize-AzDoProjectAndRepository {
                     Write-Host "Extension '$requiredExtension' is already installed (Version: $($installed.version))."
                 }
                 else {
-                    if (-not (Read-YesNo -Prompt "Extension '$requiredExtension' not found. Install it?")) {
+                    if (-not (Read-YesNo `
+                                -Prompt "Extension '$requiredExtension' not found. Install it now?" `
+                                -PromptGuidanceLines @(
+                                    "This installs Azure DevOps extension '$requiredExtension' in organization '$orgName' immediately, before preview.",
+                                    'The extension remains installed if setup is later stopped.'
+                                ) `
+                                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                                -PromptGuidanceRef $ALM4DataverseRef `
+                                -DefaultNo)) {
                         throw "Extension '$requiredExtension' is required. Setup cannot continue without it."
                     }
                     Write-Host "Extension '$requiredExtension' not found. Installing..." -ForegroundColor Yellow
@@ -1065,6 +1179,7 @@ function Initialize-AzDoProjectAndRepository {
                     $installed = $installedExtensions | Where-Object { $_.publisherId -eq $publisherId -and $_.extensionId -eq $extensionId }
 
                     if ($installed) {
+                        $installedExtensionsDuringSetup.Add($requiredExtension)
                         Write-Host "Extension '$requiredExtension' installed successfully (Version: $($installed.version))."
                     }
                     else {
@@ -1226,6 +1341,7 @@ function Initialize-AzDoProjectAndRepository {
         SharedRepo           = $repo
         SharedRepoName       = $sharedRepoName
         SharedRepositoryRef  = $sharedRepositoryRef
+        InstalledExtensionsDuringSetup = @($installedExtensionsDuringSetup)
         SharedRepositorySelectionError = $sharedRepositorySelectionError
     }
 }

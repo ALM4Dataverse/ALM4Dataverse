@@ -1042,7 +1042,9 @@ function Select-SetupE2eMenuItem {
     )
 
     $escaped = [regex]::Escape($Text)
-    $selectedPattern = '^\s*>\s+.*' + $escaped
+    # Match from the item label, not anywhere in it; "Preview changes" is also
+    # present in the disabled "Apply changes (preview changes first)" label.
+    $selectedPattern = '^\s*>\s+(?:[\p{P}\p{S}]+\s+|V\s+)*' + $escaped
     $downKeys = ConvertTo-SetupE2eInputText -Keys '{DOWN}'
     $backspaceKey = [string][char]127
     $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -1317,7 +1319,7 @@ function Open-SetupE2eSession {
         else {
             $PowerShellExecutable
         }
-        Connect-CaptureTerminal `
+        $null = Connect-CaptureTerminal `
             -Terminal $capture.Terminal `
             -Command $setupPowerShell `
             -Arguments @('-NoLogo', '-NoProfile', '-File', $launcherPath) `

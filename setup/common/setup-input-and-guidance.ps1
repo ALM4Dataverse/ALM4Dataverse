@@ -498,6 +498,54 @@ function Read-YesNo {
     }
 }
 
+function Read-SetupApplyConfirmation {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Prompt,
+        [Parameter(Mandatory)][object]$ActionPlan,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Context,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlanNotes = @(),
+        [Parameter()][AllowEmptyCollection()][string[]]$Warnings = @()
+    )
+
+    $guidance = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in $Context.Keys) {
+        $value = [string]$Context[$key]
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $guidance.Add("$key`: $value")
+        }
+    }
+    foreach ($note in $PlanNotes) {
+        if (-not [string]::IsNullOrWhiteSpace($note)) {
+            $guidance.Add($note)
+        }
+    }
+
+    $guidance.Add('Changes from Preview:')
+    foreach ($group in $ActionPlan.Groups) {
+        foreach ($targetGroup in $group.Targets) {
+            foreach ($item in $targetGroup.Items) {
+                $actionDescription = [string]$item.Summary
+                if (
+                    -not [string]::IsNullOrWhiteSpace([string]$item.Details) -and
+                    [string]$item.Details -ne [string]$item.Summary
+                ) {
+                    $actionDescription += " Details: $($item.Details)"
+                }
+                $guidance.Add("$($group.Name) > $($targetGroup.Name) > $($item.OperationName): $actionDescription")
+            }
+        }
+    }
+    foreach ($warning in $Warnings) {
+        if (-not [string]::IsNullOrWhiteSpace($warning)) {
+            $guidance.Add($warning)
+        }
+    }
+
+    return Read-YesNo -Prompt $Prompt -PromptGuidanceLines $guidance.ToArray() -DefaultNo
+}
+
 function ConvertFrom-GitRefToBranchName {
     # Only local-head refs are shortened; tags, remote refs and plain names pass through.
     [CmdletBinding()]

@@ -675,24 +675,66 @@ Describe 'Browser setup wizard' {
         $script:previewRuns | Should -Be 1
     }
 
-    It 'allows apply without previewing changes' {
-        $script:previewRuns = 0
-        $script:applyRuns = 0
+    It 'requires a successful preview and invalidates it when the target changes' {
+        $script:previewTargets = @()
+        $script:targetName = $null
         $steps = @(
-            [pscustomobject]@{ Name = 'First'; IsComplete = $true; Action = { } }
+            [pscustomobject]@{
+                Name = 'Target'
+                Summary = { $script:targetName }
+                Action = {
+                    if ($null -eq $script:targetName) {
+                        $script:targetName = 'repository-one'
+                    }
+                    else {
+                        $script:targetName = 'repository-two'
+                    }
+                }
+            }
         )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
 
         Invoke-SetupWebWizard `
-            -Title 'Optional preview' `
+            -Title 'Required preview' `
             -Steps $steps `
-            -PreviewAction { $script:previewRuns++ } `
+            -PreviewAction { $script:previewTargets += $script:targetName } `
+            -RequirePreview `
             -ApplyAction {
                 $script:applyRuns++
                 'applied'
             } | Should -Be 'applied'
 
-        $script:previewRuns | Should -Be 0
+        $script:previewTargets | Should -Be @('repository-one', 'repository-two')
+        $script:applyRuns | Should -Be 1
+    }
+
+    It 'does not treat an unsuccessful preview as approval to apply' {
+        $script:previewAttempts = 0
+        $steps = @([pscustomobject]@{ Name = 'First'; IsComplete = $true; Action = {} })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+
+        Invoke-SetupWebWizard `
+            -Title 'Failed preview' `
+            -Steps $steps `
+            -PreviewAction {
+                $script:previewAttempts++
+                $script:previewAttempts -gt 1
+            } `
+            -RequirePreview `
+            -ApplyAction {
+                $script:applyRuns++
+                'applied'
+            } | Should -Be 'applied'
+
+        $script:previewAttempts | Should -Be 2
         $script:applyRuns | Should -Be 1
     }
 
@@ -1178,12 +1220,99 @@ Describe 'Browser change review and display helpers' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'openFile'; index = 0 })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'diff'; operation = 'close' })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'done' })
-        Show-SetupWebChangeReview -FileChanges @($change) -SummaryAction {
+        Show-SetupWebChangeReview `
+            -FileChanges @($change) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment variable'
+                    Target = 'owner/repo/PROD/DATAVERSE_URL'
+                    Details = 'Set the production Dataverse URL.'
+                }
+                [pscustomobject]@{
+                    Action = 'Already applied'
+                    Resource = 'Entra application user'
+                    Target = 'Production'
+                    Details = 'Created during setup.'
+                }
+            ) `
+            -PublicationTarget ([pscustomobject]@{
+                RepositoryName = 'owner/repo'
+                RepositoryUrl = 'https://github.com/owner/repo'
+                TargetBranch = 'main'
+                Publication = 'Commit directly to main.'
+            }) `
+            -SummaryAction {
             Show-SetupWebKeyValueSummaryTable -Heading 'Setup summary' -Values @{ Repository = 'app' }
         }
         $script:publishedPrompts[0].kind | Should -Be 'review'
         $script:publishedPrompts[0].title | Should -Be 'Review setup changes'
-        $script:publishedPrompts[0].files[0].path | Should -Be 'a.txt'
+        $script:publishedPrompts[0].actions[0].summary | Should -Be 'Set the production Dataverse URL.'
+        $script:publishedPrompts[0].actions[1].summary | Should -Match 'Select to inspect the exact diff'
+        $script:publishedPrompts[0].actions[1].label | Should -Be 'Update a.txt'
+        $script:publishedPrompts[0].actions.Count | Should -Be 2
+        $script:publishedPrompts[0].actions[0].type | Should -Be 'Variable'
+        $script:publishedPrompts[0].actions[0].icon | Should -Be 'settings'
+        $script:publishedPrompts[0].actions[0].displayName | Should -Be 'GitHub environment variable DATAVERSE_URL'
+        $script:publishedPrompts[0].actions[0].parentName | Should -Be 'GitHub environment PROD'
+        $script:publishedPrompts[0].actions[0].operationName | Should -Be 'Update variable'
+        $script:publishedPrompts[0].actions[0].groupName | Should -Be 'GitHub repository: owner/repo'
+        $script:publishedPrompts[0].actions[1].type | Should -Be 'File'
+        $script:publishedPrompts[0].actions[1].icon | Should -Be 'file'
+        $script:publishedPrompts[0].actions[1].displayName | Should -Be 'File a.txt'
+        $script:publishedPrompts[0].actions[1].parentName | Should -Be 'Branch: main (commit to branch)'
+        $script:publishedPrompts[0].actions[1].operationName | Should -Be 'Update a.txt'
+        $script:publishedPrompts[0].actions[1].groupName | Should -Be 'GitHub repository: owner/repo'
+        $script:publishedPrompts[0].actions[0].Contains('category') | Should -BeFalse
+    }
+
+    It 'shows the resource identity and action summary in selected review details' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'reviewItem' })
+        Show-SetupWebReviewActionDetails -ActionItem ([pscustomobject]@{
+            Action = 'Update'
+            Resource = 'GitHub environment secret'
+            Type = 'Secret'
+            Icon = 'key'
+            DisplayName = 'GitHub environment secret PROD'
+            ParentName = 'GitHub environment PROD'
+            ParentIcon = 'environment'
+            OperationName = 'Update secret'
+            GroupName = 'GitHub repository: owner/repo'
+            GroupIcon = 'repo'
+            Target = 'owner/repo/PROD'
+            Summary = 'Update: Set AZURE_CLIENT_SECRET for the production application.'
+            Details = 'The secret value is hidden.'
+            Links = @()
+        })
+
+        $script:publishedPrompts[0].title | Should -Be 'GitHub environment PROD'
+        $script:publishedPrompts[0].titleIcon | Should -Be 'environment'
+        $script:publishedPrompts[0].message | Should -Be 'Update: Set AZURE_CLIENT_SECRET for the production application.'
+        $script:publishedPrompts[0].item.summary | Should -Be $script:publishedPrompts[0].message
+        $script:publishedPrompts[0].item.operationName | Should -Be 'Update secret'
+    }
+
+    It 'serializes a pull request as a separate action under the source branch' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'done' })
+        Show-SetupWebChangeReview `
+            -FileChanges @([pscustomobject]@{ Path = '.github/workflows/BUILD.yml'; Status = 'Modified' }) `
+            -PublicationTarget ([pscustomobject]@{
+                RepositoryName = 'owner/repo'
+                RepositoryUrl = 'https://github.com/owner/repo'
+                Mode = 'PullRequest'
+                SourceBranch = 'setup/alm4dataverse-review'
+                TargetBranch = 'main'
+                PullRequestTitle = 'Add ALM4Dataverse workflows'
+            }) `
+            -SummaryAction { }
+
+        $actions = $script:publishedPrompts[0].actions
+        $actions.Count | Should -Be 2
+        $actions[0].parentName | Should -Be 'Branch: setup/alm4dataverse-review (commit to branch)'
+        $actions[0].summary | Should -Match "branch 'setup/alm4dataverse-review'"
+        $actions[1].parentName | Should -Be $actions[0].parentName
+        $actions[1].operationName | Should -Be 'Open or update pull request'
+        $actions[1].summary | Should -Be "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'."
     }
 
     It 'labels preview mode and skips an interactive surface when requested' {
@@ -1197,6 +1326,85 @@ Describe 'Browser change review and display helpers' {
         $script:publishedPrompts.Count | Should -Be $publishedCount
     }
 
+    It 'confirms Apply with the same selectable action plan as Preview' {
+        $publicationTarget = [pscustomobject]@{
+            RepositoryName = 'owner/repo'
+            RepositoryUrl = 'https://github.com/owner/repo'
+            TargetBranch = 'main'
+        }
+        $actionPlan = Get-SetupReviewActionPlan `
+            -FileChanges @([pscustomobject]@{
+                Path = '.github/workflows/BUILD.yml'
+                Status = 'Modified'
+                BeforeContent = 'before'
+                AfterContent = 'after'
+            }) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'GitHub environment variable'
+                    Target = 'owner/repo/PROD/DATAVERSE_API_URL'
+                    Summary = 'Update: Set DATAVERSE_API_URL to "https://api.example.com/v1".'
+                    Details = 'Set the production API URL to "https://api.example.com/v1".'
+                }
+            ) `
+            -PublicationTarget $publicationTarget
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'openItem'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'reviewItem' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'review'; operation = 'openItem'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'diff'; operation = 'close' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'yes' })
+
+        $confirmed = Read-SetupWebApplyConfirmation `
+            -Prompt 'Apply these 2 reviewed actions now?' `
+            -ActionPlan $actionPlan `
+            -Context ([ordered]@{
+                'Repository/project' = 'owner/repo'
+                'Entra tenant' = 'tenant-123'
+                'Affected Dataverse environments' = 'PROD (https://prod.example.com)'
+            }) `
+            -PlanNotes @('1 optional action is listed in Preview and requires separate confirmation.') `
+            -Warnings @(
+                'Secret values are intentionally omitted.'
+                'Setup can leave partial changes if it fails or is interrupted.'
+            )
+
+        $confirmed | Should -BeTrue
+        $script:publishedPrompts.Count | Should -Be 5
+        $applyPrompt = $script:publishedPrompts[0]
+        $applyPrompt.kind | Should -Be 'review'
+        $applyPrompt.title | Should -Be 'Apply these 2 reviewed actions now?'
+        $applyPrompt.confirmation | Should -BeTrue
+        $applyPrompt.actions[1].type | Should -Be 'File'
+        $applyPrompt.blocks[0].type | Should -Be 'keyvalue'
+        $applyPrompt.blocks[0].heading | Should -Be 'Setup target'
+        $applyPrompt.blocks[0].values[0].value | Should -Be 'owner/repo'
+        $applyPrompt.blocks[0].values[1].value | Should -Be 'tenant-123'
+        $applyPrompt.actions[0].summary | Should -Be 'Update: Set DATAVERSE_API_URL to "https://api.example.com/v1".'
+        $applyPrompt.planNotes | Should -Contain '1 optional action is listed in Preview and requires separate confirmation.'
+        $applyPrompt.warnings | Should -Contain 'Setup can leave partial changes if it fails or is interrupted.'
+        $script:publishedPrompts[1].kind | Should -Be 'reviewItem'
+        $script:publishedPrompts[1].item.details | Should -Be 'Set the production API URL to "https://api.example.com/v1".'
+        $script:publishedPrompts[3].kind | Should -Be 'diff'
+        $script:publishedPrompts[3].file.repository | Should -Be 'owner/repo'
+        $script:publishedPrompts[3].file.repositoryUrl | Should -Be 'https://github.com/owner/repo'
+        $script:publishedPrompts[3].file.branch | Should -Be 'main'
+        $script:publishedPrompts[4].confirmation | Should -BeTrue
+    }
+
+    It 'does not apply when the user declines the Apply confirmation' {
+        $actionPlan = Get-SetupReviewActionPlan -ResourceChanges @(
+            [pscustomobject]@{ Action = 'Create'; Resource = 'GitHub environment'; Target = 'owner/repo/PROD' }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'no' })
+
+        Read-SetupWebApplyConfirmation `
+            -Prompt 'Apply these 1 reviewed action now?' `
+            -ActionPlan $actionPlan `
+            -Context ([ordered]@{ 'Repository/project' = 'owner/repo' }) |
+            Should -BeFalse
+    }
+
     It 'publishes completion details, next-step forms and a stop screen' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'complete'; operation = 'ack' })
         Show-SetupWebCompletionScreen `
@@ -1204,6 +1412,25 @@ Describe 'Browser change review and display helpers' {
             -AccessLabel 'Open project' `
             -AccessUrl 'https://example.com/project' `
             -SummaryValues ([ordered]@{ Repository = 'app'; Branches = '2' }) `
+            -ActionOutcomes @(
+                [pscustomobject]@{
+                    Type = 'Environment'
+                    Icon = 'environment'
+                    DisplayName = 'GitHub environment PROD'
+                    GroupName = 'GitHub repository: owner/repo'
+                    GroupIcon = 'repo'
+                    ParentName = 'GitHub environment PROD'
+                    ParentIcon = 'environment'
+                    OperationName = 'Create GitHub environment'
+                    Label = 'Create GitHub environment'
+                    Target = 'owner/repo/PROD'
+                    Summary = 'Create the production environment.'
+                    Details = 'Completed during setup.'
+                    Outcome = 'Completed'
+                    Links = @()
+                }
+            ) `
+            -OutcomeMessage 'The setup action sequence completed.' `
             -NextStepLinks @(
                 'https://example.com/plain',
                 @{ Url = 'https://example.com/label'; Label = 'Labeled' },
@@ -1214,6 +1441,14 @@ Describe 'Browser change review and display helpers' {
         $prompt = (Get-SetupWebStatePayload).prompt
         $prompt.kind | Should -Be 'complete'
         $prompt.summary.Count | Should -Be 2
+        $prompt.actionOutcomes.Count | Should -Be 1
+        $prompt.actionOutcomes[0].outcome | Should -Be 'Completed'
+        $prompt.actionOutcomes[0].type | Should -Be 'Environment'
+        $prompt.actionOutcomes[0].icon | Should -Be 'environment'
+        $prompt.actionOutcomes[0].displayName | Should -Be 'GitHub environment PROD'
+        $prompt.actionOutcomes[0].parentName | Should -Be 'GitHub environment PROD'
+        $prompt.actionOutcomes[0].operationName | Should -Be 'Create GitHub environment'
+        $prompt.outcomeMessage | Should -Be 'The setup action sequence completed.'
         $prompt.nextSteps.Count | Should -Be 4
         $prompt.nextSteps[0].label | Should -Be 'https://example.com/plain'
         $prompt.nextSteps[1].label | Should -Be 'Labeled'
@@ -1222,8 +1457,32 @@ Describe 'Browser change review and display helpers' {
         (Get-SetupWebStatePayload).finished | Should -BeTrue
 
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'stopped'; operation = 'ack' })
-        Show-SetupWebStopScreen -Title 'Stopped' -Message 'Nothing applied.'
-        (Get-SetupWebStatePayload).prompt.kind | Should -Be 'stopped'
+        Show-SetupWebStopScreen `
+            -Title 'Stopped' `
+            -Message 'Setup stopped.' `
+            -ActionOutcomes @(
+                [pscustomobject]@{
+                    Type = 'Environment'
+                    Icon = 'environment'
+                    DisplayName = 'GitHub environment PROD'
+                    GroupName = 'GitHub repository: owner/repo'
+                    GroupIcon = 'repo'
+                    ParentName = 'GitHub environment PROD'
+                    ParentIcon = 'environment'
+                    OperationName = 'Create GitHub environment'
+                    Label = 'Create GitHub environment'
+                    Target = 'owner/repo/PROD'
+                    Summary = 'Create the production environment.'
+                    Details = ''
+                    Outcome = 'Not run'
+                    Links = @()
+                }
+            ) `
+            -OutcomeMessage 'The action was not started.'
+        $stoppedPrompt = (Get-SetupWebStatePayload).prompt
+        $stoppedPrompt.actionOutcomes[0].outcome | Should -Be 'Not run'
+        $stoppedPrompt.outcomeMessage | Should -Be 'The action was not started.'
+        $stoppedPrompt.kind | Should -Be 'stopped'
     }
 
     It 'tolerates a missing completion acknowledgement' {

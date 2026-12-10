@@ -4,14 +4,25 @@
     . (Join-Path $repoRoot 'setup/setup-common.ps1')
     . (Join-Path $repoRoot 'setup/common/configuration-settings.ps1')
     . (Join-Path $repoRoot 'setup/common/module-configuration.ps1')
-    # CI does not install the Dataverse module; provide a fail-closed command
-    # so Pester can mock connection creation without a live environment.
+    # CI does not install the Dataverse module; provide fail-closed commands
+    # so Pester can mock connections and record reads without a live environment.
     function Get-DataverseConnection {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Url', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'AccessToken', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param($Url, $AccessToken)
         throw 'Unexpected live connection.'
+    }
+    function Get-DataverseRecord {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TableName', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FilterValues', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Columns', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'FetchXml', Justification = 'Pester mock command signature.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Top', Justification = 'Pester mock command signature.')]
+        [CmdletBinding()]
+        param($Connection, $TableName, $FilterValues, $Columns, $FetchXml, $Top)
+        throw 'Unexpected live Dataverse record query.'
     }
 
     function Get-DataverseAttributeMetadata {
@@ -1662,6 +1673,21 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'does not prompt for another branch after bootstrapping a new-repository add-branch action' {
+        Mock Read-TextWithDefault { throw 'Unexpected extra branch-name prompt.' }
+        $script:menuAnswers.Enqueue('main only (recommended simple option)')
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @() `
+            -BranchOnly `
+            -IsNewRepository `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddBranch' }))
+
+        @($result.BranchName) | Should -Be @('main')
+        $script:menuAnswers.Count | Should -Be 0
+        Should -Invoke Read-TextWithDefault -Times 0 -Exactly
+    }
+
     It 'reports branch validation through browser output when a web host is active' {
         Mock Get-SetupWebHost { [pscustomobject]@{ Active = $true } }
         Mock Show-BranchEnvironmentMappingTable {}
@@ -2370,6 +2396,55 @@ Describe 'Setup wizard navigation menu' {
         $result | Should -Be applied
     }
 
+    It 'requires a successful preview before applying when configured' {
+        foreach ($selection in @(0, 0, 1, 0)) {
+            $script:wizardSelections.Enqueue($selection)
+        }
+        $script:stepCalls = @{ Preview = 0; Apply = 0 }
+        $steps = @([pscustomobject]@{ Name = 'First'; Action = {} })
+
+        Invoke-SetupWizard `
+            -Title 'Setup' `
+            -Steps $steps `
+            -PreviewAction { $script:stepCalls.Preview++ } `
+            -RequirePreview `
+            -ConfirmApplyAction { $true } `
+            -ApplyAction { $script:stepCalls.Apply++ }
+
+        $script:stepCalls.Preview | Should -Be 1
+        $script:stepCalls.Apply | Should -Be 1
+        $script:wizardMenuItems[1] | Should -Contain 'Apply changes (preview changes first) - Not ready'
+    }
+
+    It 'invalidates the preview when a setup step changes the target' {
+        foreach ($selection in @(0, 1, 3, 0, 1, 0)) {
+            $script:wizardSelections.Enqueue($selection)
+        }
+        $script:wizardTarget = $null
+        $script:previewTargets = @()
+        $script:stepCalls = @{ Step = 0; Apply = 0 }
+        $steps = @([pscustomobject]@{
+                Name = 'Target'
+                Summary = { $script:wizardTarget }
+                Action = {
+                    $script:stepCalls.Step++
+                    $script:wizardTarget = "repository-$($script:stepCalls.Step)"
+                }
+            })
+
+        Invoke-SetupWizard `
+            -Title 'Setup' `
+            -Steps $steps `
+            -PreviewAction { $script:previewTargets += $script:wizardTarget } `
+            -RequirePreview `
+            -ConfirmApplyAction { $true } `
+            -ApplyAction { $script:stepCalls.Apply++ }
+
+        $script:stepCalls.Step | Should -Be 2
+        $script:previewTargets | Should -Be @('repository-1', 'repository-2')
+        $script:stepCalls.Apply | Should -Be 1
+    }
+
     It 'limits new repositories to the furthest step reached' {
         foreach ($selection in @(0, 1, 0)) {
             $script:wizardSelections.Enqueue($selection)
@@ -2896,7 +2971,7 @@ Describe 'Setup wizard navigation menu' {
     It 'prints headless preview summaries without opening the interactive review' {
         $script:previewSummaryCalls = 0
         $script:reviewedFileChanges = $null
-        Mock Show-SetupFileChangeSummary { $script:reviewedFileChanges = @($FileChanges) }
+        Mock Show-SetupReviewActionDetails { $script:reviewedFileChanges = $ActionItem.FileChange }
 
         Show-SetupChangeReview -FileChanges @([pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Modified' }) -SummaryAction { $script:previewSummaryCalls++ } -PreviewOnly -SkipReview
 
@@ -3303,7 +3378,7 @@ Describe 'Setup menu branch items' {
             TargetBranch = 'main'
         }
         Get-SetupSinglePublishPlanSummary -PublishPlan $directPlan |
-            Should -Be 'main: direct commit for all branches'
+            Should -Be "Directly commit all configured branch changes to 'main'"
 
         $pullRequestPlan = [pscustomobject]@{
             Mode = 'PullRequest'
@@ -3311,7 +3386,7 @@ Describe 'Setup menu branch items' {
             TargetBranch = 'main'
         }
         Get-SetupSinglePublishPlanSummary -PublishPlan $pullRequestPlan |
-            Should -Be 'main: PR from setup/main for all branches'
+            Should -Be "Open or update a pull request from 'setup/main' into 'main' for all configured branches"
 
         Get-SetupSinglePublishPlanSummary -PublishPlan $null | Should -Be 'Not configured'
     }
@@ -4039,6 +4114,391 @@ Describe 'Setup repository change review' {
         [Spectre.Console.AnsiConsole]::Output.Clear()
     }
 
+    It 'omits completed actions and groups the unified preview by repository context' {
+        $plan = Get-SetupReviewActionPlan -ResourceChanges @(
+            [pscustomobject]@{ Action = 'Create'; Resource = 'GitHub environment'; Target = 'owner/repo/PROD'; Details = 'Create the missing production environment.' }
+            [pscustomobject]@{ Action = 'Optional'; Resource = 'Shared repository backup branch'; Target = 'owner/shared' }
+            [pscustomobject]@{ Action = 'Already applied'; Resource = 'Entra app registration'; Target = 'example-app' }
+            [pscustomobject]@{ Action = 'Review'; Resource = 'GitHub OIDC setting'; Target = 'owner/repo' }
+        ) -PublicationTarget ([pscustomobject]@{
+            RepositoryName = 'owner/repo'
+            RepositoryUrl = 'https://github.com/owner/repo'
+        })
+
+        $plan.ActionCount | Should -Be 1
+        $plan.OptionalActionCount | Should -Be 1
+        $plan.AlreadyAppliedItems.Count | Should -Be 1
+        $plan.ReviewOnlyCount | Should -Be 1
+        @($plan.Items | Where-Object { $_.Action -eq 'Already applied' }).Count | Should -Be 0
+        ($plan.Items | Where-Object { $_.Action -eq 'Optional' }).IsOptionalAction | Should -BeTrue
+        ($plan.Items | Where-Object { $_.Action -eq 'Create' }).Summary | Should -Be 'Create the missing production environment.'
+        ($plan.Items | Where-Object { $_.Action -eq 'Create' }).Type | Should -Be 'Environment'
+        ($plan.Items | Where-Object { $_.Action -eq 'Create' }).Icon | Should -Be 'environment'
+        ($plan.Items | Where-Object { $_.Action -eq 'Create' }).DisplayName | Should -Be 'GitHub environment PROD'
+        $plan.Groups.Count | Should -Be 2
+        ($plan.Groups | Where-Object Name -eq 'GitHub repository: owner/repo').Targets.Count | Should -Be 2
+        ($plan.Groups | Where-Object Name -eq 'GitHub repository: owner/shared').Icon | Should -Be 'repo'
+    }
+
+    It 'nests Azure DevOps changes beneath their project or repository context' {
+        $plan = Get-SetupReviewActionPlan `
+            -ResourceChanges @(
+                [pscustomobject]@{ Action = 'Create'; Resource = 'Azure DevOps variable group'; Target = 'Example project/Environment-PROD' }
+                [pscustomobject]@{ Action = 'Update'; Resource = 'Azure DevOps YAML pipeline'; Target = 'Example project/BUILD' }
+                [pscustomobject]@{ Action = 'Authorize'; Resource = 'Azure DevOps pipeline repository permission'; Target = 'Example project/ALM4Dataverse/BUILD' }
+            ) `
+            -FileChanges @([pscustomobject]@{ Path = 'pipelines/BUILD.yml'; Status = 'Modified' }) `
+            -PublicationTarget ([pscustomobject]@{
+                RepositoryName = 'example-org/Example project/contoso-dataverse'
+                RepositoryUrl = 'https://dev.azure.com/example-org/Example%20project/_git/contoso-dataverse'
+                ProjectUrl = 'https://dev.azure.com/example-org/Example%20project'
+                TargetBranch = 'main'
+                Publication = 'Commit directly to main.'
+            })
+
+        ($plan.Groups | Where-Object Name -eq 'Azure DevOps project: Example project').Targets.Count | Should -Be 1
+        ($plan.Groups | Where-Object Name -eq 'Azure DevOps repository: Example project/contoso-dataverse').Targets.Count | Should -Be 2
+        ($plan.Groups | Where-Object Name -eq 'Azure DevOps repository: Example project/ALM4Dataverse').Targets.Count | Should -Be 1
+        ($plan.Items | Where-Object Resource -eq 'Azure DevOps YAML pipeline').GroupIcon | Should -Be 'repo'
+        ($plan.Items | Where-Object Resource -eq 'Azure DevOps pipeline repository permission').GroupName |
+            Should -Be 'Azure DevOps repository: Example project/ALM4Dataverse'
+    }
+
+    It 'uses the reviewed required-action count in the Apply confirmation' {
+        Mock Read-YesNo { $true }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'owner/repo' `
+            -ResourceChanges @(
+                [pscustomobject]@{ Action = 'Create'; Resource = 'GitHub environment'; Target = 'owner/repo/PROD' }
+                [pscustomobject]@{ Action = 'Optional'; Resource = 'Shared repository backup branch'; Target = 'owner/shared' }
+                [pscustomobject]@{ Action = 'Already applied'; Resource = 'Entra app registration'; Target = 'example-app' }
+                [pscustomobject]@{ Action = 'Review'; Resource = 'GitHub OIDC setting'; Target = 'owner/repo' }
+            )
+
+        $confirmation.Confirmed | Should -BeTrue
+        $confirmation.ActionCount | Should -Be 1
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $Prompt -eq 'Apply these 1 reviewed action now?'
+        }
+    }
+
+    It 'counts the pull-request action from the reviewed publication target' {
+        Mock Read-YesNo { $true }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'owner/repo' `
+            -FileChanges @([pscustomobject]@{ Path = '.github/workflows/BUILD.yml'; Status = 'Modified' }) `
+            -PublicationTarget ([pscustomobject]@{
+                RepositoryName = 'owner/repo'
+                RepositoryUrl = 'https://github.com/owner/repo'
+                Mode = 'PullRequest'
+                SourceBranch = 'setup/alm4dataverse-review'
+                TargetBranch = 'main'
+            })
+
+        $confirmation.ActionCount | Should -Be 2
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $Prompt -eq 'Apply these 2 reviewed actions now?' -and
+            $PromptGuidanceLines -notcontains 'Repository publication: Pull request from setup/alm4dataverse-review into main'
+        }
+    }
+
+    It 'repeats preview values and rollback warnings in the Apply confirmation' {
+        Mock Read-YesNo {
+            param($Prompt, $PromptGuidanceLines)
+            $script:setupApplyPrompt = $Prompt
+            $script:setupApplyGuidance = @($PromptGuidanceLines)
+            $true
+        }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'Azure DevOps' `
+            -TargetName 'Example project/contoso-dataverse' `
+            -TenantId 'example.invalid' `
+            -EnvironmentConfigurations @([pscustomobject]@{
+                ShortName = 'PROD'
+                Url = 'https://contoso-production.crm.dynamics.com'
+            }) `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps variable group variable'
+                    Target = 'Example project/Environment-PROD'
+                    Details = 'Set runtime variable ''DATAVERSEENVVAR_contoso_apiurl'' to "https://api.contoso.example/v1".'
+                }
+                [pscustomobject]@{
+                    Action = 'Update'
+                    Resource = 'Azure DevOps variable group secret'
+                    Target = 'Example project/Environment-PROD'
+                    Details = 'Set runtime secret ''CONTOSO_API_KEY''; its value is hidden.'
+                }
+            )
+
+        $confirmation.Confirmed | Should -BeTrue
+        $confirmation.ActionCount | Should -Be 2
+        $script:setupApplyPrompt | Should -Be 'Apply these 2 reviewed actions now?'
+        ($script:setupApplyGuidance -join "`n") |
+            Should -Match 'Entra tenant: example\.invalid'
+        ($script:setupApplyGuidance -join "`n") |
+            Should -Match 'Affected Dataverse environments: PROD \(https://contoso-production\.crm\.dynamics\.com\)'
+        ($script:setupApplyGuidance -join "`n") |
+            Should -Match 'DATAVERSEENVVAR_contoso_apiurl.*https://api\.contoso\.example/v1'
+        ($script:setupApplyGuidance -join "`n") |
+            Should -Match 'CONTOSO_API_KEY'
+        $script:setupApplyGuidance |
+            Should -Contain 'Setup can leave partial changes if it fails or is interrupted.'
+        $script:setupApplyGuidance |
+            Should -Contain 'You are responsible for being able to roll back any changes if needed; check your backups before proceeding.'
+        $script:setupApplyGuidance |
+            Should -Contain 'Secret values are intentionally omitted.'
+    }
+
+    It 'reports completed, not-run, and uncertain outcomes without hiding prior work' {
+        $plan = Get-SetupReviewActionPlan -ResourceChanges @(
+            [pscustomobject]@{ Action = 'Already applied'; Resource = 'Entra app registration'; Target = 'app'; Details = 'Created before preview.' }
+            [pscustomobject]@{ Action = 'Create'; Resource = 'GitHub environment'; Target = 'owner/repo/PROD'; Details = 'Create the environment.' }
+        )
+        Set-SetupReviewOutcomePlan -ActionPlan $plan
+
+        $report = Get-SetupReviewOutcomeReport
+        $report.Items[0].Outcome | Should -Be 'Completed during setup'
+        $report.Items[1].Outcome | Should -Be 'Not run'
+
+        Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage 'Repository publication failed.'
+        $report = Get-SetupReviewOutcomeReport
+        $report.Items[1].Outcome | Should -Be 'Outcome not confirmed'
+        $report.Message | Should -Match 'may have completed'
+
+        Set-SetupReviewOutcomeState -State 'Succeeded'
+        $report = Get-SetupReviewOutcomeReport
+        $report.Items[1].Outcome | Should -Be 'Completed'
+
+        Set-SetupReviewOutcomePlan -ActionPlan $null
+        Set-SetupReviewOutcomeFallback `
+            -Steps @(
+                [pscustomobject]@{ Name = 'Create application identity' }
+                [pscustomobject]@{ Name = 'Choose publication method' }
+            ) `
+            -CompletedSteps ([bool[]]@($true, $false))
+        $report = Get-SetupReviewOutcomeReport
+        $report.Items[0].Outcome | Should -Be 'Completed step'
+        $report.Items[1].Outcome | Should -Be 'Not run'
+    }
+
+    It 'summarizes each file action separately from its destination' {
+        $plan = Get-SetupReviewActionPlan -FileChanges @(
+            [pscustomobject]@{ Path = 'added.yml'; Status = 'Added' }
+            [pscustomobject]@{ Path = 'updated.yml'; Status = 'Modified' }
+            [pscustomobject]@{ Path = 'removed.yml'; Status = 'Deleted' }
+        ) -PublicationTarget ([pscustomobject]@{
+            RepositoryName = 'owner/repo'
+            RepositoryUrl = 'https://github.com/owner/repo'
+            TargetBranch = 'main'
+        })
+
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).Type | Should -Be 'File'
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).Icon | Should -Be 'file'
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).DisplayName | Should -Be 'File added.yml'
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).ParentName | Should -Be 'Branch: main (commit to branch)'
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).Details | Should -Match 'Repository: owner/repo\s+Branch: main'
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).Summary |
+            Should -Be "Commit this new file to branch 'main'. Select to inspect the exact diff."
+        ($plan.Items | Where-Object { $_.Action -eq 'Add' }).GroupName | Should -Be 'GitHub repository: owner/repo'
+        ($plan.Items | Where-Object { $_.Action -eq 'Update' }).Summary |
+            Should -Be "Commit this file update to branch 'main'. Select to inspect the exact diff."
+        ($plan.Items | Where-Object { $_.Action -eq 'Delete' }).Summary |
+            Should -Be "Commit this file deletion to branch 'main'. Select to inspect the exact diff."
+    }
+
+    It 'places pull-request publication under the same source-branch parent as file changes' {
+        $plan = Get-SetupReviewActionPlan `
+            -FileChanges @([pscustomobject]@{ Path = '.github/workflows/BUILD.yml'; Status = 'Modified' }) `
+            -PublicationTarget ([pscustomobject]@{
+                RepositoryName = 'owner/repo'
+                RepositoryUrl = 'https://github.com/owner/repo'
+                Mode = 'PullRequest'
+                SourceBranch = 'setup/alm4dataverse-review'
+                TargetBranch = 'main'
+                PullRequestTitle = 'Add ALM4Dataverse workflows'
+            })
+
+        $fileAction = @($plan.Items | Where-Object Kind -eq 'File')[0]
+        $pullRequestAction = @($plan.Items | Where-Object Kind -eq 'Publication')[0]
+        $fileAction.ParentName | Should -Be 'Branch: setup/alm4dataverse-review (commit to branch)'
+        $pullRequestAction.ParentName | Should -Be $fileAction.ParentName
+        $pullRequestAction.OperationName | Should -Be 'Open or update pull request'
+        $pullRequestAction.Summary | Should -Be "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'."
+        $pullRequestAction.Details | Should -Match 'Add ALM4Dataverse workflows'
+        $plan.Groups.Count | Should -Be 1
+        $plan.Groups[0].Targets.Count | Should -Be 1
+        $plan.Groups[0].Targets[0].Items.Count | Should -Be 2
+    }
+
+    It 'nests Dataverse role grants under the matching application and service-account users' {
+        $plan = Get-SetupReviewActionPlan -ResourceChanges @(
+            [pscustomobject]@{
+                Action = 'Create'
+                Resource = 'Dataverse application user'
+                Target = 'PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Create the application user for Entra application 'example-app-id' in tenant 'example.invalid'."
+            }
+            [pscustomobject]@{
+                Action = 'Grant'
+                Resource = 'Dataverse System Administrator role'
+                Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Grant the System Administrator role to the existing application user 'example-app-id'."
+            }
+            [pscustomobject]@{
+                Action = 'Create'
+                Resource = 'Dataverse service-account user'
+                Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Create the licensed service-account user 'automation@example.invalid'."
+            }
+            [pscustomobject]@{
+                Action = 'Grant'
+                Resource = 'Dataverse System Administrator role'
+                Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Grant the System Administrator role to the existing service-account user 'automation@example.invalid'."
+            }
+        )
+
+        $applicationUser = @($plan.Items | Where-Object Resource -eq 'Dataverse application user')[0]
+        $applicationRole = @($plan.Items | Where-Object { $_.Details -like '*existing application user*' })[0]
+        $serviceAccount = @($plan.Items | Where-Object Resource -eq 'Dataverse service-account user')[0]
+        $serviceAccountRole = @($plan.Items | Where-Object { $_.Details -like '*existing service-account user*' })[0]
+        $applicationRole.ParentName | Should -Be $applicationUser.ParentName
+        $serviceAccountRole.ParentName | Should -Be $serviceAccount.ParentName
+        $applicationUser.GroupName | Should -Be $applicationRole.GroupName
+        $serviceAccount.GroupName | Should -Be $serviceAccountRole.GroupName
+        $applicationRole.OperationName | Should -Be 'Grant System Administrator role'
+        $serviceAccountRole.OperationName | Should -Be 'Grant System Administrator role'
+    }
+
+    It 'shows completion outcomes under the same context and target hierarchy as preview' {
+        $script:setupOutcomeHostMessages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $script:setupOutcomeHostMessages.Add([string]$Object) }
+        $outcomes = @(
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'GitHub environment PROD'
+                Target = 'owner/repo/PROD'
+                OperationName = 'Create GitHub environment'
+                Label = 'Create environment'
+                Outcome = 'Completed'
+                Summary = 'Create the production environment.'
+                Details = 'Set the requested approval policy.'
+                Links = @([pscustomobject]@{ Label = 'Environment'; Url = 'https://github.com/owner/repo/settings/environments/PROD' })
+            }
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'GitHub environment PROD'
+                Target = 'owner/repo/PROD'
+                OperationName = 'Create environment secret'
+                Label = 'Create secret'
+                Outcome = 'Completed during setup'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'GitHub repository: owner/repo'
+                ParentName = 'Branch: main (commit to branch)'
+                Target = 'owner/repo/main'
+                OperationName = 'Commit workflow file'
+                Label = 'Commit file'
+                Outcome = 'Review only'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps variable group PROD'
+                Target = 'Example/PROD'
+                OperationName = 'Update variable group'
+                Label = 'Update variables'
+                Outcome = 'Not run'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps service connection PROD'
+                Target = 'Example/PROD'
+                OperationName = 'Grant service-connection access'
+                Label = 'Grant access'
+                Outcome = 'Outcome not confirmed'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+            [pscustomobject]@{
+                GroupName = 'Azure DevOps project: Example'
+                ParentName = 'Azure DevOps repository: Example/repo'
+                Target = 'Example/repo'
+                OperationName = 'Create backup branch'
+                Label = 'Create backup'
+                Outcome = 'Optional; verify selection'
+                Summary = ''
+                Details = ''
+                Links = @()
+            }
+        )
+
+        Show-SetupActionOutcomeSummary -ActionOutcomes $outcomes -OutcomeMessage 'Setup stopped; verify partial changes.'
+
+        $rendered = $script:setupOutcomeHostMessages -join "`n"
+        $rendered | Should -Match 'Setup stopped; verify partial changes.'
+        $script:setupOutcomeHostMessages | Should -Contain 'GitHub repository: owner/repo'
+        $script:setupOutcomeHostMessages | Should -Contain '  GitHub environment PROD'
+        $script:setupOutcomeHostMessages | Should -Contain '    Completed: Create GitHub environment'
+        $script:setupOutcomeHostMessages | Should -Contain '    Completed during setup: Create environment secret'
+        $script:setupOutcomeHostMessages | Should -Contain '    Review only: Commit workflow file'
+        $script:setupOutcomeHostMessages | Should -Contain 'Azure DevOps project: Example'
+        $script:setupOutcomeHostMessages | Should -Contain '  Azure DevOps variable group PROD'
+        $script:setupOutcomeHostMessages | Should -Contain '    Not run: Update variable group'
+        $script:setupOutcomeHostMessages | Should -Contain '    Outcome not confirmed: Grant service-connection access'
+        $script:setupOutcomeHostMessages | Should -Contain '    Optional; verify selection: Create backup branch'
+        $rendered | Should -Match 'Set the requested approval policy.'
+        $rendered | Should -Match 'Environment: https://github.com/owner/repo/settings/environments/PROD'
+    }
+
+    It 'formats captured setup output by stream type and escapes markup' {
+        ConvertTo-SetupActivityOutputLine -Entry $null | Should -BeNullOrEmpty
+        ConvertTo-SetupActivityOutputLine -Entry '   ' | Should -BeNullOrEmpty
+        ConvertTo-SetupActivityOutputLine -Entry 42 | Should -Be '[white]42[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.InformationRecord]::new('[info]', 'test')) |
+            Should -Be '[grey][[info]][/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.WarningRecord]::new('warning')) |
+            Should -Be '[yellow]warning[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.VerboseRecord]::new('verbose')) |
+            Should -Be '[deepskyblue1]verbose[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.DebugRecord]::new('debug')) |
+            Should -Be '[mediumpurple3]debug[/]'
+        ConvertTo-SetupActivityOutputLine -Entry ([System.Management.Automation.ErrorRecord]::new(
+                [System.Exception]::new('error'),
+                'test',
+                [System.Management.Automation.ErrorCategory]::NotSpecified,
+                $null
+            )) | Should -Be '[red3_1]error[/]'
+    }
+
+    It 'shows the recent activity output and an empty-output placeholder' {
+        [Spectre.Console.AnsiConsole]::Output.Clear()
+        Show-SetupActivityOutputPanel -Heading 'Build output' -Lines @('first', 'second', 'third') -MaxLines 2
+        $renderedPanel = [Spectre.Console.AnsiConsole]::Output[0].ToString()
+        $renderedPanel | Should -Match '\.\.\. 1 earlier line\(s\) omitted \.\.\.'
+        $renderedPanel | Should -Not -Match 'first'
+        $renderedPanel | Should -Match 'second'
+        $renderedPanel | Should -Match 'third'
+
+        [Spectre.Console.AnsiConsole]::Output.Clear()
+        Show-SetupActivityOutputPanel -Heading 'No output' -Lines @()
+        [Spectre.Console.AnsiConsole]::Output[0].ToString() |
+            Should -Match 'No additional output was produced for this action.'
+    }
+
     It 'classifies added, modified, and deleted files across the requested roots' {
         $repositoryRoot = Join-Path $TestDrive 'repository'
         $previewRoot = Join-Path $TestDrive 'preview'
@@ -4129,9 +4589,9 @@ Describe 'Setup repository change review' {
 
     It 'lists config with other changed files and separates the done action' {
         Mock Show-SetupSideBySideDiff {}
-        Mock Show-SetupResourceChangeSummary {
-            $script:reviewedResourceChanges = @($ResourceChanges)
-            $script:reviewedResourceChangeNote = $Note
+        $script:reviewedActionItems = @()
+        Mock Show-SetupReviewActionDetails {
+            $script:reviewedActionItems += $ActionItem
         }
         $changes = @(
             [pscustomobject]@{ Path = 'alm-config.psd1'; Status = 'Modified'; BeforeContent = 'old'; AfterContent = 'new' }
@@ -4145,7 +4605,8 @@ Describe 'Setup repository change review' {
             })
         $script:reviewSelections = [System.Collections.Generic.Queue[int]]::new()
         $script:reviewSelections.Enqueue(0)
-        $script:reviewSelections.Enqueue(2)
+        $script:reviewSelections.Enqueue(1)
+        $script:reviewSelections.Enqueue(3)
         Mock Select-FromMenu {
             $script:lastReviewMenuItems = @($Items)
             $script:lastReviewActionItems = @($ActionItems)
@@ -4159,13 +4620,15 @@ Describe 'Setup repository change review' {
             -ResourceChangeNote 'Prerequisite resources are excluded.' `
             -SummaryAction {}
 
-        $script:lastReviewMenuItems | Should -Contain 'Modified: alm-config.psd1'
-        $script:lastReviewMenuItems | Should -Contain 'Added: pipelines/BUILD.yml'
+        @($script:lastReviewMenuItems | Where-Object { $_ -like '*Update alm-config.psd1*' }).Count |
+            Should -Be 1
+        @($script:lastReviewMenuItems | Where-Object { $_ -like '*Add pipelines/BUILD.yml*' }).Count |
+            Should -Be 1
         $script:lastReviewMenuItems[-1] | Should -Be 'Done reviewing'
         $script:lastReviewActionItems | Should -Be @('Done reviewing')
         $script:lastReviewActionSectionTitle | Should -Be '---'
-        $script:reviewedResourceChanges[0].Resource | Should -Be 'GitHub environment'
-        $script:reviewedResourceChangeNote | Should -Be 'Prerequisite resources are excluded.'
+        ($script:reviewedActionItems | Where-Object Kind -eq 'Resource').Resource |
+            Should -Be 'GitHub environment'
         Should -Invoke Show-SetupSideBySideDiff -Times 1 -Exactly -ParameterFilter {
             $Title -eq 'Repository file changes' -and
             $FileChanges.Count -eq 1 -and
@@ -4203,6 +4666,148 @@ Describe 'Setup repository change review' {
 
         $script:summaryReviewHeading | Should -Be 'Review setup changes'
         Should -Invoke Write-Section -Times 1 -Exactly
+    }
+}
+
+Describe 'Dataverse principal change planning' {
+    BeforeEach {
+        Mock Get-SetupAccessTokenCallback {
+            [scriptblock]::Create('param($ResourceUrl) "test-token"')
+        }
+    }
+
+    It 'detects changes to the Dataverse application or service-account identity' {
+        $existing = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+        }
+
+        Test-SetupDataversePrincipalsChanged -Configuration $null -ExistingConfiguration $existing | Should -BeFalse
+        Test-SetupDataversePrincipalsChanged -Configuration $existing -ExistingConfiguration $null | Should -BeTrue
+
+        $sameIdentity = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'APP-ID' }
+            ServiceAccountUPN = 'AUTOMATION@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $sameIdentity -ExistingConfiguration $existing | Should -BeFalse
+
+        $changedApplication = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'different-app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $changedApplication -ExistingConfiguration $existing | Should -BeTrue
+
+        $changedServiceAccount = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'different@example.com'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $changedServiceAccount -ExistingConfiguration $existing | Should -BeTrue
+    }
+
+    It 'plans missing application and service-account users and their role grants' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        return $null
+                    }
+                    [pscustomobject]@{ systemuserid = 'service-account-user' }
+                }
+                'systemuserroles' { return $null }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 3
+        $changes[0].Resource | Should -Be 'Dataverse application user'
+        $changes[0].Action | Should -Be Create
+        $changes[0].Details | Should -Match "application user 'app-id' in the root business unit"
+        $changes[1].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[1].Details | Should -Match "new application user 'app-id'"
+        $changes[2].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[2].Details | Should -Match "existing service-account user 'automation@example.com'"
+    }
+
+    It 'plans no changes when both users already have the role' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user' }
+                    }
+                }
+                'systemuserroles' { [pscustomobject]@{ systemuserid = $FilterValues.systemuserid } }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes | Should -BeNullOrEmpty
+    }
+
+    It 'fails closed when the Dataverse connection cannot be established' {
+        Mock Get-DataverseConnection { $null }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*the review cannot determine the changes*'
+    }
+
+    It 'fails closed when the root business unit is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord { $null }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*root business unit was not found*'
+    }
+
+    It 'fails closed when the System Administrator role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'businessunit') {
+                [pscustomobject]@{ businessunitid = 'root-business-unit' }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*System Administrator role was not found*'
     }
 }
 

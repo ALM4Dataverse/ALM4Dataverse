@@ -444,7 +444,6 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
     System.Management.Automation.PSCustomObject. UpdateKind, UpdateStatus, PendingUpdate,
     CanFastForward, IsAhead, MatchesCanonicalUpstreamDefault and Changed.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'WorkRoot', Justification = 'Used by the nested repository comparison and update callbacks.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'UpstreamGitSource', Justification = 'Used by the nested repository comparison callback.')]
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -458,6 +457,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         [Parameter()][switch]$CheckOnly,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
         [Parameter()][switch]$PromptForStrategy,
+        [Parameter()][switch]$PromptForBackup,
         [Parameter()][switch]$AlignNewRepository
     )
 
@@ -509,6 +509,9 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         IsAhead                         = [bool]$forkSyncState.IsAhead
         MatchesCanonicalUpstreamDefault = [bool]$forkSyncState.MatchesCanonicalUpstreamDefault
         Changed                         = $false
+        BackupBranchCreated             = $false
+        BackupBranchName                = ''
+        BackupSourceBranch              = ''
     }
 
     if ($CheckOnly) {
@@ -532,7 +535,15 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
                 $effectiveStrategy = 'Reset'
             }
             'FastForward' {
-                $effectiveStrategy = if (Read-YesNo -Prompt "Updates are available from upstream (fast-forward). Update '$RepositoryFullName'?" ) {
+                $effectiveStrategy = if (Read-YesNo `
+                        -Prompt "Updates are available from upstream (fast-forward). Update '$RepositoryFullName'?" `
+                        -PromptGuidanceLines @(
+                            "This pushes the shared workflow repository to ref '$Reference' during setup.",
+                            'The update remains if setup is later stopped.'
+                        ) `
+                        -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                        -PromptGuidanceRef $ALM4DataverseRef `
+                        -DefaultNo) {
                     'FastForward'
                 }
                 else {
@@ -574,6 +585,55 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
             Write-Host "Leaving shared workflow repository unchanged." -ForegroundColor Yellow
         }
         return $result
+    }
+
+    if ($PromptForStrategy -and $effectiveStrategy -in @('Seed', 'Rebase', 'Reset')) {
+        $operationDescription = switch ($effectiveStrategy) {
+            'Seed' { "Seed shared workflow repository '$RepositoryFullName' from '$Reference' now?" }
+            'Rebase' { "Rebase shared workflow repository '$RepositoryFullName' onto '$Reference' now?" }
+            'Reset' { "Reset shared workflow repository '$RepositoryFullName' to '$Reference' now?" }
+        }
+        $warning = switch ($effectiveStrategy) {
+            'Seed' { 'This immediately pushes shared workflow history during setup.' }
+            'Rebase' { 'This immediately rewrites and force-pushes shared workflow history during setup.' }
+            'Reset' { 'This immediately discards divergent shared workflow history and force-pushes the selected ref.' }
+        }
+        if (-not (Read-YesNo `
+                    -Prompt $operationDescription `
+                    -PromptGuidanceLines @(
+                        $warning,
+                        'The operation is not rolled back if setup later fails or is stopped.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Updating shared workflow repository '$RepositoryFullName' with strategy '$effectiveStrategy' was not confirmed."
+        }
+    }
+
+    if (
+        ($PromptForStrategy -or $PromptForBackup) -and
+        $effectiveStrategy -in @('Rebase', 'Reset') -and
+        $updateKind -notin @('UpToDate', 'Ahead')
+    ) {
+        $createBackup = Read-YesNo `
+            -Prompt "Create a backup branch before rewriting shared workflow repository '$RepositoryFullName'?" `
+            -PromptGuidanceLines @(
+                "The backup will be created on '$RepositoryFullName' from branch '$DefaultBranch'.",
+                "It preserves only the shared repository's current history before the '$effectiveStrategy' operation.",
+                'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceRef $ALM4DataverseRef `
+            -DefaultNo
+        if ($createBackup) {
+            $backup = New-SetupRepositoryBackupBranch -RepositoryRoot $WorkRoot -TargetBranch $DefaultBranch
+            if ($null -ne $backup) {
+                $result.BackupBranchCreated = $true
+                $result.BackupBranchName = [string]$backup.BackupBranch
+                $result.BackupSourceBranch = [string]$backup.TargetBranch
+            }
+        }
     }
 
     if ($effectiveStrategy -eq 'Seed') {
@@ -986,7 +1046,8 @@ function Initialize-GitHubSharedWorkflowFork {
                 'Choose No to return to the repository selection menu without creating anything.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
+            -PromptGuidanceRef $ALM4DataverseRef `
+            -DefaultNo
         if (-not $confirmCreation) {
             Request-SetupWizardBack
         }
@@ -1123,6 +1184,18 @@ function New-GitHubRepositoryInteractive {
 
     $visibilityFlag = if ($visibilitySelection -eq 0) { '--private' } else { '--public' }
     $repoFullName = "$owner/$repoName"
+    $visibilityName = $visibilityFlag.TrimStart('-')
+    if (-not (Read-YesNo `
+                -Prompt "Create GitHub repository '$repoFullName' now?" `
+                -PromptGuidanceLines @(
+                    "Visibility: $visibilityName.",
+                    'Repository creation happens immediately, before preview. If setup is later stopped, the repository remains.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef `
+                -DefaultNo)) {
+        throw "Creation of GitHub repository '$repoFullName' was not confirmed."
+    }
 
     $createResult = Invoke-WithSpectreStatus -Status "Creating repository '$repoFullName'..." -ScriptBlock {
         $createArgs = @('repo', 'create', $repoFullName, $visibilityFlag, '--add-readme')

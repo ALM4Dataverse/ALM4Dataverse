@@ -17,7 +17,8 @@ function Initialize-EntraIdServicePrincipal {
     param(
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][bool]$CreateIfMissing = $true
+        [Parameter()][bool]$CreateIfMissing = $true,
+        [Parameter()][bool]$SkipConfirmation = $false
     )
 
     $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
@@ -38,6 +39,18 @@ function Initialize-EntraIdServicePrincipal {
         throw "Service Principal for App '$ApplicationId' does not exist and the signed-in account cannot create one. Ask an Entra administrator to create the enterprise application, then run setup again."
     }
 
+    if (-not $SkipConfirmation -and -not (Read-YesNo `
+                -Prompt "Create Entra service principal for application '$ApplicationId' in tenant '$TenantId' now?" `
+                -PromptGuidanceLines @(
+                    'This creates an enterprise application (service principal) immediately, before preview.',
+                    'The service principal remains if setup is later stopped.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef `
+                -DefaultNo)) {
+        throw "Creation of the Entra service principal for '$ApplicationId' was not confirmed."
+    }
+
     Write-Host "Creating Service Principal for App '$ApplicationId'..." -ForegroundColor Yellow
     $body = @{ appId = $ApplicationId }
     try {
@@ -46,6 +59,7 @@ function Initialize-EntraIdServicePrincipal {
     catch {
         throw "Failed to create the service principal for App '$ApplicationId'. The signed-in account must be allowed to create applications and service principals. $($_.Exception.Message)"
     }
+    $sp | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
     Write-Host "Created Service Principal."
     return $sp
 }
@@ -181,7 +195,8 @@ function New-EntraIdApplication {
     .SYNOPSIS
         Reuses or creates a tenant app registration and ensures its service principal.
     .DESCRIPTION
-        Reuses the first exact display-name query result. Returns Name, ApplicationId,
+        Reuses the first exact display-name query result unless CreateNew is specified.
+        Returns Name, ApplicationId,
         ApplicationObjectId, TenantId, AuthType, ClientSecret and CreatedDuringSetup.
         AuthType Secret creates a fresh secret even for a reused application; other
         values leave ClientSecret null. CreatedDuringSetup is true only when this call
@@ -191,7 +206,8 @@ function New-EntraIdApplication {
     param(
         [Parameter(Mandatory)][string]$DisplayName,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][string]$AuthType = 'WIF'
+        [Parameter()][string]$AuthType = 'WIF',
+        [Parameter()][switch]$CreateNew
     )
 
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
@@ -207,13 +223,45 @@ function New-EntraIdApplication {
 
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
 
+    if ($CreateNew -and $existing.value.Count -gt 0) {
+        $originalDisplayName = $DisplayName
+        $DisplayName = Get-UniqueEntraIdApplicationDisplayName -DisplayName $DisplayName -Headers $headers
+        Write-Host "An App Registration named '$originalDisplayName' already exists. Creating a new one as '$DisplayName'." -ForegroundColor Yellow
+        $existing = [pscustomobject]@{ value = @() }
+    }
+
     $app = $null
     $createdApplication = $false
+    $applicationWriteConfirmed = $false
     if ($existing.value.Count -gt 0) {
         $app = $existing.value[0]
         Write-Host "Found existing App Registration '$DisplayName' ($($app.appId))."
     }
     else {
+        $secretWillBeCreated = $AuthType -ne 'WIF'
+        $operationDescription = if ($secretWillBeCreated) {
+            "Create Entra app registration '$DisplayName', its service principal, and a client secret"
+        }
+        else {
+            "Create Entra app registration '$DisplayName' and its service principal"
+        }
+        $guidance = @(
+            "Tenant: $TenantId.",
+            'These Entra resources are created immediately, before preview, and remain if setup is later stopped.'
+        )
+        if ($secretWillBeCreated) {
+            $guidance += 'A client secret will be generated; its value cannot be read back or backed up.'
+        }
+        if (-not (Read-YesNo `
+                    -Prompt "$operationDescription now?" `
+                    -PromptGuidanceLines $guidance `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Creation of Entra application '$DisplayName' was not confirmed."
+        }
+        $applicationWriteConfirmed = $true
+
         Write-Host "Creating App Registration '$DisplayName'..." -ForegroundColor Yellow
         # Request the Dataverse delegated scope used by the deployment token; an Entra
         # administrator must still grant consent for the tenant.
@@ -237,7 +285,26 @@ function New-EntraIdApplication {
         Write-Host "Created App Registration '$DisplayName' ($($app.appId))."
     }
 
-    [void](Initialize-EntraIdServicePrincipal -ApplicationId $app.appId -TenantId $TenantId)
+    $secretWillBeCreated = $AuthType -ne 'WIF'
+    if (-not $createdApplication -and $secretWillBeCreated) {
+        if (-not (Read-YesNo `
+                    -Prompt "Create a new client secret for Entra application '$DisplayName' ($($app.appId)) in tenant '$TenantId' now?" `
+                    -PromptGuidanceLines @(
+                        'If absent, the enterprise application (service principal) is also created. The new secret is generated immediately, before preview; the previous secret is not removed.',
+                        'Its value cannot be read back or backed up, and the secret remains if setup is later stopped.'
+                    ) `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef $ALM4DataverseRef `
+                    -DefaultNo)) {
+            throw "Client-secret creation for Entra application '$DisplayName' was not confirmed."
+        }
+        $applicationWriteConfirmed = $true
+    }
+
+    $servicePrincipal = Initialize-EntraIdServicePrincipal `
+        -ApplicationId $app.appId `
+        -TenantId $TenantId `
+        -SkipConfirmation:$applicationWriteConfirmed
 
     $result = [pscustomobject]@{
         Name                = $DisplayName
@@ -247,12 +314,15 @@ function New-EntraIdApplication {
         TenantId            = $TenantId
         AuthType            = $AuthType
         CreatedDuringSetup  = $createdApplication
+        ServicePrincipalCreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $servicePrincipal -PropertyName 'CreatedDuringSetup')
+        SecretCreatedDuringSetup = $false
     }
 
-    if ($AuthType -eq 'Secret') {
+    if ($secretWillBeCreated) {
         # Create secret for traditional authentication
         Write-Host "Creating client secret..." -ForegroundColor Yellow
         $result.ClientSecret = New-EntraIdApplicationSecret -ApplicationObjectId $app.id -TenantId $TenantId
+        $result.SecretCreatedDuringSetup = $true
     }
 
     return $result
@@ -520,7 +590,7 @@ function Get-GitHubCredentialsForEnvironment {
 
             $appName = "$RepoName - $EnvironmentName - deployment"
 
-            return New-EntraIdApplication -DisplayName $appName -TenantId $TenantId -AuthType $authType
+            return New-EntraIdApplication -DisplayName $appName -TenantId $TenantId -AuthType $authType -CreateNew
         }
         elseif ($action.Type -eq 'Manual') {
             Write-Host "Enter App Registration details:" -ForegroundColor Cyan
