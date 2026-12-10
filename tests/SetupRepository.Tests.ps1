@@ -729,6 +729,8 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:divergenceSelection = 2
         $script:upstreamSourceIsShallow = $false
         $script:upstreamSourceOrigin = 'https://example.invalid/upstream'
+        $script:upstreamSourceCommit = 'abcdef'
+        $script:fetchedUpstreamCommit = 'abcdef'
         Mock Write-Section {}
         Mock Write-SetupGuidance {}
         Mock Read-YesNo {
@@ -746,6 +748,9 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $global:LASTEXITCODE = 0
             if ($args -contains '--is-shallow-repository') {
                 if ($script:upstreamSourceIsShallow) { 'true' } else { 'false' }
+            }
+            elseif ($args -contains '--verify') {
+                if ($args -contains '-C') { $script:upstreamSourceCommit } else { $script:fetchedUpstreamCommit }
             }
             elseif ($args -contains 'get-url') { $script:upstreamSourceOrigin }
             elseif ($args -contains '--show-current') { 'main' }
@@ -1921,6 +1926,22 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $args -contains '-B' -and
             $args -contains 'origin/stable'
         }
+    }
+
+    It 'rejects a shallow upstream when its origin no longer points at the selected commit' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:upstreamSourceIsShallow = $true
+        $script:fetchedUpstreamCommit = '123456'
+
+        {
+            Initialize-AzDoSharedRepositoryFromUpstream `
+                -RepositoryName shared `
+                -RepositoryRemoteUrl 'https://example.invalid/shared' `
+                -UpstreamGitSource $repoRoot `
+                -Reference stable `
+                -AccessToken fake-token
+        } | Should -Throw '*does not match the selected local commit*'
+
+        Should -Invoke git -Times 0 -ParameterFilter { $args -contains 'push' }
     }
 
     It 'creates a project and resolves conflicting extension mode before installing dependencies' -Skip:($Provider -ne 'Azure DevOps') {

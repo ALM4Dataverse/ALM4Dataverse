@@ -237,10 +237,17 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
             Write-Host "Repository '$RepositoryName' has no commits. Seeding it from the upstream repo..." -ForegroundColor Yellow
 
             $upstreamSource = $UpstreamGitSource
+            $selectedSourceCommit = $null
             if ([System.IO.Directory]::Exists($UpstreamGitSource)) {
                 $isShallowSource = [string](& git -C $UpstreamGitSource rev-parse --is-shallow-repository 2>$null)
                 $sourceGitExitCode = $LASTEXITCODE
                 if ($sourceGitExitCode -eq 0 -and $isShallowSource.Trim() -eq 'true') {
+                    $selectedSourceCommit = [string](& git -C $UpstreamGitSource rev-parse --verify ($Reference + '^{commit}') 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($selectedSourceCommit)) {
+                        throw "Selected reference '$Reference' cannot be resolved in the shallow upstream source for '$RepositoryName'."
+                    }
+                    $selectedSourceCommit = $selectedSourceCommit.Trim()
+
                     $upstreamSource = [string](& git -C $UpstreamGitSource remote get-url origin 2>$null)
                     if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($upstreamSource)) {
                         throw "The shallow upstream source for '$RepositoryName' has no origin remote; complete history is required to seed it."
@@ -286,6 +293,13 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                 }
                 else {
                     $targetRef = $Reference
+                }
+
+                if ($null -ne $selectedSourceCommit) {
+                    $fetchedSourceCommit = [string](& git rev-parse --verify ($targetRef + '^{commit}') 2>$null)
+                    if ($LASTEXITCODE -ne 0 -or $fetchedSourceCommit.Trim() -ne $selectedSourceCommit) {
+                        throw "The origin reference '$Reference' does not match the selected local commit; cannot seed '$RepositoryName' from incomplete or outdated history."
+                    }
                 }
 
                 & git checkout -B main $targetRef | Out-Null
