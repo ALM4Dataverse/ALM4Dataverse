@@ -46,7 +46,10 @@ function Get-ModifiedPowerShellFile {
         throw 'Could not determine modified PowerShell files.'
     }
 
-    $paths = ($output -join "`n").Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
+    # git terminates every -z path with NUL, so join with NUL as well. Joining with a
+    # newline would merge it into the first path of the next command's output and drop
+    # that path from the gate.
+    $paths = ($output -join ([char]0)).Split([char]0, [StringSplitOptions]::RemoveEmptyEntries)
     foreach ($path in @($paths | Sort-Object -Unique)) {
         $normalizedPath = $path.Replace('\', '/')
         if ($normalizedPath -match '\.(ps1|psm1)$' -and $normalizedPath -notmatch '(^|/)tests/|\.Tests\.(ps1|psm1)$' -and

@@ -24,6 +24,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'coverage.ps1')
+. (Join-Path $PSScriptRoot 'analyzer.ps1')
 $policy = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'powershell-validation.psd1')
 
 function Format-PesterFailureSummary {
@@ -143,7 +144,7 @@ foreach ($relativePath in $sourcePaths) {
         continue
     }
     # Exceptions bind to source text and enclosing function, not shifting line numbers.
-    foreach ($diagnostic in @(Invoke-ScriptAnalyzer -Path $fullPath -Settings $policy.AnalyzerSettings)) {
+    foreach ($diagnostic in @(Invoke-EngineModuleScriptAnalyzer -Path $fullPath -Settings $policy.AnalyzerSettings)) {
         $node = $null
         $source = ''
         if ($null -ne $diagnostic.Extent) {

@@ -1,6 +1,7 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+    . (Join-Path $repoRoot 'scripts/analyzer.ps1')
 
     function Get-AnalyzerFindingKey {
         param(
@@ -222,6 +223,25 @@ Describe 'Validation orchestration and coverage enforcement' {
         Should -Invoke Invoke-Pester -Times 1 -Exactly
     }
 
+    It 'resolves analyzer commands against engine modules and restores the caller module path' {
+        Mock Invoke-ScriptAnalyzer {
+            [pscustomobject]@{ ObservedModulePath = $env:PSModulePath }
+        }
+        $callerModulePath = Join-Path $TestDrive 'caller-modules'
+        $savedModulePath = $env:PSModulePath
+        try {
+            $env:PSModulePath = $callerModulePath
+            $diagnostic = Invoke-EngineModuleScriptAnalyzer -Path (Join-Path $repoRoot 'pipelines/scripts/common.ps1') -Settings @{}
+            $env:PSModulePath | Should -Be $callerModulePath
+        }
+        finally {
+            $env:PSModulePath = $savedModulePath
+        }
+        # Resolution must not depend on whichever modules the developer or runner
+        # installed, or findings and their runtime would vary by machine.
+        $diagnostic.ObservedModulePath | Should -Be (Join-Path $PSHOME 'Modules')
+    }
+
     It 'reports file-level analyzer diagnostics that have no source extent' {
         Mock Invoke-ScriptAnalyzer {
             [pscustomobject]@{ Extent = $null; Line = $null; RuleName = 'PSUseBOMForUnicodeEncodedFile'; Message = 'Missing BOM encoding' }
@@ -250,7 +270,7 @@ Describe 'Repository analyzer policy' {
                 $tokens = $null
                 $parseErrors = $null
                 $ast = [System.Management.Automation.Language.Parser]::ParseFile($fullPath, [ref]$tokens, [ref]$parseErrors)
-                foreach ($diagnostic in @(Invoke-ScriptAnalyzer -Path $fullPath -Settings $policy.AnalyzerSettings |
+                foreach ($diagnostic in @(Invoke-EngineModuleScriptAnalyzer -Path $fullPath -Settings $policy.AnalyzerSettings |
                             Where-Object { $_.RuleName -in @('PSReviewUnusedParameter','PSUseSingularNouns','PSUseApprovedVerbs','PSUseOutputTypeCorrectly') })) {
                     $key = Get-AnalyzerFindingKey -Ast $ast -Diagnostic $diagnostic -Path $path
                     if (-not $reviewedExceptionKeys.ContainsKey($key)) {
