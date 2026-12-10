@@ -1673,6 +1673,21 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'does not prompt for another branch after bootstrapping a new-repository add-branch action' {
+        Mock Read-TextWithDefault { throw 'Unexpected extra branch-name prompt.' }
+        $script:menuAnswers.Enqueue('main only (recommended simple option)')
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @() `
+            -BranchOnly `
+            -IsNewRepository `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddBranch' }))
+
+        @($result.BranchName) | Should -Be @('main')
+        $script:menuAnswers.Count | Should -Be 0
+        Should -Invoke Read-TextWithDefault -Times 0 -Exactly
+    }
+
     It 'reports branch validation through browser output when a web host is active' {
         Mock Get-SetupWebHost { [pscustomobject]@{ Active = $true } }
         Mock Show-BranchEnvironmentMappingTable {}
@@ -4130,6 +4145,7 @@ Describe 'Setup repository change review' {
             -ResourceChanges @(
                 [pscustomobject]@{ Action = 'Create'; Resource = 'Azure DevOps variable group'; Target = 'Example project/Environment-PROD' }
                 [pscustomobject]@{ Action = 'Update'; Resource = 'Azure DevOps YAML pipeline'; Target = 'Example project/BUILD' }
+                [pscustomobject]@{ Action = 'Authorize'; Resource = 'Azure DevOps pipeline repository permission'; Target = 'Example project/ALM4Dataverse/BUILD' }
             ) `
             -FileChanges @([pscustomobject]@{ Path = 'pipelines/BUILD.yml'; Status = 'Modified' }) `
             -PublicationTarget ([pscustomobject]@{
@@ -4142,7 +4158,10 @@ Describe 'Setup repository change review' {
 
         ($plan.Groups | Where-Object Name -eq 'Azure DevOps project: Example project').Targets.Count | Should -Be 1
         ($plan.Groups | Where-Object Name -eq 'Azure DevOps repository: Example project/contoso-dataverse').Targets.Count | Should -Be 2
+        ($plan.Groups | Where-Object Name -eq 'Azure DevOps repository: Example project/ALM4Dataverse').Targets.Count | Should -Be 1
         ($plan.Items | Where-Object Resource -eq 'Azure DevOps YAML pipeline').GroupIcon | Should -Be 'repo'
+        ($plan.Items | Where-Object Resource -eq 'Azure DevOps pipeline repository permission').GroupName |
+            Should -Be 'Azure DevOps repository: Example project/ALM4Dataverse'
     }
 
     It 'uses the reviewed required-action count in the Apply confirmation' {

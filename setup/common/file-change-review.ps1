@@ -1044,7 +1044,14 @@ function Get-SetupReviewActionContext {
             $Resource -like '*Build Service permission*' -or
             $Resource -like '*pipeline repository permission*'
         )
-        if ($Resource -like '*shared*repository*') {
+        if ($Resource -like '*pipeline repository permission*') {
+            $permissionTargetParts = @($Target -split '\s*/\s*' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($permissionTargetParts.Count -ge 2) {
+                $projectName = $permissionTargetParts[0]
+                $repositoryContext = "$($permissionTargetParts[0])/$($permissionTargetParts[1])"
+            }
+        }
+        elseif ($Resource -like '*shared*repository*') {
             $repositoryContext = if ($Target -match '^[^/\s]+/.+') { $Target } else { "$projectName/$Target" }
             $isRepositoryScoped = $true
         }
