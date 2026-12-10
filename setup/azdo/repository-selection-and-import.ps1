@@ -275,7 +275,7 @@ function Initialize-AzDoSharedRepositoryFromUpstream {
                     $targetRef = $Reference
                 }
 
-                & git checkout -b main $targetRef | Out-Null
+                & git checkout -B main $targetRef | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw "Git checkout failed with exit code $LASTEXITCODE" }
 
                 & git remote set-url origin $RepositoryRemoteUrl | Out-Null

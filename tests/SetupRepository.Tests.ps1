@@ -1884,6 +1884,12 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             Mock Test-AzDoGitRepositoryCommit { $false }
             Initialize-AzDoProjectAndRepository | Out-Null
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'init' }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and
+                $args -contains '-B' -and
+                $args -contains 'main' -and
+                $args -contains 'origin/stable'
+            }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
         }
     }
