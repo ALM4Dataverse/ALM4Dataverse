@@ -1,6 +1,7 @@
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
+    . (Join-Path $PSScriptRoot 'helpers/PesterMockHelpers.ps1')
     if (-not ('AlmDependencyImportCapture' -as [type])) {
         Add-Type -TypeDefinition @'
 public static class AlmDependencyImportCapture
@@ -62,6 +63,9 @@ Describe 'Dependency installation' {
         $script:savedHome = $HOME
         $script:savedExitCode = $global:LASTEXITCODE
         $env:ALM4DATAVERSE_NUGET_CACHE = $script:nugetCache
+        # Pester 6 fails an unmatched filtered mock instead of calling the real command, so
+        # capture it and delegate unlisted names through the capture.
+        $null = Get-PesterRealCommand -Name Get-Command
         $script:dependencyDirectory = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $script:dependencyDirectory -Force | Out-Null
         $env:GITHUB_PATH = Join-Path $script:dependencyDirectory 'github-path.txt'
@@ -90,6 +94,7 @@ Describe 'Dependency installation' {
             [pscustomobject]@{ Version = $version; Prerelease = $prerelease }
         } -ParameterFilter { $Name -in @('PnP.PowerShell', 'Az.Accounts', 'Az.Resources', 'Rnwood.Dataverse.Data.PowerShell') }
         Mock Get-Command { [pscustomobject]@{ Source = 'dotnet' } } -ParameterFilter { $Name -eq 'dotnet' }
+        Mock Get-Command { Invoke-PesterRealCommand -Name Get-Command -Parameters $PesterBoundParameters }
         Mock Test-Path {
             param($Path, $LiteralPath)
             $testPath = if ($Path) { $Path } else { $LiteralPath }

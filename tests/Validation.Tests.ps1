@@ -2,6 +2,7 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'scripts/analyzer.ps1')
+    . (Join-Path $PSScriptRoot 'helpers/PesterMockHelpers.ps1')
 
     function Get-AnalyzerFindingKey {
         param(
@@ -44,6 +45,10 @@ Describe 'Validation orchestration and coverage enforcement' {
         $script:savedValidationExitCode = $global:LASTEXITCODE
         $script:savedValidationSummary = $env:GITHUB_STEP_SUMMARY
         $env:GITHUB_STEP_SUMMARY = Join-Path $TestDrive ([guid]::NewGuid().ToString('N') + '.md')
+        # Pester 6 fails an unmatched filtered mock instead of calling the real command, and a
+        # module-qualified call inside a mock now reaches that mock again. Capture the real
+        # command before mocking it, then delegate through the capture.
+        $null = Get-PesterRealCommand -Name Set-Content
         Mock Import-PowerShellDataFile {
             @{ Tools = @{}; AnalyzerSettings = @{ IncludeRules = @('PSAvoidAssignmentToAutomaticVariable') }; Exceptions = @() }
         } -ParameterFilter { $Path -like '*powershell-validation.psd1' }
@@ -68,8 +73,9 @@ Describe 'Validation orchestration and coverage enforcement' {
         }
         # Exercise report production without overwriting the outer validation run's TestResults.
         Mock Set-Content {
-            Microsoft.PowerShell.Management\Set-Content -LiteralPath (Join-Path $TestDrive ([IO.Path]::GetFileName($LiteralPath))) -Value $Value
+            & (Get-PesterRealCommand -Name Set-Content) -LiteralPath (Join-Path $TestDrive ([IO.Path]::GetFileName($LiteralPath))) -Value $Value
         } -ParameterFilter { $LiteralPath -match '[\\/]TestResults[\\/]' }
+        Mock Set-Content { Invoke-PesterRealCommand -Name Set-Content -Parameters $PesterBoundParameters }
     }
 
     AfterEach {
