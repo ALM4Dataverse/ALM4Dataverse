@@ -13,6 +13,9 @@
     settings are applied before the preDeploy hook and again after the postDeploy
     hook when post-deployment maps are configured. Power Platform API settings use
     the authenticated Azure identity and require tenant-scoped Power Platform RBAC.
+    Configured d365Apps minimum versions are checked before deployment changes; missing
+    or older apps are installed or upgraded before settings, hooks, infrastructure,
+    and solutions. Package installation is irreversible.
 
     Declarative data entries from alm-config.psd1 are upserted in configured order
     after customizations are published, then deletion markers are processed in
@@ -30,6 +33,10 @@
     alm-config.psd1 from the artifacts root. Solutions must be listed in dependency
     order. Stages packages, runs migrations, applies managed upgrades in reverse
     order, then assigns/activates processes and publishes all customizations.
+    When d365Apps is configured, the identity needs Power Platform
+    EnvironmentManagement.Environments.Read, AppManagement.ApplicationPackages.Read,
+    and AppManagement.ApplicationPackages.Install access, plus permission to
+    administer apps in the target environment.
     Service-account UPN comes from the configured environment-variable key (default
     DataverseServiceAccountUpn); missing users/values fail after any earlier imports.
     Deployment is not transactional and does not roll back earlier side effects.
@@ -59,6 +66,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'd365-apps.ps1')
 
 Write-Host "##[section]Deploying "
 
@@ -67,6 +75,7 @@ Write-Host "##[section]Deploying "
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
 # Validate declarative data before staging or importing any solution.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+$d365Apps = @(Get-AlmD365AppConfiguration -Config $solutionsConfig -RequireMinimumVersion)
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequireSiteUrls -RequirePaths -RequireTemplates)
 if ($sharePointPnpSets.Count -gt 0) {
     Assert-AlmSharePointPnpPrerequisite
@@ -97,6 +106,17 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $solutionsConfig
 }
 if (($codeSitePaths.Count + $classicSitePlans.Count) -gt 0 -and [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
     throw 'DATAVERSE_URL is required to upload Power Pages sites. Connect to the target environment before deployment.'
+}
+
+# App installs are irreversible, so resolve every requirement and upgrade the
+# required packages before settings, hooks, infrastructure, or solution imports run.
+if ($d365Apps.Count -gt 0) {
+    $d365AppEnvironment = Get-AlmD365AppEnvironmentContext
+    Invoke-AlmD365AppDeployment `
+        -Applications $d365Apps `
+        -EnvironmentId $d365AppEnvironment.EnvironmentId `
+        -AccessToken $d365AppEnvironment.AccessToken `
+        -TimeoutSeconds ([int]$solutionsConfig.importTimeoutSeconds)
 }
 
 $organizationSettingsContext = @{

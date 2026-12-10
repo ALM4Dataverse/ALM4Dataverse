@@ -241,6 +241,7 @@ the relevant guide:
 | What you want to configure | Guide |
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
+| Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
 | Organization and Power Platform settings | [Settings](configuration-settings.md) |
 | Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
 | Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |

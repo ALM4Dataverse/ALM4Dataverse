@@ -123,6 +123,7 @@ modules = @(
 | `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `deployUnmanaged` and other per-solution options. |
 | `classicPowerPagesSites` | Array of hashtables | Absent in the template; Power Pages sites exchanged with `pac pages`. See [Classic Power Pages sites](#classic-power-pages-sites). |
 | `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
+| `d365Apps` | Array of hashtables | Empty; optional Dynamics 365 app minimum versions, exported from DEV and enforced before deployment. |
 | `buildVersion` | Hashtable | Shared default is `'1.0'`; optional MAJOR.MINOR override and full-branch overrides. |
 | `export` | Hashtable | Up to two concurrent package exports; a shared limit of four operations with version updates. |
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
@@ -145,7 +146,7 @@ modules = @(
 When infrastructure modules are configured, Bicep and Terraform archives are downloaded
 only after their vendor-published SHA-256 digests have been checked. The verified tools
 are cached under the runner user's `.alm4dataverse/tools` directory.
-| `importTimeoutSeconds` | Number of seconds | `10800` per import. |
+| `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
 | `GitHubUseEnvironments` | Boolean | `$true`; use GitHub environments for credential scoping. |
@@ -508,6 +509,63 @@ values and validates branch names and version formats before Apply; see
 > `build-version.json` in each artifact records its version, branch, provider,
 > source commit, and exact CI run ID. Azure DevOps and GitHub keep the original
 > branch-suffixed build identity for deployment and baseline selection.
+
+### Dynamics 365 apps
+
+Declare Dynamics 365 app packages required by the application in `d365Apps`. Use
+the package `uniqueName`, not its display name. The minimum version can be omitted
+until the first EXPORT; EXPORT reads the installed version from the connected
+development environment and writes it into `alm-config.psd1`. Explicit minimum
+versions are retained, so teams can require a version higher than the one in DEV.
+
+```powershell
+d365Apps = @(
+    # EXPORT fills minimumVersion from the connected development environment.
+    @{ uniqueName = 'msdyn_SalesApp' }
+
+    # Keep an explicit lower bound instead of following the DEV version.
+    @{ uniqueName = 'msdyn_CustomerService'; minimumVersion = '1.0.0.0' }
+)
+```
+
+Versions must have two to four numeric parts, such as `1.0.0.4`. BUILD requires
+every configured app to have a minimum version, so run EXPORT from DEV before
+building after adding an entry without `minimumVersion`. The EXPORT pipeline commits
+the updated config along with other export changes. Use the
+[D365 Apps Matrix](https://github.com/sss-dclemente/sss-pptb/tree/main/tools/d365-apps)
+or the [Power Platform app-management API](https://learn.microsoft.com/en-us/rest/api/power-platform/appmanagement/applications/get-environment-application-package)
+to find package unique names.
+
+DEPLOY checks all configured apps before making other deployment changes. An app
+already at or above its minimum is left alone. If it is missing or below minimum,
+DEPLOY installs the newest version the target environment offers, then waits for
+the operation and verifies the installed version. The API does not select a
+specific version: the available package must meet the configured minimum or
+deployment stops before installing any app. Packages requiring a custom upgrade
+path are not upgraded automatically. An app package installation cannot be rolled
+back; an install failure can leave earlier app installations completed even though
+the remaining deployment did not proceed. Installing a package can import or
+upgrade its solutions and components. `importTimeoutSeconds` limits each app
+installation operation as well as each solution import.
+
+Environment resolution requires the pipeline identity to have the Power Platform API
+`EnvironmentManagement.Environments.Read` permission. App package reads require
+`AppManagement.ApplicationPackages.Read`. Deployment also requires
+`AppManagement.ApplicationPackages.Install` and permission to administer the
+target environment. Environment Analysis reads installed and available versions
+without changing the target; missing API access is reported as unassessed. For user-context authentication, grant the corresponding delegated Power Platform
+API permissions. ALM4Dataverse pipelines use a service principal; register it with
+Power Platform and assign an RBAC role that grants the required access, following
+Microsoft's [Power Platform API authentication](https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2)
+and [RBAC role assignment](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment)
+guidance. The role also needs permission to administer apps in the target environment.
+
+The guided setup manages `d365Apps` in the optional **Configure Dynamics 365 apps**
+step. It lists packages installed in a selected branch's DEV environment and lets
+you add, remove or pin a minimum version. When no minimum is pinned, EXPORT records
+the installed DEV version. See the [Dynamics 365 apps setup guide](../setup/d365-apps.md).
+Other properties on app entries are preserved by setup and reported under
+Configuration ownership.
 
 ### Solutions
 

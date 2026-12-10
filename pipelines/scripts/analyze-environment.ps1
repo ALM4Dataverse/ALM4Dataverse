@@ -12,7 +12,8 @@
     summary records are available. Package-content differences are reported as
     possible drift because exports can contain environment-specific metadata.
     It also compares configured settings, supplied environment-variable and
-    connection-reference values, and supported site and Code App content.
+    connection-reference values, supported site and Code App content, and
+    Dynamics 365 app versions configured in alm-config.psd1.
     Runtime values are never written to reports. The script never imports,
     publishes, updates or deletes Dataverse data.
 .PARAMETER BaselineArtifactsPath
@@ -46,7 +47,10 @@
     either identity are listed as unassessed. When declarative data is
     configured, the connection also needs read access to those tables. The
     analyzer never writes solution or data records. Power Platform settings
-    require EnvironmentManagement.Settings.Read permission. Candidate runtime
+    require EnvironmentManagement.Settings.Read permission. Configured Dynamics 365
+    app versions require EnvironmentManagement.Environments.Read and
+    AppManagement.ApplicationPackages.Read to resolve and read the target environment.
+    Candidate runtime
     values must be supplied as DataverseEnvVar_* or DataverseConnRef_* process
     environment variables, or as DATAVERSE_CONNECTION_REFS JSON; solution-package
     defaults are not treated as target-specific runtime values.
@@ -66,6 +70,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'd365-apps.ps1')
 $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'shared.ps1')
 . (Join-Path $analysisModuleRoot 'data.ps1')
@@ -77,6 +82,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'configured-items.ps1')
 . (Join-Path $analysisModuleRoot 'infrastructure.ps1')
 . (Join-Path $analysisModuleRoot 'sharepoint-pnp.ps1')
+. (Join-Path $analysisModuleRoot 'd365-apps.ps1')
 . (Join-Path $analysisModuleRoot 'report\common.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\data-impact.ps1')
@@ -88,6 +94,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\configured-items-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\sharepoint-pnp-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\d365-apps-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\summary.ps1')
 
 
@@ -257,6 +264,18 @@ if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
 }
 $dataImpact = Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection
 $candidateConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $CandidateArtifactsPath 'alm-config.psd1')
+$candidateD365Apps = @(Get-AlmD365AppConfiguration -Config $candidateConfiguration -RequireMinimumVersion)
+$baselineD365Apps = @()
+$hasD365AppBaseline = -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath) -and
+    (Test-Path -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1') -PathType Leaf)
+if ($hasD365AppBaseline) {
+    $baselineConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
+    $baselineD365Apps = @(Get-AlmD365AppConfiguration -Config $baselineConfiguration -RequireMinimumVersion)
+}
+$d365AppsAnalysis = Get-AnalysisD365AppsImpact `
+    -CandidateApplications $candidateD365Apps `
+    -BaselineApplications $baselineD365Apps `
+    -HasBaseline $hasD365AppBaseline
 $configuredSettingImpact = Get-AnalysisConfiguredSettingImpact -Config $candidateConfiguration -Connection $connection
 $runtimeValueImpact = Get-AnalysisRuntimeValueImpact -Connection $connection
 $unsupportedConfiguredComponents = [System.Collections.Generic.List[object]]::new()
@@ -290,9 +309,14 @@ try {
     $unsupportedConfiguredComponents.AddRange([object[]]$solutionImpact.UnsupportedItems)
     $driftSolutionReports = $solutionImpact.DriftSolutions
     $impactSolutionReports = $solutionImpact.ImpactSolutions
-    $driftStatus = $solutionImpact.DriftStatus
+    $driftStatus = if ($solutionImpact.DriftStatus -ne 'NotAssessed' -and
+        $d365AppsAnalysis.Drift.Status -eq 'PartiallyAssessed') {
+        'PartiallyAssessed'
+    } else {
+        $solutionImpact.DriftStatus
+    }
     $hasUnassessedSolutionImpact = $solutionImpact.HasUnassessedSolutionImpact
-    $driftFindingCount = $solutionImpact.DriftFindingCount
+    $driftFindingCount = $solutionImpact.DriftFindingCount + @($d365AppsAnalysis.Drift.Findings).Count
     $driftRiskCount = $solutionImpact.DriftRiskCount
     $impactRiskCount = $solutionImpact.ImpactRiskCount
     $allManifestComponentMappings = $solutionImpact.ManifestMappings
@@ -311,6 +335,7 @@ try {
 
     $hasDeploymentImpactInput = $candidateSolutions.Count -gt 0 -or
         $dataImpact.ConfiguredEntryCount -gt 0 -or
+        $candidateD365Apps.Count -gt 0 -or
         $infrastructureImpact.Status -ne 'NotConfigured' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured'
     $impactStatus = if (-not $hasDeploymentImpactInput) {
@@ -319,6 +344,7 @@ try {
     elseif ($dataImpact.Status -eq 'PartiallyAssessed' -or
         $configuredSettingImpact.Status -eq 'PartiallyAssessed' -or
         $runtimeValueImpact.Status -eq 'PartiallyAssessed' -or
+        $d365AppsAnalysis.DeploymentImpact.Status -eq 'PartiallyAssessed' -or
         $siteImpact.Status -eq 'PartiallyAssessed' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
@@ -349,6 +375,7 @@ try {
             ConfirmedFindingCount = $driftFindingCount
             PossibleRiskCount = $driftRiskCount
             Solutions = $driftSolutionReports
+            D365Apps = $d365AppsAnalysis.Drift
         }
         DeploymentImpact = [pscustomobject]@{
             Status = $impactStatus
@@ -357,6 +384,7 @@ try {
             Data = $dataImpact
             Settings = $configuredSettingImpact
             RuntimeValues = $runtimeValueImpact
+            D365Apps = $d365AppsAnalysis.DeploymentImpact
             Sites = $siteImpact
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact

@@ -56,6 +56,10 @@
     # and deployment; an existing empty environment value is valid.
     modules = @()
 
+    # Optional Dynamics 365 app packages required by the application. EXPORT fills
+    # omitted minimumVersion values from the connected development environment.
+    d365Apps = @()
+
     # Branch release base used by BUILD SemVer and solution versions.
     # The MAJOR.MINOR pair is mapped to Dataverse solution Major.Build.
     buildVersion = @{

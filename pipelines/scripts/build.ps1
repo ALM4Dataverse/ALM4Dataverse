@@ -52,6 +52,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'd365-apps.ps1')
 
 Write-Host "##[section]Building Artifacts"
 
@@ -940,6 +941,8 @@ function Invoke-AlmInfrastructureValidation {
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
 $buildSettings = Get-AlmBuildSetting -Config $config
+# BUILD artifacts require the minimum versions that EXPORT records from development.
+$null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
 $config['modules'] = @(Get-AlmModuleConfiguration -Config $config)

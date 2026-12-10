@@ -5,6 +5,7 @@ function Get-AnalysisMarkdownSummary {
 
     $lines = [System.Collections.Generic.List[string]]::new()
     Add-AnalysisSolutionReportSection -Lines $lines -Report $Report
+    Add-AnalysisD365AppsReportSection -Lines $lines -Report $Report
     Add-AnalysisDataReportSection -Lines $lines -Report $Report
     Add-AnalysisSettingsReportSection -Lines $lines -Report $Report
     Add-AnalysisRuntimeValueReportSection -Lines $lines -Report $Report
