@@ -185,6 +185,109 @@ Describe 'Setup E2E scenarios' {
         $committed = Get-SetupE2eScenarioSet
         $committed.Contains('azdo-smoke') | Should -BeTrue
     }
+
+    It 'keeps the GitHub runtime dependency scenario focused on required setup and overrides' {
+        $committed = Get-SetupE2eScenarioSet
+        $scenario = Resolve-SetupE2eScenario -Name 'github-runtime-dependencies' -ScenarioSet $committed
+        $steps = @($scenario.Steps)
+        $advancedIndex = -1
+        for ($index = 0; $index -lt $steps.Count; $index++) {
+            if ($steps[$index].Action -eq 'Select' -and $steps[$index].Text -eq 'Advanced - GitHub OIDC subjects') {
+                $advancedIndex = $index
+                break
+            }
+        }
+
+        $advancedIndex | Should -BeGreaterThan -1
+        $sharedStrategyIndex = -1
+        $deploymentStrategyIndex = -1
+        $branchIndex = -1
+        $publicationIndex = -1
+        for ($index = 0; $index -lt $advancedIndex; $index++) {
+            if ($steps[$index].Action -ne 'Select') {
+                continue
+            }
+            switch ($steps[$index].Text) {
+                'Define shared repository update strategy' { $sharedStrategyIndex = $index }
+                'Configure GitHub deployment strategy' { $deploymentStrategyIndex = $index }
+                'Choose publication method' { $publicationIndex = $index }
+                'Choose branches and environments' { $branchIndex = $index }
+            }
+        }
+        $sharedStrategyIndex | Should -BeGreaterThan -1
+        $deploymentStrategyIndex | Should -BeGreaterThan $sharedStrategyIndex
+        $publicationIndex | Should -BeGreaterThan $deploymentStrategyIndex
+        $branchIndex | Should -BeGreaterThan $publicationIndex -Because 'editing earlier setup steps invalidates later completion'
+
+        $optionalConfigurationSteps = @(
+            'Configure environment settings'
+            'Configure solutions'
+            'Configure Solution Checker'
+            'Configure plug-ins, Code Apps and web resources'
+            'Configure data'
+            'Configure assets and hooks'
+        )
+        foreach ($optionalStep in $optionalConfigurationSteps) {
+            @($steps[0..$advancedIndex] | Where-Object {
+                $_.Action -eq 'Select' -and $_.Text -eq $optionalStep
+            }).Count | Should -Be 0 -Because "the dependency scenario must not change unrelated optional step '$optionalStep'"
+        }
+    }
+
+    It 'previews every apply scenario and confirms before making changes' {
+        $scenarios = Get-SetupE2eScenarioSet
+        foreach ($scenarioName in $scenarios.Keys) {
+            $scenario = $scenarios[$scenarioName]
+            $steps = @($scenario.Steps)
+            for ($applyIndex = 0; $applyIndex -lt $steps.Count; $applyIndex++) {
+                if ($steps[$applyIndex].Action -ne 'Select' -or $steps[$applyIndex].Text -ne 'Apply changes') {
+                    continue
+                }
+
+                $previewIndex = -1
+                for ($index = 0; $index -lt $applyIndex; $index++) {
+                    if ($steps[$index].Action -eq 'Select' -and $steps[$index].Text -eq 'Preview changes') {
+                        $previewIndex = $index
+                    }
+                }
+
+                $confirmationWaitIndex = -1
+                $confirmationKeyIndex = -1
+                $warningGateIndex = -1
+                for ($index = $applyIndex + 1; $index -lt $steps.Count; $index++) {
+                    if (
+                        $warningGateIndex -lt 0 -and
+                        $steps[$index].Action -eq 'AnswerIfPresent' -and
+                        $steps[$index].Text -eq 'Warnings to review before applying'
+                    ) {
+                        $warningGateIndex = $index
+                    }
+                    elseif (
+                        $confirmationWaitIndex -lt 0 -and
+                        $steps[$index].Action -eq 'Wait' -and
+                        $steps[$index].Text -like 'Apply these*'
+                    ) {
+                        $confirmationWaitIndex = $index
+                    }
+                    elseif (
+                        $confirmationWaitIndex -ge 0 -and
+                        $steps[$index].Action -eq 'Keys' -and
+                        $steps[$index].Keys -eq 'y{ENTER}'
+                    ) {
+                        $confirmationKeyIndex = $index
+                        break
+                    }
+                }
+
+                $previewIndex | Should -BeGreaterThan -1 -Because "scenario '$scenarioName' must preview before apply"
+                $warningGateIndex | Should -BeGreaterThan $applyIndex -Because "scenario '$scenarioName' must handle warnings before confirmation"
+                $warningGateIndex | Should -BeLessThan $confirmationWaitIndex -Because "scenario '$scenarioName' must handle warnings before the final confirmation"
+                $steps[$warningGateIndex].Keys | Should -Be '{DOWN}{ENTER}'
+                $confirmationWaitIndex | Should -BeGreaterThan $applyIndex -Because "scenario '$scenarioName' must show apply confirmation"
+                $confirmationKeyIndex | Should -BeGreaterThan $confirmationWaitIndex -Because "scenario '$scenarioName' must confirm apply"
+            }
+        }
+    }
 }
 
 Describe 'Setup E2E recording' {
@@ -389,6 +492,33 @@ Describe 'Setup E2E engine' {
         }
     }
 
+    It 'does not select an action whose label only contains the requested item text' {
+        $session = Initialize-SetupE2eTestSession
+        $terminal = $session.Terminal
+        $session.ReadScreen = {
+            if ($terminal.Sent.Count -eq 0) {
+                @(
+                    '> Apply changes (preview changes first) - Not ready'
+                    '  Preview changes'
+                )
+            }
+            else {
+                @(
+                    '  Apply changes (preview changes first) - Not ready'
+                    '> Preview changes'
+                )
+            }
+        }.GetNewClosure()
+        try {
+            [void](Select-SetupE2eMenuItem -Session $session -Text 'Preview changes' -SettleMilliseconds 0 -TimeoutSeconds 3)
+
+            @($session.Terminal.Sent) | Should -Be @((ConvertTo-SetupE2eInputText -Keys '{DOWN}'), "`r")
+        }
+        finally {
+            $null = Complete-SetupE2eSession -Session $session -ExitTimeoutSeconds 1
+        }
+    }
+
     It 'fails a selection when the requested item never becomes highlighted' {
         $session = Initialize-SetupE2eTestSession -Screen @('> ALM4Dataverse', '  example-org')
         try {
@@ -466,6 +596,43 @@ Describe 'Setup E2E HTML viewer' {
 }
 
 Describe 'Setup E2E launcher and completion' {
+    It 'returns only the session object when terminal connection emits a result' {
+        $runDirectory = Initialize-SetupE2eRunDirectory -Root $TestDrive -Label 'session-open'
+        $terminal = [SetupE2eFakeTerminal]::new()
+        $window = [SetupE2eFakeWindow]::new()
+
+        Mock Get-CapturePlatformName { 'Windows' }
+        Mock Get-CaptureFontFamily { 'Consolas' }
+        Mock Open-CaptureTerminalWindow {
+            [pscustomobject]@{
+                Terminal = $terminal
+                Window   = $window
+            }
+        }
+        Mock Connect-CaptureTerminal { 'unused connection result' }
+
+        $session = $null
+        try {
+            $outputs = @(Open-SetupE2eSession `
+                    -RunDirectory $runDirectory `
+                    -RepositoryRoot $TestDrive `
+                    -SetupScriptPath (Join-Path $TestDrive 'setup.ps1') `
+                    -PowerShellExecutable 'pwsh')
+            $session = $outputs | Where-Object {
+                $null -ne $_ -and $_.PSObject.Properties['Terminal'] -and $_.PSObject.Properties['Window']
+            } | Select-Object -Last 1
+
+            $outputs.Count | Should -Be 1
+            $session | Should -Not -BeNullOrEmpty
+        }
+        finally {
+            if ($null -ne $session) {
+                $session.Terminal.Dispose()
+                $session.Window.Close()
+            }
+        }
+    }
+
     It 'writes a launcher that quotes values but leaves switch arguments unquoted' {
         $runDirectory = Initialize-SetupE2eRunDirectory -Root $TestDrive -Label 'launcher'
         $setupPath = Join-Path $TestDrive "setup o'brien.ps1"

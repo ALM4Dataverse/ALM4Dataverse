@@ -1037,6 +1037,7 @@ function Get-SetupComponentMappingStatus {
         [Parameter(Mandatory)][string]$RepositoryRoot
     )
 
+    $Candidates = @($Candidates | Where-Object { $null -ne $_ })
     foreach ($candidate in @($Candidates)) {
         $solution = @($SolutionEntries | Where-Object { (Get-SetupComponentSolutionName -Solution $_) -ieq [string]$candidate.SolutionName } | Select-Object -First 1)
         $mapping = if ($solution.Count -gt 0) { Test-SetupComponentCandidateMapping -Candidate $candidate -Solution $solution[0] -RepositoryRoot $RepositoryRoot } else { [pscustomobject]@{ IsMapped = $false; Value = $null } }

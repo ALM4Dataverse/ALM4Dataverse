@@ -391,7 +391,7 @@ Describe 'Component mapping status and configuration persistence' {
         $candidate = [pscustomobject]@{
             Kind = 'Code App'; SolutionName = 'Contoso'; DisplayName = 'Customer Portal'; MatchTokens = @('Customer Portal')
         }
-        $status = @(Get-SetupComponentMappingStatus -Candidates @($candidate) -SolutionEntries @($solution) -RepositoryRoot $root)
+        $status = @(Get-SetupComponentMappingStatus -Candidates @($null, $candidate) -SolutionEntries @($solution) -RepositoryRoot $root)
         $status[0].IsMapped | Should -BeTrue
         Get-SetupComponentMappingSummary -SolutionData ([pscustomobject]@{ Solutions = @($solution) }) -Candidates @($candidate) -SolutionEntries @($solution) -RepositoryRoot $root | Should -Be '1 mapped component'
 
