@@ -21,6 +21,15 @@ BeforeAll {
         [CmdletBinding()]
         param($ProjectName)
     }
+
+    function Invoke-GitHubSetupParameterValidation {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingInvokeExpression', '', Justification = 'The regression test must reproduce an Invoke-Expression caller scope.')]
+        [CmdletBinding()]
+        param([Parameter(Mandatory)][string]$ScriptText)
+
+        Set-Variable -Name SharedRepository -Value '' -Scope Local
+        Invoke-Expression $ScriptText
+    }
 }
 
 Describe 'Launcher operation result files' {
@@ -665,5 +674,26 @@ Describe 'Remote repository setup parameters' {
                     ForEach-Object ValidValues | Should -Contain 'ListSharedRefs'
             }
         }
+    }
+
+    It 'runs GitHub setup through Invoke-Expression when the caller has an empty SharedRepository variable' {
+        $scriptText = Get-Content -LiteralPath (Join-Path $repoRoot 'setup-github.ps1') -Raw
+        $validationEnd = $scriptText.IndexOf('$resolveDevRefAfterGitIsAvailable = $false')
+        $validationEnd | Should -BeGreaterThan 0
+        $scriptText = $scriptText.Substring(0, $validationEnd)
+
+        { Invoke-GitHubSetupParameterValidation -ScriptText $scriptText } | Should -Not -Throw
+    }
+
+    It 'rejects a malformed preferred GitHub shared repository' {
+        {
+            & (Join-Path $repoRoot 'setup-github.ps1') -SharedRepository 'not/a/repository/name'
+        } | Should -Throw '*SharedRepository must be a GitHub owner/repository name*'
+    }
+
+    It 'rejects an explicitly empty preferred GitHub shared repository' {
+        {
+            & (Join-Path $repoRoot 'setup-github.ps1') -SharedRepository ''
+        } | Should -Throw '*SharedRepository must be a GitHub owner/repository name*'
     }
 }

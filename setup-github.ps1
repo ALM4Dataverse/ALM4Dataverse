@@ -54,7 +54,7 @@
     Used by the application launcher with RepositoryFullName and ALM4DataverseRef.
     Keeps the shared source fixed during guided setup and checks it against committed configuration.
 .PARAMETER SharedRepository
-    Optional owner/repository to preselect as the shared workflow source in guided setup.
+    Optional owner/repository in owner/name format to preselect as the shared workflow source in guided setup.
 .PARAMETER SharedRepositoryRef
     Optional branch, tag or commit to preselect for SharedRepository.
 .PARAMETER RepositoryFullName
@@ -155,7 +155,6 @@ param(
     [string]$ConfiguredSharedRepository,
 
     [Parameter()]
-    [ValidatePattern('^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$')]
     [string]$SharedRepository,
 
     [Parameter()]
@@ -175,6 +174,11 @@ param(
 $script:SetupUseDeviceAuthentication = [bool]$UseDeviceAuthentication
 $useConfiguredSource = -not [string]::IsNullOrWhiteSpace($ConfiguredSharedRepository)
 $usePreferredSharedSource = -not [string]::IsNullOrWhiteSpace($SharedRepository)
+if (($PSBoundParameters.ContainsKey('SharedRepository') -and $null -ne $SharedRepository) -or $usePreferredSharedSource) {
+    if ($SharedRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+        throw 'SharedRepository must be a GitHub owner/repository name in owner/name format.'
+    }
+}
 if ($useConfiguredSource -and (-not $RepositoryFullName -or -not $ALM4DataverseRef -or $Commit)) {
     throw 'ConfiguredSharedRepository requires RepositoryFullName and ALM4DataverseRef and cannot be used with Commit.'
 }
