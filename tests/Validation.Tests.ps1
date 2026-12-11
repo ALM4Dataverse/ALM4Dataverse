@@ -112,8 +112,11 @@ Describe 'Validation orchestration and coverage enforcement' {
         }
         $output = & (Join-Path $repoRoot 'scripts/Test-PowerShell.ps1')
         $output | Should -Contain 'Passed 4 PowerShell tests.'
-        Get-Content -LiteralPath (Join-Path $TestDrive 'instrumented.txt') -Raw |
-            Should -BeLike "1|*pipelines\scripts\common.ps1*"
+        $instrumented = (Get-Content -LiteralPath (Join-Path $TestDrive 'instrumented.txt') -Raw).Trim()
+        $count, $path = $instrumented -split '\|', 2
+        $count | Should -Be '1'
+        [IO.Path]::GetFullPath($path) |
+            Should -Be ([IO.Path]::GetFullPath((Join-Path $repoRoot 'pipelines/scripts/common.ps1')))
         Test-Path (Join-Path $TestDrive 'coverage-all-files.json') | Should -BeFalse
         Test-Path (Join-Path $TestDrive 'coverage-files.json') | Should -BeTrue
     }
