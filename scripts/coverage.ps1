@@ -100,3 +100,62 @@ function Get-PowerShellFileCoverage {
         }
     }
 }
+function Merge-PowerShellCoverage {
+    <#
+    .SYNOPSIS
+        Unions the coverage measured by separate validation shard processes.
+    .DESCRIPTION
+        Every shard instruments the same files, so a command is executed overall when
+        any shard executed it, and missed overall only when every shard missed it.
+        Commands are identified by file, start position and text so the same command
+        reported by two shards is counted once. Accepts the Pester coverage object, its
+        JSON projection, or a mix, so the validator can merge child results without
+        reconstructing Pester types.
+    .PARAMETER Coverage
+        Coverage objects from each shard, in any order.
+    .OUTPUTS
+        PSCustomObject with CommandsExecuted and CommandsMissed arrays, which
+        Get-PowerShellFileCoverage consumes.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Coverage
+    )
+
+    $executed = [System.Collections.Generic.Dictionary[string, object]]::new()
+    $missed = [System.Collections.Generic.Dictionary[string, object]]::new()
+    foreach ($shard in $Coverage) {
+        if ($null -eq $shard) {
+            continue
+        }
+        foreach ($record in @($shard.CommandsExecuted)) {
+            if ($null -eq $record) {
+                continue
+            }
+            $executed[(Get-CoverageCommandKey -Record $record)] = $record
+        }
+        foreach ($record in @($shard.CommandsMissed)) {
+            if ($null -eq $record) {
+                continue
+            }
+            $missed[(Get-CoverageCommandKey -Record $record)] = $record
+        }
+    }
+    [pscustomobject]@{
+        CommandsExecuted = @($executed.Values)
+        CommandsMissed   = @($missed.GetEnumerator() | Where-Object { -not $executed.ContainsKey($_.Key) } | ForEach-Object { $_.Value })
+    }
+}
+
+function Get-CoverageCommandKey {
+    <#
+    .SYNOPSIS
+        Builds the identity used to union shard coverage records.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]$Record
+    )
+
+    '{0}|{1}|{2}|{3}' -f $Record.File, $Record.StartLine, $Record.StartColumn, $Record.Command
+}

@@ -67,6 +67,16 @@ format, with per-file results in `TestResults/coverage-files.json` and
 including unchanged files. The changed-file report controls the coverage gate; the
 all-file report identifies remaining coverage gaps and is what CI publishes.
 
+Test files can run in several child processes with `-ShardCount <n>`; `0` uses one
+shard per processor. Each shard runs Pester in its own process, which isolates the
+process-wide environment and `$HOME` changes the suites make. Per-file coverage is
+unioned across shards, the failure summary is merged, and the NUnit reports are
+combined into `TestResults/powershell.xml`. Shards are balanced using the container
+times in the previous report, so keep that report between runs. On a 16-core machine
+this takes a full run from about 900 seconds to about 390 seconds, where the slowest
+single suite sets the floor. Shard output is written to `TestResults/shard-*.log` for
+diagnosis.
+
 Tests use temporary repositories and mocked Dataverse/package operations.
 They do not provision resources, contact Dataverse, or push Git changes.
 Release packaging tests generate and parse both standalone setup installers.
@@ -127,6 +137,17 @@ Each suite is named `<Suite>.Tests.ps1`. Tests invoke the production scripts and
 helpers, assert resulting artifacts and decisions, and mock external service and
 command boundaries. Temporary configurations, archives, and Git repositories
 isolate test cases. Tests restore environment values and working directories.
+
+Two shared mechanisms keep test files independent of execution order, because a
+sharded or focused run does not visit them in the same sequence:
+
+- `tests/Pester.BeforeContainer.ps1` runs before every test container and defines
+  `$global:LASTEXITCODE` when no native command has set it yet. Tests save and restore
+  that variable, and PowerShell leaves it undefined in a fresh process.
+- Fake CLR types, such as the Spectre.Console substitute in `tests/helpers`, must be
+  installed by every file that needs them, from one shared definition. A type cannot be
+  replaced once loaded, so a file that installs a smaller or different set changes what
+  later files see.
 
 The pinned Pester version comes from `scripts/powershell-validation.psd1`. Pester 6
 changed two mock behaviours that test authors must account for:

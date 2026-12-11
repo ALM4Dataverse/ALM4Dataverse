@@ -13,6 +13,11 @@
     TestResults/coverage-all-files.json. Without it only the changed files the
     coverage gate enforces are instrumented, which keeps local runs fast. CI passes
     it so the published all-file report stays complete.
+.PARAMETER ShardCount
+    Runs the test files in this many child processes and merges their coverage and results.
+    0 uses one shard per available processor. The default 1 runs Pester in this process.
+    Sharding isolates the process-wide environment and $HOME changes the suites make, and it
+    is faster on machines with more than one core.
 .DESCRIPTION
     Imports pinned tools and checks tracked and non-ignored untracked PowerShell.
     Analyzer failures stop before Pester. Test and per-file coverage reports are
@@ -22,7 +27,8 @@
 param(
     [string]$BaseRef = '',
     [string]$HeadRef = '',
-    [switch]$AllFilesCoverage
+    [switch]$AllFilesCoverage,
+    [ValidateRange(0, 64)][int]$ShardCount = 1
 )
 
 Set-StrictMode -Version Latest
@@ -31,6 +37,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'coverage.ps1')
 . (Join-Path $PSScriptRoot 'analyzer.ps1')
+. (Join-Path $PSScriptRoot 'sharding.ps1')
 $policy = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'powershell-validation.psd1')
 
 function Format-PesterFailureSummary {
@@ -107,7 +114,9 @@ $sourcePaths = @($trackedPaths | Where-Object {
     $_ -match '\.(ps1|psm1|psd1|psrc|pssc|ps1xml|cdxml)$' -and
         (Test-Path -LiteralPath (Join-Path $repoRoot $_) -PathType Leaf)
 } | Sort-Object -Unique)
-$coverageExemptPaths = @('setup-azdo.ps1', 'setup-github.ps1')
+# The shard runner is a child-process entry point: the parent's coverage cannot observe code
+# that runs in the shard, so it is exercised by tests/Validation.Tests.ps1 instead.
+$coverageExemptPaths = @('setup-azdo.ps1', 'setup-github.ps1', 'scripts/validation-shard.ps1')
 $coveragePaths = @($sourcePaths | Where-Object {
     $_ -match '\.(ps1|psm1)$' -and
         $_ -notmatch '(^|/)tests/|\.Tests\.(ps1|psm1)$' -and
@@ -201,6 +210,7 @@ $coverageFiles = @($modifiedFiles | Where-Object { $_ -notin $coverageExemptPath
 # files the gate enforces. -AllFilesCoverage adds every source file and the diagnostic
 # all-file report, which CI publishes.
 $instrumentedPaths = @(if ($AllFilesCoverage) { $coveragePaths } else { $coverageFiles })
+$instrumentedFullPaths = @($instrumentedPaths | ForEach-Object { Join-Path $repoRoot $_ })
 $configuration = New-PesterConfiguration
 $configuration.Run.Path = Join-Path $repoRoot 'tests'
 $configuration.Run.PassThru = $true
@@ -208,15 +218,21 @@ $configuration.Output.Verbosity = 'Normal'
 $configuration.TestResult.Enabled = $true
 $configuration.TestResult.OutputPath = Join-Path $repoRoot 'TestResults/powershell.xml'
 $configuration.TestResult.OutputFormat = 'NUnitXml'
-$configuration.CodeCoverage.Enabled = $instrumentedPaths.Count -gt 0
+$configuration.CodeCoverage.Enabled = $instrumentedFullPaths.Count -gt 0
 if ($instrumentedPaths.Count -gt 0) {
     $configuration.CodeCoverage.UseBreakpoints = $false
-    $configuration.CodeCoverage.Path = @($instrumentedPaths | ForEach-Object { Join-Path $repoRoot $_ })
+    $configuration.CodeCoverage.Path = $instrumentedFullPaths
     $configuration.CodeCoverage.OutputPath = Join-Path $repoRoot 'TestResults/coverage.xml'
     $configuration.CodeCoverage.OutputFormat = 'JaCoCo'
     $configuration.CodeCoverage.CoveragePercentTarget = 0
 }
-$result = Invoke-Pester -Configuration $configuration
+$shardCount = if ($ShardCount -gt 0) { $ShardCount } else { [Environment]::ProcessorCount }
+if ($shardCount -gt 1) {
+    $result = Invoke-ShardedPester -RepositoryRoot $repoRoot -ShardCount $shardCount -InstrumentedPath $instrumentedFullPaths
+}
+else {
+    $result = Invoke-Pester -Configuration $configuration
+}
 # Coverage is disabled when nothing is instrumented, and Pester then reports no coverage data.
 # An empty result keeps the reports and the summary identical for an unchanged tree.
 $coverage = if ($null -ne $result.CodeCoverage) {
@@ -236,7 +252,7 @@ if ($AllFilesCoverage) {
 $summary = [System.Collections.Generic.List[string]]::new()
 $summary.Add('# Changed PowerShell File Coverage')
 $summary.Add('')
-$summary.Add('Minimum command coverage: 65% per changed helper source file; installer entrypoints are syntax- and release-tested.')
+$summary.Add('Minimum command coverage: 65% per changed helper source file; entrypoint scripts are syntax- and integration-tested.')
 $summary.Add('')
 $summary.Add('| File | Executed / Total Commands | Coverage | Result |')
 $summary.Add('|---|---:|---:|---|')
