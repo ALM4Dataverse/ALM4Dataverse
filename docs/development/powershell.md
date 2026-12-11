@@ -62,9 +62,10 @@ and parses `.ps1xml` and `.cdxml` as XML.
 Test results are written to `TestResults/powershell.xml`. Command coverage for
 executable scripts and modules is written to `TestResults/coverage.xml` in JaCoCo
 format, with per-file results in `TestResults/coverage-files.json` and
-`TestResults/coverage-summary.md`. `TestResults/coverage-all-files.json` also reports
-every executable source file, including unchanged files. The changed-file report
-controls the coverage gate; the all-file report identifies remaining coverage gaps.
+`TestResults/coverage-summary.md`. With `-AllFilesCoverage`,
+`TestResults/coverage-all-files.json` also reports every executable source file,
+including unchanged files. The changed-file report controls the coverage gate; the
+all-file report identifies remaining coverage gaps and is what CI publishes.
 
 Tests use temporary repositories and mocked Dataverse/package operations.
 They do not provision resources, contact Dataverse, or push Git changes.
@@ -227,6 +228,12 @@ An unavailable comparison commit fails validation rather than skipping coverage.
 Coverage reports are generated before reporting test or threshold failures.
 Existing tests may pass while coverage fails; add meaningful tests rather than
 excluding under-covered source files or reducing the threshold.
+
+Pester charges a fixed cost for every file it instruments, even when the file never
+executes, so a local run instruments only the changed files the gate enforces. Pass
+`-AllFilesCoverage` to instrument every executable source file and also write the
+diagnostic `TestResults/coverage-all-files.json`. CI passes it so the published report
+stays complete; the result is the same for the changed files either way.
 
 ### Setup Coverage Limits
 

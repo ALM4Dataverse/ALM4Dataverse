@@ -8,6 +8,11 @@
 .PARAMETER HeadRef
     Optional committed head. An omitted base uses its first parent; a zero base
     checks all source files in that commit.
+.PARAMETER AllFilesCoverage
+    Instruments every executable source file and writes the diagnostic
+    TestResults/coverage-all-files.json. Without it only the changed files the
+    coverage gate enforces are instrumented, which keeps local runs fast. CI passes
+    it so the published all-file report stays complete.
 .DESCRIPTION
     Imports pinned tools and checks tracked and non-ignored untracked PowerShell.
     Analyzer failures stop before Pester. Test and per-file coverage reports are
@@ -16,7 +21,8 @@
 [CmdletBinding()]
 param(
     [string]$BaseRef = '',
-    [string]$HeadRef = ''
+    [string]$HeadRef = '',
+    [switch]$AllFilesCoverage
 )
 
 Set-StrictMode -Version Latest
@@ -189,6 +195,12 @@ if ($failures.Count -gt 0) {
 Write-Output "Parsed and analyzed $($sourcePaths.Count) PowerShell files; $($exceptions.Count) justified analyzer exceptions."
 
 $modifiedFiles = @(Get-ModifiedPowerShellFile -RepositoryRoot $repoRoot -BaseRef $BaseRef -HeadRef $HeadRef)
+$coverageFiles = @($modifiedFiles | Where-Object { $_ -notin $coverageExemptPaths })
+# Pester pays a fixed cost for every file in CodeCoverage.Path, even when the file never
+# executes, which is about a second per file here. Local runs therefore instrument only the
+# files the gate enforces. -AllFilesCoverage adds every source file and the diagnostic
+# all-file report, which CI publishes.
+$instrumentedPaths = @(if ($AllFilesCoverage) { $coveragePaths } else { $coverageFiles })
 $configuration = New-PesterConfiguration
 $configuration.Run.Path = Join-Path $repoRoot 'tests'
 $configuration.Run.PassThru = $true
@@ -196,20 +208,31 @@ $configuration.Output.Verbosity = 'Normal'
 $configuration.TestResult.Enabled = $true
 $configuration.TestResult.OutputPath = Join-Path $repoRoot 'TestResults/powershell.xml'
 $configuration.TestResult.OutputFormat = 'NUnitXml'
-$configuration.CodeCoverage.Enabled = $true
-$configuration.CodeCoverage.UseBreakpoints = $false
-$configuration.CodeCoverage.Path = @($coveragePaths | ForEach-Object { Join-Path $repoRoot $_ })
-$configuration.CodeCoverage.OutputPath = Join-Path $repoRoot 'TestResults/coverage.xml'
-$configuration.CodeCoverage.OutputFormat = 'JaCoCo'
-$configuration.CodeCoverage.CoveragePercentTarget = 0
+$configuration.CodeCoverage.Enabled = $instrumentedPaths.Count -gt 0
+if ($instrumentedPaths.Count -gt 0) {
+    $configuration.CodeCoverage.UseBreakpoints = $false
+    $configuration.CodeCoverage.Path = @($instrumentedPaths | ForEach-Object { Join-Path $repoRoot $_ })
+    $configuration.CodeCoverage.OutputPath = Join-Path $repoRoot 'TestResults/coverage.xml'
+    $configuration.CodeCoverage.OutputFormat = 'JaCoCo'
+    $configuration.CodeCoverage.CoveragePercentTarget = 0
+}
 $result = Invoke-Pester -Configuration $configuration
-$coverageFiles = @($modifiedFiles | Where-Object { $_ -notin $coverageExemptPaths })
-$coverageReport = @(Get-PowerShellFileCoverage -RepositoryRoot $repoRoot -ModifiedFiles $coverageFiles -Coverage $result.CodeCoverage -MinimumPercent 65)
+# Coverage is disabled when nothing is instrumented, and Pester then reports no coverage data.
+# An empty result keeps the reports and the summary identical for an unchanged tree.
+$coverage = if ($null -ne $result.CodeCoverage) {
+    $result.CodeCoverage
+}
+else {
+    [pscustomobject]@{ CommandsExecuted = @(); CommandsMissed = @() }
+}
+$coverageReport = @(Get-PowerShellFileCoverage -RepositoryRoot $repoRoot -ModifiedFiles $coverageFiles -Coverage $coverage -MinimumPercent 65)
 $reportPath = Join-Path $repoRoot 'TestResults/coverage-files.json'
 ConvertTo-Json -InputObject $coverageReport -Depth 5 | Set-Content -LiteralPath $reportPath -Encoding utf8
-# Keep the diagnostic all-file report separate from the changed-file enforcement gate.
-$allFileCoverage = @(Get-PowerShellFileCoverage -RepositoryRoot $repoRoot -ModifiedFiles $coveragePaths -Coverage $result.CodeCoverage -MinimumPercent 65)
-ConvertTo-Json -InputObject $allFileCoverage -Depth 5 | Set-Content -LiteralPath (Join-Path $repoRoot 'TestResults/coverage-all-files.json') -Encoding utf8
+if ($AllFilesCoverage) {
+    # Keep the diagnostic all-file report separate from the changed-file enforcement gate.
+    $allFileCoverage = @(Get-PowerShellFileCoverage -RepositoryRoot $repoRoot -ModifiedFiles $coveragePaths -Coverage $coverage -MinimumPercent 65)
+    ConvertTo-Json -InputObject $allFileCoverage -Depth 5 | Set-Content -LiteralPath (Join-Path $repoRoot 'TestResults/coverage-all-files.json') -Encoding utf8
+}
 $summary = [System.Collections.Generic.List[string]]::new()
 $summary.Add('# Changed PowerShell File Coverage')
 $summary.Add('')

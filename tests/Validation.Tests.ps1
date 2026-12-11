@@ -84,7 +84,7 @@ Describe 'Validation orchestration and coverage enforcement' {
     }
 
     It 'configures executable coverage, writes reports, and passes covered changes' {
-        $output = & (Join-Path $repoRoot 'scripts/Test-PowerShell.ps1')
+        $output = & (Join-Path $repoRoot 'scripts/Test-PowerShell.ps1') -AllFilesCoverage
         $output | Should -Contain 'Passed 4 PowerShell tests.'
         Should -Invoke Invoke-Pester -Times 1 -Exactly
         (Get-Content (Join-Path $TestDrive 'coverage-files.json') -Raw | ConvertFrom-Json).Percent | Should -Be 100
@@ -94,6 +94,28 @@ Describe 'Validation orchestration and coverage enforcement' {
         $allCoveragePaths | Should -Not -Contain 'setup-azdo.ps1'
         $allCoveragePaths | Should -Not -Contain 'setup-github.ps1'
         Get-Content $env:GITHUB_STEP_SUMMARY -Raw | Should -Match 'common.ps1'
+    }
+
+    It 'instruments only changed files and skips the all-file report by default' {
+        # Pester pays per instrumented file, so local runs must not cover the whole repository
+        # unless the diagnostic all-file report is asked for.
+        # The previous case wrote the all-file report into the shared TestDrive.
+        Remove-Item -LiteralPath (Join-Path $TestDrive 'coverage-all-files.json') -ErrorAction Ignore
+        Mock Invoke-Pester {
+            $instrumented = @($Configuration.CodeCoverage.Path.Value)
+            "$($instrumented.Count)|$($instrumented[0])" |
+                Set-Content -LiteralPath (Join-Path $TestDrive 'instrumented.txt')
+            [pscustomobject]@{
+                TotalCount = 4; FailedCount = 0; FailedContainersCount = 0; PassedCount = 4
+                CodeCoverage = @{ CommandsExecuted = @([pscustomobject]@{ File = (Join-Path $repoRoot 'pipelines/scripts/common.ps1') }); CommandsMissed = @() }
+            }
+        }
+        $output = & (Join-Path $repoRoot 'scripts/Test-PowerShell.ps1')
+        $output | Should -Contain 'Passed 4 PowerShell tests.'
+        Get-Content -LiteralPath (Join-Path $TestDrive 'instrumented.txt') -Raw |
+            Should -BeLike "1|*pipelines\scripts\common.ps1*"
+        Test-Path (Join-Path $TestDrive 'coverage-all-files.json') | Should -BeFalse
+        Test-Path (Join-Path $TestDrive 'coverage-files.json') | Should -BeTrue
     }
 
     It 'exempts standalone setup entrypoints from command coverage' {
