@@ -353,8 +353,17 @@ Describe 'Validation gate enforcement' {
         New-Item -ItemType Directory -Path $fixtureRoot -Force | Out-Null
         # Inject regressions into a disposable source copy. A child validator must fail before
         # reaching Pester, avoiding recursive execution of this validation suite.
-        $sourcePaths = @(& git -C $repoRoot ls-files --cached --others --exclude-standard) |
-            Where-Object { $_ -match '\.(ps1|psm1|psd1|psrc|pssc|ps1xml|cdxml)$' -and (Test-Path (Join-Path $repoRoot $_)) } | Sort-Object -Unique
+        # Copy only the validator and the files these cases edit. Copying the whole repository
+        # made each child analyzer pass scan every tracked source file, which dominated this
+        # suite; the policy exceptions for files that are absent simply stay unmatched, and
+        # the cases assert one specific failure rather than the absence of others.
+        $sourcePaths = @(
+            'scripts/Test-PowerShell.ps1'
+            'scripts/analyzer.ps1'
+            'scripts/coverage.ps1'
+            'scripts/powershell-validation.psd1'
+            'setup/azdo/identity-and-variable-groups.ps1'
+        )
         foreach ($relativePath in $sourcePaths) {
             $destinationPath = Join-Path $fixtureRoot $relativePath
             New-Item -ItemType Directory -Path (Split-Path $destinationPath -Parent) -Force | Out-Null
