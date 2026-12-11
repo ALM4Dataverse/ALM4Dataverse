@@ -146,3 +146,33 @@ Describe 'Modified PowerShell file selection' {
         @(Get-ModifiedPowerShellFile -RepositoryRoot $repositoryRoot -HeadRef HEAD) | Should -Be @('existing.ps1')
     }
 }
+Describe 'Shard coverage merge' {
+    It 'unions executed commands and keeps a command missed only when every shard missed it' {
+        $file = Join-Path $TestDrive 'source.ps1'
+        $first = [pscustomobject]@{ File = $file; StartLine = 1; StartColumn = 1; Command = 'Get-First' }
+        $second = [pscustomobject]@{ File = $file; StartLine = 2; StartColumn = 1; Command = 'Get-Second' }
+        $missedEverywhere = [pscustomobject]@{ File = $file; StartLine = 3; StartColumn = 1; Command = 'Get-Missed' }
+
+        $merged = Merge-PowerShellCoverage -Coverage @(
+            [pscustomobject]@{ CommandsExecuted = @($first); CommandsMissed = @($second, $missedEverywhere) }
+            [pscustomobject]@{ CommandsExecuted = @($first, $second); CommandsMissed = @($missedEverywhere) }
+        )
+
+        @($merged.CommandsExecuted).Count | Should -Be 2
+        @($merged.CommandsMissed).Count | Should -Be 1
+        @($merged.CommandsMissed)[0].Command | Should -Be 'Get-Missed'
+    }
+
+    It 'accepts coverage projected through JSON like the shard reports' {
+        $file = Join-Path $TestDrive 'source.ps1'
+        $command = [pscustomobject]@{ File = $file; StartLine = 4; StartColumn = 1; Command = 'Get-Demo' }
+        $projected = [pscustomobject]@{ CommandsExecuted = @(); CommandsMissed = @($command) } |
+            ConvertTo-Json -Depth 4 | ConvertFrom-Json
+
+        $merged = Merge-PowerShellCoverage -Coverage @($projected)
+        $report = @(Get-PowerShellFileCoverage -RepositoryRoot $TestDrive -ModifiedFiles @('source.ps1') -Coverage $merged)
+
+        $report[0].Percent | Should -Be 0
+        $report[0].Status | Should -Be 'Failed'
+    }
+}

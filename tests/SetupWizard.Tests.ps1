@@ -18,18 +18,10 @@ BeforeAll {
     foreach ($definition in $runnerAst.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
         Set-Item -Path "Function:$($definition.Name)" -Value $definition.Body.GetScriptBlock()
     }
-    # Standalone runs need only these no-op console members; reuse a richer fixture type
-    # when SetupCommon has already loaded it because CLR types cannot be replaced in-process.
-    if (-not ('Spectre.Console.AnsiConsole' -as [type])) {
-        Add-Type -TypeDefinition @'
-namespace Spectre.Console {
-    public static class AnsiConsole {
-        public static void MarkupLine(string value) {}
-        public static void WriteLine() {}
-    }
-}
-'@
-    }
+    # Every setup suite installs the same fake Spectre types, so a suite cannot change
+    # which members another suite sees when both run in one process.
+    . (Join-Path $PSScriptRoot 'helpers/SpectreTestTypes.ps1')
+    Add-TestSpectreType
 }
 
 Describe '<Provider> branch-aware setup orchestration' -ForEach @(

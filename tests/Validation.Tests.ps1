@@ -385,6 +385,7 @@ Describe 'Validation gate enforcement' {
         $sourcePaths = @(
             'scripts/Test-PowerShell.ps1'
             'scripts/analyzer.ps1'
+            'scripts/sharding.ps1'
             'scripts/coverage.ps1'
             'scripts/powershell-validation.psd1'
             'setup/azdo/identity-and-variable-groups.ps1'
