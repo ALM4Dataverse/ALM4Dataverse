@@ -1281,11 +1281,11 @@ h3 {
   flex: 1;
 }
 
-.action-reason {
-  width: 100%;
-  margin: 0;
-  color: var(--neutral-foreground-3);
-  font-size: 12px;
+.wizard-readiness {
+  margin: 16px 0 -8px;
+  color: var(--neutral-foreground-2);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 /* Fluent buttons */
@@ -5119,6 +5119,7 @@ $script:SetupWebUiJavaScript = @'
   function renderWizard(wizard, state) {
     var steps = asArray(wizard.steps);
     var menuActions = asArray(wizard.menuActions);
+    var blockingSteps = asArray(wizard.blockingSteps);
     var actions = asArray(wizard.actions);
     var cards = steps.map(function (step) {
       var classes = 'step-card';
@@ -5164,16 +5165,26 @@ $script:SetupWebUiJavaScript = @'
       return '<button class="' + classes + '" type="button" data-wizard-action="' + escapeAttribute(action.id) + '"' + disabled + '>' + escapeHtml(action.label) + '</button>';
     }).join('');
 
-    var reasons = actions.filter(function (action) { return !action.enabled && action.reason; }).map(function (action) {
-      return '<p class="action-reason">' + escapeHtml(action.reason) + '</p>';
-    }).join('');
+    var previewAction = actions.find(function (action) { return action.id === 'preview'; });
+    var applyAction = actions.find(function (action) { return action.id === 'apply'; });
+    var readinessMessage = '';
+    if (previewAction) {
+      readinessMessage = blockingSteps.length
+        ? 'Complete ' + blockingSteps.join(', ') + ' to enable Preview and Apply.'
+        : applyAction && applyAction.enabled
+          ? 'Nothing is blocking Preview or Apply.'
+          : 'Nothing is blocking Preview. Preview your changes before applying.';
+    }
+    var readiness = readinessMessage
+      ? '<p class="wizard-readiness" role="status">' + escapeHtml(readinessMessage) + '</p>'
+      : '';
 
     var dashboardLink = state && state.app ? '' : '';
     stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><p class="eyebrow">Guided setup</p><div class="wizard-title-row"><h1>' + escapeHtml(wizard.title) + '</h1>' +
       menuActionBar + '</div>' + menuActionReasonRow + '</div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +
-      '<div class="step-grid">' + cards + '</div>' + dashboardLink +
-      '<div class="action-bar">' + actionButtons + '</div>' + reasons + '</section></div>';
+      '<div class="step-grid">' + cards + '</div>' + dashboardLink + readiness +
+      '<div class="action-bar">' + actionButtons + '</div></section></div>';
     currentRenderSignature = 'wizard:' + JSON.stringify(wizard);
     var firstCard = stage.querySelector('.step-card-main');
     if (firstCard) {

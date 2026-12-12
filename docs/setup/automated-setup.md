@@ -139,9 +139,11 @@ and revisit them later. The terminal and browser show the activity log.
    teams should use a fork they control for change control and release management.
    When a shared repository is already configured, setup keeps it as the first choice.
    If setup asks for an update strategy, choose the offered fast-forward when appropriate
-   or review the [strategy details](shared-repository-updates.md). An
-   existing empty shared repository is seeded from the selected ref when you apply;
-   preview shows this update before it runs.
+   or review the [strategy details](shared-repository-updates.md). Choosing Rebase or
+   Reset also asks whether to create a backup branch before Preview; if chosen, the branch
+   is created during Apply, immediately before the history change. An existing empty
+   shared repository is seeded from the selected ref when you apply; Preview shows this
+   update before it runs.
 4. Choose the publication branch and whether to commit directly or open a pull request.
    Use a pull request when review is required or the branch is protected.
 
@@ -198,12 +200,18 @@ permissions, see [authentication options](authentication-options.md).
 
 ### 3. Choose solutions
 
-Open **Configure solutions** to review and order the unmanaged solutions to export. Setup
-checks configured DEV environments in branch order and uses the first environment that
-contains user-created unmanaged solutions; no branch or environment selection prompt is
-needed. If none contains eligible solutions, the existing solution configuration is
-preserved. Put dependencies first. The step is optional in setup but recommended for a
-first solution deployment.
+Existing solution names are shown on the main menu without opening the step. Open
+**Configure solutions** to review and order the unmanaged solutions to export. Setup
+checks saved solution requirements against configured DEV environments when the main
+menu is prepared, so each environment can show missing runtime values without opening
+**Configure solutions**. This read-only check may require signing in to Dataverse; it
+reads solution metadata, not the values themselves. It refreshes when the saved
+solutions or configured DEV environments change. Opening **Configure solutions**
+checks DEV environments in branch order and uses the first environment with eligible
+unmanaged solutions, without asking you to select a branch or environment. If no
+configured DEV environment contains the saved solutions, setup preserves the saved
+configuration and shows that the requirements could not be assessed. Put dependencies
+first. The step is optional in setup but recommended for a first solution deployment.
 
 ![Selecting and ordering solutions](./screenshots/solutions-configuration.png)
 
@@ -320,10 +328,10 @@ variable, or secret). In particular, review the following provider actions:
 
 | Provider | Planned changes shown in Preview |
 | --- | --- |
-| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, an optional shared-repository backup before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
+| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
 | Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
 
-![Confirming an optional GitHub shared-repository backup before a history rewrite](./screenshots/github-shared-history-backup-confirmation.png)
+![Choosing whether to back up the GitHub shared-workflow repository during update-strategy setup](./screenshots/github-shared-history-backup-confirmation.png)
 
 For both providers, Preview identifies each affected Dataverse environment by its
 short name and URL, the tenant, application/client ID, service-account UPN, and relevant
@@ -334,11 +342,13 @@ application user and service account have **System Administrator**.
 After Preview, **Apply changes** asks for a separate default-No confirmation naming the
 provider repository/project, Entra tenant, affected Dataverse environments, repository
 file changes, and planned provider/Dataverse operations. Choose **No** to return to the
-wizard. A backup branch is offered only for the shared repository and only before a
-Rebase or Reset that rewrites or discards its history. It is not offered for commits to
-the application repository or pull-request publication. The backup preserves only the
-shared repository's current history; it does not back up secrets, Entra changes,
-Dataverse users, or role assignments.
+wizard. For GitHub, setup asks about a backup branch in the shared-repository update
+strategy step before Preview; if chosen, Apply creates it immediately before a Rebase or
+Reset. Azure DevOps asks about its backup immediately before the history rewrite during
+repository selection. Neither provider offers a backup for application-repository
+commits or pull-request publication. A backup preserves only the shared repository's
+current history; it does not back up secrets, Entra changes, Dataverse users, or role
+assignments.
 
 ![GitHub Apply confirmation with the reviewed files, tenant, environments, and resource operations](./screenshots/github-apply-confirmation.png)
 

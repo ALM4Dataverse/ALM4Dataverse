@@ -141,6 +141,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     if ($stepProperties -contains 'SubItems') {
                         $script:setupWizardStepSubItems[[string]$setupStep.Name] = @(& $setupStep.SubItems)
                     }
+                    if ($script:captureRuntimeRequirementWarning -and $setupStep.Name -eq 'Choose branches and environments') {
+                        $script:runtimeRequirementWarning = @(& $setupStep.Warning) -join ' '
+                    }
                     if ($stepProperties -contains 'Summary') {
                         $summaryValue = $setupStep.Summary
                         if ($summaryValue -is [scriptblock]) { $summaryValue = & $summaryValue }
@@ -316,7 +319,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             if ($DiscoveryOnly) {
                 return [pscustomobject]@{
                     HasEligibleSolutions = $true
-                    AvailableSolutions = @([pscustomobject]@{ uniquename = 'Example'; friendlyname = 'Example' })
+                    AvailableSolutions = @([pscustomobject]@{ uniquename = 'Example'; friendlyname = 'Example'; solutionid = 'example-id' })
                     Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
                     EnvironmentUrl = $ExistingEnvironmentUrl
                 }
@@ -336,6 +339,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardStepByName = @{}
         $script:setupWizardStepSubItems = @{}
         $script:setupWizardStepSummary = @{}
+        $script:captureRuntimeRequirementWarning = $false
         $script:allSetupWizardSteps = $null
         $script:captureRunnerConfigurationSummary = $false
         $script:runnerConfigurationSummary = $null
@@ -1737,6 +1741,77 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure environment settings'))
     }
 
+    It 'preloads configured solutions before the optional step is opened' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'SavedSolution' }) }"
+        $script:solutionDiscoveryCalls = @()
+        $bindingOverrides = Get-Variable -Name SetupCommandBindingOverrides -Scope Global -ValueOnly
+        $bindingOverrides['Get-DataverseSolutionsSelection'] = {
+            param($ExistingEnvironmentUrl, $ExistingEnvironmentConfiguration, [switch]$UseConfiguredEnvironment, [switch]$DiscoveryOnly)
+            $null = @($ExistingEnvironmentConfiguration, $UseConfiguredEnvironment)
+            $script:solutionDiscoveryCalls += $ExistingEnvironmentUrl
+            if (-not $DiscoveryOnly) {
+                throw 'Expected discovery-only solution loading.'
+            }
+            [pscustomobject]@{
+                HasEligibleSolutions = $true
+                AvailableSolutions = @([pscustomobject]@{ uniquename = 'SavedSolution' })
+                Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+                EnvironmentUrl = $ExistingEnvironmentUrl
+                EnvironmentFriendlyName = 'Development'
+            }
+        }
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubDataverseRuntimeValueState {}
+        }
+        else {
+            Mock Initialize-AzDoDataverseRuntimeValueState {}
+        }
+        $script:runtimeValueRequirementCalls = @()
+        $script:captureRuntimeRequirementWarning = $true
+        $bindingOverrides['Get-SetupDataverseRuntimeValueRequirement'] = {
+            param($Connection, $SolutionRecords)
+            $null = $Connection
+            $script:runtimeValueRequirementCalls += @($SolutionRecords)
+            @($SolutionRecords | ForEach-Object {
+                [pscustomobject]@{
+                    RuntimeName = "DataverseEnvVar_$($_.uniquename)"
+                    HasDefaultValue = $false
+                }
+            })
+        }
+        $propertyHelperPath = 'Function:\global:Get-OptionalObjectPropertyValue'
+        $existingPropertyHelper = Get-Item -Path $propertyHelperPath -ErrorAction SilentlyContinue
+        $propertyHelper = Get-Command -Name Get-OptionalObjectPropertyValue -CommandType Function
+        Set-Item -Path $propertyHelperPath -Value $propertyHelper.ScriptBlock
+        try {
+            $null = & $Wizard @script:wizardParameters
+        }
+        finally {
+            if ($null -ne $existingPropertyHelper) {
+                Set-Item -Path $propertyHelperPath -Value $existingPropertyHelper.ScriptBlock
+            }
+            else {
+                Remove-Item -Path $propertyHelperPath -ErrorAction SilentlyContinue
+            }
+            $script:captureRuntimeRequirementWarning = $false
+        }
+        $branchMenuItems = $script:setupWizardStepSubItems['Choose branches and environments']
+
+        $script:solutionDiscoveryCalls | Should -Be @('https://dev.example.com')
+        $script:runtimeRequirementWarning | Should -Not -Match 'Could not assess runtime values'
+        $script:runtimeValueRequirementCalls.Count | Should -Be 1
+        ($branchMenuItems | Where-Object {
+                $_.Target.Kind -eq 'DevEnvironment'
+            }).Target.EnvironmentName | Should -Be 'Dev-main'
+        ($branchMenuItems | Where-Object {
+                $_.Target.Kind -eq 'DataverseRuntimeValues'
+            }).Label | Should -Contain 'Environment variable and connection reference values: action needed (1 missing)'
+        $script:setupWizardStepSummary['Configure solutions'] | Should -Match 'SavedSolution'
+        ($script:setupWizardStepSubItems['Configure solutions'] | ForEach-Object { $_.Label }) |
+            Should -Contain 'SavedSolution'
+    }
+
     It 'keeps per-branch environment settings inside the branch and environment step' {
         $null = & $Wizard @script:wizardParameters
 
@@ -2192,6 +2267,28 @@ Describe 'Provider setup artifact preview scopes' {
         $sharedRepositoryChange.Details | Should -Match 'Fast-forward'
         $sharedRepositoryChanges.Resource | Should -Contain 'GitHub shared-workflow Actions access policy'
         ($sharedRepositoryChanges | Where-Object { $_.Resource -eq 'GitHub Actions pull-request creation permission' }).Action | Should -Be 'Already applied'
+
+        $backupPlanChanges = @(Get-GitHubSetupResourceChange `
+                -BranchStates @() `
+                -RepoIdentity ([pscustomobject]@{ UseImmutableSubject = $true }) `
+                -RepoFullName owner/repo `
+                -UseImmutableWifSubject $true `
+                -UseGitHubEnvironments $false `
+                -UseRepositoryVariablePrefix $true `
+                -EnableEnvironmentApprovals $false `
+                -SharedWorkflowRepositoryState ([ordered]@{
+                    Repository = 'owner/shared'
+                    Reference = 'stable'
+                    UpdateKind = 'Diverged'
+                    PendingUpdate = $true
+                    UpdateStatus = "Diverged from 'stable'."
+                    UpdateStrategy = 'Reset'
+                    CreateBackupBeforeUpdate = $true
+                }))
+        $backupPlan = $backupPlanChanges | Where-Object { $_.Resource -eq 'Shared workflow repository backup branch' }
+        $backupPlan.Action | Should -Be 'Create'
+        $backupPlan.Details | Should -Match 'During Apply'
+        $backupPlan.Details | Should -Not -Match 'ask'
 
         $accessPolicyState = [ordered]@{
             Repository = 'owner/shared'

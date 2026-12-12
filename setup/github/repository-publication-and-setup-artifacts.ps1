@@ -1018,12 +1018,14 @@ function Get-GitHubSetupResourceChange {
                         Details  = $strategyDetails.Details
                     })
                 if ($updateStrategy -in @('Rebase', 'Reset')) {
-                    $changes.Add([pscustomobject]@{
-                            Action   = 'Optional'
-                            Resource = 'Shared workflow repository backup branch'
-                            Target   = $sharedRepository
-                            Details  = "Before the $updateStrategy, setup will ask whether to create a backup branch from the current default branch. The default is No; the backup preserves only this shared repository's history."
-                        })
+                        if ([bool](Get-OptionalObjectPropertyValue -InputObject $SharedWorkflowRepositoryState -PropertyName 'CreateBackupBeforeUpdate')) {
+                            $changes.Add([pscustomobject]@{
+                                    Action   = 'Create'
+                                    Resource = 'Shared workflow repository backup branch'
+                                    Target   = $sharedRepository
+                                    Details  = "During Apply, create a backup branch from the current default branch before the $updateStrategy. The backup preserves only this shared repository's history."
+                                })
+                        }
                 }
             }
         }

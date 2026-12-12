@@ -1074,6 +1074,190 @@ function Invoke-SetupEnvironmentConfigurationWizard {
         -HelpRef $HelpRef
 }
 
+function Update-SetupDataverseRuntimeValueRequirementState {
+    <#
+    .SYNOPSIS
+        Loads runtime-value requirements for the saved solution selection.
+    .DESCRIPTION
+        Uses the configured DEV environments to resolve saved solution names without
+        opening the solution picker. The requirements are refreshed when either the
+        solution selection or its available DEV environments change.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates only the in-memory solution data object; it has no external side effects.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$SolutionData,
+        [Parameter()][AllowNull()][object[]]$BranchStates,
+        [Parameter(Mandatory)][scriptblock]$DiscoverSolutionsScriptBlock
+    )
+
+    if ($null -eq $SolutionData) {
+        return ''
+    }
+
+    $solutionNames = [System.Collections.Generic.List[string]]::new()
+    $seenSolutionNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($solution in @(Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'Solutions')) {
+        $name = if ($solution -is [string]) {
+            [string]$solution
+        }
+        else {
+            [string](Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName 'name')
+        }
+        if (-not [string]::IsNullOrWhiteSpace($name) -and $seenSolutionNames.Add($name)) {
+            $solutionNames.Add($name)
+        }
+    }
+
+    $developmentEnvironments = @(
+        foreach ($branchState in @($BranchStates)) {
+            if ($null -eq $branchState) {
+                continue
+            }
+
+            $environment = Get-BranchSetupDevEnvironment -BranchState $branchState
+            $url = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
+            if ([string]::IsNullOrWhiteSpace($url)) {
+                $endpoints = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Endpoints'
+                $url = [string](Get-OptionalObjectPropertyValue -InputObject $endpoints -PropertyName 'WebApplication')
+            }
+            if ([string]::IsNullOrWhiteSpace($url)) {
+                continue
+            }
+
+            [pscustomobject]@{
+                BranchState = $branchState
+                BranchName = [string](Get-OptionalObjectPropertyValue -InputObject $branchState -PropertyName 'BranchName')
+                Environment = $environment
+                Url = $url.TrimEnd('/')
+            }
+        }
+    )
+    $inputSignature = [ordered]@{
+        Solutions = @($solutionNames.ToArray())
+        DevelopmentEnvironments = @($developmentEnvironments | ForEach-Object {
+                [ordered]@{
+                    BranchName = $_.BranchName
+                    Url = $_.Url
+                }
+            })
+    } | ConvertTo-Json -Depth 6 -Compress
+
+    $cachedSignature = [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirementsInputSignature')
+    if ($cachedSignature -ceq $inputSignature) {
+        return [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirementsWarning')
+    }
+
+    if ($solutionNames.Count -eq 0) {
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirements' -Value @() -Force
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value '' -Force
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
+        return ''
+    }
+
+    $existingRequirementProperty = $SolutionData.PSObject.Properties['RuntimeValueRequirements']
+    $existingRecords = @((Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'SolutionRecords'))
+    $existingRecordNames = @(
+        foreach ($record in $existingRecords) {
+            $name = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'uniquename')
+            if ([string]::IsNullOrWhiteSpace($name)) {
+                $name = [string](Get-OptionalObjectPropertyValue -InputObject $record -PropertyName 'name')
+            }
+            if (-not [string]::IsNullOrWhiteSpace($name)) {
+                $name
+            }
+        }
+    )
+    $existingEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'EnvironmentUrl')
+    $existingEnvironmentUrl = $existingEnvironmentUrl.TrimEnd('/')
+    $hasCurrentRequirements = (
+        $null -ne $existingRequirementProperty -and
+        $existingRecordNames.Count -eq $solutionNames.Count -and
+        (($existingRecordNames -join [char]31) -ieq ($solutionNames.ToArray() -join [char]31)) -and
+        @($developmentEnvironments | Where-Object { $_.Url -ieq $existingEnvironmentUrl }).Count -gt 0
+    )
+    if ($hasCurrentRequirements) {
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
+        return [string](Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirementsWarning')
+    }
+
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirements' -Value @() -Force
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value '' -Force
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'SolutionRecords' -Value @() -Force
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentUrl' -Value '' -Force
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentFriendlyName' -Value '' -Force
+
+    if ($developmentEnvironments.Count -eq 0) {
+        $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")' because no configured branch has a DEV environment."
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
+        $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
+        return $warning
+    }
+
+    $discoveryFailures = [System.Collections.Generic.List[string]]::new()
+    foreach ($candidate in $developmentEnvironments) {
+        $branchName = if ([string]::IsNullOrWhiteSpace($candidate.BranchName)) { 'a branch' } else { "branch '$($candidate.BranchName)'" }
+        try {
+            $discovery = & $DiscoverSolutionsScriptBlock $candidate.BranchState $candidate.Environment
+            if (-not $discovery -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $discovery -PropertyName 'HasEligibleSolutions')) {
+                $discoveryFailures.Add("$branchName has no discoverable unmanaged solutions.")
+                continue
+            }
+
+            $availableByName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($availableSolution in @(Get-OptionalObjectPropertyValue -InputObject $discovery -PropertyName 'AvailableSolutions')) {
+                $availableName = [string](Get-OptionalObjectPropertyValue -InputObject $availableSolution -PropertyName 'uniquename')
+                if (-not [string]::IsNullOrWhiteSpace($availableName) -and -not $availableByName.ContainsKey($availableName)) {
+                    $availableByName.Add($availableName, $availableSolution)
+                }
+            }
+
+            $selectedRecords = [System.Collections.Generic.List[object]]::new()
+            $missingNames = [System.Collections.Generic.List[string]]::new()
+            foreach ($solutionName in $solutionNames) {
+                if ($availableByName.ContainsKey($solutionName)) {
+                    $selectedRecords.Add($availableByName[$solutionName])
+                }
+                else {
+                    $missingNames.Add($solutionName)
+                }
+            }
+            if ($missingNames.Count -gt 0) {
+                $discoveryFailures.Add("$branchName does not contain the configured solution(s) '$($missingNames -join "', '")'.")
+                continue
+            }
+
+            $connection = Get-OptionalObjectPropertyValue -InputObject $discovery -PropertyName 'Connection'
+            if ($null -eq $connection) {
+                throw 'Dataverse discovery did not return a connection.'
+            }
+            $getRuntimeValueRequirementCommand = Get-SetupCommandBinding -Name 'Get-SetupDataverseRuntimeValueRequirement'
+            $requirements = @(& $getRuntimeValueRequirementCommand -Connection $connection -SolutionRecords $selectedRecords.ToArray())
+
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirements' -Value $requirements -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value '' -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'SolutionRecords' -Value $selectedRecords.ToArray() -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentUrl' -Value ([string](Get-OptionalObjectPropertyValue -InputObject $discovery -PropertyName 'EnvironmentUrl')) -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'EnvironmentFriendlyName' -Value ([string](Get-OptionalObjectPropertyValue -InputObject $discovery -PropertyName 'EnvironmentFriendlyName')) -Force
+            $SolutionData | Add-Member -MemberType NoteProperty -Name 'SolutionRuntimeRequirementsSourceBranch' -Value $candidate.BranchName -Force
+            return ''
+        }
+        catch {
+            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                throw
+            }
+            $discoveryFailures.Add("$branchName could not be checked: $($_.Exception.Message)")
+        }
+    }
+
+    $warning = "Could not assess runtime values for the configured solution(s) '$($solutionNames -join "', '")'. $($discoveryFailures -join ' ')"
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsWarning' -Value $warning -Force
+    $SolutionData | Add-Member -MemberType NoteProperty -Name 'RuntimeValueRequirementsInputSignature' -Value $inputSignature -Force
+    return $warning
+}
+
 function Get-SetupBranchMenuItem {
     <#
     .SYNOPSIS

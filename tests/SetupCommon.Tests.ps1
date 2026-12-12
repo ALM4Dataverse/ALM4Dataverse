@@ -1150,6 +1150,7 @@ Describe 'Setup status callback state' {
 
 Describe 'Setup selector state transitions' {
     BeforeEach {
+        Set-Variable -Name SetupCommandBindingOverrides -Scope Global -Value @{}
         Mock Initialize-SpectreConsole {}
         Mock Write-SetupConsoleBar { $false }
         # Resolve answers against the current menu instead of hard-coded indexes; unexpected
@@ -1168,6 +1169,9 @@ Describe 'Setup selector state transitions' {
             if ($script:textAnswers.Count -eq 0) { throw "Unexpected text prompt: $Prompt" }
             $script:textAnswers.Dequeue()
         }
+    }
+    AfterEach {
+        Remove-Variable -Name SetupCommandBindingOverrides -Scope Global -ErrorAction SilentlyContinue
     }
 
     It 'opens the add setting picker from a subitem' {
@@ -1677,6 +1681,117 @@ Describe 'Setup selector state transitions' {
         $script:branchSummaryMappings[0].BuildValidationEnvironmentName | Should -Be 'Build-develop'
         $script:branchSummaryMappings[0].BuildValidationBaselineRelease | Should -Be 'stable'
         $script:menuAnswers.Count | Should -Be 0
+    }
+
+    It 'loads saved runtime requirements and refreshes them when the solution or DEV environment changes' {
+        $runtimeValueDiscoveryUrls = [System.Collections.Generic.List[string]]::new()
+        $solutionData = [pscustomobject]@{
+            Solutions = @([pscustomobject]@{ name = 'Example' })
+        }
+        $development = [pscustomobject]@{
+            ShortName = 'Dev-main'
+            FriendlyName = 'Development'
+            Url = 'https://dev.example.invalid'
+            DataverseRuntimeValues = @{}
+        }
+        $branch = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = $development
+        }
+        $discoverSolutions = {
+            param($branchState, $environmentConfiguration)
+            $null = $branchState
+            $runtimeValueDiscoveryUrls.Add([string]$environmentConfiguration.Url)
+            [pscustomobject]@{
+                HasEligibleSolutions = $true
+                AvailableSolutions = @(
+                    [pscustomobject]@{ uniquename = 'Example'; solutionid = 'example-id' }
+                    [pscustomobject]@{ uniquename = 'Second'; solutionid = 'second-id' }
+                )
+                Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+                EnvironmentUrl = ([string]$environmentConfiguration.Url).TrimEnd('/')
+                EnvironmentFriendlyName = [string]$environmentConfiguration.FriendlyName
+            }
+        }.GetNewClosure()
+        $bindingOverrides = Get-Variable -Name SetupCommandBindingOverrides -Scope Global -ValueOnly
+        $bindingOverrides['Get-SetupDataverseRuntimeValueRequirement'] = {
+            param($Connection, $SolutionRecords)
+            $null = $Connection
+            @($SolutionRecords | ForEach-Object {
+                [pscustomobject]@{
+                    RuntimeName = "DataverseEnvVar_$($_.uniquename)"
+                    HasDefaultValue = $false
+                }
+            })
+        }
+
+        $warning = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions
+
+        $warning | Should -Be ''
+        $solutionData.RuntimeValueRequirements.RuntimeName | Should -Be @('DataverseEnvVar_Example')
+        (Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $solutionData.RuntimeValueRequirements |
+            Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }).Label |
+            Should -Be 'Environment variable and connection reference values: action needed (1 missing)'
+
+        $null = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions
+        $runtimeValueDiscoveryUrls.Count | Should -Be 1
+
+        $solutionData.Solutions = @([pscustomobject]@{ name = 'Second' })
+        $null = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions
+        $solutionData.RuntimeValueRequirements.RuntimeName | Should -Be @('DataverseEnvVar_Second')
+        $runtimeValueDiscoveryUrls.Count | Should -Be 2
+
+        $development.Url = 'https://next-dev.example.invalid'
+        $null = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions
+        @($runtimeValueDiscoveryUrls) | Should -Be @(
+            'https://dev.example.invalid'
+            'https://dev.example.invalid'
+            'https://next-dev.example.invalid'
+        )
+    }
+
+    It 'warns when saved solutions cannot be assessed from any configured DEV environment' {
+        $solutionData = [pscustomobject]@{
+            Solutions = @([pscustomobject]@{ name = 'SavedSolution' })
+        }
+        $branch = [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{
+                ShortName = 'Dev-main'
+                Url = 'https://dev.example.invalid'
+            }
+        }
+        $discoverSolutions = {
+            param($branchState, $environmentConfiguration)
+            $null = @($branchState, $environmentConfiguration)
+            [pscustomobject]@{
+                HasEligibleSolutions = $true
+                AvailableSolutions = @([pscustomobject]@{ uniquename = 'OtherSolution'; solutionid = 'other-id' })
+                Connection = [pscustomobject]@{ ConnectedOrgFriendlyName = 'Development' }
+                EnvironmentUrl = 'https://dev.example.invalid'
+            }
+        }
+
+        $warning = Update-SetupDataverseRuntimeValueRequirementState `
+            -SolutionData $solutionData `
+            -BranchStates @($branch) `
+            -DiscoverSolutionsScriptBlock $discoverSolutions
+
+        $warning | Should -Match 'Could not assess runtime values'
+        $warning | Should -Match 'SavedSolution'
+        @($solutionData.RuntimeValueRequirements).Count | Should -Be 0
     }
 
     It 'shows per-environment Dataverse values and keeps missing requirements in the warning' {

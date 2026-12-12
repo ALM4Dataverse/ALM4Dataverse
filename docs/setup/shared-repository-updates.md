@@ -9,7 +9,9 @@ Choose **Fast-forward** when appropriate. **Rebase** preserves divergent work bu
 conflict; setup aborts a failed rebase before reporting it. **Reset** force-aligns the
 shared repository to the running ref and can discard divergent history. GitHub performs
 the selected update at Apply; Azure DevOps performs it immediately so preview uses the
-updated templates. Creation of a shared repository also happens before preview.
+updated templates. When GitHub needs to rebase or reset, setup asks before preview whether
+to back up the shared repository. If chosen, the backup is created during Apply, immediately
+before the history is rewritten. Creation of a shared repository also happens before preview.
 
 GitHub setup can use the ALM4Dataverse source repository directly at the ref being run.
 This option is read-only and needs no update strategy. Enterprise teams should use a fork

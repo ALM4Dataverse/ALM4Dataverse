@@ -3356,7 +3356,7 @@ function Get-SetupWebWizardStepView {
         'pending'
     }
     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
-        if ($warningText -match '^Recommended') { 'Recommended' } else { 'Action recommended' }
+        if ($warningText -match '^Recommended') { 'Recommended' } else { 'Warning' }
     }
     elseif ($isLocked) {
         'Locked'
@@ -3462,10 +3462,23 @@ function Get-SetupWebWizardView {
         }
     }
 
+    $blockingStepNames = @(
+        for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
+            $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
+            if (
+                -not $CompletedSteps[$stepIndex] -and
+                ($stepProperties -notcontains 'IsOptional' -or -not [bool]$Steps[$stepIndex].IsOptional)
+            ) {
+                [string]$Steps[$stepIndex].Name
+            }
+        }
+    )
+
     return [ordered]@{
         title       = $Title
         steps       = $stepViews.ToArray()
         menuActions = $menuActions.ToArray()
+        blockingSteps = @($blockingStepNames)
         actions     = @($Actions)
         notice      = $Notice
         noticeTone  = $NoticeTone
@@ -3695,7 +3708,12 @@ function Invoke-SetupWebWizard {
                     }
                 }
             )
-            $allStepsCompleted = @($requiredStepIndexes | Where-Object { -not $completedSteps[$_] }).Count -eq 0
+            $blockingStepNames = @(
+                $requiredStepIndexes |
+                    Where-Object { -not $completedSteps[$_] } |
+                    ForEach-Object { [string]$Steps[$_].Name }
+            )
+            $allStepsCompleted = $blockingStepNames.Count -eq 0
             $applyReady = $allStepsCompleted -and (-not $RequirePreview -or $previewCompleted)
             $nextStepIndex = -1
             for ($candidateStepIndex = 0; $candidateStepIndex -lt $Steps.Count; $candidateStepIndex++) {
@@ -3715,7 +3733,7 @@ function Invoke-SetupWebWizard {
                     label   = $PreviewActionName
                     kind    = 'secondary'
                     enabled = $allStepsCompleted
-                    reason  = $(if ($allStepsCompleted) { '' } else { 'Complete every setup step before previewing changes.' })
+                    reason  = $(if ($allStepsCompleted) { '' } else { "Complete $($blockingStepNames -join ', ') before previewing changes." })
                 }
             }
             $actions += [ordered]@{
@@ -3723,7 +3741,7 @@ function Invoke-SetupWebWizard {
                 label   = $ApplyActionName
                 kind    = 'primary'
                 enabled = $applyReady
-                reason  = $(if ($applyReady) { '' } elseif (-not $allStepsCompleted) { 'Complete every setup step before applying changes.' } else { 'Successfully preview the current selections before applying changes.' })
+                reason  = $(if ($applyReady) { '' } elseif (-not $allStepsCompleted) { "Complete $($blockingStepNames -join ', ') before applying changes." } else { 'Successfully preview the current selections before applying changes.' })
             }
             if ($cancelActionIndex -ge 0) {
                 $actions += [ordered]@{

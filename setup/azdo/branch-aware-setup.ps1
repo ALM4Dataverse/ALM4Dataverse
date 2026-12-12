@@ -133,11 +133,21 @@ function Invoke-AzDoBranchAwareSetup {
         $branchStates += $branchState
     }
 
+    $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+    $initialSolutionData = if ($existingConfiguration.Contains('solutions')) {
+        [pscustomobject]@{
+            Solutions = @($existingConfiguration['solutions'])
+        }
+    }
+    else {
+        $null
+    }
+
     $wizardState = [pscustomobject]@{
         RepositoryRoot       = $MainRepoWorkingRoot
         RepositoryBranch     = [string]$DefaultBranch
         BranchStates         = @($branchStates)
-        SolutionData         = $null
+        SolutionData         = $initialSolutionData
         LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'LegacyConfigurationConversion')
         SolutionSourceBranch = $null
         BuildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'BuildValidationEnabled')
@@ -175,7 +185,6 @@ function Invoke-AzDoBranchAwareSetup {
         PreviewEnvironments = @()
         PreviewPublicationTarget = $null
     }
-    $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
     }
@@ -216,6 +225,19 @@ function Invoke-AzDoBranchAwareSetup {
             -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion)
     )
 
+    $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
+    $updateDataverseRuntimeValueRequirementStateCommand = Get-SetupCommandBinding -Name 'Update-SetupDataverseRuntimeValueRequirementState'
+    $discoverConfiguredSolutionRuntimeRequirements = {
+        param($branchState, $environmentConfiguration)
+        $null = $branchState
+        $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url')
+        & $getDataverseSolutionsSelectionCommand `
+            -ExistingEnvironmentUrl $environmentUrl `
+            -ExistingEnvironmentConfiguration $environmentConfiguration `
+            -UseConfiguredEnvironment `
+            -DiscoveryOnly
+    }.GetNewClosure()
+
     $branchSetupSteps = @(
         [pscustomobject]@{
             Name = 'Choose branches and environments'
@@ -223,6 +245,10 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsComplete = $branchStepIsComplete
             SubItems = {
+                $null = & $updateDataverseRuntimeValueRequirementStateCommand `
+                    -SolutionData $wizardState.SolutionData `
+                    -BranchStates @($wizardState.BranchStates) `
+                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
                 $runtimeValueRequirements = @(
                     Get-OptionalObjectPropertyValue `
                         -InputObject $wizardState.SolutionData `
@@ -243,6 +269,10 @@ function Invoke-AzDoBranchAwareSetup {
                 $branchWizardState = $wizardState
                 $getBranchStateEnvironmentConfigurationCommand = Get-SetupCommandBinding -Name Get-SetupBranchStateEnvironmentConfiguration
                 Set-SetupEnvironmentPeerProvider -Provider { & $getBranchStateEnvironmentConfigurationCommand -BranchStates @($branchWizardState.BranchStates) }.GetNewClosure()
+                $runtimeValueRequirementsWarning = & $updateDataverseRuntimeValueRequirementStateCommand `
+                    -SolutionData $wizardState.SolutionData `
+                    -BranchStates @($wizardState.BranchStates) `
+                    -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
                 $runtimeValueRequirements = @(
                     Get-OptionalObjectPropertyValue `
                         -InputObject $wizardState.SolutionData `
@@ -260,6 +290,7 @@ function Invoke-AzDoBranchAwareSetup {
                     Get-SetupDataverseRuntimeValueWarning `
                         -BranchStates @($wizardState.BranchStates) `
                         -Requirements $runtimeValueRequirements
+                    $runtimeValueRequirementsWarning
                 ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
             }
             Action = {
@@ -706,7 +737,6 @@ function Invoke-AzDoBranchAwareSetup {
                 $solutionCandidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
                 if ($solutionCandidateBranches.Count -eq 0) {
                     Write-Host 'No branch has a DEV environment configured, so solution selection will be skipped for now.' -ForegroundColor Yellow
-                    $wizardState.SolutionData = $null
                     $wizardState.SolutionSourceBranch = $null
                     return
                 }
@@ -747,7 +777,6 @@ function Invoke-AzDoBranchAwareSetup {
 
                 if (-not $solutionSourceBranchState) {
                     Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
-                    $wizardState.SolutionData = $null
                     $wizardState.SolutionSourceBranch = $null
                     $wizardState.ComponentCandidates = @()
                     return

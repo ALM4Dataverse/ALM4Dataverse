@@ -1822,6 +1822,57 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Initialize-GitHubSharedWorkflowAccessPolicy -Times 1 -Exactly
     }
 
+    It 'creates a requested GitHub backup before applying a history reset' -Skip:($Provider -ne 'GitHub') {
+        $script:sync = [pscustomobject]@{
+            IsEmpty = $false
+            LocalHash = 'local'
+            UpstreamHash = 'upstream'
+            UpstreamRef = 'upstream/stable'
+            MatchesCanonicalUpstreamDefault = $false
+            CanFastForward = $false
+            IsAhead = $false
+        }
+        Mock New-SetupRepositoryBackupBranch {
+            [pscustomobject]@{ BackupBranch = 'backup/main'; TargetBranch = $TargetBranch }
+        }
+
+        $result = Invoke-GitHubSharedWorkflowRepositorySync `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -WorkRoot $TestDrive `
+            -UpstreamFullName owner/upstream `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -UpdateStrategy Reset `
+            -CreateBackup $true
+
+        $result.BackupBranchCreated | Should -BeTrue
+        $result.BackupBranchName | Should -Be 'backup/main'
+        $result.BackupSourceBranch | Should -Be main
+        Should -Invoke New-SetupRepositoryBackupBranch -Times 1 -Exactly -ParameterFilter {
+            $RepositoryRoot -eq $TestDrive -and $TargetBranch -eq 'main'
+        }
+    }
+
+    It 'asks for the GitHub backup decision with Apply-time timing' -Skip:($Provider -ne 'GitHub') {
+        $script:backupPromptGuidance = @()
+        Mock Read-YesNo {
+            $script:backupPromptGuidance = @($PromptGuidanceLines)
+            $false
+        }
+
+        Confirm-GitHubSharedWorkflowBackup `
+            -RepositoryFullName owner/shared `
+            -DefaultBranch main `
+            -UpdateStrategy Rebase | Should -BeFalse
+
+        $script:backupPromptGuidance | Should -Contain "The backup will be created on 'owner/shared' from branch 'main' when you apply changes."
+        Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
+            $Prompt -eq "Create a backup branch before rewriting shared workflow repository 'owner/shared'?" -and
+            $DefaultNo
+        }
+    }
+
     It 'records a GitHub shared repository check failure without stopping setup' -Skip:($Provider -ne 'GitHub') {
         Mock Initialize-GitHubSharedWorkflowFork { throw 'repository not found' }
         $state = [ordered]@{
