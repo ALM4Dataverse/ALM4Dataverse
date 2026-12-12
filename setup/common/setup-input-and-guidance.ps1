@@ -340,7 +340,8 @@ function Select-FromMenu {
         rather than returning an index. Escape returns to the previous setup menu or step, or
         cancels when there is no parent. Literal labels are escaped for display;
         duplicate labels resolve to
-        their first match. A single guidance panel is always visible; nested menus
+        their first match. Sectioned menus preserve item indexes even when labels are
+        identical or shortened for display. A single guidance panel is always visible; nested menus
         preserve an existing panel. Console input mode restoration is attempted after
         selection, including prompt failure.
     .PARAMETER ShowProductBrand
@@ -645,6 +646,44 @@ function Select-FromMenu {
         $effectiveDisplayItems += $displayItem
     }
 
+    # Keep shortened console labels readable while preserving a stable prompt value per item.
+    $displayCollisionByIndex = [bool[]]::new($effectiveDisplayItems.Count)
+    for ($leftIndex = 0; $leftIndex -lt $effectiveDisplayItems.Count; $leftIndex++) {
+        for ($rightIndex = $leftIndex + 1; $rightIndex -lt $effectiveDisplayItems.Count; $rightIndex++) {
+            if ($effectiveDisplayItems[$leftIndex] -ceq $effectiveDisplayItems[$rightIndex] -and
+                $effectiveItems[$leftIndex] -cne $effectiveItems[$rightIndex]) {
+                $displayCollisionByIndex[$leftIndex] = $true
+                $displayCollisionByIndex[$rightIndex] = $true
+            }
+        }
+    }
+    for ($effectiveIndex = 0; $effectiveIndex -lt $displayCollisionByIndex.Count; $effectiveIndex++) {
+        if ($displayCollisionByIndex[$effectiveIndex]) {
+            $effectiveDisplayItems[$effectiveIndex] += " (option #$($effectiveIndex + 1))"
+        }
+    }
+
+    $promptChoiceValues = @()
+    $promptChoiceIndexByValue = @{}
+    $promptChoiceDisplayByValue = @{}
+    if ($resolvedMenuSections.Count -gt 0) {
+        $promptChoiceValues = [string[]]::new($effectiveItems.Count)
+        for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveItems.Count; $effectiveIndex++) {
+            $choiceValue = "__ALM4DATAVERSE_MENU_ITEM_$effectiveIndex"
+            $promptChoiceValues[$effectiveIndex] = $choiceValue
+            $promptChoiceIndexByValue[$choiceValue] = $effectiveIndex
+            $promptChoiceDisplayByValue[$choiceValue] = $effectiveDisplayItems[$effectiveIndex]
+        }
+        $promptConverter = {
+            param([string]$choiceValue)
+            if ($promptChoiceDisplayByValue.ContainsKey($choiceValue)) {
+                return [string]$promptChoiceDisplayByValue[$choiceValue]
+            }
+            return $choiceValue
+        }.GetNewClosure()
+        $prompt.Converter = [Func[string, string]]$promptConverter
+    }
+
     if ($resolvedMenuSections.Count -gt 1) {
         foreach ($section in $resolvedMenuSections) {
             $sectionTitle = "[bold]$(ConvertTo-SpectreMarkupLiteral -Text $section.Title)[/]"
@@ -655,13 +694,13 @@ function Select-FromMenu {
             }
             $sectionGroup = $prompt.AddChoice($sectionTitle)
             for ($sectionIndex = $section.StartIndex; $sectionIndex -lt ($section.StartIndex + $section.ItemCount); $sectionIndex++) {
-                [void]$sectionGroup.AddChild($effectiveDisplayItems[$sectionIndex])
+                [void]$sectionGroup.AddChild($promptChoiceValues[$sectionIndex])
             }
         }
     }
     elseif ($resolvedMenuSections.Count -eq 1) {
-        foreach ($displayItem in $effectiveDisplayItems) {
-            [void]$prompt.AddChoice($displayItem)
+        for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveItems.Count; $effectiveIndex++) {
+            [void]$prompt.AddChoice($promptChoiceValues[$effectiveIndex])
         }
     }
     elseif ($hasActionSection -and $effectiveItems.Count -gt 1) {
@@ -701,18 +740,32 @@ function Select-FromMenu {
     Show-SetupStatusBarAtBottom -PromptKind 'Menu' -SearchEnabled:$prompt.SearchEnabled
 
     try {
-        $selectedDisplayValue = Show-SetupPromptWithInterruptHandling `
+        $selectedPromptValue = Show-SetupPromptWithInterruptHandling `
             -Prompt $prompt `
             -ReturnNullAtNavigationMenuOnEscape
+        $selectedDisplayValue = if ($promptChoiceDisplayByValue.ContainsKey([string]$selectedPromptValue)) {
+            [string]$promptChoiceDisplayByValue[[string]$selectedPromptValue]
+        }
+        else {
+            [string]$selectedPromptValue
+        }
         Write-SetupDebug -Message "Interactive setup prompt returned: '$selectedDisplayValue'"
 
         $selectedEffectiveIndex = -1
-        for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveDisplayItems.Count; $effectiveIndex++) {
-            if ($effectiveDisplayItems[$effectiveIndex] -ceq $selectedDisplayValue -or
-                $effectiveItems[$effectiveIndex] -ceq $selectedDisplayValue -or
-                (ConvertTo-SpectreMarkupLiteral -Text $effectiveItems[$effectiveIndex]) -ceq $selectedDisplayValue) {
-                $selectedEffectiveIndex = $effectiveIndex
-                break
+        if ($promptChoiceValues.Count -gt 0) {
+            $selectedPromptValueKey = [string]$selectedPromptValue
+            if ($promptChoiceIndexByValue.ContainsKey($selectedPromptValueKey)) {
+                $selectedEffectiveIndex = [int]$promptChoiceIndexByValue[$selectedPromptValueKey]
+            }
+        }
+        else {
+            for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveDisplayItems.Count; $effectiveIndex++) {
+                if ($effectiveDisplayItems[$effectiveIndex] -ceq $selectedDisplayValue -or
+                    $effectiveItems[$effectiveIndex] -ceq $selectedDisplayValue -or
+                    (ConvertTo-SpectreMarkupLiteral -Text $effectiveItems[$effectiveIndex]) -ceq $selectedDisplayValue) {
+                    $selectedEffectiveIndex = $effectiveIndex
+                    break
+                }
             }
         }
 

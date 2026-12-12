@@ -2268,6 +2268,31 @@ Describe 'Setup selector state transitions' {
         $result[0].FriendlyName | Should -Be Edited
     }
 
+    It 'does not offer environment editing when no edit callback is available' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            FriendlyName = 'Test'
+            Url = 'https://test.example.com'
+        }
+        $script:recordMenuItems = @()
+        $script:menuAnswers.Enqueue('TEST - Test (https://test.example.com)')
+        $script:menuAnswers.Enqueue({
+                param($items)
+                $script:recordMenuItems = @($items)
+                'Done'
+            })
+        $script:menuAnswers.Enqueue('Done')
+
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @($environment) `
+            -AddEnvironmentScriptBlock { throw 'The existing environment must not be added.' })
+
+        $script:recordMenuItems | Should -Not -Contain 'Edit environment'
+        $script:recordMenuItems | Should -Contain 'Remove environment'
+        $result[0].ShortName | Should -Be 'TEST'
+        $script:menuAnswers.Count | Should -Be 0
+    }
+
     It 'jumps directly to editing a selected deployment environment' {
         Mock Read-YesNo { $false }
         Mock Show-EnvironmentConfigurationTable {}
@@ -3950,8 +3975,15 @@ Describe 'Shared setup prompt and rendering contracts' {
     It 'renders multiple ordered menu sections and preserves item indexes' {
         $script:sectionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
-            $script:sectionPromptChoices = @($Prompt.Choices)
-            return 'Configured record'
+            $script:sectionPromptChoices = @(
+                $Prompt.Choices | ForEach-Object { $Prompt.Converter.Invoke([string]$_) }
+            )
+            $Prompt.Choices |
+                Where-Object {
+                    [string]$_ -like '__ALM4DATAVERSE_MENU_ITEM_*' -and
+                    $Prompt.Converter.Invoke([string]$_) -like '*Configured record*'
+                } |
+                Select-Object -First 1
         }
 
         Select-FromMenu `
@@ -3977,8 +4009,12 @@ Describe 'Shared setup prompt and rendering contracts' {
     It 'renders selectable menu rows as a table between actions' {
         $script:sectionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
-            $script:sectionPromptChoices = @($Prompt.Choices)
-            $Prompt.Choices | Where-Object { $_ -like '*Categories*' } | Select-Object -First 1
+            $script:sectionPromptChoices = @(
+                $Prompt.Choices | ForEach-Object { $Prompt.Converter.Invoke([string]$_) }
+            )
+            $Prompt.Choices |
+                Where-Object { $Prompt.Converter.Invoke([string]$_) -like '*Categories*' } |
+                Select-Object -First 1
         }
 
         Select-FromMenu `
@@ -4002,11 +4038,50 @@ Describe 'Shared setup prompt and rendering contracts' {
         ($script:sectionPromptChoices -join "`n") | Should -Match '\[white\]categories\s+\|\s+contoso_category\s+\|\s+data/categories\[/\]'
     }
 
+    It 'keeps distinct rows independently selectable when their console labels are truncated' {
+        $script:sectionPromptChoices = @()
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:sectionPromptChoices = @(
+                $Prompt.Choices | ForEach-Object { $Prompt.Converter.Invoke([string]$_) }
+            )
+            $Prompt.Choices |
+                Where-Object { $Prompt.Converter.Invoke([string]$_) -like '*option #2*' } |
+                Select-Object -First 1
+        }
+        $firstPath = 'a-very-long-common-selection-label-prefix-first'
+        $secondPath = 'a-very-long-common-selection-label-prefix-second'
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @($firstPath, $secondPath) `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Configured files'
+                    StartIndex = 0
+                    ItemCount = 2
+                    Columns = @('Repository path')
+                    Rows = @(
+                        [pscustomobject]@{ Cells = @($firstPath) }
+                        [pscustomobject]@{ Cells = @($secondPath) }
+                    )
+                }
+            ) |
+            Should -Be 1
+
+        $script:sectionPromptChoices | Should -HaveCount 2
+        $script:sectionPromptChoices[0] | Should -Match '\(option #1\)'
+        $script:sectionPromptChoices[1] | Should -Match '\(option #2\)'
+    }
+
     It 'renders read-only form fields with direct edit choices' {
         $script:sectionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
-            $script:sectionPromptChoices = @($Prompt.Choices)
-            $Prompt.Choices | Where-Object { $_ -like '*Enabled*' } | Select-Object -First 1
+            $script:sectionPromptChoices = @(
+                $Prompt.Choices | ForEach-Object { $Prompt.Converter.Invoke([string]$_) }
+            )
+            $Prompt.Choices |
+                Where-Object { $Prompt.Converter.Invoke([string]$_) -like '*Enabled*' } |
+                Select-Object -First 1
         }
 
         Select-FromMenu `
@@ -4030,8 +4105,12 @@ Describe 'Shared setup prompt and rendering contracts' {
     It 'renders tree choices with nested console markers and preserves their indexes' {
         $script:sectionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
-            $script:sectionPromptChoices = @($Prompt.Choices)
-            $Prompt.Choices | Where-Object { $_ -like '*DEV: Dev-main*' } | Select-Object -First 1
+            $script:sectionPromptChoices = @(
+                $Prompt.Choices | ForEach-Object { $Prompt.Converter.Invoke([string]$_) }
+            )
+            $Prompt.Choices |
+                Where-Object { $Prompt.Converter.Invoke([string]$_) -like '*DEV: Dev-main*' } |
+                Select-Object -First 1
         }
 
         Select-FromMenu `

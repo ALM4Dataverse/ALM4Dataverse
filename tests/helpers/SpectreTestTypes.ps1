@@ -88,6 +88,7 @@ namespace Spectre.Console {
     }
     public class SelectionPrompt<T> {
         public string MoreChoicesText, SearchPlaceholderText;
+        public System.Func<T, string> Converter;
         public bool WrapAround, SearchEnabled;
         public int PageSize;
         public Style HighlightStyle;

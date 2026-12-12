@@ -429,7 +429,10 @@ function Select-ConfiguredDeploymentEnvironment {
             if ($selectedAction.Kind -eq 'Environment') {
                 $selectedEnvironmentIndex = [int]$selectedAction.Index
                 $environment = $selectedEnvironments[$selectedEnvironmentIndex]
-                $recordMenuItems = @('Edit environment')
+                $recordMenuItems = @()
+                if ($EditEnvironmentScriptBlock) {
+                    $recordMenuItems += 'Edit environment'
+                }
                 if ($selectedEnvironmentIndex -gt 0) { $recordMenuItems += 'Move up' }
                 if ($selectedEnvironmentIndex -lt ($selectedEnvironments.Count - 1)) { $recordMenuItems += 'Move down' }
                 $recordMenuItems += @('Remove environment', 'Done')
