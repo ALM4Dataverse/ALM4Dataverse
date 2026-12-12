@@ -683,6 +683,7 @@
     # Azure CLI/Az authentication and PAC.
     # Supported values: 'public', 'test', 'preprod', 'usgov', 'usgovhigh',
     # 'usgovdod' and 'china'. The value must match the target environments.
+    # Only 'public' has been tested; report results for other clouds.
     # cloud = 'public'
     #
     # Experimental: Copilot Managed Runtime (CMR) apps.
