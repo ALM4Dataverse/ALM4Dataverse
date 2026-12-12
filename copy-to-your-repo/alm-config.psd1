@@ -679,8 +679,10 @@
     # bicepCliVersion = '0.37.4'
     # terraformCliVersion = '1.13.3'
 
-    # Cloud used by the Power Platform API, BAP, Dataverse discovery, CMR,
-    # Azure CLI/Az authentication and PAC.
+    # Cloud used by the Power Platform API, BAP, Dataverse discovery, CMR and its
+    # managed Git URLs, Microsoft Graph identity provisioning, Azure CLI/Az
+    # authentication and PAC. Guided setup can set this value; unattended runs read
+    # ALM_CLOUD when this key is absent.
     # Supported values: 'public', 'test', 'preprod', 'usgov', 'usgovhigh',
     # 'usgovdod' and 'china'. The value must match the target environments.
     # Only 'public' has been tested; report results for other clouds.

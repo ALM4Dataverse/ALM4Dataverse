@@ -60,14 +60,15 @@ function Get-ServiceAccountValidationIssue {
         return @("'$upn' does not look like a valid UPN (expected user@domain.tld).")
     }
 
+    $cloud = Get-SetupCloudConfiguration
     try {
-        $graphToken = Get-ServiceAccountAccessToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-ServiceAccountAccessToken -ResourceUrl $cloud.GraphApiUrl -TenantId $TenantId
     }
     catch {
         return @("Could not verify the account against Microsoft Entra ID: $($_.Exception.Message)")
     }
 
-    $graph = 'https://graph.microsoft.com/v1.0'
+    $graph = $cloud.GraphApiBaseUrl
     $escapedUpn = $upn.Replace("'", "''")
     $user = $null
     try {

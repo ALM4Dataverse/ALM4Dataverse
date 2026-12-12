@@ -21,13 +21,13 @@ function Initialize-EntraIdServicePrincipal {
         [Parameter()][bool]$SkipConfirmation = $false
     )
 
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization  = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
     }
 
-    $uri = "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$ApplicationId'"
+    $uri = "$(Get-SetupGraphApiBaseUrl)/servicePrincipals?`$filter=appId eq '$ApplicationId'"
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
 
     if ($existing.value.Count -gt 0) {
@@ -54,7 +54,7 @@ function Initialize-EntraIdServicePrincipal {
     Write-Host "Creating Service Principal for App '$ApplicationId'..." -ForegroundColor Yellow
     $body = @{ appId = $ApplicationId }
     try {
-        $sp = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
+        $sp = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
     }
     catch {
         throw "Failed to create the service principal for App '$ApplicationId'. The signed-in account must be allowed to create applications and service principals. $($_.Exception.Message)"
@@ -90,7 +90,7 @@ function Add-EntraIdFederatedCredential {
         [Parameter()][string]$Description = 'GitHub Actions WIF credential (created by setup-github.ps1)'
     )
 
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization  = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
@@ -98,7 +98,7 @@ function Add-EntraIdFederatedCredential {
 
     Write-Host "Adding federated identity credential '$CredentialName'..." -ForegroundColor Yellow
 
-    $listUri = "https://graph.microsoft.com/beta/applications/$ApplicationObjectId/federatedIdentityCredentials"
+    $listUri = "$(Get-SetupGraphApiUrl)/beta/applications/$ApplicationObjectId/federatedIdentityCredentials"
     $issuer = 'https://token.actions.githubusercontent.com'
     $audience = 'api://AzureADTokenExchange'
     $body = @{
@@ -212,14 +212,14 @@ function New-EntraIdApplication {
 
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
 
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization  = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
     }
 
     $filter = "displayName eq '$DisplayName'"
-    $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter"
+    $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=$filter"
 
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
 
@@ -280,7 +280,7 @@ function New-EntraIdApplication {
                 }
             )
         }
-        $app = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/applications" -Headers $headers -Method Post -Body ($body | ConvertTo-Json -Depth 5)
+        $app = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/applications" -Headers $headers -Method Post -Body ($body | ConvertTo-Json -Depth 5)
         $createdApplication = $true
         Write-Host "Created App Registration '$DisplayName' ($($app.appId))."
     }
@@ -1085,7 +1085,7 @@ function Initialize-GitHubSetupAuthentication {
         Write-Host '- Your Dataverse DEV environment (SYSTEM ADMINISTRATOR role)' -ForegroundColor Green
         Write-Host ''
 
-        $cachedAzureAccounts = @(Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId -ListAccountsOnly)
+        $cachedAzureAccounts = @(Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId -ListAccountsOnly)
         $preferredAzureUsername = $null
         $forceAzureInteractive = $false
 
@@ -1119,7 +1119,7 @@ function Initialize-GitHubSetupAuthentication {
         }
 
         $script:azureAuthResult = Invoke-WithErrorHandling -OperationName 'Azure Authentication' -ScriptBlock {
-            $result = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId -PreferredUsername $preferredAzureUsername -ForceInteractive:$forceAzureInteractive
+            $result = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId -PreferredUsername $preferredAzureUsername -ForceInteractive:$forceAzureInteractive
             if (-not $result -or -not $result.AccessToken) {
                 throw 'Failed to acquire an Azure access token.'
             }

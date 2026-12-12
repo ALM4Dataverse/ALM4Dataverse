@@ -484,7 +484,7 @@ function Resolve-AlmSharePointPnpAuthenticationContext {
             }
             $authorityHost = [Environment]::GetEnvironmentVariable('AZURE_AUTHORITY_HOST')
             if ([string]::IsNullOrWhiteSpace($authorityHost)) {
-                throw 'SharePoint PnP workload identity requires AZURE_AUTHORITY_HOST; use https://login.microsoftonline.com/ for Azure public cloud.'
+                throw 'SharePoint PnP workload identity requires AZURE_AUTHORITY_HOST. Use the authority host for the configured cloud, for example https://login.microsoftonline.com/ for Azure public cloud.'
             }
             $authentication = [pscustomobject]@{
                 Mode = 'WorkloadIdentity'
@@ -1805,11 +1805,12 @@ function Get-DefaultAzureCredentialAccessToken {
         This supports workload identity federation as well as other configured Azure
         identities. The scope selects the target API; tokens are not written to logs.
     .PARAMETER Scope
-        OAuth scope such as https://api.powerplatform.com/.default.
+        OAuth scope such as https://api.powerplatform.com/.default. Empty uses the
+        configured cloud's Power Platform API scope.
     #>
     param(
         [Parameter(Mandatory = $false)]
-        [string]$Scope = 'https://api.powerplatform.com/.default'
+        [string]$Scope
     )
 
     if ($null -eq ('Azure.Identity.DefaultAzureCredential' -as [type])) {
@@ -1821,11 +1822,14 @@ function Get-DefaultAzureCredentialAccessToken {
         Add-Type -Path (Join-Path $assemblyDirectory 'Azure.Identity.dll') -ErrorAction Stop
     }
 
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    if ([string]::IsNullOrWhiteSpace($Scope)) {
+        $Scope = $cloud.PowerPlatformApiScope
+    }
+
     # Azure.Identity reads the authority host when the credential is created.
     # The pipeline scripts set this from the configured cloud before connecting.
-    if ($null -ne $script:AlmCloudConfiguration) {
-        $env:AZURE_AUTHORITY_HOST = $script:AlmCloudConfiguration.AuthorityHostWithSlash
-    }
+    $env:AZURE_AUTHORITY_HOST = $cloud.AuthorityHostWithSlash
 
     $credential = [Azure.Identity.DefaultAzureCredential]::new()
     try {
@@ -1900,7 +1904,7 @@ function Get-ConfiguredIdentityAccessToken {
             $env:AZURE_AUTHORITY_HOST.TrimEnd('/')
         }
         else {
-            'https://login.microsoftonline.com'
+            (Get-AlmCloudConfiguration).AuthorityHost
         }
         $tokenResponse = Invoke-RestMethod `
             -Uri "$authorityHost/$tenant/oauth2/v2.0/token" `

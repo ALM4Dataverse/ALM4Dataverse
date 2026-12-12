@@ -141,7 +141,7 @@ modules = @(
 | `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
-| `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery and CMR cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
+| `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
 | `cmrApps` | Array of app IDs or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.0.1'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
@@ -630,25 +630,31 @@ and EXPORT, and validates Code App metadata and safe build output during BUILD/I
 ### Cloud selection
 
 `cloud` selects the Microsoft cloud used by the pipeline scripts and guided setup. It
-applies to the Power Platform API, the Power Platform admin API, Dataverse environment
-discovery, CMR commands, Azure CLI and Az PowerShell authentication, PAC authentication
-and the `AZURE_AUTHORITY_HOST` used by workload identity.
+applies to the Power Platform API, the Power Platform admin API, CMR commands and managed
+Git URLs, Dataverse environment discovery, Microsoft Graph identity provisioning, Azure
+CLI and Az PowerShell authentication, PAC authentication and the `AZURE_AUTHORITY_HOST`
+used by workload identity.
 
-| Value | Power Platform API | Dataverse discovery | Authentication cloud |
-| --- | --- | --- | --- |
-| `public` | `https://api.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | Azure public |
-| `test` | `https://api.test.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | Azure public |
-| `preprod` | `https://api.preprod.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | Azure public |
-| `usgov` | `https://api.gov.powerplatform.microsoft.us` | `https://globaldisco.crm9.dynamics.com` | Azure Government |
-| `usgovhigh` | `https://api.high.powerplatform.microsoft.us` | `https://globaldisco.crm.microsoftdynamics.us` | Azure Government |
-| `usgovdod` | `https://api.appsplatform.us` | `https://globaldisco.crm.appsplatform.us` | Azure Government |
-| `china` | `https://api.powerplatform.partner.microsoftonline.cn` | `https://globaldisco.crm.dynamics.cn` | Azure China |
+| Value | Power Platform API | Dataverse discovery | Microsoft Graph | Authentication cloud |
+| --- | --- | --- | --- | --- |
+| `public` | `https://api.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `test` | `https://api.test.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `preprod` | `https://api.preprod.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `usgov` | `https://api.gov.powerplatform.microsoft.us` | `https://globaldisco.crm9.dynamics.com` | `https://graph.microsoft.us` | Azure Government |
+| `usgovhigh` | `https://api.high.powerplatform.microsoft.us` | `https://globaldisco.crm.microsoftdynamics.us` | `https://graph.microsoft.us` | Azure Government |
+| `usgovdod` | `https://api.appsplatform.us` | `https://globaldisco.crm.appsplatform.us` | `https://graph.microsoft.us` | Azure Government |
+| `china` | `https://api.powerplatform.partner.microsoftonline.cn` | `https://globaldisco.crm.dynamics.cn` | `https://microsoftgraph.chinacloudapi.cn` | Azure China |
+
+CMR platform-managed Git URLs use the environment API host derived from the Power
+Platform API, for example `environment.api.powerplatform.com` for the public cloud.
 
 The default is `public`. The value must match the environments and identities used by the
 repository; signing in to a Microsoft Entra tenant from a different cloud fails rather
-than falling back to public. Guided setup preserves `cloud` but does not edit it. Set
-`ALM_CLOUD` when running setup before an `alm-config.psd1` with `cloud` exists, or set
-`cloud` in the configuration and rerun setup.
+than falling back to public. Guided setup shows **Select cloud** before the shared
+repository and branch steps and writes a changed choice to `alm-config.psd1` when you
+apply. An existing repository starts from its committed `cloud` value. Unattended runs
+and the initial sign-in of a new repository read `ALM_CLOUD` when no configuration value
+exists, so set it before the first run when that tenant belongs to another cloud.
 
 > [!IMPORTANT]
 > Only the **public** cloud has been tested so far. The `test`, `preprod`, `usgov`,
@@ -687,7 +693,8 @@ source app's `ms.config.json` cloud and the target environment's cloud. This fea
 experimental: only the `test` cloud is currently supported end to end. Public-cloud
 app-only deployment is blocked by Microsoft, and the test cloud requires the tenant to be
 allowlisted by Microsoft. Create the source app in the same cloud. Guided setup preserves
-the CMR settings but does not edit them because the feature is experimental.
+the CMR app entries but does not edit them because the feature is experimental; select
+the matching cloud with **Select cloud**.
 
 Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
 optional `targetDisplayName`. The source app must use a platform-managed Git

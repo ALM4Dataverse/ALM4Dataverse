@@ -44,12 +44,13 @@ See [organization requirements](azdo-organisation-requirements.md).
 > code.
 
 > [!NOTE]
-> Setup preserves the `cloud` setting in `alm-config.psd1` and reads it for Power
-> Platform, Dataverse discovery and authentication calls. A new repository starts on
-> `public`; set `ALM_CLOUD` before the first setup run when the repository belongs to
-> `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod` or `china`. Only the public cloud
-> has been tested so far; see [Cloud selection](../config/alm-config.md#cloud-selection)
-> for the current support note and feedback link.
+> **Select cloud** chooses the Microsoft cloud used for Microsoft 365 sign-in, Graph
+> identity provisioning, Power Platform, Dataverse discovery and CMR calls. An existing
+> repository starts from its committed `cloud` value; a new repository starts on
+> `public`. For an unattended run, or to sign in to a different cloud before the first
+> interactive step, set `ALM_CLOUD` first. Only the public cloud has been tested so far;
+> see [Cloud selection](../config/alm-config.md#cloud-selection) for the current support
+> note and feedback link.
 
 ## Run Setup
 
@@ -141,7 +142,15 @@ and revisit them later. The terminal and browser show the activity log.
 2. Select or create the application repository. For Azure DevOps, also select the
    organization and project. Keep the ALM4Dataverse extension enabled unless you must
    use Microsoft tooling only; WIF requires it.
-3. Select or create the shared repository containing the ALM4Dataverse automation. On
+3. Review **Select cloud** and choose the cloud that hosts the Power Platform and
+   Dataverse environments. Existing repositories start from their committed value. Only
+   the public cloud has been tested end to end. Changing the cloud after signing in or
+   loading environments requires restarting setup so later calls use the new authority
+   and endpoints.
+
+   ![Selecting the Microsoft cloud for Power Platform and Dataverse](./screenshots/cloud-selection.png)
+
+4. Select or create the shared repository containing the ALM4Dataverse automation. On
    GitHub, when no shared repository is already configured, the first choice uses the
    repository setup is running from at the current ALM4Dataverse ref; setup does not
    modify that source repository. This avoids maintaining a separate copy. Enterprise
@@ -153,7 +162,7 @@ and revisit them later. The terminal and browser show the activity log.
    is created during Apply, immediately before the history change. An existing empty
    shared repository is seeded from the selected ref when you apply; Preview shows this
    update before it runs.
-4. Choose the publication branch and whether to commit directly or open a pull request.
+5. Choose the publication branch and whether to commit directly or open a pull request.
    Use a pull request when review is required or the branch is protected.
 
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)

@@ -841,6 +841,21 @@ if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider azDO)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1') -Heading 'Configuration ownership'
 }
+else {
+    $initialSetupSteps += [pscustomobject]@{
+        Name = 'Select cloud'
+        Help = Get-SetupStepHelpText -Name 'Select cloud'
+        HelpDocRelativePath = 'docs/config/alm-config.md'
+        Summary = { Get-SetupCloudConfigurationSummary -Cloud (Get-SetupCloudConfiguration) }
+        Action = {
+            $null = Invoke-SetupCloudConfigurationEditor `
+                -CurrentCloud (Get-SetupCloudConfiguration) `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $ALM4DataverseRef
+        }
+        IsComplete = $true
+    }
+}
 
 $dashboardRefresh = {
     $dashboardConfig = Get-AlmConfigForSetup -ConfigPath (Join-Path $mainRepoWorkingRoot 'alm-config.psd1')

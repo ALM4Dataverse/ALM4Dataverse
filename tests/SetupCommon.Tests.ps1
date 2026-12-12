@@ -5459,6 +5459,21 @@ Describe 'Setup configuration and validation helpers' {
         $settings.branches.legacy.developmentEnvironment | Should -Be Dev-legacy
     }
 
+    It 'writes a changed cloud from the setup configuration setting map' {
+        $branchStates = @(
+            [pscustomobject]@{
+                BranchName = 'main'
+                DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main' }
+                DeploymentEnvironments = @()
+            }
+        )
+
+        $settings = Get-AlmSetupConfiguration -Provider GitHub -Repository owner/shared -Ref stable `
+            -BranchStates $branchStates -ConfigurationSettings @{ cloud = 'usgov' }
+
+        $settings.cloud | Should -Be 'usgov'
+    }
+
     It 'validates scheduled analysis environment names against deployment targets' {
         $branchConfiguration = @{
             scheduledAnalysisEnvironments = @('test')
@@ -5966,6 +5981,24 @@ Describe 'Entra ID application management detection' {
         $state.CanReadApplications | Should -BeTrue
         $state.UserObjectId | Should -Be 'user-1'
         $state.DirectoryRoles | Should -BeNullOrEmpty
+    }
+
+    It 'uses the configured cloud Microsoft Graph host' {
+        $savedCloud = $script:SetupCloudConfiguration
+        $script:SetupCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+        try {
+            [void](Get-EntraIdApplicationManagementState -TenantId 'sovereign.example.invalid')
+
+            Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
+                $ResourceUrl -eq 'https://graph.microsoft.us'
+            }
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri.AbsoluteUri -eq 'https://graph.microsoft.us/v1.0/me?$select=id'
+            }
+        }
+        finally {
+            $script:SetupCloudConfiguration = $savedCloud
+        }
     }
 
     It 'marks application search unavailable when the application list is denied' {
@@ -9318,7 +9351,7 @@ Describe 'Configuration ownership reporting' {
 
         ($ownership | Where-Object Path -eq 'provider').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'GitHubUseEnvironments').Status | Should -Be 'Managed'
-        ($ownership | Where-Object Path -eq 'cloud').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'cloud').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'

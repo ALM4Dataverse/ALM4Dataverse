@@ -10,14 +10,14 @@ function Initialize-EntraIdServicePrincipal {
         [Parameter()][bool]$SkipConfirmation = $false
     )
 
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
     }
 
     # Check if SP exists
-    $uri = "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$ApplicationId'"
+    $uri = "$(Get-SetupGraphApiBaseUrl)/servicePrincipals?`$filter=appId eq '$ApplicationId'"
     try {
         $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
         if ($existing.value.Count -gt 0) {
@@ -52,7 +52,7 @@ function Initialize-EntraIdServicePrincipal {
     }
 
     try {
-        $sp = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
+        $sp = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/servicePrincipals" -Headers $headers -Method Post -Body ($body | ConvertTo-Json)
         Write-Host "Created Service Principal ($($sp.id))."
         $sp | Add-Member -NotePropertyName CreatedDuringSetup -NotePropertyValue $true -Force
         start-sleep -Seconds 10 # Wait a bit for SP to be fully available
@@ -85,7 +85,7 @@ function Add-EntraIdFederatedCredential {
         [Parameter(Mandatory)][string]$CredentialName
     )
 
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
@@ -98,7 +98,7 @@ function Add-EntraIdFederatedCredential {
     Write-Host "Adding federated identity credential '$credentialName'..." -ForegroundColor Yellow
 
     # Check if credential already exists
-    $listUri = "https://graph.microsoft.com/beta/applications/$ApplicationObjectId/federatedIdentityCredentials"
+    $listUri = "$(Get-SetupGraphApiUrl)/beta/applications/$ApplicationObjectId/federatedIdentityCredentials"
     try {
         $existing = Invoke-RestMethod -Uri $listUri -Headers $headers -Method Get
         $existingCred = $existing.value | Where-Object {
@@ -158,7 +158,7 @@ function New-EntraIdApplication {
     if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create or configure Entra application')) { return }
 
     # Get token for Graph
-    $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization = "Bearer $($graphToken.AccessToken)"
         "Content-Type" = "application/json"
@@ -167,7 +167,7 @@ function New-EntraIdApplication {
     # Check if app exists
     $escapedDisplayName = $DisplayName.Replace("'", "''")
     $filter = [Uri]::EscapeDataString("displayName eq '$escapedDisplayName'")
-    $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter"
+    $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=$filter"
 
     $existing = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
 
@@ -228,7 +228,7 @@ function New-EntraIdApplication {
                 }
             )
         }
-        $app = Invoke-RestMethod -Uri "https://graph.microsoft.com/v1.0/applications" -Headers $headers -Method Post -Body ($body | ConvertTo-Json -Depth 5)
+        $app = Invoke-RestMethod -Uri "$(Get-SetupGraphApiBaseUrl)/applications" -Headers $headers -Method Post -Body ($body | ConvertTo-Json -Depth 5)
         $createdApplication = $true
         Write-Host "Created App Registration '$DisplayName' ($($app.appId))."
     }
@@ -370,7 +370,7 @@ function Get-PowerPlatformSCCredential {
     # 2. Search Entra ID for relevant applications
     $foundApps = @()
     try {
-        $graphToken = Get-AuthToken -ResourceUrl "https://graph.microsoft.com" -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
         $headers = @{ Authorization = "Bearer $($graphToken.AccessToken)" }
 
         # If we have an existing SC App ID, ensure it's in the list
@@ -378,7 +378,7 @@ function Get-PowerPlatformSCCredential {
             $alreadyFound = $foundApps | Where-Object { $_.appId -eq $existingScAppId }
             if (-not $alreadyFound) {
                 $filter = "appId eq '$existingScAppId'"
-                $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter&`$select=appId,displayName,id"
+                $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=$filter&`$select=appId,displayName,id"
                 $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
                 if ($response.value) {
                     $foundApps += $response.value
