@@ -150,7 +150,7 @@ function Get-OptionalObjectPropertyValue {
         return $null
     }
 
-    if ($InputObject.PSObject -and $InputObject.PSObject.Properties.Name -contains $PropertyName) {
+    if ($InputObject.PSObject -and $null -ne $InputObject.PSObject.Properties[$PropertyName]) {
         return $InputObject.$PropertyName
     }
 

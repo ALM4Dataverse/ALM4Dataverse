@@ -975,8 +975,8 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
         foreach ($stage in $knownStages) {
             $stageScripts = if ($current.Hooks.Contains($stage)) { @($current.Hooks[$stage]) } else { @() }
             $stageIssues = @($issues | Where-Object { $_.Area -eq 'Hook' -and $_.Stage -eq $stage -and $_.Severity -eq 'Error' })
-            $stageStatus = if ($stageIssues.Count -gt 0) { 'Error' } elseif ($stageScripts.Count -gt 0) { 'Ready' } else { 'Not configured' }
-            $stageValue = if ($stageScripts.Count -gt 0) { $stageScripts -join ', ' } else { 'No scripts configured' }
+            $stageStatus = if (@($stageIssues).Count -gt 0) { 'Error' } elseif (@($stageScripts).Count -gt 0) { 'Ready' } else { 'Not configured' }
+            $stageValue = if (@($stageScripts).Count -gt 0) { $stageScripts -join ', ' } else { 'No scripts configured' }
             $items.Add("Hook stage: $stage"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
             $configurationRows.Add([pscustomobject]@{
                     Cells = @("Hook: $stage", $stageValue, $stageStatus)
