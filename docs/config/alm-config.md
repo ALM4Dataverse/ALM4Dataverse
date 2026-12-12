@@ -654,6 +654,11 @@ When `targetDisplayName` is omitted, the source app display name plus
 `(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
 artifact manifest, so target configuration does not need to repeat them.
 
+The source `ms.config.json` `cloud` value (default `public`) is stored in the build
+manifest and passed to every CMR command. ALM4Dataverse doesn't infer or override it,
+so it must match the connected target environment's cloud. To use the CMR `test`
+cloud, create the source app there so its configuration records `cloud: test`.
+
 `deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
 then stages the configured client build output and deployment metadata. DEPLOY creates
 or reuses a target app with no source repository and uploads the ZIP with
@@ -694,9 +699,11 @@ environment, WIF and client-secret app-only `ms app list` requests returned HTTP
 A direct client-credentials token request succeeded, but `ms app deploy` with that
 client secret was rejected by the public `uploadBuild` endpoint with HTTP 403
 `AuthorizationFailed` and a user-delegated credential message; no artifact was
-accepted. The configured public environment ID also has no resolvable endpoint in
-the CMR `test` cloud, so these tests don't establish whether the documented flow
-works with a valid test-cloud environment.
+accepted. The CMR `test` cloud also isn't usable from this tenant yet: its tenant
+API returns HTTP 409 `BAPForbiddenTenantAccess` because the tenant is not allowlisted
+for non-production environments. The configured public environment ID has no endpoint
+in the test cloud either. Microsoft must allowlist the tenant before the documented
+test-cloud flow can be validated.
 
 ALM4Dataverse requires `AZURE_CLIENT_SECRET` for CMR API operations. BUILD can still
 run the local `ms app pack` command without credentials: the CLI otherwise treats
