@@ -33,6 +33,7 @@
     # Microsoft cloud used by the Power Platform API, BAP, Dataverse discovery,
     # CMR, Azure CLI/Az authentication and PAC.
     # Valid values: public, test, preprod, usgov, usgovhigh, usgovdod, china.
+    # Only public has been tested; report results for the other clouds.
     cloud = 'public'
     # Experimental CMR app automation. Only Microsoft's 'test' cloud is currently
     # supported end to end; public-cloud app-only deployment is blocked by Microsoft.
