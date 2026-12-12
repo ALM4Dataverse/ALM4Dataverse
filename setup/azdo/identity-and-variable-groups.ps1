@@ -1182,7 +1182,8 @@ function Set-AzDoSharedRepositoryState {
     repository also uses the upstream scaffold so setup can reach the menu and let the
     user select a replacement. An empty newly selected repository uses the upstream
     scaffold until it is seeded; repositories created during setup default to this seed
-    without asking for an update strategy.
+    without asking for an update strategy. The CreatedDuringSetup marker survives
+    refreshes of the same repository and is cleared when the selection changes.
     Replaced temporary clones are removed after the new source is ready. Cloning and
     replacing the template source are gated by ShouldProcess.
     .PARAMETER RepositoryState
@@ -1390,10 +1391,31 @@ function Set-AzDoSharedRepositoryState {
     }
 
     $previousClonePath = [string]$RepositoryState.ClonePath
+    $previousRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Id')
+    $selectedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
+    $selectedRepositoryProperties = if ($selectedSharedRepository) {
+        @($selectedSharedRepository.PSObject.Properties.Name)
+    }
+    else {
+        @()
+    }
+    $createdDuringSetup = if ($selectedRepositoryProperties -contains 'CreatedDuringSetup') {
+        [bool]$selectedSharedRepository.CreatedDuringSetup
+    }
+    elseif (
+        $selectedSharedRepository -and
+        -not [string]::IsNullOrWhiteSpace($selectedRepositoryId) -and
+        $selectedRepositoryId -eq $previousRepositoryId
+    ) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'CreatedDuringSetup')
+    }
+    else {
+        $false
+    }
     $RepositoryState.Repository = $selectedSharedRepository
     $RepositoryState.Name = $selectedSharedRepositoryName
-    $RepositoryState.Id = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
-    $RepositoryState.CreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'CreatedDuringSetup')
+    $RepositoryState.Id = $selectedRepositoryId
+    $RepositoryState.CreatedDuringSetup = $createdDuringSetup
     $RepositoryState.Ref = [string]$Initialization.SharedRepositoryRef
     $RepositoryState.CopyRoot = $newCopyRoot
     $RepositoryState.ClonePath = $newClonePath

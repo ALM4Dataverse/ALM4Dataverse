@@ -862,7 +862,8 @@ function Initialize-AzDoProjectAndRepository {
     Reuses supplied project and application-repository context for shared-repository operations;
     cannot be combined with ApplyConfig.
     .PARAMETER SkipSharedRepositoryVersionUpdate
-    Selects the shared repository without checking or changing its version.
+    Skips version checks and reconciliation for existing shared repositories. A new
+    shared repository created during this invocation is still seeded automatically.
     .PARAMETER DeferSharedRepositorySelection
     Checks the configured shared repository without prompting and returns an unavailable
     reason for the guided menu when it cannot be selected. Requires ExistingSetupMode and
@@ -1324,7 +1325,8 @@ function Initialize-AzDoProjectAndRepository {
         throw "This script must be run in an interactive PowerShell session."
     }
 
-    if (-not $ApplyConfig -and -not $SkipSharedRepositoryVersionUpdate) {
+    $newSharedRepository = [bool](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'CreatedDuringSetup')
+    if (-not $ApplyConfig -and (-not $SkipSharedRepositoryVersionUpdate -or $newSharedRepository)) {
         Write-Section `
             -Message "Creating/updating shared repository '$sharedRepoName'"
 
@@ -1342,7 +1344,7 @@ function Initialize-AzDoProjectAndRepository {
             Reference = $ALM4DataverseRef
             AccessToken = $azDevOpsAccessToken
         }
-        if ([bool](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'CreatedDuringSetup')) {
+        if ($newSharedRepository) {
             $syncParameters.UpdateStrategy = 'Seed'
         }
         else {

@@ -1201,7 +1201,7 @@ $initialSetupSteps += [pscustomobject]@{
         }
         Write-Host "Shared workflow repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
-    IsComplete = (
+    IsComplete = {
         $ApplyConfig -or $useConfiguredSource -or (
             [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError) -and
             [string]$script:sharedWorkflowRepositoryState.UpdateKind -ne 'Error' -and (
@@ -1209,8 +1209,8 @@ $initialSetupSteps += [pscustomobject]@{
                 -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.UpdateStrategy)
             )
         )
-    )
-    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedWorkflowRepositoryState.NewlyCreated)
+    }
+    IsLocked = { [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedWorkflowRepositoryState.NewlyCreated) }
 }
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'

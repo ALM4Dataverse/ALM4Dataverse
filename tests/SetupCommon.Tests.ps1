@@ -3090,6 +3090,40 @@ Describe 'Setup wizard navigation menu' {
         $script:stepCalls.Apply | Should -Be 1
     }
 
+    It 'refreshes dynamic locks and completion when repository selection changes' {
+        foreach ($selection in @(2, 2, 1, 0)) {
+            $script:wizardSelections.Enqueue($selection)
+        }
+        $script:repositoryIsNew = $true
+        $script:strategyChosen = $false
+        $script:stepCalls = @{ Strategy = 0; Apply = 0 }
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Select repository'
+                IsComplete = $true
+                Action = { $script:repositoryIsNew = $false }
+            }
+            [pscustomobject]@{
+                Name = 'Define update strategy'
+                IsLocked = { $script:repositoryIsNew }
+                IsComplete = { $script:repositoryIsNew -or $script:strategyChosen }
+                Action = {
+                    $script:stepCalls.Strategy++
+                    $script:strategyChosen = $true
+                }
+            }
+        )
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {
+            $script:stepCalls.Apply++
+        }
+
+        $script:stepCalls.Strategy | Should -Be 1
+        $script:stepCalls.Apply | Should -Be 1
+        $script:wizardMenuItems[1] | Should -Contain 'Apply changes (finish all setup steps first) - Not ready'
+        $script:wizardDimMenuItems[1] | Should -Not -Contain '• Define update strategy - Not configured'
+    }
+
     It 'prints headless preview summaries without opening the interactive review' {
         $script:previewSummaryCalls = 0
         $script:reviewedFileChanges = $null

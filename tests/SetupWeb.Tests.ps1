@@ -878,6 +878,40 @@ Describe 'Browser setup wizard' {
         $script:secondStepRuns | Should -Be 1
     }
 
+    It 'refreshes dynamic locks and completion when repository selection changes' {
+        $script:repositoryIsNew = $true
+        $script:strategyChosen = $false
+        $script:strategyRuns = 0
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Select repository'
+                IsComplete = $true
+                Action = { $script:repositoryIsNew = $false }
+            }
+            [pscustomobject]@{
+                Name = 'Define update strategy'
+                IsLocked = { $script:repositoryIsNew }
+                IsComplete = { $script:repositoryIsNew -or $script:strategyChosen }
+                Action = {
+                    $script:strategyRuns++
+                    $script:strategyChosen = $true
+                }
+            }
+        )
+
+        Invoke-SetupWebWizard -Title 'Setup' -Steps $steps -ApplyAction {
+            $script:applyRuns++
+            'applied'
+        } | Should -Be 'applied'
+
+        $script:strategyRuns | Should -Be 1
+        $script:applyRuns | Should -Be 1
+    }
+
     It 'runs preview before apply only when every step is complete' {
         $steps = @(
             [pscustomobject]@{ Name = 'First'; IsComplete = $true; Action = { } }

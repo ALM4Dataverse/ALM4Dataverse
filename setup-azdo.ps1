@@ -1218,7 +1218,7 @@ $initialSetupSteps += [pscustomobject]@{
 
         Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $sharedTemplateRef)." -ForegroundColor Green
     }
-    IsComplete = (
+    IsComplete = {
         $ApplyConfig -or $useConfiguredSource -or (
             [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError) -and
             [string]$script:sharedRepositoryState.UpdateKind -notin @('Error', 'Unavailable', 'Unknown') -and (
@@ -1226,8 +1226,8 @@ $initialSetupSteps += [pscustomobject]@{
                 -not [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.UpdateStrategy)
             )
         )
-    )
-    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedRepositoryState.CreatedDuringSetup)
+    }
+    IsLocked = { [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedRepositoryState.CreatedDuringSetup) }
 }
 
 try {

@@ -601,6 +601,43 @@ Describe 'Azure DevOps repository selection and working trees' {
         }
     }
 
+    It 'preserves new-repository state only while the same Azure DevOps repository remains selected' {
+        $copyRoot = Join-Path $TestDrive 'copy-to-your-repo'
+        New-Item -ItemType Directory -Path $copyRoot -Force | Out-Null
+        $state = [ordered]@{
+            Repository = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared' }
+            Name = 'shared'
+            Id = 'shared-id'
+            Ref = 'main'
+            CopyRoot = $copyRoot
+            ClonePath = $null
+            UsesLocalCopyRoot = $true
+            CreatedDuringSetup = $true
+        }
+        $initialization = [pscustomobject]@{
+            SharedRepo = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared'; remoteUrl = 'https://example.invalid/shared' }
+            SharedRepoName = 'shared'
+            SharedRepositoryRef = 'main'
+            SharedRepositorySelectionError = ''
+        }
+
+        $result = Set-AzDoSharedRepositoryState `
+            -RepositoryState $state `
+            -Initialization $initialization `
+            -AccessToken fake-token `
+            -UpstreamGitSource https://example.invalid/upstream
+        $result.CreatedDuringSetup | Should -BeTrue
+
+        $initialization.SharedRepo = [pscustomobject]@{ Id = 'replacement-id'; Name = 'replacement'; remoteUrl = 'https://example.invalid/replacement' }
+        $initialization.SharedRepoName = 'replacement'
+        $result = Set-AzDoSharedRepositoryState `
+            -RepositoryState $state `
+            -Initialization $initialization `
+            -AccessToken fake-token `
+            -UpstreamGitSource https://example.invalid/upstream
+        $result.CreatedDuringSetup | Should -BeFalse
+    }
+
     It 'uses upstream templates while shared repository selection is deferred' -ForEach @(
         @{ SharedRepositoryName = 'missing'; SelectionError = "Configured shared repository 'missing' was not found or accessible in project 'project'." }
         @{ SharedRepositoryName = ''; SelectionError = 'No shared repository is configured in alm-config.psd1.' }
@@ -1232,6 +1269,39 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
 
         $result.Repository | Should -Be 'owner/new-shared'
         $result.NewlyCreated | Should -BeTrue
+    }
+
+    It 'retains new-repository state when reselecting the same GitHub repository' -Skip:($Provider -ne 'GitHub') {
+        $script:selectedSharedWorkflowRepo = [pscustomobject]@{
+            nameWithOwner = 'owner/new-shared'
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        $script:sharedWorkflowRepositoryStateForTest = [ordered]@{
+            Repository = 'owner/new-shared'
+            Reference = 'main'
+            NewlyCreated = $true
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { $script:selectedSharedWorkflowRepo }
+
+        $result = Select-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable
+        $result.NewlyCreated | Should -BeTrue
+
+        $script:selectedSharedWorkflowRepo = [pscustomobject]@{
+            nameWithOwner = 'owner/existing'
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        $result = Select-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $script:sharedWorkflowRepositoryStateForTest `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable
+        $result.NewlyCreated | Should -BeFalse
     }
 
     It 'checks and updates the selected GitHub repository without prompting again' -Skip:($Provider -ne 'GitHub') {
@@ -2157,7 +2227,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
                     CreatedDuringSetup = $true
                 }
             }
-            Initialize-AzDoProjectAndRepository | Out-Null
+            Initialize-AzDoProjectAndRepository -SkipSharedRepositoryVersionUpdate | Out-Null
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'init' }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter {
                 $args -contains 'checkout' -and

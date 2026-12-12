@@ -129,8 +129,9 @@ function Select-GitHubSharedWorkflowRepositoryState {
     Re-selecting the current repository preserves its configured ref. A different repository
     uses its default branch, falling back to main when the provider returns no default; direct
     use of the upstream repository uses the setup ref. An empty current repository opens the
-    selector without a preferred choice. A repository created during selection is recorded as
-    newly created so the update-strategy step can complete without asking for a strategy.
+    selector without a preferred choice.     A repository created during selection remains recorded as newly created while that
+    repository stays selected, even if a later provider response omits the marker. A
+    different selection clears the marker so its strategy step is recalculated.
     .PARAMETER RepositoryState
     Mutable repository/ref state shared with setup previews and publication.
     #>
@@ -198,7 +199,10 @@ function Select-GitHubSharedWorkflowRepositoryState {
     $RepositoryState.Reference = $selectedReference
     $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
     $RepositoryState.ValidationError = ''
-    $RepositoryState.NewlyCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'NewlyCreated')
+    $RepositoryState.NewlyCreated = (
+        [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'NewlyCreated') -or
+        ($selectedRepository -ieq $previousRepository -and [bool]$RepositoryState.NewlyCreated)
+    )
     return $RepositoryState
 }
 
