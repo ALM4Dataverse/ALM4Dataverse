@@ -1506,9 +1506,9 @@ $lockConfig = @{
     azureCliVersion = [string]$config.azureCliVersion
     bicepCliVersion = [string]$config.bicepCliVersion
     terraformCliVersion = [string]$config.terraformCliVersion
-    cmrCliVersion = [string]$config.cmrCliVersion
-    cmrNodeVersion = [string]$config.cmrNodeVersion
-    cmrCloud = [string]$config.cmrCloud
+    cmrCliVersion = [string]$config['cmrCliVersion']
+    cmrNodeVersion = [string]$config['cmrNodeVersion']
+    cmrCloud = [string]$config['cmrCloud']
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName
