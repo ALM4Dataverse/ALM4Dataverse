@@ -8,7 +8,8 @@ BeforeAll {
             [Parameter(Mandatory)][string]$Path,
             [Parameter(Mandatory)][string]$AppId,
             [Parameter(Mandatory)][string]$EnvironmentId,
-            [string]$DisplayName = 'Contacts'
+            [string]$DisplayName = 'Contacts',
+            [string]$Cloud = ''
         )
 
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
@@ -30,6 +31,9 @@ BeforeAll {
                     }
                 }
             }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Cloud)) {
+            $config.cloud = $Cloud
         }
         $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $Path 'ms.config.json')
         Set-Content -LiteralPath (Join-Path $Path 'package.json') -Value '{"scripts":{"build":"vite build"}}'
@@ -537,6 +541,50 @@ Describe 'CMR CLI authentication' {
         Invoke-CmrCli -Arguments @('app', 'clone') -WorkingDirectory $workingDirectory -CliVersion '1.0.1' -NodeVersion '24.11.1' -GitAuthorizationUrl $cloneUrl | Should -Match '"ok":true'
 
         Should -Invoke Get-PowerPlatformApiAccessToken -Times 1 -Exactly
+    }
+}
+
+Describe 'CMR cloud selection' {
+    It 'uses the configured cloud when the source app does not record one' {
+        $sourceRoot = Join-Path $TestDrive 'cloud-source'
+        New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString())
+        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @($appId); cmrCloud = 'test' } -BaseDirectory $sourceRoot)[0]
+
+        $definition = Get-CmrAppDefinition -Entry $entry -Cloud 'test'
+
+        $definition.Cloud | Should -Be 'test'
+    }
+
+    It 'accepts a source app cloud when no cloud is configured' {
+        $sourceRoot = Join-Path $TestDrive 'cloud-source-app'
+        New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString()) -Cloud 'preprod'
+        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @($appId) } -BaseDirectory $sourceRoot)[0]
+
+        (Get-CmrAppDefinition -Entry $entry).Cloud | Should -Be 'preprod'
+    }
+
+    It 'rejects a configured cloud that does not match the source app' {
+        $sourceRoot = Join-Path $TestDrive 'cloud-mismatch'
+        New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString()) -Cloud 'test'
+        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @($appId) } -BaseDirectory $sourceRoot)[0]
+
+        { Get-CmrAppDefinition -Entry $entry -Cloud 'public' } |
+            Should -Throw '*does not match the source app''s ms.config.json cloud*'
+    }
+
+    It 'rejects unsupported cloud names' {
+        { Assert-CmrCloud -Cloud 'moon' } | Should -Throw '*cmrCloud ''moon'' is invalid*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @([guid]::NewGuid().ToString()); cmrCloud = 'moon' } -BaseDirectory $TestDrive -AllowMissingProject } |
+            Should -Throw '*cmrCloud ''moon'' is invalid*'
     }
 }
 
