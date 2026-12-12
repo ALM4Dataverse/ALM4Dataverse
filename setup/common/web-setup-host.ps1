@@ -2410,6 +2410,7 @@ function Read-SetupWebMenu {
     $tableCellsByIndex = @{}
     $tableActionsByIndex = @{}
     $treeRowsByIndex = @{}
+    $rowCanEditByIndex = @{}
     if ($resolvedMenuSections.Count -gt 0) {
         foreach ($section in $resolvedMenuSections) {
             if ($section.IsAction) {
@@ -2422,12 +2423,15 @@ function Read-SetupWebMenu {
                     $treeIndex = $section.StartIndex + $rowIndex
                     $treeRowsByIndex[$treeIndex] = $section.Rows[$rowIndex]
                     $tableActionsByIndex[$treeIndex] = @($section.Rows[$rowIndex].Actions)
+                    $rowCanEditByIndex[$treeIndex] = [bool]$section.Rows[$rowIndex].CanEdit
                 }
             }
             elseif (@($section.Columns).Count -gt 0) {
                 for ($rowIndex = 0; $rowIndex -lt $section.ItemCount; $rowIndex++) {
-                    $tableCellsByIndex[$section.StartIndex + $rowIndex] = @($section.Rows[$rowIndex].Cells)
-                    $tableActionsByIndex[$section.StartIndex + $rowIndex] = @($section.Rows[$rowIndex].Actions)
+                    $tableRowIndex = $section.StartIndex + $rowIndex
+                    $tableCellsByIndex[$tableRowIndex] = @($section.Rows[$rowIndex].Cells)
+                    $tableActionsByIndex[$tableRowIndex] = @($section.Rows[$rowIndex].Actions)
+                    $rowCanEditByIndex[$tableRowIndex] = [bool]$section.Rows[$rowIndex].CanEdit
                 }
             }
         }
@@ -2456,6 +2460,12 @@ function Read-SetupWebMenu {
                         })
                 }
                 else { ,@() }
+                editable   = if ($rowCanEditByIndex.ContainsKey($itemIndex)) {
+                    [bool]$rowCanEditByIndex[$itemIndex]
+                }
+                else {
+                    $true
+                }
             }
         }
     )

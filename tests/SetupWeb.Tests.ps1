@@ -94,6 +94,8 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'renderMultiSelect'
         $js | Should -Match 'data-row-action'
         $js | Should -Match 'menu-table-row-action-primary'
+        $js | Should -Match 'item\.editable === false'
+        $js | Should -Match 'var rowLabel = item\.editable === false'
         $js | Should -Match 'function formHtml\(section\)'
         $js | Should -Match 'function treeHtml\(section\)'
         $js | Should -Match 'menu-tree-children'
@@ -504,6 +506,7 @@ Describe 'Browser prompt readers' {
                     Columns = @('Name')
                     Rows = @([pscustomobject]@{
                             Cells = @('Configured record')
+                            CanEdit = $false
                             Actions = @([pscustomobject]@{ Name = 'Remove' })
                         })
                 }
@@ -514,6 +517,7 @@ Describe 'Browser prompt readers' {
         $result.Index | Should -Be 1
         $result.Action | Should -Be 'Remove'
         $script:publishedPrompts[0].items[1].rowActions[0].name | Should -Be 'Remove'
+        $script:publishedPrompts[0].items[1].editable | Should -BeFalse
     }
 
     It 'publishes nested menu rows with icons and validated row actions' {
@@ -557,6 +561,7 @@ Describe 'Browser prompt readers' {
         $prompt.sections[1].layout | Should -Be 'tree'
         $prompt.items[1].depth | Should -Be 1
         $prompt.items[1].icon | Should -Be 'branch'
+        $prompt.items[1].editable | Should -BeTrue
         $prompt.items[1].rowActions[0].name | Should -Be 'Remove'
         $prompt.items[2].depth | Should -Be 2
         $prompt.items[2].icon | Should -Be 'environment'

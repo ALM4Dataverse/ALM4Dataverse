@@ -1694,7 +1694,10 @@ Describe 'Setup selector state transitions' {
 
         $result = @(Select-BranchEnvironmentMapping `
             -InitialBranchMappings $initial `
-            -BranchOnly)
+            -BranchOnly `
+            -EditDevEnvironmentScriptBlock {} `
+            -EditDeploymentEnvironmentsScriptBlock {} `
+            -EditBuildValidationScriptBlock {})
 
         @($result.BranchName) | Should -Be @('main', 'develop')
         $script:branchMenuSections[0].Title | Should -Be 'Add'
@@ -1728,6 +1731,35 @@ Describe 'Setup selector state transitions' {
         $developBranchIndex = [array]::IndexOf($script:branchMenuItems, 'develop')
         $branchTree.Rows[$developBranchIndex - $branchTree.StartIndex].Actions.Name | Should -Contain 'Remove'
         Should -Invoke Show-BranchEnvironmentMappingTable -Times 0 -Exactly
+    }
+
+    It 'hides branch environment targets when their edit callbacks are unavailable' {
+        $script:branchMenuItems = @()
+        $script:branchMenuSections = @()
+        Mock Select-FromMenu {
+            $script:branchMenuItems = @($Items)
+            $script:branchMenuSections = @($MenuSections)
+            [array]::IndexOf($Items, 'Done')
+        }
+        Mock Show-BranchEnvironmentMappingTable {}
+
+        $result = @(Select-BranchEnvironmentMapping `
+            -InitialBranchMappings @(
+                [pscustomobject]@{
+                    BranchName = 'main'
+                    DevEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Dev-main' }
+                    BuildValidationEnabled = $true
+                    BuildValidationEnvironmentConfiguration = [pscustomobject]@{ ShortName = 'Build-main' }
+                    Environments = @([pscustomobject]@{ ShortName = 'TEST' })
+                }
+            ) `
+            -BranchOnly)
+
+        $result.BranchName | Should -Be 'main'
+        $script:branchMenuItems | Should -Be @('Add a branch mapping', 'main', 'Done')
+        $branchTree = @($script:branchMenuSections | Where-Object { $_.Title -eq 'Branches and environments' })[0]
+        $branchTree.ItemCount | Should -Be 1
+        $branchTree.Rows[0].Depth | Should -Be 1
     }
 
     It 'loads saved runtime requirements and refreshes them when the solution or DEV environment changes' {

@@ -4760,6 +4760,9 @@ $script:SetupWebUiJavaScript = @'
 
     function tableActionButton(action, item, index) {
       var isEdit = action === 'Edit';
+      if (isEdit && item.editable === false) {
+        return '';
+      }
       var labels = {
         Edit: 'Edit ' + item.label,
         Remove: 'Remove ' + item.label,
@@ -4805,8 +4808,9 @@ $script:SetupWebUiJavaScript = @'
         if (item.dimmed) {
           classes += ' is-dimmed';
         }
+        var rowLabel = item.editable === false ? item.label : 'Edit ' + item.label;
         html += '<tr class="' + classes + '" tabindex="0" data-choice="' + tableIndex +
-          '" aria-label="' + escapeAttribute('Edit ' + item.label) + '">';
+          '" aria-label="' + escapeAttribute(rowLabel) + '">';
         var cells = asArray(item.cells);
         columns.forEach(function (_column, cellIndex) {
           var cell = cells[cellIndex] === undefined ? '' : cells[cellIndex];
@@ -4843,8 +4847,9 @@ $script:SetupWebUiJavaScript = @'
         if (item.dimmed) {
           classes += ' is-dimmed';
         }
+        var rowLabel = item.editable === false ? item.label : 'Edit ' + field;
         html += '<div class="' + classes + '" tabindex="0" data-choice="' + formIndex +
-          '" aria-label="' + escapeAttribute('Edit ' + field) + '">' +
+          '" aria-label="' + escapeAttribute(rowLabel) + '">' +
           '<span class="menu-form-label">' + escapeHtml(field) + '</span>' +
           '<input class="menu-form-value" type="text" readonly tabindex="-1" value="' +
           escapeAttribute(value) + '" aria-label="' + escapeAttribute(field + ': ' + value) + '">' +
@@ -4872,11 +4877,12 @@ $script:SetupWebUiJavaScript = @'
       if (item.dimmed) {
         classes += ' is-dimmed';
       }
+      var rowLabel = item.editable === false ? item.label : 'Edit ' + item.label;
       var actions = tableActionButton('Edit', item, index) + asArray(item.rowActions).map(function (action) {
         return tableActionButton(action.name, item, index);
       }).join('');
       return '<li class="menu-tree-node' + (hasChildren ? ' has-children' : '') + '">' +
-        '<div class="' + classes + '" tabindex="0" data-choice="' + index + '" role="option" aria-label="' + escapeAttribute('Edit ' + item.label) + '">' +
+        '<div class="' + classes + '" tabindex="0" data-choice="' + index + '" role="option" aria-label="' + escapeAttribute(rowLabel) + '">' +
         lead + '<span class="subitem-text"><span class="subitem-primary">' + escapeHtml(parts.primary) + '</span>' +
         (parts.detail ? '<span class="subitem-detail">' + escapeHtml(parts.detail) + '</span>' : '') + '</span>' +
         count + '<div class="menu-tree-row-actions">' + actions + '</div></div>' +
@@ -4896,6 +4902,7 @@ $script:SetupWebUiJavaScript = @'
             depth: item.depth,
             icon: item.icon,
             choiceIndex: treeIndex,
+            editable: item.editable,
             rowActions: item.rowActions,
             dimmed: item.dimmed
           });

@@ -192,7 +192,13 @@ function Resolve-SetupMenuSection {
                             Disabled = [bool](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Disabled')
                         })
                 }
-                $rowList.Add([pscustomobject]@{ Cells = $cells; Actions = @($rowActions.ToArray()) })
+                $canEditValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'CanEdit'
+                $canEdit = if ($null -eq $canEditValue) { $true } else { [bool]$canEditValue }
+                $rowList.Add([pscustomobject]@{
+                        Cells   = $cells
+                        CanEdit = $canEdit
+                        Actions = @($rowActions.ToArray())
+                    })
             }
             $rows = @($rowList.ToArray())
             if ($rows.Count -ne $itemCount) {
@@ -235,6 +241,12 @@ function Resolve-SetupMenuSection {
                         Icon         = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Icon')
                         Marker       = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Marker')
                         ConsoleLabel = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'ConsoleLabel')
+                        CanEdit      = if ($null -eq (Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'CanEdit')) {
+                            $true
+                        }
+                        else {
+                            [bool](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'CanEdit')
+                        }
                         Actions      = @($rowActions.ToArray())
                     })
                 $previousDepth = $depth
@@ -368,10 +380,12 @@ function Select-FromMenu {
         Action sections render as controls in the browser and as a separate Spectre
         selection group in the console. This can place actions before and after records.
         Set Layout to Tree and provide Rows with Depth and optional Icon, Marker,
-        ConsoleLabel and Actions properties to render nested choices. ConsoleLabel can
-        shorten long console rows while browser labels keep their full detail. Tree and
-        table rows may define Remove, MoveUp or MoveDown actions; the browser renders
-        these beside the primary row edit action. Set Layout to Form for read-only fields.
+        ConsoleLabel, CanEdit and Actions properties to render nested choices. ConsoleLabel
+        can shorten long console rows while browser labels keep their full detail. Set
+        CanEdit to false when a row has no edit callback; the browser omits its Edit
+        affordance. Tree and table rows may define Remove, MoveUp or MoveDown actions; the
+        browser renders these beside the primary row edit action. Set Layout to Form for
+        read-only fields.
     .PARAMETER ItemStyles
         Optional map from original item text to a Spectre style applied after escaping.
         Use it to distinguish nested menu levels. Top-level choices render in bright

@@ -321,7 +321,56 @@ function Select-BranchEnvironmentMapping {
                     -BranchStates $branchMappings `
                     -DataverseRuntimeValueRequirements $DataverseRuntimeValueRequirements)
             $addBranchItem = @($branchSubItems | Where-Object { $_.Target.Kind -eq 'AddBranch' } | Select-Object -First 1)
-            $treeSubItems = @($branchSubItems | Where-Object { $_.Target.Kind -ne 'AddBranch' })
+            $treeSubItems = [System.Collections.Generic.List[object]]::new()
+            $parentEnvironmentCanEdit = $false
+            foreach ($subItem in $branchSubItems) {
+                $targetKind = [string]$subItem.Target.Kind
+                if ($targetKind -eq 'AddBranch') {
+                    continue
+                }
+
+                $canEditTarget = $false
+                switch ($targetKind) {
+                    'Branch' {
+                        $canEditTarget = $true
+                        $parentEnvironmentCanEdit = $false
+                    }
+                    'DevEnvironment' {
+                        $canEditTarget = $null -ne $EditDevEnvironmentScriptBlock
+                        $parentEnvironmentCanEdit = $canEditTarget
+                    }
+                    'BuildValidation' {
+                        $canEditTarget = $null -ne $EditBuildValidationScriptBlock
+                        $parentEnvironmentCanEdit = $canEditTarget
+                    }
+                    'DeploymentEnvironment' {
+                        $canEditTarget = $null -ne $EditDeploymentEnvironmentsScriptBlock
+                        $parentEnvironmentCanEdit = $canEditTarget
+                    }
+                    'AddDeploymentEnvironment' {
+                        $canEditTarget = $null -ne $EditDeploymentEnvironmentsScriptBlock
+                        $parentEnvironmentCanEdit = $false
+                    }
+                    'DataverseRuntimeValues' {
+                        $canEditTarget = $null -ne $EditDataverseRuntimeValuesScriptBlock
+                        if ($canEditTarget -and -not $parentEnvironmentCanEdit) {
+                            $subItem = [pscustomobject]@{
+                                Label  = [string]$subItem.Label
+                                Depth  = 2
+                                Icon   = [string]$subItem.Icon
+                                Target = $subItem.Target
+                            }
+                        }
+                    }
+                    default {
+                        throw "Branch menu target kind '$targetKind' is not supported."
+                    }
+                }
+
+                if ($canEditTarget) {
+                    $treeSubItems.Add($subItem)
+                }
+            }
             $menuItems = [System.Collections.Generic.List[string]]::new()
             $menuActions = [System.Collections.Generic.List[object]]::new()
             $menuSections = [System.Collections.Generic.List[object]]::new()
