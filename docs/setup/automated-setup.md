@@ -39,8 +39,9 @@ See [organization requirements](azdo-organisation-requirements.md).
 
 > [!CAUTION]
 > Use separate application identities for production and non-production. Standard setup
-> assigns the application user the Dataverse System Administrator role; treat workflow
-> and hook changes as privileged code.
+> assigns application users the Dataverse System Administrator and System Customizer
+> roles required by CMR app deployment; treat workflow and hook changes as privileged
+> code.
 
 ## Run Setup
 
@@ -338,16 +339,17 @@ variable, or secret). In particular, review the following provider actions:
 
 | Provider | Planned changes shown in Preview |
 | --- | --- |
-| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
-| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
+| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
+| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
 
 ![Choosing whether to back up the GitHub shared-workflow repository during update-strategy setup](./screenshots/github-shared-history-backup-confirmation.png)
 
 For both providers, Preview identifies each affected Dataverse environment by its
 short name and URL, the tenant, application/client ID, service-account UPN, and relevant
 variable or secret names. Secret values are never displayed; provider secrets cannot be
-read back or backed up. Dataverse role changes are described as ensuring that both the
-application user and service account have **System Administrator**.
+read back or backed up. Dataverse role changes are described as ensuring that
+application users have **System Administrator** and **System Customizer**, and service
+accounts have **System Administrator**.
 
 After Preview, **Apply changes** asks for a separate default-No confirmation naming the
 provider repository/project, Entra tenant, affected Dataverse environments, repository
