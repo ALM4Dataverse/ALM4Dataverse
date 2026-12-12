@@ -134,7 +134,7 @@ modules = @(
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
-| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.5'`. |
+| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.0'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
@@ -656,9 +656,10 @@ than falling back to public. Guided setup preserves `cloud` but does not edit it
 > have not been validated against live tenants. Please report results or corrections by
 > [opening an issue](https://github.com/ALM4Dataverse/ALM4Dataverse/issues).
 
-Cloud-aware Dataverse environment discovery needs a `Rnwood.Dataverse.Data.PowerShell`
-version that supports the `Get-DataverseEnvironment -DiscoveryServiceUrl` parameter.
-The public cloud keeps working with earlier versions.
+Cloud-aware Dataverse environment discovery needs `Rnwood.Dataverse.Data.PowerShell`
+`4.1.0` or later, which supports the `Get-DataverseEnvironment -DiscoveryServiceUrl`
+parameter. The shared defaults pin `4.1.0`; the public cloud keeps working with earlier
+versions.
 
 ### Copilot Managed Runtime Apps
 

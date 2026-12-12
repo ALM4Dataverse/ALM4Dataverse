@@ -8245,7 +8245,7 @@ Describe 'Setup runtime dependencies' {
             Set-Content -LiteralPath $Path -Value @'
 @{
     scriptDependencies = @{
-        'Rnwood.Dataverse.Data.PowerShell' = '3.5.5'
+        'Rnwood.Dataverse.Data.PowerShell' = '4.1.0'
         'Az.Accounts' = '5.5.0'
     }
     pacCliVersion = '2.16.1'
@@ -8290,7 +8290,7 @@ Describe 'Setup runtime dependencies' {
         $script:runtimeDefaults.IsAvailable | Should -BeTrue
         $script:runtimeDefaults.PacCliVersion | Should -Be '2.16.1'
         $script:runtimeDefaults.NodeVersion | Should -Be '26'
-        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '3.5.5'
+        $script:runtimeDefaults.ScriptDependencies['Rnwood.Dataverse.Data.PowerShell'] | Should -Be '4.1.0'
         $script:runtimeDefaults.ScriptDependencies['Az.Accounts'] | Should -Be '5.5.0'
         $script:runtimeDefaults.NuGetDependencies['DotLiquid'] | Should -Be '2.3.260'
     }
@@ -8365,7 +8365,7 @@ Describe 'Setup runtime dependencies' {
 
     It 'rejects a shared module below the bundled minimum' {
         $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
-            scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '3.5.4' }
+            scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = '4.0.0' }
         }
 
         $errors = @(Get-SetupRuntimeDependencyIssue -Configuration $configuration -Defaults $script:runtimeDefaults | Where-Object Severity -eq 'Error')
@@ -8377,7 +8377,7 @@ Describe 'Setup runtime dependencies' {
     }
 
     It 'accepts the shared minimum or a higher module version' {
-        foreach ($version in @('3.5.5', '3.6.0', '4.0.0-preview.1')) {
+        foreach ($version in @('4.1.0', '4.2.0', '5.0.0-preview.1')) {
             $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
                 scriptDependencies = @{ 'Rnwood.Dataverse.Data.PowerShell' = $version }
             }
@@ -8593,7 +8593,7 @@ Describe 'Setup runtime dependencies' {
             )) { $script:runtimeMenuAnswers.Enqueue($answer) }
         # First add B, then update A above the shared defaults, then try an invalid
         # version for the shared module so the previous value is retained.
-        foreach ($answer in @('B.Module', '2.0.0', '1.5.0', 'Rnwood.Dataverse.Data.PowerShell', '3.5.4')) {
+        foreach ($answer in @('B.Module', '2.0.0', '1.5.0', 'Rnwood.Dataverse.Data.PowerShell', '4.0.0')) {
             $script:runtimeTextAnswers.Enqueue($answer)
         }
 
