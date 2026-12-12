@@ -1,0 +1,152 @@
+﻿<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<test-results xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="nunit_schema_2.5.xsd" name="Pester" total="87" errors="0" failures="0" not-run="0" inconclusive="0" ignored="0" skipped="0" invalid="0" date="2026-12-12" time="11:24:35">
+  <environment user="runner" machine-name="runnervmdxvd2" cwd="/home/runner/work/ALM4Dataverse/ALM4Dataverse" user-domain="" os-version="7.0.0-1020-azure" clr-version="10.0.15" nunit-version="2.5.8.0" platform="Linux" />
+  <culture-info current-culture="" current-uiculture="" />
+  <test-suite type="TestFixture" name="Pester" executed="True" result="Success" success="True" time="5.5618" asserts="0" description="Pester">
+    <results>
+      <test-suite type="TestFixture" name="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupClassicPowerPages.Tests.ps1" executed="True" result="Success" success="True" time="1.9802" asserts="0" description="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupClassicPowerPages.Tests.ps1">
+        <results>
+          <test-suite type="TestFixture" name="Classic Power Pages site setup helpers" executed="True" result="Success" success="True" time="0.3792" asserts="0" description="Classic Power Pages site setup helpers">
+            <results>
+              <test-case description="reads site copies, ignores non-table entries and summarizes them" name="Classic Power Pages site setup helpers.reads site copies, ignores non-table entries and summarizes them" time="0.1447" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="validates the runtime contract for each site" name="Classic Power Pages site setup helpers.validates the runtime contract for each site" time="0.0642" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="applies the runtime profile-name and duplicate-folder rules" name="Classic Power Pages site setup helpers.applies the runtime profile-name and duplicate-folder rules" time="0.0138" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="reads the existing sites for preservation only when none were changed" name="Classic Power Pages site setup helpers.reads the existing sites for preservation only when none were changed" time="0.018" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="lists unique environment names and builds setup-map items" name="Classic Power Pages site setup helpers.lists unique environment names and builds setup-map items" time="0.02" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="writes and removes the classicPowerPagesSites value while keeping other settings" name="Classic Power Pages site setup helpers.writes and removes the classicPowerPagesSites value while keeping other settings" time="0.0791" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Classic Power Pages site setup prompts" executed="True" result="Success" success="True" time="1.4029" asserts="0" description="Classic Power Pages site setup prompts">
+            <results>
+              <test-case description="lists standard and enhanced sites by name and leaves out code sites" name="Classic Power Pages site setup prompts.lists standard and enhanced sites by name and leaves out code sites" time="0.223" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="treats a table missing from the environment as having no sites and fails without a connection" name="Classic Power Pages site setup prompts.treats a table missing from the environment as having no sites and fails without a connection" time="0.097" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="shows the site table rows with profile text, data model and status" name="Classic Power Pages site setup prompts.shows the site table rows with profile text, data model and status" time="0.0611" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="includes site details and validation status in its selectable menu row" name="Classic Power Pages site setup prompts.includes site details and validation status in its selectable menu row" time="0.0167" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="maps deployment profiles per environment and lets a dash remove one" name="Classic Power Pages site setup prompts.maps deployment profiles per environment and lets a dash remove one" time="0.0711" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="applies valid field edits and rejects duplicate names and invalid ids" name="Classic Power Pages site setup prompts.applies valid field edits and rejects duplicate names and invalid ids" time="0.1218" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="takes the website id from a site listed in the DEV environment" name="Classic Power Pages site setup prompts.takes the website id from a site listed in the DEV environment" time="0.0765" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="adds a site from the focused Add target" name="Classic Power Pages site setup prompts.adds a site from the focused Add target" time="0.1234" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="does not add a site when the data-model prompt is cancelled" name="Classic Power Pages site setup prompts.does not add a site when the data-model prompt is cancelled" time="0.0693" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="edits then removes a site from the main menu and reports the change" name="Classic Power Pages site setup prompts.edits then removes a site from the main menu and reports the change" time="0.0773" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="leaves the list unchanged on Done and returns null when the menu is cancelled" name="Classic Power Pages site setup prompts.leaves the list unchanged on Done and returns null when the menu is cancelled" time="0.04" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="ignores key order when deciding whether the sites changed" name="Classic Power Pages site setup prompts.ignores key order when deciding whether the sites changed" time="0.037" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+        </results>
+      </test-suite>
+      <test-suite type="TestFixture" name="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupComponentMapping.Tests.ps1" executed="True" result="Success" success="True" time="3.0006" asserts="0" description="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupComponentMapping.Tests.ps1">
+        <results>
+          <test-suite type="TestFixture" name="Component mapping discovery and repository browser" executed="True" result="Success" success="True" time="1.6237" asserts="0" description="Component mapping discovery and repository browser">
+            <results>
+              <test-case description="discovers selected solutions connection references and environment variable requirements" name="Component mapping discovery and repository browser.discovers selected solutions connection references and environment variable requirements" time="0.0985" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="normalizes repository-relative paths and rejects traversal" name="Component mapping discovery and repository browser.normalizes repository-relative paths and rejects traversal" time="0.0372" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="builds breadcrumb segments from the repository root" name="Component mapping discovery and repository browser.builds breadcrumb segments from the repository root" time="0.0366" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="adds the first mapping and Code App without a null array entry" name="Component mapping discovery and repository browser.adds the first mapping and Code App without a null array entry" time="0.032" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="builds a strict-mode safe input signature without solution data" name="Component mapping discovery and repository browser.builds a strict-mode safe input signature without solution data" time="0.0315" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="shows the configured Code App project path as the mapping source" name="Component mapping discovery and repository browser.shows the configured Code App project path as the mapping source" time="0.0312" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="lists project markers and refreshes newly added files from disk" name="Component mapping discovery and repository browser.lists project markers and refreshes newly added files from disk" time="0.0389" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="fast-forwards a clean local repository during remote refresh" name="Component mapping discovery and repository browser.fast-forwards a clean local repository during remote refresh" time="0.2452" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="does not overwrite local repository changes during remote refresh" name="Component mapping discovery and repository browser.does not overwrite local repository changes during remote refresh" time="0.2047" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="navigates a folder browser and returns the selected folder" name="Component mapping discovery and repository browser.navigates a folder browser and returns the selected folder" time="0.5695" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="rescans the current folder after disk refresh" name="Component mapping discovery and repository browser.rescans the current folder after disk refresh" time="0.0493" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="offers remote refresh and returns to the browser after an error" name="Component mapping discovery and repository browser.offers remote refresh and returns to the browser after an error" time="0.0786" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="accepts a manual path and returns null on cancellation" name="Component mapping discovery and repository browser.accepts a manual path and returns null on cancellation" time="0.0715" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="preserves configured source folders across publication cleanup" name="Component mapping discovery and repository browser.preserves configured source folders across publication cleanup" time="0.0483" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Dataverse solution component candidates" executed="True" result="Success" success="True" time="1.7749" asserts="0" description="Dataverse solution component candidates">
+            <results>
+              <test-case description="discovers plugin packages, assemblies, Code Apps and grouped web resources" name="Dataverse solution component candidates.discovers plugin packages, assemblies, Code Apps and grouped web resources" time="0.0874" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="accepts plugin package component type records without requiring an assembly row" name="Dataverse solution component candidates.accepts plugin package component type records without requiring an assembly row" time="0.0187" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="ignores package-associated assemblies, unsupported canvas types and non-code web resources" name="Dataverse solution component candidates.ignores package-associated assemblies, unsupported canvas types and non-code web resources" time="0.0217" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="discovers plug-in packages when the solution component feed is empty" name="Dataverse solution component candidates.discovers plug-in packages when the solution component feed is empty" time="0.0202" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Component mapping status and configuration persistence" executed="True" result="Success" success="True" time="1.9276" asserts="0" description="Component mapping status and configuration persistence">
+            <results>
+              <test-case description="matches Code Apps by power.config.json display name and reports warnings" name="Component mapping status and configuration persistence.matches Code Apps by power.config.json display name and reports warnings" time="0.0321" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="preserves existing mapping and Code App properties while refreshing solution selection" name="Component mapping status and configuration persistence.preserves existing mapping and Code App properties while refreshing solution selection" time="0.0128" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="writes edited mapping and Code App fields without dropping custom solution properties" name="Component mapping status and configuration persistence.writes edited mapping and Code App fields without dropping custom solution properties" time="0.0508" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="matches plug-in and web-resource candidates against configured source or destination" name="Component mapping status and configuration persistence.matches plug-in and web-resource candidates against configured source or destination" time="0.0211" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="collects and snapshots configured relative source paths only" name="Component mapping status and configuration persistence.collects and snapshots configured relative source paths only" time="0.0169" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="returns no source snapshot when there are no configured paths" name="Component mapping status and configuration persistence.returns no source snapshot when there are no configured paths" time="0.0029" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="never preserves configured source paths that escape the repository" name="Component mapping status and configuration persistence.never preserves configured source paths that escape the repository" time="0.0098" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Component mapping prompt flows" executed="True" result="Success" success="True" time="2.4114" asserts="0" description="Component mapping prompt flows">
+            <results>
+              <test-case description="browses, imports-later, manually selects, and skips a source path" name="Component mapping prompt flows.browses, imports-later, manually selects, and skips a source path" time="0.0639" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="reports an invalid manual source path and leaves the mapping unconfigured" name="Component mapping prompt flows.reports an invalid manual source path and leaves the mapping unconfigured" time="0.0444" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="accepts an absolute or %VARIABLE% mapping source without browsing" name="Component mapping prompt flows.accepts an absolute or %VARIABLE% mapping source without browsing" time="0.0284" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="keeps the parallel flag, display name and unknown build-command keys" name="Component mapping prompt flows.keeps the parallel flag, display name and unknown build-command keys" time="0.0474" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="creates, updates, and declines a BUILD command" name="Component mapping prompt flows.creates, updates, and declines a BUILD command" time="0.0376" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="creates and edits mappings with selected type, source, destination and build settings" name="Component mapping prompt flows.creates and edits mappings with selected type, source, destination and build settings" time="0.0818" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="starts the source browser at the repository root when the default folder is absent" name="Component mapping prompt flows.starts the source browser at the repository root when the default folder is absent" time="0.0413" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="rejects an empty mapping source and a folder selected for FileToFile" name="Component mapping prompt flows.rejects an empty mapping source and a folder selected for FileToFile" time="0.0489" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="offers a BUILD command for a folder mapping without an npm project" name="Component mapping prompt flows.offers a BUILD command for a folder mapping without an npm project" time="0.0492" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="validates Code App project files and requires a lock file" name="Component mapping prompt flows.validates Code App project files and requires a lock file" time="0.0333" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Component mapping editor actions" executed="True" result="Success" success="True" time="2.9038" asserts="0" description="Component mapping editor actions">
+            <results>
+              <test-case description="keeps mappings made in the session when the editor is closed with Back" name="Component mapping editor actions.keeps mappings made in the session when the editor is closed with Back" time="0.0743" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="adds a custom mapping and a Code App, then refreshes discovery" name="Component mapping editor actions.adds a custom mapping and a Code App, then refreshes discovery" time="0.0821" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="edits and removes existing entries" name="Component mapping editor actions.edits and removes existing entries" time="0.1107" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="exposes the publish method when editing a Code App" name="Component mapping editor actions.exposes the publish method when editing a Code App" time="0.0513" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="creates mapping subitems with typed icons and add actions" name="Component mapping editor actions.creates mapping subitems with typed icons and add actions" time="0.0408" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="starts an add mapping flow directly from a subitem" name="Component mapping editor actions.starts an add mapping flow directly from a subitem" time="0.0368" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="edits a configured mapping directly from a subitem" name="Component mapping editor actions.edits a configured mapping directly from a subitem" time="0.0383" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="keeps the editor usable when a Code App folder is invalid" name="Component mapping editor actions.keeps the editor usable when a Code App folder is invalid" time="0.0539" asserts="0" success="True" result="Success" executed="True" />
+            </results>
+          </test-suite>
+        </results>
+      </test-suite>
+      <test-suite type="TestFixture" name="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupModuleReview.Tests.ps1" executed="True" result="Success" success="True" time="0.581" asserts="0" description="/home/runner/work/ALM4Dataverse/ALM4Dataverse/tests/SetupModuleReview.Tests.ps1">
+        <results>
+          <test-suite type="TestFixture" name="Module configuration review under strict mode" executed="True" result="Success" success="True" time="0.0752" asserts="0" description="Module configuration review under strict mode">
+            <results>
+              <test-case description="accepts null parameters without hiding other validation issues" name="Module configuration review under strict mode.accepts null parameters without hiding other validation issues" time="0.0129" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="validates scope environment definitions and optional scope fields" name="Module configuration review under strict mode.validates scope environment definitions and optional scope fields" time="0.0058" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="accepts valid scope environment definitions and null parameters" name="Module configuration review under strict mode.accepts valid scope environment definitions and null parameters" time="0.003" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="reports a scope without a type rather than throwing" name="Module configuration review under strict mode.reports a scope without a type rather than throwing" time="0.0029" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="reports non-hashtable parameters and scope" name="Module configuration review under strict mode.reports non-hashtable parameters and scope" time="0.0046" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="reports malformed module lists and entries" name="Module configuration review under strict mode.reports malformed module lists and entries" time="0.0082" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="refuses to write an invalid list and honors WhatIf for a valid list" name="Module configuration review under strict mode.refuses to write an invalid list and honors WhatIf for a valid list" time="0.0117" asserts="0" success="True" result="Success" executed="True" />
+              <test-suite type="ParameterizedTest" name="Module configuration review under strict mode.reports missing required fields for &lt;ScopeType&gt; scope" executed="True" result="Success" success="True" time="0.0224" asserts="0" description="reports missing required fields for &lt;ScopeType&gt; scope">
+                <results>
+                  <test-case description="reports missing required fields for resourceGroup scope" name="Module configuration review under strict mode.reports missing required fields for resourceGroup scope" time="0.0122" asserts="0" success="True" result="Success" executed="True" />
+                  <test-case description="reports missing required fields for subscription scope" name="Module configuration review under strict mode.reports missing required fields for subscription scope" time="0.0033" asserts="0" success="True" result="Success" executed="True" />
+                  <test-case description="reports missing required fields for managementGroup scope" name="Module configuration review under strict mode.reports missing required fields for managementGroup scope" time="0.003" asserts="0" success="True" result="Success" executed="True" />
+                  <test-case description="reports missing required fields for tenant scope" name="Module configuration review under strict mode.reports missing required fields for tenant scope" time="0.0039" asserts="0" success="True" result="Success" executed="True" />
+                </results>
+              </test-suite>
+            </results>
+          </test-suite>
+          <test-suite type="TestFixture" name="Module editor cancellation" executed="True" result="Success" success="True" time="0.5415" asserts="0" description="Module editor cancellation">
+            <results>
+              <test-case description="preserves malformed list shape when adding is cancelled" name="Module editor cancellation.preserves malformed list shape when adding is cancelled" time="0.0306" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="preserves malformed parameters when the parameter editor is cancelled" name="Module editor cancellation.preserves malformed parameters when the parameter editor is cancelled" time="0.0284" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="keeps malformed parameters when editing only module details" name="Module editor cancellation.keeps malformed parameters when editing only module details" time="0.0394" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="discards changes if the item editor is cancelled after an edit" name="Module editor cancellation.discards changes if the item editor is cancelled after an edit" time="0.0222" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="commits an added module when its editor succeeds" name="Module editor cancellation.commits an added module when its editor succeeds" time="0.0109" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="commits parameter changes when both editors finish" name="Module editor cancellation.commits parameter changes when both editors finish" time="0.0388" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="discards parameter changes when the parameter submenu is cancelled" name="Module editor cancellation.discards parameter changes when the parameter submenu is cancelled" time="0.0288" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="adds and edits a module through the full list editor" name="Module editor cancellation.adds and edits a module through the full list editor" time="0.0517" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="removes a module directly from its table row" name="Module editor cancellation.removes a module directly from its table row" time="0.0363" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="does not commit list edits when the list editor is cancelled" name="Module editor cancellation.does not commit list edits when the list editor is cancelled" time="0.0342" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="removes a module after confirmation" name="Module editor cancellation.removes a module after confirmation" time="0.0426" asserts="0" success="True" result="Success" executed="True" />
+              <test-case description="edits and removes an existing module parameter" name="Module editor cancellation.edits and removes an existing module parameter" time="0.0243" asserts="0" success="True" result="Success" executed="True" />
+              <test-suite type="ParameterizedTest" name="Module editor cancellation.creates a &lt;ScopeType&gt; scope through the module entry editor" executed="True" result="Success" success="True" time="0.0743" asserts="0" description="creates a &lt;ScopeType&gt; scope through the module entry editor">
+                <results>
+                  <test-case description="creates a subscription scope through the module entry editor" name="Module editor cancellation.creates a subscription scope through the module entry editor" time="0.0274" asserts="0" success="True" result="Success" executed="True" />
+                  <test-case description="creates a managementGroup scope through the module entry editor" name="Module editor cancellation.creates a managementGroup scope through the module entry editor" time="0.0219" asserts="0" success="True" result="Success" executed="True" />
+                  <test-case description="creates a tenant scope through the module entry editor" name="Module editor cancellation.creates a tenant scope through the module entry editor" time="0.025" asserts="0" success="True" result="Success" executed="True" />
+                </results>
+              </test-suite>
+            </results>
+          </test-suite>
+        </results>
+      </test-suite>
+    </results>
+  </test-suite>
+</test-results>
