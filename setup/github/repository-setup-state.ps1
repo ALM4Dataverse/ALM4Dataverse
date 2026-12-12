@@ -1366,7 +1366,7 @@ function Initialize-GitHubApplicationRepositoryContext {
         $repoSelection = Select-FromMenu -Title 'Select the repository to set up ALM4Dataverse in' -Items $repoMenuItems -PromptGuidanceLines @(
             'Choose the application repository that will store your solutions, ALM configuration, and caller workflows.'
             'You do not need a separate repository for the shared workflow templates unless you maintain a fork.'
-        ) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
+        ) -ActionItems @($repoMenuItems | Where-Object { $_ -eq 'Create a new repository' }) -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' -PromptGuidanceRef $ALM4DataverseRef
         if ($null -eq $repoSelection) {
             Request-SetupWizardBack
         }

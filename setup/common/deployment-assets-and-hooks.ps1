@@ -387,66 +387,6 @@ function Read-SetupDeploymentHookScriptPath {
     }
 }
 
-function Show-SetupDeploymentAssetAndHookTable {
-    <#
-    .SYNOPSIS
-        Displays the configured assets and hook stages above the editor menu.
-    .DESCRIPTION
-        The browser prompt receives the same rows as the console table so both interfaces
-        show the current assets and every configured stage with its scripts and status.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][pscustomobject]$Configuration,
-        [Parameter()][AllowEmptyCollection()][object[]]$Issues = @()
-    )
-
-    $knownStages = @(Get-SetupDeploymentHookStageName)
-    $rows = [System.Collections.Generic.List[object]]::new()
-    $assets = @($Configuration.Assets)
-    if ($assets.Count -gt 0) {
-        $assetStatus = if (@($Issues | Where-Object { $_.Area -eq 'Asset' -and $_.Severity -eq 'Error' }).Count -gt 0) { 'Error' } else { 'Ready' }
-        $rows.Add(@('Assets', ($assets -join ', '), $assetStatus))
-    }
-    foreach ($stage in @($Configuration.Hooks.Keys)) {
-        $scripts = @($Configuration.Hooks[$stage])
-        if ($scripts.Count -eq 0) {
-            continue
-        }
-        $stageStatus = if ($stage -notin $knownStages) {
-            'Unsupported'
-        }
-        elseif (@($Issues | Where-Object { $_.Area -eq 'Hook' -and $_.Stage -eq $stage -and $_.Severity -eq 'Error' }).Count -gt 0) {
-            'Error'
-        }
-        else {
-            'Ready'
-        }
-        $rows.Add(@("Hook: $stage", ($scripts -join ', '), $stageStatus))
-    }
-
-    if ($null -ne (Get-SetupWebHost)) {
-        Add-SetupWebContentBlock -Block ([ordered]@{
-                type    = 'table'
-                heading = 'Deployment assets and hooks'
-                columns = @('Item', 'Configured value', 'Status')
-                rows    = @($rows)
-            })
-        return
-    }
-
-    Initialize-SpectreConsole
-    if ($rows.Count -eq 0) {
-        [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No deployment assets or hook stages configured yet.[/]')
-        return
-    }
-    $table = New-SpectreTable -Columns @('Item', 'Configured value', 'Status')
-    foreach ($row in $rows) {
-        Add-SpectreTableRow -Table $table -Cells $row
-    }
-    [Spectre.Console.AnsiConsole]::Write($table)
-}
-
 function Get-SetupDeploymentAssetAndHookSummary {
     <#
     .SYNOPSIS
@@ -604,16 +544,44 @@ function Invoke-SetupDeploymentAssetsMenu {
         $assets = @($Configuration.Assets)
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $assetRows = [System.Collections.Generic.List[object]]::new()
         $items.Add('Add an asset'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+        $assetStartIndex = $items.Count
+        foreach ($asset in $assets) {
+            $items.Add([string]$asset)
+            $actions.Add([pscustomobject]@{ Kind = 'Asset'; Index = $assetRows.Count })
+            $assetRows.Add([pscustomobject]@{
+                    Cells   = @([string]$asset)
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
+        }
+        if ($assetRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Configured assets'
+                    StartIndex = $assetStartIndex
+                    ItemCount  = $assetRows.Count
+                    Columns    = @('Repository path')
+                    Rows       = $assetRows.ToArray()
+                })
+        }
+        $moreOptionsStartIndex = $items.Count
         if ($assets.Count -gt 0) {
-            $items.Add('Remove an asset'); $actions.Add([pscustomobject]@{ Kind = 'Remove' })
             $items.Add('Clear all assets'); $actions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
         $items.Add('Back to assets and hooks'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $items.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         $selection = Select-FromMenu `
             -Title "Deployment assets ($($assets.Count) configured)" `
             -Items $items.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PromptGuidanceLines @(
                 'Assets are repository files or folders copied verbatim into the build artifact.',
                 'Folders configured in data are packaged automatically and do not need an asset entry.'
@@ -625,7 +593,40 @@ function Invoke-SetupDeploymentAssetsMenu {
             return
         }
 
-        switch ($actions[$selection].Kind) {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        $assetIndex = -1
+        $selectedAction = $null
+        if ($null -ne $rowAction) {
+            $selectedAction = $actions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Asset' -or $rowAction.Action -ne 'Remove') {
+                throw 'An asset table action did not target a configured asset.'
+            }
+            $assetIndex = [int]$selectedAction.Index
+            $selectedAction = [pscustomobject]@{ Kind = 'Remove' }
+        }
+        else {
+            $selectedAction = $actions[$selection]
+            if ($selectedAction.Kind -eq 'Asset') {
+                $assetIndex = [int]$selectedAction.Index
+                $assetToManage = [string]$assets[$assetIndex]
+                $assetMenuItems = @('Edit asset path', 'Remove asset', 'Done')
+                $assetMenuAction = Select-FromMenu `
+                    -Title "Manage asset '$assetToManage'" `
+                    -Items $assetMenuItems `
+                    -ActionItems @('Done') `
+                    -PromptGuidanceLines @('Update this repository path or remove it from the build assets.')
+                if ($null -eq $assetMenuAction) { continue }
+                $selectedAction = [pscustomobject]@{
+                    Kind = switch ($assetMenuItems[$assetMenuAction]) {
+                        'Edit asset path' { 'Edit' }
+                        'Remove asset' { 'Remove' }
+                        default { 'Done' }
+                    }
+                }
+            }
+        }
+
+        switch ($selectedAction.Kind) {
             'Add' {
                 $path = Read-SetupDeploymentRepositoryPath `
                     -RepositoryRoot $RepositoryRoot `
@@ -642,24 +643,32 @@ function Invoke-SetupDeploymentAssetsMenu {
                 }
                 $Configuration.Assets = @($Configuration.Assets) + @($path)
             }
-            'Remove' {
-                $removeSelection = Select-FromMenu `
-                    -Title 'Remove an asset' `
-                    -Items @($Configuration.Assets) `
-                    -PreserveExistingContent `
-                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                    -PromptGuidanceRef $HelpRef
-                if ($null -eq $removeSelection) {
+            'Edit' {
+                $oldPath = [string]$assets[$assetIndex]
+                $path = Read-SetupDeploymentRepositoryPath `
+                    -RepositoryRoot $RepositoryRoot `
+                    -Title 'Choose the replacement asset file or folder' `
+                    -RepositoryBranch $RepositoryBranch `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if (-not $path) { continue }
+                if ($path -in @($assets | Where-Object { $_ -ne $oldPath })) {
+                    Write-Host "Asset '$path' is already configured." -ForegroundColor Yellow
                     continue
                 }
-                $assetToRemove = [string]@($Configuration.Assets)[$removeSelection]
+                $updatedAssets = @($assets)
+                $updatedAssets[$assetIndex] = $path
+                $Configuration.Assets = $updatedAssets
+            }
+            'Remove' {
+                $assetToRemove = [string]$assets[$assetIndex]
                 if (-not (Read-YesNo -Prompt "Remove asset '$assetToRemove'?" -DefaultNo)) {
                     continue
                 }
                 $remaining = [System.Collections.Generic.List[string]]::new()
-                for ($assetIndex = 0; $assetIndex -lt @($Configuration.Assets).Count; $assetIndex++) {
-                    if ($assetIndex -ne $removeSelection) {
-                        $remaining.Add([string]@($Configuration.Assets)[$assetIndex])
+                for ($index = 0; $index -lt $assets.Count; $index++) {
+                    if ($index -ne $assetIndex) {
+                        $remaining.Add([string]$assets[$index])
                     }
                 }
                 $Configuration.Assets = @($remaining)
@@ -701,22 +710,48 @@ function Invoke-SetupDeploymentHookStageMenu {
         }
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $scriptRows = [System.Collections.Generic.List[object]]::new()
         $items.Add('Add a script'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
-        if ($scripts.Count -gt 0) {
-            $items.Add('Remove a script'); $actions.Add([pscustomobject]@{ Kind = 'Remove' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+        $scriptStartIndex = $items.Count
+        for ($scriptIndex = 0; $scriptIndex -lt $scripts.Count; $scriptIndex++) {
+            $items.Add([string]$scripts[$scriptIndex])
+            $actions.Add([pscustomobject]@{ Kind = 'Script'; Index = $scriptIndex })
+            $scriptRows.Add([pscustomobject]@{
+                    Cells   = @([string]$scripts[$scriptIndex])
+                    Actions = @(
+                        [pscustomobject]@{ Name = 'Remove' }
+                        [pscustomobject]@{ Name = 'MoveUp'; Disabled = ($scriptIndex -eq 0) }
+                        [pscustomobject]@{ Name = 'MoveDown'; Disabled = ($scriptIndex -eq ($scripts.Count - 1)) }
+                    )
+                })
         }
-        if ($scripts.Count -gt 1) {
-            $items.Add('Move a script up'); $actions.Add([pscustomobject]@{ Kind = 'MoveUp' })
-            $items.Add('Move a script down'); $actions.Add([pscustomobject]@{ Kind = 'MoveDown' })
+        if ($scriptRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Scripts in run order'
+                    StartIndex = $scriptStartIndex
+                    ItemCount  = $scriptRows.Count
+                    Columns    = @('Repository path')
+                    Rows       = $scriptRows.ToArray()
+                })
         }
+        $moreOptionsStartIndex = $items.Count
         if ($scripts.Count -gt 0) {
             $items.Add('Clear all scripts'); $actions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
         $items.Add('Back to assets and hooks'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $items.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         $selection = Select-FromMenu `
             -Title "Hook stage: $Stage" `
             -Items $items.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PromptGuidanceLines @(
                 'Scripts run in the listed order at this lifecycle stage.',
                 'A hook path does not package its script. Add the script or a folder containing it to assets or data.',
@@ -729,7 +764,44 @@ function Invoke-SetupDeploymentHookStageMenu {
             return
         }
 
-        switch ($actions[$selection].Kind) {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        $scriptIndex = -1
+        $selectedAction = $null
+        if ($null -ne $rowAction) {
+            $selectedAction = $actions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Script') {
+                throw 'A hook table action did not target a configured script.'
+            }
+            $scriptIndex = [int]$selectedAction.Index
+            $selectedAction = [pscustomobject]@{ Kind = $rowAction.Action }
+        }
+        else {
+            $selectedAction = $actions[$selection]
+            if ($selectedAction.Kind -eq 'Script') {
+                $scriptIndex = [int]$selectedAction.Index
+                $scriptMenuItems = @('Edit script path')
+                if ($scriptIndex -gt 0) { $scriptMenuItems += 'Move script up' }
+                if ($scriptIndex -lt ($scripts.Count - 1)) { $scriptMenuItems += 'Move script down' }
+                $scriptMenuItems += @('Remove script', 'Done')
+                $scriptMenuAction = Select-FromMenu `
+                    -Title "Manage script '$($scripts[$scriptIndex])'" `
+                    -Items $scriptMenuItems `
+                    -ActionItems @('Done') `
+                    -PromptGuidanceLines @("Scripts run in the listed order for stage '$Stage'.")
+                if ($null -eq $scriptMenuAction) { continue }
+                $selectedAction = [pscustomobject]@{
+                    Kind = switch ($scriptMenuItems[$scriptMenuAction]) {
+                        'Edit script path' { 'Edit' }
+                        'Move script up' { 'MoveUp' }
+                        'Move script down' { 'MoveDown' }
+                        'Remove script' { 'Remove' }
+                        default { 'Done' }
+                    }
+                }
+            }
+        }
+
+        switch ($selectedAction.Kind) {
             'Add' {
                 $path = Read-SetupDeploymentHookScriptPath `
                     -Stage $Stage `
@@ -746,20 +818,32 @@ function Invoke-SetupDeploymentHookStageMenu {
                 }
                 $Configuration.Hooks[$Stage] = @($scripts) + @($path)
             }
-            'Remove' {
-                $scriptIndex = Select-SetupDeploymentScriptIndex `
+            'Edit' {
+                $oldPath = [string]$scripts[$scriptIndex]
+                $path = Read-SetupDeploymentHookScriptPath `
                     -Stage $Stage `
-                    -Scripts $scripts `
-                    -Title "Remove a script from $Stage" `
+                    -RepositoryRoot $RepositoryRoot `
+                    -RepositoryBranch $RepositoryBranch `
                     -HelpDocRelativePath $HelpDocRelativePath `
                     -HelpRef $HelpRef
-                if ($null -eq $scriptIndex) {
+                if (-not $path) { continue }
+                if ($path -in @($scripts | Where-Object { $_ -ne $oldPath })) {
+                    Write-Host "Script '$path' is already configured for $Stage." -ForegroundColor Yellow
                     continue
                 }
+                $updatedScripts = @($scripts)
+                $updatedScripts[$scriptIndex] = $path
+                $Configuration.Hooks[$Stage] = $updatedScripts
+            }
+            'Remove' {
                 if (-not (Read-YesNo -Prompt "Remove script '$($scripts[$scriptIndex])' from ${Stage}?" -DefaultNo)) {
                     continue
                 }
-                $remaining = @($scripts | Where-Object { $_ -ne $scripts[$scriptIndex] })
+                $remaining = @(
+                    for ($index = 0; $index -lt $scripts.Count; $index++) {
+                        if ($index -ne $scriptIndex) { $scripts[$index] }
+                    }
+                )
                 if ($remaining.Count -gt 0) {
                     $Configuration.Hooks[$Stage] = $remaining
                 }
@@ -768,18 +852,9 @@ function Invoke-SetupDeploymentHookStageMenu {
                 }
             }
             { $_ -in @('MoveUp', 'MoveDown') } {
-                $scriptIndex = Select-SetupDeploymentScriptIndex `
-                    -Stage $Stage `
-                    -Scripts $scripts `
-                    -Title "Move a script $(if ($actions[$selection].Kind -eq 'MoveUp') { 'up' } else { 'down' }) in $Stage" `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
-                if ($null -eq $scriptIndex) {
-                    continue
-                }
-                $targetIndex = if ($actions[$selection].Kind -eq 'MoveUp') { $scriptIndex - 1 } else { $scriptIndex + 1 }
+                $targetIndex = if ($selectedAction.Kind -eq 'MoveUp') { $scriptIndex - 1 } else { $scriptIndex + 1 }
                 if ($targetIndex -lt 0 -or $targetIndex -ge $scripts.Count) {
-                    $edge = if ($actions[$selection].Kind -eq 'MoveUp') { 'top' } else { 'bottom' }
+                    $edge = if ($selectedAction.Kind -eq 'MoveUp') { 'top' } else { 'bottom' }
                     Write-Host "That script is already at the $edge of this stage." -ForegroundColor Yellow
                     continue
                 }
@@ -805,12 +880,12 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
     .SYNOPSIS
         Edits deployment assets and lifecycle hooks in guided setup.
     .DESCRIPTION
-        Shows the configured assets and hook stages in a table, then one menu entry for the
-        asset list and one per known hook stage. Hook scripts are selected from repository
-        files or a shared [alm] path and are never edited inline. Returns the edited
-        configuration with a Changed flag, or null when the user cancels the whole editor.
-        Validation is shown on every redraw, and the caller must block apply while Error
-        issues remain.
+        Shows configured assets and hook stages in a selectable table with direct removal
+        for unsupported stages. Selecting an asset or supported hook-stage row opens its
+        focused editor. Hook scripts are selected from repository files or a shared [alm]
+        path and are never edited inline. Returns the edited configuration with a Changed
+        flag, or null when the user cancels the whole editor. Validation is shown on every
+        redraw, and the caller must block apply while Error issues remain.
     .PARAMETER Configuration
         Object from Get-SetupDeploymentAssetAndHookConfiguration. Its Assets and Hooks are
         copied, so cancelling leaves the caller's values untouched.
@@ -868,7 +943,6 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
-        Show-SetupDeploymentAssetAndHookTable -Configuration $current -Issues $issues
         foreach ($issue in $issues) {
             $issueLabel = if ($issue.Stage) { "$($issue.Area) '$($issue.Stage)'" } else { [string]$issue.Area }
             $color = if ($issue.Severity -eq 'Error') { 'Red' } else { 'Yellow' }
@@ -881,16 +955,68 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        $items.Add("Edit assets ($(@($current.Assets).Count) configured)"); $actions.Add([pscustomobject]@{ Kind = 'Assets' })
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $configurationRows = [System.Collections.Generic.List[object]]::new()
+        $assetCount = @($current.Assets).Count
+        $assetStatus = if ($assetCount -eq 0) {
+            'Not configured'
+        }
+        elseif (@($issues | Where-Object { $_.Area -eq 'Asset' -and $_.Severity -eq 'Error' }).Count -gt 0) {
+            'Error'
+        }
+        else {
+            'Ready'
+        }
+        $assetValue = if ($assetCount -gt 0) { @($current.Assets) -join ', ' } else { 'No assets configured' }
+        $items.Add('Deployment assets'); $actions.Add([pscustomobject]@{ Kind = 'Assets' })
+        $configurationRows.Add([pscustomobject]@{
+                Cells = @('Assets', $assetValue, $assetStatus)
+            })
         foreach ($stage in $knownStages) {
-            $stageValue = if ($current.Hooks.Contains($stage) -and @($current.Hooks[$stage]).Count -gt 0) { @($current.Hooks[$stage]) -join ', ' } else { 'not set' }
-            $items.Add("Edit hook stage: $stage ($stageValue)"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
+            $stageScripts = if ($current.Hooks.Contains($stage)) { @($current.Hooks[$stage]) } else { @() }
+            $stageIssues = @($issues | Where-Object { $_.Area -eq 'Hook' -and $_.Stage -eq $stage -and $_.Severity -eq 'Error' })
+            $stageStatus = if (@($stageIssues).Count -gt 0) { 'Error' } elseif (@($stageScripts).Count -gt 0) { 'Ready' } else { 'Not configured' }
+            $stageValue = if (@($stageScripts).Count -gt 0) { $stageScripts -join ', ' } else { 'No scripts configured' }
+            $items.Add("Hook stage: $stage"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
+            $configurationRows.Add([pscustomobject]@{
+                    Cells = @("Hook: $stage", $stageValue, $stageStatus)
+                })
         }
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'Configured assets and supported hook stages'
+                StartIndex = 0
+                ItemCount  = $items.Count
+                Columns    = @('Item', 'Configured value', 'Status')
+                Rows       = $configurationRows.ToArray()
+        })
         $unknownStages = @($current.Hooks.Keys | Where-Object { $_ -notin $knownStages })
-        if ($unknownStages.Count -gt 0) {
-            $items.Add("Remove unsupported hook stage(s): $($unknownStages -join ', ')"); $actions.Add([pscustomobject]@{ Kind = 'RemoveUnsupported' })
+        foreach ($stage in $unknownStages) {
+            $stageScripts = @($current.Hooks[$stage]) -join ', '
+            $items.Add([string]$stage)
+            $actions.Add([pscustomobject]@{ Kind = 'UnsupportedStage'; Stage = [string]$stage })
+            $configurationRows.Add([pscustomobject]@{
+                    Cells   = @("Hook: $stage", $(if ($stageScripts) { $stageScripts } else { 'No scripts configured' }), 'Unsupported')
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
         }
+        if ($unknownStages.Count -gt 0) {
+            $knownStageCount = $menuSections[0].ItemCount
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Unsupported hook stages'
+                    StartIndex = $knownStageCount
+                    ItemCount  = $unknownStages.Count
+                    Columns    = @('Item', 'Configured value', 'Status')
+                    Rows       = @($configurationRows | Select-Object -Skip $knownStageCount)
+                })
+        }
+        $moreOptionsStartIndex = $items.Count
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = 1
+                IsAction   = $true
+            })
 
         $action = $null
         if ($focusedTargetKind -in @('Assets', 'Hook')) {
@@ -907,14 +1033,38 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
             $selection = Select-FromMenu `
                 -Title 'Configure deployment assets and hooks' `
                 -Items $items.ToArray() `
-                -ActionItems @('Done') `
-                -ActionSectionTitle '---' `
+                -MenuSections $menuSections.ToArray() `
                 -PreserveExistingContent `
                 -SkipPromptGuidance
             if ($null -eq $selection) {
                 return $null
             }
-            $action = $actions[$selection]
+            $rowAction = Get-SetupMenuRowAction -Selection $selection
+            if ($null -ne $rowAction) {
+                $selectedAction = $actions[$rowAction.Index]
+                if ($selectedAction.Kind -ne 'UnsupportedStage' -or $rowAction.Action -ne 'Remove') {
+                    throw 'A hook-stage table action did not target an unsupported stage.'
+                }
+                $action = [pscustomobject]@{ Kind = 'RemoveUnsupported'; Stage = $selectedAction.Stage }
+            }
+            else {
+                $action = $actions[$selection]
+                if ($action.Kind -eq 'UnsupportedStage') {
+                    $stageMenuItems = @('Remove unsupported hook stage', 'Done')
+                    $stageMenuSelection = Select-FromMenu `
+                        -Title "Manage unsupported hook stage '$($action.Stage)'" `
+                        -Items $stageMenuItems `
+                        -ActionItems @('Done') `
+                        -PromptGuidanceLines @('The runtime never invokes unsupported hook stages.')
+                    if ($null -eq $stageMenuSelection) { continue }
+                    if ($stageMenuSelection -eq 0) {
+                        $action = [pscustomobject]@{ Kind = 'RemoveUnsupported'; Stage = $action.Stage }
+                    }
+                    else {
+                        $action = [pscustomobject]@{ Kind = 'NoOp' }
+                    }
+                }
+            }
         }
 
         switch ($action.Kind) {
@@ -938,20 +1088,13 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
                     -HelpRef $HelpRef
             }
             'RemoveUnsupported' {
-                $unknownStages = @($current.Hooks.Keys | Where-Object { $_ -notin $knownStages })
-                if ($unknownStages.Count -gt 0) {
-                    $removeSelection = Select-FromMenu `
-                        -Title 'Remove an unsupported hook stage' `
-                        -Items $unknownStages `
-                        -PromptGuidanceLines @('Unsupported stages are preserved until you remove them; the runtime never invokes them.') `
-                        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                        -PromptGuidanceRef $HelpRef
-                    if ($null -ne $removeSelection) {
-                        $stageToRemove = [string]$unknownStages[$removeSelection]
-                        if (Read-YesNo -Prompt "Remove unsupported hook stage '$stageToRemove'?" -DefaultNo) {
-                            $current.Hooks.Remove($stageToRemove)
-                        }
-                    }
+                $stageToRemove = [string]$action.Stage
+                if (-not $current.Hooks.Contains($stageToRemove)) {
+                    Write-Host "Unsupported hook stage '$stageToRemove' is no longer configured." -ForegroundColor Yellow
+                    continue
+                }
+                if (Read-YesNo -Prompt "Remove unsupported hook stage '$stageToRemove'?" -DefaultNo) {
+                    $current.Hooks.Remove($stageToRemove)
                 }
             }
             'Done' {

@@ -6,6 +6,10 @@ then choose Bicep or Terraform and select a repository file or folder. Repositor
 paths use the same folder and file browser as component mappings, including search,
 breadcrumbs, refresh, and typed-path fallback.
 
+Configured modules appear as rows in the editor table. Select a row to edit its
+details or parameters, or use the row's **Remove** action; removal is also available
+inside the selected module's action menu. **Done** returns to Advanced settings.
+
 The module editor also provides a nested parameter editor. Add, update, or remove
 each exposed module parameter and enter the name of the environment variable that
 will provide its value. Mark a parameter optional when the module declares a

@@ -542,9 +542,22 @@ function Invoke-SetupConfigurationSettingsEditor {
         $toggleMapName = if ($isPostDeploy) { $baseMapName } else { "postDeploy$($baseMapName.Substring(0, 1).ToUpperInvariant())$($baseMapName.Substring(1))" }
         $toggleLabel = if ($isPostDeploy) { 'Move to before deployment' } else { 'Move to after post-deployment hook' }
         $currentDisplay = Format-AlmSetupPowerShellDataValue -Value $settings[$target.MapName][$target.Name]
+        $settingLabel = [string]$target.Name
         $action = Select-FromMenu `
             -Title "Manage setting: $($target.MapName): $($target.Name) = $currentDisplay" `
-            -Items @('Edit setting', 'Edit as a PowerShell data value or scriptblock', 'Remove setting', $toggleLabel, 'Cancel') `
+            -Items @("$($settingLabel): $currentDisplay", 'Edit as a PowerShell data value or scriptblock', 'Remove setting', $toggleLabel, 'Cancel') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Setting'
+                    StartIndex = 0
+                    ItemCount = 1
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Name', 'Value')
+                    Rows = @([pscustomobject]@{ Cells = @($settingLabel, $currentDisplay) })
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 1; ItemCount = 4; IsAction = $true }
+            ) `
             -PromptGuidanceLines @(
                 'Edit keeps the setting in the selected deployment phase.',
                 'Scriptblocks and typed literals are parsed as data and are never run by setup.',

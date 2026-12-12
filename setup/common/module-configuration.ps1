@@ -201,29 +201,78 @@ function Invoke-SetupModuleEditor {
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
-        Show-SetupModuleTable -Modules $currentModules.ToArray()
-
         $labels = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        $actionLabels = [System.Collections.Generic.List[string]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $moduleRows = [System.Collections.Generic.List[object]]::new()
         $labels.Add('Add a module'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'Add'
+                StartIndex = 0
+                ItemCount = 1
+                IsAction = $true
+            })
+        $moduleStartIndex = $labels.Count
         for ($index = 0; $index -lt $currentModules.Count; $index++) {
-            $labels.Add("Edit module $($index + 1): $(Get-SetupModuleLabel -Module $currentModules[$index])")
+            $module = $currentModules[$index]
+            $parameters = Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'parameters'
+            $location = [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'path')
+            if ([string]::IsNullOrWhiteSpace($location)) {
+                $location = [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'source')
+            }
+            $parameterCount = if ($parameters -is [System.Collections.IDictionary]) { @($parameters.Keys).Count } else { 0 }
+            $labels.Add((Get-SetupModuleLabel -Module $module))
             $actions.Add([pscustomobject]@{ Kind = 'Edit'; Index = $index })
+            $moduleRows.Add([pscustomobject]@{
+                    Cells = @(
+                        [string]($index + 1)
+                        [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'type')
+                        $location
+                        [string]$parameterCount
+                    )
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
         }
-        $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' }); $actionLabels.Add('Done')
+        if ($moduleRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title = 'Configured modules'
+                    StartIndex = $moduleStartIndex
+                    ItemCount = $moduleRows.Count
+                    Columns = @('#', 'Type', 'Source or path', 'Parameters')
+                    Rows = $moduleRows.ToArray()
+                })
+        }
+        $doneStartIndex = $labels.Count
+        $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'More options'
+                StartIndex = $doneStartIndex
+                ItemCount = 1
+                IsAction = $true
+            })
 
         $selection = Select-FromMenu `
             -Title 'Manage Bicep and Terraform modules' `
             -Items $labels.ToArray() `
-            -ActionItems $actionLabels.ToArray() `
-            -ActionSectionTitle '---' `
+            -MenuSections $menuSections.ToArray() `
             -PreserveExistingContent `
             -SkipPromptGuidance `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef
         if ($null -eq $selection) { return $false }
 
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $action = $actions[$rowAction.Index]
+            if ($action.Kind -ne 'Edit' -or $rowAction.Action -ne 'Remove') {
+                throw 'A module table action did not target a configured module.'
+            }
+            $moduleLabel = Get-SetupModuleLabel -Module $currentModules[$action.Index]
+            if (Read-YesNo -Prompt "Remove module '$moduleLabel'?" -DefaultNo) {
+                $currentModules.RemoveAt([int]$action.Index)
+            }
+            continue
+        }
         $action = $actions[$selection]
         switch ($action.Kind) {
             'Add' {
@@ -235,13 +284,13 @@ function Invoke-SetupModuleEditor {
                 if ($null -ne $module) { $currentModules.Add($module) }
             }
             'Edit' {
-                $module = Read-SetupModuleEntry `
-                    -ExistingModule $currentModules[$action.Index] `
+                [void](Invoke-SetupModuleItemEditor `
+                    -Modules $currentModules `
+                    -Index $action.Index `
                     -RepositoryRoot $RepositoryRoot `
                     -RepositoryBranch $RepositoryBranch `
                     -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
-                if ($null -ne $module) { $currentModules[$action.Index] = $module }
+                    -HelpRef $HelpRef)
             }
             'Done' {
                 $candidate = [pscustomobject]@{
@@ -353,46 +402,6 @@ function Get-SetupModuleLabel {
         $location = [string](Get-OptionalObjectPropertyValue -InputObject $Module -PropertyName 'source')
     }
     return "${type}: $location"
-}
-
-function Show-SetupModuleTable {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'The console setup uses Write-Host for its existing interactive table fallback.')]
-    [CmdletBinding()]
-    param([Parameter()][AllowEmptyCollection()][object[]]$Modules = @())
-
-    $rows = [System.Collections.Generic.List[object]]::new()
-    for ($index = 0; $index -lt @($Modules).Count; $index++) {
-        $module = $Modules[$index]
-        $parameters = Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'parameters'
-        $location = [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'path')
-        if ([string]::IsNullOrWhiteSpace($location)) {
-            $location = [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'source')
-        }
-        $rows.Add(@(
-            [string]($index + 1)
-            [string](Get-OptionalObjectPropertyValue -InputObject $module -PropertyName 'type')
-            $location
-            [string]$(if ($parameters -is [System.Collections.IDictionary]) { @($parameters.Keys).Count } else { 0 })
-        ))
-    }
-    if ($null -ne (Get-SetupWebHost)) {
-        Add-SetupWebContentBlock -Block ([ordered]@{
-                type = 'table'
-                heading = 'Configured modules'
-                columns = @('#', 'Type', 'Source or path', 'Parameters')
-                rows = @($rows)
-            })
-        return
-    }
-
-    $table = New-SpectreTable -Columns @('#', 'Type', 'Source or path', 'Parameters')
-    foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
-    if ($rows.Count -eq 0) {
-        Write-Host 'No modules configured.' -ForegroundColor DarkGray
-    }
-    else {
-        [Spectre.Console.AnsiConsole]::Write($table)
-    }
 }
 
 function Read-SetupModuleEntry {

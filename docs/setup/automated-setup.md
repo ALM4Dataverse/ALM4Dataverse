@@ -190,9 +190,19 @@ Open **Choose branches and environments**:
 
 6. Leave BUILD validation off for the first setup if you do not need it yet; you can
    [enable it later](../usage/building-releases.md#build-validation).
-7. Review the branch map and choose **Done**.
+7. Review the nested branch and environment list. Select a branch or environment to edit
+   it. In the browser, use the branch row's **Remove** icon to remove that mapping
+   directly; in the console, select the branch and choose **Remove branch mapping** from
+   its actions. **Add a branch mapping** appears above the list and **Done** below it.
 
-![GitHub branch-to-environment mapping table](./screenshots/branch-mapping.png)
+![Nested branch and environment list with direct branch removal](./screenshots/branch-mapping.png)
+
+Select a branch and choose **Assign environments** to set its deployment targets in
+one pass. Toggle each target with Space in the console or its checkbox in the browser,
+then press Enter or choose **Done**. A deployment environment can belong to only one
+branch.
+
+![Selecting multiple deployment environments for a branch](./screenshots/branch-environment-selection.png)
 
 Keep client secrets in the provider's secret store, never in `alm-config.psd1` or source
 control. For existing identities, manual creation, validation and provider-specific

@@ -14,7 +14,7 @@ reference for code sites.
 
 ## Prompt sequence
 
-![Classic Power Pages sites table and menu](./screenshots/classic-power-pages-sites.png)
+![Classic Power Pages sites and actions in one menu](./screenshots/classic-power-pages-sites.png)
 
 Choose **Add a classic Power Pages site** (from the step or its setup-map subitem), then
 answer:
@@ -42,12 +42,20 @@ answer:
 
    ![Deployment profile prompt](./screenshots/classic-power-pages-profile.png)
 
-Select a site to rename it or change its folder, website id, data model or profiles, or
-remove it. Removing a site only stops exporting and deploying it; the folder stays, and uncommitted changes in it are kept when setup publishes.
+Configured sites appear as selectable rows in a table with their folder, data model,
+deployment profiles and validation status. **Add** is above the table; **Done** is below.
+Select a row to open the site actions, or use its **Remove** action to remove that site
+directly. The edit form shows the current name, folder, website ID, data model and
+deployment profiles as read-only fields with a direct Edit action beside each one.
+**Remove site** and **Done** are below the fields. Removing a site only stops exporting
+and deploying it; the folder stays, and uncommitted changes in it are kept when setup
+publishes.
 
-![Edit site menu](./screenshots/classic-power-pages-edit-site.png)
+![Edit site form with current values and direct edit actions](./screenshots/classic-power-pages-edit-site.png)
 
-Removing asks you to pick the site ([remove menu](./screenshots/classic-power-pages-remove.png)). Removing a site only stops exporting and deploying it; the folder stays.
+Removing a site asks for confirmation after you choose **Remove site**
+([site actions](./screenshots/classic-power-pages-remove.png)). Removing a site only
+stops exporting and deploying it; the folder stays.
 Unknown keys you added by hand inside an entry are preserved.
 
 ```powershell

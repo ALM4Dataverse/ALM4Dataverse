@@ -29,7 +29,23 @@ function sleep(ms) {
 
 async function waitForText(page, text, timeoutMs) {
   await page.waitForFunction(
-    (expected) => document.body && document.body.innerText.includes(expected),
+    (expected) => {
+      if (document.body && document.body.innerText.includes(expected)) {
+        return true;
+      }
+
+      return Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select'))
+        .some((control) => {
+          if (!control.getClientRects().length || getComputedStyle(control).visibility === 'hidden') {
+            return false;
+          }
+
+          const selectedOptionText = control instanceof HTMLSelectElement
+            ? Array.from(control.selectedOptions).map((option) => option.textContent || '').join('\n')
+            : '';
+          return (control.value || '').includes(expected) || selectedOptionText.includes(expected);
+        });
+    },
     text,
     { timeout: timeoutMs || 20000 }
   );

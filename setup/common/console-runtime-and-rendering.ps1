@@ -198,6 +198,8 @@ function Initialize-SetupConsoleCancellationSupport {
     # The event suppresses process termination only while an active source exists.
     # Keep this explanation outside the string array to preserve embedded source.
     $typeDefinition = @(
+        'using System.Collections;'
+        'using System.Collections.Generic;'
         'using System;'
         'using System.Threading;'
         'namespace ALM4Dataverse {'
@@ -266,6 +268,24 @@ function Initialize-SetupConsoleCancellationSupport {
         '            }'
         '        }'
         '    }'
+        ''
+        '    public static class SetupMenuChoiceConverter {'
+        '        public static Func<string, string> Create(IDictionary displayByValue) {'
+        '            if (displayByValue == null) {'
+        '                throw new ArgumentNullException("displayByValue");'
+        '            }'
+        ''
+        '            var labels = new Dictionary<string, string>(StringComparer.Ordinal);'
+        '            foreach (DictionaryEntry entry in displayByValue) {'
+        '                labels.Add((string)entry.Key, (string)entry.Value);'
+        '            }'
+        ''
+        '            return delegate(string value) {'
+        '                string label;'
+        '                return value != null && labels.TryGetValue(value, out label) ? label : value;'
+        '            };'
+        '        }'
+        '    }'
         '}'
     ) -join [Environment]::NewLine
 
@@ -276,6 +296,29 @@ function Initialize-SetupConsoleCancellationSupport {
     }
 
     return $cancellationType
+}
+
+function ConvertTo-SetupMenuChoiceConverter {
+    <#
+    .SYNOPSIS
+        Creates a native converter for opaque Spectre menu values.
+    .DESCRIPTION
+        Spectre may render prompt choices on a thread without a PowerShell runspace,
+        so the converter must not invoke a PowerShell script block.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Func[string, string]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$DisplayByValue
+    )
+
+    [void](Initialize-SetupConsoleCancellationSupport)
+    $converterType = ([System.Management.Automation.PSTypeName]'ALM4Dataverse.SetupMenuChoiceConverter').Type
+    if ($null -eq $converterType) {
+        throw 'Could not initialize the setup menu choice converter.'
+    }
+
+    return $converterType::Create($DisplayByValue)
 }
 
 function Initialize-SetupConsoleEscapeNavigationSupport {

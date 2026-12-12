@@ -296,10 +296,14 @@ function Select-ConfiguredDeploymentEnvironment {
             @($GuidanceLines)
         }
         else {
-            @(
+            $defaultGuidance = @(
                 'Use this step to define which environments each branch deploys to and in what order.',
                 'Short names become stage labels and list order becomes promotion order, so keep both stable and intentional.'
             )
+            if ($selectedEnvironments.Count -eq 0) {
+                $defaultGuidance = @('No deployment environments are configured yet.') + $defaultGuidance
+            }
+            $defaultGuidance
         }
 
         Write-Section `
@@ -308,10 +312,8 @@ function Select-ConfiguredDeploymentEnvironment {
             -GuidanceDocRelativePath $DocRelativePath `
             -GuidanceRef $Ref
 
-        Show-EnvironmentConfigurationTable -EnvironmentConfigurations $selectedEnvironments
-        Write-Host ''
-
         if (-not [string]::IsNullOrWhiteSpace($InitialEditEnvironmentName)) {
+            Show-EnvironmentConfigurationTable -EnvironmentConfigurations $selectedEnvironments
             if (-not $EditEnvironmentScriptBlock) {
                 throw 'An initial environment edit was requested but no edit callback is available.'
             }
@@ -347,96 +349,160 @@ function Select-ConfiguredDeploymentEnvironment {
             return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
         }
 
-        $menuItems = @('Add an environment')
+        $menuItems = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $menuItems.Add('Add an environment')
+        $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+
+        $environmentStartIndex = $menuItems.Count
+        $environmentRows = [System.Collections.Generic.List[object]]::new()
+        for ($environmentIndex = 0; $environmentIndex -lt $selectedEnvironments.Count; $environmentIndex++) {
+            $environment = $selectedEnvironments[$environmentIndex]
+            $menuItems.Add((& $formatEnvironmentMenuLabel $environment))
+            $actions.Add([pscustomobject]@{ Kind = 'Environment'; Index = $environmentIndex })
+            $serviceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+            $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
+            $environmentRows.Add([pscustomobject]@{
+                    CanEdit = $null -ne $EditEnvironmentScriptBlock
+                    Cells = @(
+                        [string]$environment.ShortName
+                        [string]$environment.FriendlyName
+                        [string]$environment.Url
+                        (Get-CredentialSummaryText -Credentials $credentials)
+                        $serviceAccount
+                    )
+                    Actions = @(
+                        [pscustomobject]@{ Name = 'Remove' }
+                        [pscustomobject]@{ Name = 'MoveUp'; Disabled = ($environmentIndex -eq 0) }
+                        [pscustomobject]@{ Name = 'MoveDown'; Disabled = ($environmentIndex -eq ($selectedEnvironments.Count - 1)) }
+                    )
+                })
+        }
+        if ($environmentRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Deployment environments'
+                    StartIndex = $environmentStartIndex
+                    ItemCount  = $environmentRows.Count
+                    Columns    = @('Short name', 'Friendly name', 'Dataverse URL', 'Credential', 'Service account')
+                    Rows       = $environmentRows.ToArray()
+                })
+        }
+
+        $moreOptionsStartIndex = $menuItems.Count
         if ($selectedEnvironments.Count -gt 0) {
-            if ($EditEnvironmentScriptBlock) {
-                $menuItems += 'Edit an environment'
-            }
-            if ($selectedEnvironments.Count -gt 1) {
-                $menuItems += 'Move an environment earlier'
-                $menuItems += 'Move an environment later'
-            }
-            $menuItems += 'Remove an environment'
-            $menuItems += 'Clear list'
-            $menuItems += 'Done'
+            $menuItems.Add('Clear list')
+            $actions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
-        else {
-            $menuItems += 'Done'
-        }
+        $menuItems.Add('Done')
+        $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $menuItems.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         $selection = Select-FromMenu `
             -Title $Title `
-            -Items $menuItems `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -Items $menuItems.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PreserveExistingContent `
             -SkipPromptGuidance
         if ($null -eq $selection) {
             return @($selectedEnvironments)
         }
 
-        switch ($menuItems[$selection]) {
-            'Add an environment' {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        $selectedEnvironmentIndex = -1
+        $selectedEnvironmentAction = ''
+        if ($null -ne $rowAction) {
+            $selectedAction = $actions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Environment') {
+                throw 'A deployment environment table action did not target a configured environment.'
+            }
+            $selectedEnvironmentIndex = [int]$selectedAction.Index
+            $selectedEnvironmentAction = $rowAction.Action
+        }
+        else {
+            $selectedAction = $actions[$selection]
+            if ($selectedAction.Kind -eq 'Environment') {
+                $selectedEnvironmentIndex = [int]$selectedAction.Index
+                $environment = $selectedEnvironments[$selectedEnvironmentIndex]
+                $recordMenuItems = @()
+                if ($EditEnvironmentScriptBlock) {
+                    $recordMenuItems += 'Edit environment'
+                }
+                if ($selectedEnvironmentIndex -gt 0) { $recordMenuItems += 'Move up' }
+                if ($selectedEnvironmentIndex -lt ($selectedEnvironments.Count - 1)) { $recordMenuItems += 'Move down' }
+                $recordMenuItems += @('Remove environment', 'Done')
+                $recordSelection = Select-FromMenu `
+                    -Title "Manage environment '$($environment.ShortName)'" `
+                    -Items $recordMenuItems `
+                    -ActionItems @('Done') `
+                    -PromptGuidanceLines @('Edit its settings, change promotion order, or remove it from this list.')
+                if ($null -eq $recordSelection) { continue }
+                $selectedEnvironmentAction = switch ($recordMenuItems[$recordSelection]) {
+                    'Edit environment' { 'Edit' }
+                    'Move up' { 'MoveUp' }
+                    'Move down' { 'MoveDown' }
+                    'Remove environment' { 'Remove' }
+                    default { '' }
+                }
+            }
+        }
+
+        if ($selectedEnvironmentIndex -ge 0) {
+            switch ($selectedEnvironmentAction) {
+                'Edit' {
+                    if (-not $EditEnvironmentScriptBlock) { continue }
+                    $savedScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironments[$selectedEnvironmentIndex] -PropertyName 'ScheduledAnalysisEnabled')
+                    $updatedEnvironment = & $EditEnvironmentScriptBlock @($selectedEnvironments) $selectedEnvironments[$selectedEnvironmentIndex] $selectedEnvironmentIndex
+                    if ($null -ne $updatedEnvironment) {
+                        $selectedEnvironments[$selectedEnvironmentIndex] = Copy-DeploymentEnvironmentWithScheduledAnalysis `
+                            -Environment $updatedEnvironment `
+                            -ScheduledAnalysisEnabled $savedScheduledAnalysisEnabled
+                    }
+                }
+                'Remove' {
+                    $environmentName = [string]$selectedEnvironments[$selectedEnvironmentIndex].ShortName
+                    if (Read-YesNo -Prompt "Remove deployment environment '$environmentName'?" -DefaultNo) {
+                        $selectedEnvironments = @(
+                            for ($index = 0; $index -lt $selectedEnvironments.Count; $index++) {
+                                if ($index -ne $selectedEnvironmentIndex) { $selectedEnvironments[$index] }
+                            }
+                        )
+                    }
+                }
+                'MoveUp' {
+                    if ($selectedEnvironmentIndex -gt 0) {
+                        $movedEnvironment = $selectedEnvironments[$selectedEnvironmentIndex]
+                        $selectedEnvironments[$selectedEnvironmentIndex] = $selectedEnvironments[$selectedEnvironmentIndex - 1]
+                        $selectedEnvironments[$selectedEnvironmentIndex - 1] = $movedEnvironment
+                    }
+                }
+                'MoveDown' {
+                    if ($selectedEnvironmentIndex -lt ($selectedEnvironments.Count - 1)) {
+                        $movedEnvironment = $selectedEnvironments[$selectedEnvironmentIndex]
+                        $selectedEnvironments[$selectedEnvironmentIndex] = $selectedEnvironments[$selectedEnvironmentIndex + 1]
+                        $selectedEnvironments[$selectedEnvironmentIndex + 1] = $movedEnvironment
+                    }
+                }
+            }
+            continue
+        }
+
+        switch ($selectedAction.Kind) {
+            'Add' {
                 $newEnvironment = & $AddEnvironmentScriptBlock @($selectedEnvironments)
                 if ($null -ne $newEnvironment) {
                     $selectedEnvironments += $newEnvironment
                 }
             }
-            'Move an environment earlier' {
-                $moveIndexes = @(1..($selectedEnvironments.Count - 1))
-                $environmentMenuItems = @($moveIndexes | ForEach-Object { & $formatEnvironmentMenuLabel $selectedEnvironments[$_] })
-                $moveSelection = Select-FromMenu -Title 'Select the environment to move earlier' -Items $environmentMenuItems
-                if ($null -ne $moveSelection) {
-                    $moveIndex = $moveIndexes[$moveSelection]
-                    $movedEnvironment = $selectedEnvironments[$moveIndex]
-                    $selectedEnvironments[$moveIndex] = $selectedEnvironments[$moveIndex - 1]
-                    $selectedEnvironments[$moveIndex - 1] = $movedEnvironment
-                }
-            }
-            'Move an environment later' {
-                $moveIndexes = @(0..($selectedEnvironments.Count - 2))
-                $environmentMenuItems = @($moveIndexes | ForEach-Object { & $formatEnvironmentMenuLabel $selectedEnvironments[$_] })
-                $moveSelection = Select-FromMenu -Title 'Select the environment to move later' -Items $environmentMenuItems
-                if ($null -ne $moveSelection) {
-                    $moveIndex = $moveIndexes[$moveSelection]
-                    $movedEnvironment = $selectedEnvironments[$moveIndex]
-                    $selectedEnvironments[$moveIndex] = $selectedEnvironments[$moveIndex + 1]
-                    $selectedEnvironments[$moveIndex + 1] = $movedEnvironment
-                }
-            }
-            'Remove an environment' {
-                $environmentMenuItems = @($selectedEnvironments | ForEach-Object { & $formatEnvironmentMenuLabel $_ })
-
-                $removeSelection = Select-FromMenu -Title 'Select the environment to remove' -Items $environmentMenuItems
-                if ($null -ne $removeSelection) {
-                    $selectedEnvironments = @(
-                        for ($selectedIndex = 0; $selectedIndex -lt $selectedEnvironments.Count; $selectedIndex++) {
-                            if ($selectedIndex -ne $removeSelection) {
-                                $selectedEnvironments[$selectedIndex]
-                            }
-                        }
-                    )
-                }
-            }
-            'Clear list' {
+            'Clear' {
                 $selectedEnvironments = @()
                 Write-Host 'Environment list cleared.' -ForegroundColor Yellow
-            }
-            'Edit an environment' {
-                $environmentMenuItems = @($selectedEnvironments | ForEach-Object { & $formatEnvironmentMenuLabel $_ })
-
-                $editSelection = Select-FromMenu -Title 'Select the environment to edit' -Items $environmentMenuItems
-                if ($null -eq $editSelection) {
-                    continue
-                }
-
-                $savedScheduledAnalysisEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironments[$editSelection] -PropertyName 'ScheduledAnalysisEnabled')
-                $updatedEnvironment = & $EditEnvironmentScriptBlock @($selectedEnvironments) $selectedEnvironments[$editSelection] $editSelection
-                if ($null -ne $updatedEnvironment) {
-                    $selectedEnvironments[$editSelection] = Copy-DeploymentEnvironmentWithScheduledAnalysis `
-                        -Environment $updatedEnvironment `
-                        -ScheduledAnalysisEnabled $savedScheduledAnalysisEnabled
-                }
             }
             'Done' {
                 return @(Set-DeploymentEnvironmentScheduledAnalysis -EnvironmentConfigurations $selectedEnvironments -DocRelativePath $DocRelativePath -Ref $Ref)
@@ -532,9 +598,10 @@ function Test-BranchEnvironmentMappingDuplicate {
                 continue
             }
 
-            $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $environment.Url
+            $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Url')
+            $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $environmentUrl
             if ([string]::IsNullOrWhiteSpace($normalizedUrl)) {
-                $normalizedUrl = [string]$environment.ShortName
+                $normalizedUrl = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ShortName')
             }
 
             if ([string]::IsNullOrWhiteSpace($normalizedUrl)) {

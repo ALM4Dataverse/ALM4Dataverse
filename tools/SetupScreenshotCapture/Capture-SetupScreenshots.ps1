@@ -462,13 +462,10 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
-                [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit BUILD validation' }
             )
@@ -480,13 +477,10 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
-                [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit BUILD validation' }
             )
@@ -523,11 +517,9 @@ function Get-CaptureScene {
             ExpectedText = 'Edit DEV environment'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
             )
@@ -539,15 +531,13 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
                 [ordered]@{ waitText = 'Enable DEV environment' }
@@ -698,7 +688,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-checker-global-menu'
             Provider = 'common'
-            ExpectedText = 'Fail threshold:'
+            ExpectedText = 'Fail threshold'
             Rows = 40
             Interactions = @()
         },
@@ -708,7 +698,7 @@ function Get-CaptureScene {
             ExpectedText = 'Solution checking enabled'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Enabled:' }
@@ -721,7 +711,7 @@ function Get-CaptureScene {
             ExpectedText = 'Solution Checker geography'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Geography:' }
@@ -734,7 +724,7 @@ function Get-CaptureScene {
             ExpectedText = 'Fail when findings reach this severity'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Fail threshold:' }
@@ -747,7 +737,7 @@ function Get-CaptureScene {
             ExpectedText = 'Solution Checker rule set'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Rule set:' }
@@ -760,7 +750,7 @@ function Get-CaptureScene {
             ExpectedText = 'Excluded files (current:'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Excluded files:' }
@@ -773,7 +763,7 @@ function Get-CaptureScene {
             ExpectedText = 'Excluded file patterns'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Edit excluded file patterns'; Input = "$enter" }
             )
             WebActions = @(
@@ -788,7 +778,7 @@ function Get-CaptureScene {
             ExpectedText = 'Rule level overrides (current:'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Rule level overrides:' }
@@ -801,7 +791,7 @@ function Get-CaptureScene {
             ExpectedText = 'Rule level overrides (PowerShell'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Edit rule level overrides'; Input = "$enter" }
             )
             WebActions = @(
@@ -816,7 +806,7 @@ function Get-CaptureScene {
             ExpectedText = 'Maximum concurrent solution checks'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Max parallel:' }
@@ -826,15 +816,15 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-checker-reset'
             Provider = 'common'
-            ExpectedText = 'Fail threshold: Critical (default)'
+            ExpectedText = 'Critical (default)'
             Rows = 40
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Fail threshold:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Enabled'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Reset to shipped defaults' }
             )
-            WebWaitText = 'Fail threshold: Critical (default)'
+            WebWaitText = 'Critical (default)'
         },
         [pscustomobject]@{
             Name = 'solution-checker-solution-menu'
@@ -844,7 +834,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -869,7 +859,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-advanced-settings'
             Provider = 'common'
-            ExpectedText = 'Deploy unmanaged package:'
+            ExpectedText = 'Deploy unmanaged package'
             Rows = 40
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
@@ -889,7 +879,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = $enter }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = $enter }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -906,7 +896,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -923,7 +913,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Enter a configuration key'; Input = $enter }
             )
             WebActions = @(
@@ -942,7 +932,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -959,7 +949,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Add or edit code app paths'; Input = $enter }
             )
             WebActions = @(
@@ -978,7 +968,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -995,7 +985,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -1019,7 +1009,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -1120,7 +1110,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package:'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Add or edit code site paths'; Input = $enter }
             )
             WebActions = @(
@@ -1183,9 +1173,15 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'component-mapping-edit'
             Provider = 'common'
-            ExpectedText = 'Edit a configured mapping'
+            ExpectedText = 'Edit component'
             Rows = 44
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Available and configured components'; Input = "$arrowDown$arrowDown$arrowDown`r" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Mapping: webresources/contoso -> WebResources\Contoso | Solution: ContosoApp | Status: Mapped' }
+            )
+            WebWaitText = 'Edit component'
         },
         [pscustomobject]@{
             Name = 'component-mapping-browser'
@@ -1207,7 +1203,7 @@ function Get-CaptureScene {
             ExpectedText = 'Data scheduling settings'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown`r" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
@@ -1222,7 +1218,7 @@ function Get-CaptureScene {
             ExpectedText = 'Maximum concurrent data jobs (1 through 8)'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r" },
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Data scheduling settings'; Input = "`r" }
             )
             WebActions = @(
@@ -1235,16 +1231,23 @@ function Get-CaptureScene {
             WebWaitText = 'Maximum concurrent data jobs (1 through 8)'
         },
         [pscustomobject]@{
-            Name = 'assets-and-hooks-menu'
+            Name = 'assets-and-hooks-step'
             Provider = 'common'
             ExpectedText = 'Configure assets and hooks'
             Rows = 40
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'assets-and-hooks-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure deployment assets and hooks'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'assets-and-hooks-editor'
             Provider = 'common'
-            ExpectedText = 'Edit assets (1 configured)'
+            ExpectedText = 'Configured assets'
             Rows = 40
             Interactions = @()
         },
@@ -1272,13 +1275,13 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'sharepoint-pnp-editor'
             Provider = 'common'
-            ExpectedText = 'Default site URL variable: SHAREPOINT_SITE_URL'
+            ExpectedText = 'Default site setting'
             Rows = 36
             Interactions = @()
             WebActions = @(
                 [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
             )
-            WebWaitText = 'Default site URL variable: SHAREPOINT_SITE_URL'
+            WebWaitText = 'Default site setting'
         },
         [pscustomobject]@{
             Name = 'sharepoint-pnp-default-variable'
@@ -1307,9 +1310,11 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Template set name'
             Rows = 32
-            Interactions = @()
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit template set 'core-site'"; Input = "`r" })
             WebActions = @(
                 [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
+                [ordered]@{ waitText = "Edit template set 'core-site'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Name' }
             )
             WebWaitText = 'Template set name'
         },
@@ -1318,11 +1323,11 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = "Repository path for 'core-site'"
             Rows = 32
-            Interactions = @([pscustomobject]@{ WaitForText = 'Template set name'; Input = "`r" })
+            Interactions = @([pscustomobject]@{ WaitForText = "Edit template set 'core-site'"; Input = "$arrowDown`r" })
             WebActions = @(
                 [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
-                [ordered]@{ waitText = 'Template set name'; timeoutMs = 15000 }
-                [ordered]@{ press = 'Enter' }
+                [ordered]@{ waitText = "Edit template set 'core-site'"; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Repository path' }
             )
             WebWaitText = "Repository path for 'core-site'"
         },
@@ -1385,12 +1390,12 @@ function Get-CaptureScene {
             Interactions = @()
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
-                [ordered]@{ waitText = 'Edit a data entry'; timeoutMs = 15000 }
-                [ordered]@{ clickText = 'Edit a data entry' }
-                [ordered]@{ waitText = 'categories (contoso_category)'; timeoutMs = 15000 }
-                [ordered]@{ clickText = 'categories (contoso_category) -> data/contoso_category' }
+                [ordered]@{ waitText = 'Configure configuration data'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'categories' }
+                [ordered]@{ waitText = 'Edit entry'; timeoutMs = 15000 }
+                [ordered]@{ clickText = 'Edit entry' }
             )
-            WebWaitText = 'Table: contoso_category'
+            WebWaitText = 'Configure data entry'
         },
         [pscustomobject]@{
             Name = 'data-entry-deletion'
@@ -1446,14 +1451,14 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'data-entry-menu'
             Provider = 'common'
-            ExpectedText = 'Table: contoso_setting'
+            ExpectedText = 'Table'
             Rows = 40
             Interactions = @()
             WebViewportHeight = 1100
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
             )
-            WebWaitText = 'Table: contoso_setting'
+            WebWaitText = 'Entry fields'
         },
         [pscustomobject]@{
             Name = 'github-advanced-settings'
@@ -1537,7 +1542,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'module-configuration-editor'
             Provider = 'common'
-            ExpectedText = 'Bicep/Terraform modules'
+            ExpectedText = 'Configured modules'
             Rows = 40
             Interactions = @()
         },
@@ -1621,6 +1626,13 @@ function Get-CaptureScene {
             Name = 'branch-mapping'
             Provider = 'common'
             ExpectedText = 'develop'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'branch-environment-selection'
+            Provider = 'common'
+            ExpectedText = 'PROD - Contoso Production'
             Rows = 32
             Interactions = @()
         },
@@ -1644,11 +1656,9 @@ function Get-CaptureScene {
             ExpectedText = 'Edit DEV environment'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
             )
@@ -1660,15 +1670,13 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
                 [ordered]@{ clickText = 'main' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
                 [ordered]@{ waitText = 'Enable DEV environment' }
@@ -1730,10 +1738,7 @@ function Get-CaptureScene {
             Provider = 'azdo'
             ExpectedText = 'Contoso Test'
             Rows = 32
-            Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add an environment'; Input = "`r" },
-                [pscustomobject]@{ WaitForText = 'Dataverse environment'; Input = "`r" }
-            )
+            Interactions = @()
         },
         [pscustomobject]@{
             Name = 'azdo-deployment-short-name'
@@ -1752,41 +1757,56 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-setup-change-review'
             Provider = 'common'
-            ExpectedText = 'Review setup changes'
+            ExpectedText = 'Create variable AZURE_CLIENT_ID'
             Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'github-setup-change-action-detail'
             Provider = 'common'
-            ExpectedText = 'Action details'
+            ExpectedText = 'Target: example-org/sample-app/PROD'
             Rows = 32
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{
+                    WaitForText = 'Create variable AZURE_CLIENT_ID'
+                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                }
+            )
             WebActions = @([ordered]@{ clickText = 'Create variable AZURE_CLIENT_ID' })
             WebWaitText = 'Affected resource'
         },
         [pscustomobject]@{
             Name = 'azdo-setup-change-review'
             Provider = 'azdo'
-            ExpectedText = 'Review setup changes'
+            ExpectedText = 'Update variable DATAVERSEENVVAR_contoso_apiurl'
             Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'azdo-setup-change-action-detail'
             Provider = 'azdo'
-            ExpectedText = 'Action details'
+            ExpectedText = 'Target: Example project/Environment-PROD'
             Rows = 32
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{
+                    WaitForText = 'Update variable DATAVERSEENVVAR_contoso_apiurl'
+                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                }
+            )
             WebActions = @([ordered]@{ clickText = 'Update variable DATAVERSEENVVAR_contoso_apiurl' })
             WebWaitText = 'Affected resource'
         },
         [pscustomobject]@{
             Name = 'azdo-variable-group-seed-action-detail'
             Provider = 'azdo'
-            ExpectedText = 'Action details'
+            ExpectedText = 'Target: Example project/Environment-PROD'
             Rows = 32
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{
+                    WaitForText = 'Create variable group'
+                    Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r"
+                }
+            )
             WebActions = @([ordered]@{ clickText = 'Create variable group' })
             WebWaitText = 'Affected resource'
         },
@@ -1794,25 +1814,28 @@ function Get-CaptureScene {
             Name = 'github-setup-action-results'
             Provider = 'common'
             ExpectedText = 'Setup action results'
-            Rows = 36
+            Rows = 60
             Interactions = @()
             WebWaitText = 'Setup action results'
+            HasPromptHelp = $false
         },
         [pscustomobject]@{
             Name = 'azdo-setup-action-results'
             Provider = 'common'
             ExpectedText = 'Setup action results'
-            Rows = 36
+            Rows = 60
             Interactions = @()
             WebWaitText = 'Setup action results'
+            HasPromptHelp = $false
         },
         [pscustomobject]@{
             Name = 'setup-action-results-stopped'
             Provider = 'common'
             ExpectedText = 'Setup stopped'
-            Rows = 36
+            Rows = 44
             Interactions = @()
             WebWaitText = 'Setup action results'
+            HasPromptHelp = $false
         },
         [pscustomobject]@{
             Name = 'setup-change-side-by-side-diff'
@@ -1831,6 +1854,7 @@ function Get-CaptureScene {
         'branch-strategy'
         'branch-name'
         'branch-mapping'
+        'branch-environment-selection'
         'environment-detail-menu'
         'solutions-configuration'
         'setup-change-side-by-side-diff'
@@ -3312,11 +3336,42 @@ switch ($scene) {
             }
             'classic-power-pages-profile' { [void](Read-SetupClassicPowerPagesSiteField -Entry $entry -Field Profiles @fieldArguments) }
             'classic-power-pages-edit-site' {
-                Select-FromMenu -Title 'Edit site: ContosoPortal' -Items @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles', 'Done') `
-                    -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance | Out-Null
+                $site = [ordered]@{
+                    name = 'ContosoPortal'
+                    path = 'power-pages/contoso-portal'
+                    websiteId = '00000000-0000-0000-0000-000000000001'
+                    modelVersion = 2
+                    deploymentProfiles = @{ Test = 'test'; Prod = 'prod' }
+                }
+                $siteRow = (Get-SetupClassicPowerPagesSiteTable -Site @($site)).Rows[0]
+                $fieldLabels = @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles')
+                $fieldValues = @($siteRow.Cells[0], $siteRow.Cells[1], $site['websiteId'], $siteRow.Cells[2], $siteRow.Cells[3])
+                $fieldItems = @(
+                    for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                        "$($fieldLabels[$fieldIndex]): $($fieldValues[$fieldIndex])"
+                    }
+                ) + @('Remove site', 'Done')
+                Select-FromMenu -Title 'Edit site: ContosoPortal' -Items $fieldItems `
+                    -MenuSections @(
+                        [pscustomobject]@{
+                            Title = 'Site fields'
+                            StartIndex = 0
+                            ItemCount = $fieldLabels.Count
+                            IsAction = $false
+                            Layout = 'Form'
+                            Columns = @('Field', 'Value')
+                            Rows = @(
+                                for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                    [pscustomobject]@{ Cells = @($fieldLabels[$fieldIndex], $fieldValues[$fieldIndex]) }
+                                }
+                            )
+                        }
+                        [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldLabels.Count; ItemCount = 2; IsAction = $true }
+                    ) -PreserveExistingContent -SkipPromptGuidance | Out-Null
             }
             'classic-power-pages-remove' {
-                Select-FromMenu -Title 'Remove a classic Power Pages site' -Items @('ContosoPortal (power-pages/contoso-portal)') `
+                $site = [ordered]@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal'; modelVersion = 1 }
+                Select-FromMenu -Title "Manage site: $(Get-SetupClassicPowerPagesSiteMenuLabel -Site $site)" -Items @('Edit site', 'Remove site') `
                     -PromptGuidanceLines @('Removing a site stops exporting and deploying it. Its folder is left in the repository.') `
                     -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
             }
@@ -3470,7 +3525,7 @@ switch ($scene) {
         }
         if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
     }
-    { $_ -in @('assets-and-hooks-menu', 'assets-and-hooks-editor', 'assets-and-hooks-asset-source', 'assets-and-hooks-hook-stage') } {
+    { $_ -in @('assets-and-hooks-step', 'assets-and-hooks-menu', 'assets-and-hooks-editor', 'assets-and-hooks-asset-source', 'assets-and-hooks-hook-stage') } {
         $captureAssetRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-assets'
         New-Item -ItemType Directory -Path (Join-Path $captureAssetRoot 'scripts') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $captureAssetRoot 'scripts/postDeploy.ps1') -Value 'param($Context)'
@@ -3493,7 +3548,7 @@ switch ($scene) {
         }
         }
     }
-    'assets-and-hooks-menu' {
+    'assets-and-hooks-step' {
         $steps = @(
             [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
             [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
@@ -3544,6 +3599,15 @@ switch ($scene) {
         } else { & $action }
     }
     'assets-and-hooks-editor' {
+        $initialEditTarget = [pscustomobject]@{ Kind = 'Assets' }
+        Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $captureAssetRoot `
+            -Configuration $captureAssetConfiguration `
+            -InitialEditTarget $initialEditTarget `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'assets-and-hooks-menu' {
         Invoke-SetupDeploymentAssetAndHookEditor `
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
@@ -4862,23 +4926,46 @@ IsOptional = $true
             'Completed actions are shown alongside changes performed before Preview.'
         }
         if ($scene -eq 'setup-action-results-stopped') {
-            Show-SetupWebStopScreen `
-                -Title 'GitHub setup stopped' `
-                -Message 'Repository publication failed before setup could finish.' `
-                -ActionOutcomes $actionOutcomes `
-                -OutcomeMessage $outcomeMessage
+            if ($captureMode -eq 'Console') {
+                Write-SetupDashboard -Message 'Setup stopped' -IncludeTrailingSpacer
+                Show-SetupActionOutcomeSummary -ActionOutcomes $actionOutcomes -OutcomeMessage $outcomeMessage
+            }
+            else {
+                Show-SetupWebStopScreen `
+                    -Title 'GitHub setup stopped' `
+                    -Message 'Repository publication failed before setup could finish.' `
+                    -ActionOutcomes $actionOutcomes `
+                    -OutcomeMessage $outcomeMessage
+            }
         }
         else {
             $providerName = if ($scene -eq 'azdo-setup-action-results') { 'Azure DevOps' } else { 'GitHub Actions' }
             $completedTarget = if ($scene -eq 'azdo-setup-action-results') { 'Example project/contoso-dataverse' } else { 'example-org/sample-app' }
             $completedActionCount = if ($scene -eq 'azdo-setup-action-results') { '3' } else { '4' }
-            Show-SetupWebCompletionScreen `
-                -Heading "$providerName setup completed successfully!" `
-                -AccessLabel 'Open setup target' `
-                -AccessUrl $(if ($scene -eq 'azdo-setup-action-results') { 'https://dev.azure.com/example-org/Example%20project/_build' } else { 'https://github.com/example-org/sample-app/actions' }) `
-                -SummaryValues ([ordered]@{ Target = $completedTarget; Actions = $completedActionCount }) `
-                -ActionOutcomes $actionOutcomes `
-                -OutcomeMessage $outcomeMessage
+            $accessUrl = if ($scene -eq 'azdo-setup-action-results') {
+                'https://dev.azure.com/example-org/Example%20project/_build'
+            }
+            else {
+                'https://github.com/example-org/sample-app/actions'
+            }
+            if ($captureMode -eq 'Console') {
+                Show-SetupCompletionScreen `
+                    -Heading "$providerName setup completed successfully!" `
+                    -AccessLabel 'Open setup target' `
+                    -AccessUrl $accessUrl `
+                    -SummaryValues ([ordered]@{ Target = $completedTarget; Actions = $completedActionCount }) `
+                    -ActionOutcomes $actionOutcomes `
+                    -OutcomeMessage $outcomeMessage
+            }
+            else {
+                Show-SetupWebCompletionScreen `
+                    -Heading "$providerName setup completed successfully!" `
+                    -AccessLabel 'Open setup target' `
+                    -AccessUrl $accessUrl `
+                    -SummaryValues ([ordered]@{ Target = $completedTarget; Actions = $completedActionCount }) `
+                    -ActionOutcomes $actionOutcomes `
+                    -OutcomeMessage $outcomeMessage
+            }
         }
     }
     'setup-change-side-by-side-diff' {
@@ -4931,7 +5018,23 @@ IsOptional = $true
         Select-BranchEnvironmentMapping `
             -EnvironmentConfigurations @($developmentEnvironment, $testEnvironment, $uatEnvironment, $productionEnvironment) `
             -InitialBranchMappings @($mainBranch, $developBranch) `
+            -EditDevEnvironmentScriptBlock $devEnvironmentEditor `
+            -EditDeploymentEnvironmentsScriptBlock $deploymentEnvironmentEditor `
             -Ref $script:ALM4DataverseRef
+    }
+    'branch-environment-selection' {
+        Select-MultipleFromMenu `
+            -Title "Assign deployment environments to 'develop'" `
+            -Items @(
+                'TEST - Contoso Test'
+                'UAT - Contoso UAT'
+                'PROD - Contoso Production'
+            ) `
+            -SelectedItems @('UAT - Contoso UAT') `
+            -PromptGuidanceLines @(
+                'Choose which configured environments should run in the develop deployment workflow.',
+                'Each deployment environment can be assigned to only one branch.'
+            )
     }
     'dataverse-runtime-values-menu' {
         $runtimeValueRequirements = @(
@@ -5258,7 +5361,7 @@ IsOptional = $true
         Get-DataverseEnvironmentsSelection `
             -ExcludedUrl $developmentEnvironment.Url `
             -ProjectName 'Example project' `
-            -InitialEnvironments @() `
+            -InitialEnvironments @($testEnvironment, $productionEnvironment) `
             -TenantId 'example.invalid' `
             -UseAlm4DataverseExtension $false
     }
@@ -6227,7 +6330,6 @@ function Save-CaptureSceneFrame {
         [Parameter(Mandatory)][string]$OutputPath
     )
 
-    Wait-ForTerminalText -Terminal $Capture.Terminal -ExpectedText 'ALM4Dataverse' | Out-Null
     if (-not ($Scene.PSObject.Properties['HasPromptHelp'] -and -not $Scene.HasPromptHelp)) {
         Wait-ForTerminalText -Terminal $Capture.Terminal -ExpectedText 'F1 for help' | Out-Null
     }

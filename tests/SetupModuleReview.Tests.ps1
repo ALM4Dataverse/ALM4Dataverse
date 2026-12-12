@@ -216,10 +216,9 @@ Describe 'Module editor cancellation' {
 
     It 'adds and edits a module through the full list editor' {
         $configuration = Get-SetupModuleConfiguration -Config @{ modules = @() }
-        $script:selections = @(0, 1, 2)
+        $script:selections = @(0, 1, 0, 3, 2)
         $script:readCount = 0
         Mock Write-Section {}
-        Mock Show-SetupModuleTable {}
         Mock Select-FromMenu {
             $next = $script:selections[0]
             $script:selections = @($script:selections | Select-Object -Skip 1)
@@ -234,11 +233,32 @@ Describe 'Module editor cancellation' {
         $configuration.Modules[0].path | Should -Be 'infra/2.bicep'
     }
 
+    It 'removes a module directly from its table row' {
+        $configuration = Get-SetupModuleConfiguration -Config @{
+            modules = @(@{ type = 'bicep'; path = 'infra/main.bicep'; scope = @{ type = 'tenant'; location = 'west' } })
+        }
+        $script:selections = @(
+            [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
+            1
+        )
+        Mock Write-Section {}
+        Mock Select-FromMenu {
+            $next = $script:selections[0]
+            $script:selections = @($script:selections | Select-Object -Skip 1)
+            return $next
+        }
+        Mock Read-YesNo { $true }
+
+        Invoke-SetupModuleEditor -Configuration $configuration | Should -BeTrue
+
+        $configuration.Modules | Should -BeNullOrEmpty
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+    }
+
     It 'does not commit list edits when the list editor is cancelled' {
         $configuration = Get-SetupModuleConfiguration -Config @{ modules = 'bad' }
         $script:menuCalls = 0
         Mock Write-Section {}
-        Mock Show-SetupModuleTable {}
         Mock Select-FromMenu {
             $script:menuCalls++
             if ($script:menuCalls -eq 1) { return 0 }
@@ -255,10 +275,15 @@ Describe 'Module editor cancellation' {
         $configuration = Get-SetupModuleConfiguration -Config @{
             modules = @(@{ type = 'bicep'; path = 'infra/main.bicep' })
         }
-        Mock Select-FromMenu { 2 }
+        $script:selections = @(1, 2, 1)
+        Mock Select-FromMenu {
+            $next = $script:selections[0]
+            $script:selections = @($script:selections | Select-Object -Skip 1)
+            return $next
+        }
         Mock Read-YesNo { $true }
 
-        Invoke-SetupModuleEditor -Configuration $configuration -InitialEditTarget @{ Kind = 'ModuleEntry'; Index = 0 } | Should -BeTrue
+        Invoke-SetupModuleEditor -Configuration $configuration | Should -BeTrue
         $configuration.Modules.Count | Should -Be 0
     }
 

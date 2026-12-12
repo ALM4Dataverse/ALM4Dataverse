@@ -786,31 +786,6 @@ function Show-SetupRuntimeDependencyTable {
     [Spectre.Console.AnsiConsole]::Write($table)
 }
 
-function Select-SetupRuntimeDependencyMapEntry {
-    # Shared chooser for removing one module or package override.
-    [CmdletBinding()]
-    [OutputType([string])]
-    param(
-        [Parameter(Mandatory)][ValidateSet('ScriptDependencies', 'NuGetDependencies')][string]$Item,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Entries,
-        [Parameter()][string]$HelpDocRelativePath,
-        [Parameter()][string]$HelpRef
-    )
-
-    $names = @($Entries.Keys | ForEach-Object { [string]$_ })
-    if ($names.Count -eq 0) { return $null }
-    $title = if ($Item -eq 'ScriptDependencies') { 'Remove a module override' } else { 'Remove a NuGet package override' }
-    $selection = Select-FromMenu `
-        -Title $title `
-        -Items $names `
-        -PromptGuidanceLines @('Removing an override restores the shared default for that entry.') `
-        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-        -PromptGuidanceRef $HelpRef `
-        -PreserveExistingContent
-    if ($null -eq $selection) { return $null }
-    return $names[$selection]
-}
-
 function Invoke-SetupRuntimeDependencyEditor {
     <#
     .SYNOPSIS
@@ -972,35 +947,103 @@ function Invoke-SetupRuntimeDependencyEditor {
                     -GuidanceLines $guidanceLines `
                     -GuidanceDocRelativePath $HelpDocRelativePath `
                     -GuidanceRef $HelpRef
-                Show-SetupRuntimeDependencyTable -Configuration $Configuration -Defaults $Defaults
                 $items = [System.Collections.Generic.List[string]]::new()
-                $actions = [System.Collections.Generic.List[string]]::new()
-                $items.Add('Add or update a module'); $actions.Add('Add')
-                if (@($Configuration.ScriptDependencies.Keys).Count -gt 0) {
-                    $items.Add('Remove a module override'); $actions.Add('Remove')
-                    $items.Add('Reset module overrides to shared defaults'); $actions.Add('Reset')
+                $actions = [System.Collections.Generic.List[object]]::new()
+                $menuSections = [System.Collections.Generic.List[object]]::new()
+                $moduleRows = [System.Collections.Generic.List[object]]::new()
+                $items.Add('Add or update a module'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+                $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+                $moduleStartIndex = $items.Count
+                foreach ($moduleName in @($Configuration.ScriptDependencies.Keys | ForEach-Object { [string]$_ })) {
+                    $overrideVersion = [string]$Configuration.ScriptDependencies[$moduleName]
+                    $sharedVersion = if ($defaultsAvailable) {
+                        Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.ScriptDependencies -Name $moduleName
+                    }
+                    else { $null }
+                    $sharedText = if ($null -eq $sharedVersion) { 'None' } else { Get-SetupRuntimeDependencyDisplayValue -Value $sharedVersion }
+                    $items.Add("$moduleName = $overrideVersion")
+                    $actions.Add([pscustomobject]@{ Kind = 'Entry'; Name = $moduleName })
+                    $moduleRows.Add([pscustomobject]@{
+                            Cells   = @($moduleName, (Get-SetupRuntimeDependencyDisplayValue -Value $overrideVersion), $sharedText)
+                            Actions = @([pscustomobject]@{ Name = 'Remove' })
+                        })
                 }
-                $items.Add('Back to advanced settings'); $actions.Add('Back')
+                if ($moduleRows.Count -gt 0) {
+                    $menuSections.Add([pscustomobject]@{
+                            Title      = 'Configured module overrides'
+                            StartIndex = $moduleStartIndex
+                            ItemCount  = $moduleRows.Count
+                            Columns    = @('Module', 'Override', 'Shared default')
+                            Rows       = $moduleRows.ToArray()
+                        })
+                }
+                $moreOptionsStartIndex = $items.Count
+                if ($moduleRows.Count -gt 0) {
+                    $items.Add('Reset module overrides to shared defaults'); $actions.Add([pscustomobject]@{ Kind = 'Reset' })
+                }
+                $items.Add('Back to advanced settings'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+                $menuSections.Add([pscustomobject]@{
+                        Title      = 'More options'
+                        StartIndex = $moreOptionsStartIndex
+                        ItemCount  = $items.Count - $moreOptionsStartIndex
+                        IsAction   = $true
+                    })
 
                 $selection = Select-FromMenu `
                     -Title 'PowerShell module dependencies' `
                     -Items $items.ToArray() `
-                    -ActionItems @('Back to advanced settings') `
+                    -MenuSections $menuSections.ToArray() `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef `
                     -PreserveExistingContent `
                     -SkipPromptGuidance
                 if ($null -eq $selection) { return $Configuration }
 
-                switch ($actions[$selection]) {
-                    'Add' {
-                        $moduleName = Read-TextWithDefault `
-                            -Prompt 'Module name' `
-                            -PromptGuidanceLines @('Enter the PowerShell Gallery module name, for example PnP.PowerShell.', 'Shared defaults are listed in the table above; entries with the same name override their version.') `
-                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                            -PromptGuidanceRef $HelpRef
-                        if ($null -eq $moduleName) { continue }
-                        $moduleName = ([string]$moduleName).Trim()
+                $rowAction = Get-SetupMenuRowAction -Selection $selection
+                $entryName = ''
+                if ($null -ne $rowAction) {
+                    $selectedAction = $actions[$rowAction.Index]
+                    if ($selectedAction.Kind -ne 'Entry' -or $rowAction.Action -ne 'Remove') {
+                        throw 'A PowerShell module table action did not target a configured override.'
+                    }
+                    $entryName = [string]$selectedAction.Name
+                    $selectedAction = [pscustomobject]@{ Kind = 'Remove' }
+                }
+                else {
+                    $selectedAction = $actions[$selection]
+                    if ($selectedAction.Kind -eq 'Entry') {
+                        $entryName = [string]$selectedAction.Name
+                        $entryMenuItems = @('Edit version', 'Remove module override', 'Done')
+                        $entryMenuSelection = Select-FromMenu `
+                            -Title "Manage module override '$entryName'" `
+                            -Items $entryMenuItems `
+                            -ActionItems @('Done') `
+                            -PromptGuidanceLines @('Change the configured version or remove the override to restore the shared default.')
+                        if ($null -eq $entryMenuSelection) { continue }
+                        $selectedAction = [pscustomobject]@{
+                            Kind = switch ($entryMenuItems[$entryMenuSelection]) {
+                                'Edit version' { 'Edit' }
+                                'Remove module override' { 'Remove' }
+                                default { 'Done' }
+                            }
+                        }
+                    }
+                }
+
+                switch ($selectedAction.Kind) {
+                    { $_ -in @('Add', 'Edit') } {
+                        if ($selectedAction.Kind -eq 'Add') {
+                            $moduleName = Read-TextWithDefault `
+                                -Prompt 'Module name' `
+                                -PromptGuidanceLines @('Enter the PowerShell Gallery module name, for example PnP.PowerShell.', 'Entries with the same name override their shared version.') `
+                                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                                -PromptGuidanceRef $HelpRef
+                            if ($null -eq $moduleName) { continue }
+                            $moduleName = ([string]$moduleName).Trim()
+                        }
+                        else {
+                            $moduleName = $entryName
+                        }
                         if ([string]::IsNullOrWhiteSpace($moduleName)) {
                             Write-Host 'A module name is required.' -ForegroundColor Yellow
                             continue
@@ -1047,9 +1090,9 @@ function Invoke-SetupRuntimeDependencyEditor {
                         $Configuration.ScriptDependenciesShapeError = ''
                     }
                     'Remove' {
-                        $entryName = Select-SetupRuntimeDependencyMapEntry -Item ScriptDependencies -Entries $Configuration.ScriptDependencies -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                        if ($null -eq $entryName) { continue }
-                        $Configuration.ScriptDependencies.Remove($entryName)
+                        if (Read-YesNo -Prompt "Remove the version override for module '$entryName'?" -DefaultNo) {
+                            $Configuration.ScriptDependencies.Remove($entryName)
+                        }
                     }
                     'Reset' {
                         if (Read-YesNo -Prompt 'Remove every module override and use the shared defaults?' -DefaultNo) {
@@ -1068,35 +1111,103 @@ function Invoke-SetupRuntimeDependencyEditor {
                     -GuidanceLines $guidanceLines `
                     -GuidanceDocRelativePath $HelpDocRelativePath `
                     -GuidanceRef $HelpRef
-                Show-SetupRuntimeDependencyTable -Configuration $Configuration -Defaults $Defaults
                 $items = [System.Collections.Generic.List[string]]::new()
-                $actions = [System.Collections.Generic.List[string]]::new()
-                $items.Add('Add or update a package'); $actions.Add('Add')
-                if (@($Configuration.NuGetDependencies.Keys).Count -gt 0) {
-                    $items.Add('Remove a package override'); $actions.Add('Remove')
-                    $items.Add('Reset NuGet overrides to shared defaults'); $actions.Add('Reset')
+                $actions = [System.Collections.Generic.List[object]]::new()
+                $menuSections = [System.Collections.Generic.List[object]]::new()
+                $packageRows = [System.Collections.Generic.List[object]]::new()
+                $items.Add('Add or update a package'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+                $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+                $packageStartIndex = $items.Count
+                foreach ($packageId in @($Configuration.NuGetDependencies.Keys | ForEach-Object { [string]$_ })) {
+                    $overrideVersion = [string]$Configuration.NuGetDependencies[$packageId]
+                    $sharedVersion = if ($defaultsAvailable) {
+                        Get-SetupRuntimeDependencyDefaultValue -Map $Defaults.NuGetDependencies -Name $packageId
+                    }
+                    else { $null }
+                    $sharedText = if ($null -eq $sharedVersion) { 'None' } else { Get-SetupRuntimeDependencyDisplayValue -Value $sharedVersion }
+                    $items.Add("$packageId = $overrideVersion")
+                    $actions.Add([pscustomobject]@{ Kind = 'Entry'; Name = $packageId })
+                    $packageRows.Add([pscustomobject]@{
+                            Cells   = @($packageId, (Get-SetupRuntimeDependencyDisplayValue -Value $overrideVersion), $sharedText)
+                            Actions = @([pscustomobject]@{ Name = 'Remove' })
+                        })
                 }
-                $items.Add('Back to advanced settings'); $actions.Add('Back')
+                if ($packageRows.Count -gt 0) {
+                    $menuSections.Add([pscustomobject]@{
+                            Title      = 'Configured NuGet overrides'
+                            StartIndex = $packageStartIndex
+                            ItemCount  = $packageRows.Count
+                            Columns    = @('Package', 'Override', 'Shared default')
+                            Rows       = $packageRows.ToArray()
+                        })
+                }
+                $moreOptionsStartIndex = $items.Count
+                if ($packageRows.Count -gt 0) {
+                    $items.Add('Reset NuGet overrides to shared defaults'); $actions.Add([pscustomobject]@{ Kind = 'Reset' })
+                }
+                $items.Add('Back to advanced settings'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+                $menuSections.Add([pscustomobject]@{
+                        Title      = 'More options'
+                        StartIndex = $moreOptionsStartIndex
+                        ItemCount  = $items.Count - $moreOptionsStartIndex
+                        IsAction   = $true
+                    })
 
                 $selection = Select-FromMenu `
                     -Title 'NuGet dependencies' `
                     -Items $items.ToArray() `
-                    -ActionItems @('Back to advanced settings') `
+                    -MenuSections $menuSections.ToArray() `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef `
                     -PreserveExistingContent `
                     -SkipPromptGuidance
                 if ($null -eq $selection) { return $Configuration }
 
-                switch ($actions[$selection]) {
-                    'Add' {
-                        $packageId = Read-TextWithDefault `
-                            -Prompt 'NuGet package identifier' `
-                            -PromptGuidanceLines @('Enter the package identifier from nuget.org, for example DotLiquid.', 'The package must contain an assembly named after the identifier.') `
-                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
-                            -PromptGuidanceRef $HelpRef
-                        if ($null -eq $packageId) { continue }
-                        $packageId = ([string]$packageId).Trim()
+                $rowAction = Get-SetupMenuRowAction -Selection $selection
+                $entryName = ''
+                if ($null -ne $rowAction) {
+                    $selectedAction = $actions[$rowAction.Index]
+                    if ($selectedAction.Kind -ne 'Entry' -or $rowAction.Action -ne 'Remove') {
+                        throw 'A NuGet package table action did not target a configured override.'
+                    }
+                    $entryName = [string]$selectedAction.Name
+                    $selectedAction = [pscustomobject]@{ Kind = 'Remove' }
+                }
+                else {
+                    $selectedAction = $actions[$selection]
+                    if ($selectedAction.Kind -eq 'Entry') {
+                        $entryName = [string]$selectedAction.Name
+                        $entryMenuItems = @('Edit version', 'Remove package override', 'Done')
+                        $entryMenuSelection = Select-FromMenu `
+                            -Title "Manage package override '$entryName'" `
+                            -Items $entryMenuItems `
+                            -ActionItems @('Done') `
+                            -PromptGuidanceLines @('Change the configured version or remove the override to restore the shared default.')
+                        if ($null -eq $entryMenuSelection) { continue }
+                        $selectedAction = [pscustomobject]@{
+                            Kind = switch ($entryMenuItems[$entryMenuSelection]) {
+                                'Edit version' { 'Edit' }
+                                'Remove package override' { 'Remove' }
+                                default { 'Done' }
+                            }
+                        }
+                    }
+                }
+
+                switch ($selectedAction.Kind) {
+                    { $_ -in @('Add', 'Edit') } {
+                        if ($selectedAction.Kind -eq 'Add') {
+                            $packageId = Read-TextWithDefault `
+                                -Prompt 'NuGet package identifier' `
+                                -PromptGuidanceLines @('Enter the package identifier from nuget.org, for example DotLiquid.', 'The package must contain an assembly named after the identifier.') `
+                                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                                -PromptGuidanceRef $HelpRef
+                            if ($null -eq $packageId) { continue }
+                            $packageId = ([string]$packageId).Trim()
+                        }
+                        else {
+                            $packageId = $entryName
+                        }
                         if ([string]::IsNullOrWhiteSpace($packageId)) {
                             Write-Host 'A NuGet package identifier is required.' -ForegroundColor Yellow
                             continue
@@ -1139,9 +1250,9 @@ function Invoke-SetupRuntimeDependencyEditor {
                         $Configuration.NuGetDependenciesShapeError = ''
                     }
                     'Remove' {
-                        $entryName = Select-SetupRuntimeDependencyMapEntry -Item NuGetDependencies -Entries $Configuration.NuGetDependencies -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
-                        if ($null -eq $entryName) { continue }
-                        $Configuration.NuGetDependencies.Remove($entryName)
+                        if (Read-YesNo -Prompt "Remove the version override for package '$entryName'?" -DefaultNo) {
+                            $Configuration.NuGetDependencies.Remove($entryName)
+                        }
                     }
                     'Reset' {
                         if (Read-YesNo -Prompt 'Remove every NuGet override and use the shared defaults?' -DefaultNo) {

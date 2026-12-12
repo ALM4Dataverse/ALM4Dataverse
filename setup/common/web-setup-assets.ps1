@@ -853,6 +853,63 @@ h3 {
   cursor: not-allowed;
 }
 
+.menu-action-section {
+  margin-top: 8px;
+}
+
+.menu-action-buttons {
+  margin-top: 8px;
+  padding-top: 12px;
+}
+
+.menu-action {
+  min-width: 112px;
+}
+
+.menu-action-hint {
+  display: block;
+  margin-left: 8px;
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.multi-choice-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.multi-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-1);
+  cursor: pointer;
+}
+
+.multi-choice:focus-within {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: 1px;
+}
+
+.multi-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--brand-background-1);
+}
+
+.multi-choice:has(input:checked) {
+  border-color: var(--brand-stroke-1);
+  background: var(--brand-background-2);
+}
+
 .choice-separator {
   display: flex;
   align-items: center;
@@ -868,6 +925,234 @@ h3 {
   flex: 1;
   height: 1px;
   background: var(--neutral-stroke-2);
+}
+
+.menu-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+}
+
+.menu-form-fields {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.menu-tree,
+.menu-tree-children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.menu-tree {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.menu-tree-children {
+  display: grid;
+  gap: 2px;
+  margin: 4px 0 4px 22px;
+  padding: 2px 0 2px 13px;
+  border-left: 1px solid var(--neutral-stroke-2);
+}
+
+.menu-tree-node {
+  min-width: 0;
+}
+
+.menu-tree-entry.choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.menu-tree-entry .subitem-text {
+  flex: 1;
+}
+
+.menu-tree-row-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.menu-form-field {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.35fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-medium);
+  background: var(--neutral-background-1);
+}
+
+.menu-form-field:hover {
+  background: var(--neutral-background-2);
+  border-color: var(--neutral-stroke-1);
+}
+
+.menu-form-field:focus-visible {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: 1px;
+}
+
+.menu-form-label {
+  color: var(--neutral-foreground-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.menu-form-value {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-small);
+  background: var(--neutral-background-2);
+  color: var(--neutral-foreground-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.menu-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  background: var(--neutral-background-1);
+}
+
+.menu-table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--neutral-stroke-2);
+  color: var(--neutral-foreground-3);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.menu-table .menu-table-actions-heading {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.menu-table .menu-table-actions-cell {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.menu-table-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.menu-table-row-action {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--neutral-stroke-2);
+  border-radius: var(--radius-small);
+  background: var(--neutral-background-1);
+  color: var(--neutral-foreground-2);
+  cursor: pointer;
+}
+
+.menu-table-row-action:hover:not(:disabled) {
+  background: var(--neutral-background-2);
+  border-color: var(--neutral-stroke-1);
+  color: var(--neutral-foreground-1);
+}
+
+.menu-table-row-action:focus-visible {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: 1px;
+}
+
+.menu-table-row-action-primary {
+  border-color: var(--brand-stroke-1);
+  color: var(--brand-foreground-1);
+}
+
+.menu-table-row-action-destructive {
+  color: var(--danger-foreground);
+}
+
+.menu-table-row-action:disabled {
+  color: var(--neutral-foreground-disabled);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.menu-table-row-action svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.menu-table tr.choice {
+  display: table-row;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--neutral-foreground-1);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--curve-easy-ease);
+}
+
+.menu-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--neutral-stroke-2);
+  font-size: 13px;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.menu-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.menu-table tr.choice:hover td,
+.menu-table tr.choice:focus-visible td {
+  background: var(--neutral-background-2);
+}
+
+.menu-table tr.choice:focus-visible {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: -2px;
+}
+
+.menu-table tr.choice.is-selected td {
+  background: var(--brand-background-2);
+}
+
+.menu-table tr.choice.is-action td {
+  background: var(--neutral-background-2);
+}
+
+.menu-table tr.choice.is-dimmed {
+  color: var(--neutral-foreground-disabled);
+  cursor: not-allowed;
+}
+
+.menu-table .choice-marker {
+  display: inline-block;
+  vertical-align: middle;
 }
 
 /* Fluent Card step board */
@@ -4346,6 +4631,9 @@ $script:SetupWebUiJavaScript = @'
       case 'yesno':
         html += renderYesNo(prompt);
         break;
+      case 'multiselect':
+        html += renderMultiSelect(prompt);
+        break;
       case 'text':
       case 'secret':
         html += renderTextPrompt(prompt);
@@ -4420,9 +4708,6 @@ $script:SetupWebUiJavaScript = @'
     function choiceHtml(entry) {
       var item = entry.item;
       var classes = 'choice';
-      if (item.action) {
-        classes += ' is-action';
-      }
       if (item.dimmed) {
         classes += ' is-dimmed';
       }
@@ -4433,19 +4718,261 @@ $script:SetupWebUiJavaScript = @'
         '</span></button>';
     }
 
-    var body = '';
-    if (actionFirst && actions.length) {
-      body += actions.map(choiceHtml).join('');
-      if (normal.length) {
-        body += '<div class="choice-separator">' + escapeHtml(prompt.actionSectionTitle || 'Setup steps') + '</div>';
+    function actionHtml(entry) {
+      var item = entry.item;
+      var role = item.actionRole || 'secondary';
+      var variant = role === 'primary' ? 'primary' :
+        role === 'destructive' ? 'danger' :
+        role === 'navigation' ? 'ghost' : 'secondary';
+      var classes = 'btn menu-action btn-' + variant;
+      if (item.dimmed) {
+        classes += ' is-dimmed';
       }
+      return '<button class="' + classes + '" type="button" data-choice="' + entry.index + '">' +
+        escapeHtml(item.label) +
+        (item.hint ? '<span class="menu-action-hint">' + escapeHtml(item.hint) + '</span>' : '') +
+        '</button>';
     }
-    body += normal.map(choiceHtml).join('');
-    if (!actionFirst && actions.length) {
-      if (normal.length) {
-        body += '<div class="choice-separator">' + escapeHtml(prompt.actionSectionTitle || 'Actions') + '</div>';
+
+    function actionGroupHtml(entries, title) {
+      if (!entries.length) {
+        return '';
       }
-      body += actions.map(choiceHtml).join('');
+      var heading = title && title !== '---'
+        ? '<div class="choice-separator">' + escapeHtml(title) + '</div>'
+        : '';
+      return '<div class="menu-action-section">' + heading +
+        '<div class="prompt-actions menu-action-buttons">' + entries.map(actionHtml).join('') + '</div></div>';
+    }
+
+    function tableActionIcon(action) {
+      if (action === 'Edit') {
+        return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.8 3.2 12.8 6.2M3 13l2.8-.6 7.3-7.3a1.4 1.4 0 0 0-2-2l-7.3 7.3L3 13Z"></path></svg>';
+      }
+      if (action === 'Remove') {
+        return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 6.5l.5 6h5l.5-6M7 7v4M9 7v4"></path></svg>';
+      }
+      if (action === 'MoveUp') {
+        return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 9 4-4 4 4"></path></svg>';
+      }
+      return '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 7 4 4 4-4"></path></svg>';
+    }
+
+    function tableActionButton(action, item, index) {
+      var isEdit = action === 'Edit';
+      if (isEdit && item.editable === false) {
+        return '';
+      }
+      var labels = {
+        Edit: 'Edit ' + item.label,
+        Remove: 'Remove ' + item.label,
+        MoveUp: 'Move ' + item.label + ' up',
+        MoveDown: 'Move ' + item.label + ' down'
+      };
+      var classes = 'menu-table-row-action' + (isEdit ? ' menu-table-row-action-primary' : '') +
+        (action === 'Remove' ? ' menu-table-row-action-destructive' : '');
+      var disabled = '';
+      var dataAction = '';
+      if (isEdit) {
+        dataAction = ' data-choice="' + index + '"';
+      } else {
+        dataAction = ' data-choice="' + index + '" data-row-action="' + action + '"';
+        var rowActions = asArray(item.rowActions);
+        var descriptor = rowActions.filter(function (candidate) { return candidate.name === action; })[0];
+        if (descriptor && descriptor.disabled) {
+          disabled = ' disabled';
+        }
+      }
+      return '<button class="' + classes + '" type="button" title="' + escapeAttribute(labels[action]) +
+        '" aria-label="' + escapeAttribute(labels[action]) + '"' + dataAction + disabled + '>' +
+        tableActionIcon(action) + '</button>';
+    }
+
+    function tableHtml(section) {
+      var startIndex = Number(section.startIndex) || 0;
+      var itemCount = Number(section.itemCount) || 0;
+      var columns = asArray(section.columns);
+      var html = '<div class="choice-separator">' + escapeHtml(section.title || 'Configured items') + '</div>' +
+        '<div class="menu-table-wrap"><table class="menu-table"><thead><tr>';
+      columns.forEach(function (column) {
+        html += '<th scope="col">' + escapeHtml(column) + '</th>';
+      });
+      html += '<th class="menu-table-actions-heading" scope="col">Actions</th>';
+      html += '</tr></thead><tbody>';
+      for (var tableIndex = startIndex; tableIndex < startIndex + itemCount; tableIndex++) {
+        var item = items[tableIndex];
+        if (!item) {
+          continue;
+        }
+        var classes = 'choice table-choice';
+        if (item.dimmed) {
+          classes += ' is-dimmed';
+        }
+        var rowLabel = item.editable === false ? item.label : 'Edit ' + item.label;
+        html += '<tr class="' + classes + '" tabindex="0" data-choice="' + tableIndex +
+          '" aria-label="' + escapeAttribute(rowLabel) + '">';
+        var cells = asArray(item.cells);
+        columns.forEach(function (_column, cellIndex) {
+          var cell = cells[cellIndex] === undefined ? '' : cells[cellIndex];
+          html += '<td>' + escapeHtml(cell) +
+            (cellIndex === 0 && item.hint ? '<span class="choice-hint">' + escapeHtml(item.hint) + '</span>' : '') +
+            '</td>';
+        });
+        html += '<td class="menu-table-actions-cell"><div class="menu-table-row-actions">' +
+          tableActionButton('Edit', item, tableIndex);
+        asArray(item.rowActions).forEach(function (action) {
+          html += tableActionButton(action.name, item, tableIndex);
+        });
+        html += '</div></td>';
+        html += '</tr>';
+      }
+      html += '</tbody></table></div>';
+      return html;
+    }
+
+    function formHtml(section) {
+      var startIndex = Number(section.startIndex) || 0;
+      var itemCount = Number(section.itemCount) || 0;
+      var html = '<div class="choice-separator">' + escapeHtml(section.title || 'Settings') + '</div>' +
+        '<div class="menu-form-fields">';
+      for (var formIndex = startIndex; formIndex < startIndex + itemCount; formIndex++) {
+        var item = items[formIndex];
+        if (!item) {
+          continue;
+        }
+        var cells = asArray(item.cells);
+        var field = cells[0] === undefined ? '' : cells[0];
+        var value = cells[1] === undefined ? '' : cells[1];
+        var classes = 'choice table-choice menu-form-field';
+        if (item.dimmed) {
+          classes += ' is-dimmed';
+        }
+        var rowLabel = item.editable === false ? item.label : 'Edit ' + field;
+        html += '<div class="' + classes + '" tabindex="0" data-choice="' + formIndex +
+          '" aria-label="' + escapeAttribute(rowLabel) + '">' +
+          '<span class="menu-form-label">' + escapeHtml(field) + '</span>' +
+          '<input class="menu-form-value" type="text" readonly tabindex="-1" value="' +
+          escapeAttribute(value) + '" aria-label="' + escapeAttribute(field + ': ' + value) + '">' +
+          '<div class="menu-table-row-actions">' + tableActionButton('Edit', item, formIndex) + '</div>' +
+          '</div>';
+      }
+      html += '</div>';
+      return html;
+    }
+
+    function treeNodeHtml(node) {
+      var item = node.item;
+      var index = item.choiceIndex;
+      var parts = subItemParts(item.label);
+      var hasChildren = node.children.length > 0;
+      var typeIcon = item.icon || 'branch';
+      var iconClassName = 'subitem-branch-icon' + (typeIcon === 'warning' ? ' is-warning' : '');
+      var lead = parts.kindClass
+        ? '<span class="subitem-kind ' + parts.kindClass + '" aria-label="' + escapeAttribute(parts.kindLabel) + '">' + escapeHtml(parts.kind) + '</span>'
+        : '<span class="' + iconClassName + '" aria-hidden="true">' + icon(typeIcon) + '</span>';
+      var count = hasChildren
+        ? '<span class="subitem-count">' + node.children.length + (node.children.length === 1 ? ' target' : ' targets') + '</span>'
+        : '';
+      var classes = 'choice table-choice menu-tree-entry';
+      if (item.dimmed) {
+        classes += ' is-dimmed';
+      }
+      var rowLabel = item.editable === false ? item.label : 'Edit ' + item.label;
+      var actions = tableActionButton('Edit', item, index) + asArray(item.rowActions).map(function (action) {
+        return tableActionButton(action.name, item, index);
+      }).join('');
+      return '<li class="menu-tree-node' + (hasChildren ? ' has-children' : '') + '">' +
+        '<div class="' + classes + '" tabindex="0" data-choice="' + index + '" role="option" aria-label="' + escapeAttribute(rowLabel) + '">' +
+        lead + '<span class="subitem-text"><span class="subitem-primary">' + escapeHtml(parts.primary) + '</span>' +
+        (parts.detail ? '<span class="subitem-detail">' + escapeHtml(parts.detail) + '</span>' : '') + '</span>' +
+        count + '<div class="menu-tree-row-actions">' + actions + '</div></div>' +
+        (hasChildren ? '<ul class="menu-tree-children">' + node.children.map(treeNodeHtml).join('') + '</ul>' : '') +
+        '</li>';
+    }
+
+    function treeHtml(section) {
+      var startIndex = Number(section.startIndex) || 0;
+      var itemCount = Number(section.itemCount) || 0;
+      var treeItems = [];
+      for (var treeIndex = startIndex; treeIndex < startIndex + itemCount; treeIndex++) {
+        var item = items[treeIndex];
+        if (item) {
+          treeItems.push({
+            label: item.label,
+            depth: item.depth,
+            icon: item.icon,
+            choiceIndex: treeIndex,
+            editable: item.editable,
+            rowActions: item.rowActions,
+            dimmed: item.dimmed
+          });
+        }
+      }
+      var nodes = buildSubItemTree(treeItems);
+      return '<div class="choice-separator">' + escapeHtml(section.title || 'Options') + '</div>' +
+        '<ul class="menu-tree">' + nodes.map(treeNodeHtml).join('') + '</ul>';
+    }
+
+    var body = '';
+    var sections = asArray(prompt.sections);
+    if (sections.length > 1) {
+      sections.forEach(function (section) {
+        var startIndex = Number(section.startIndex) || 0;
+        var itemCount = Number(section.itemCount) || 0;
+        var entries = [];
+        for (var sectionIndex = startIndex; sectionIndex < startIndex + itemCount; sectionIndex++) {
+          if (items[sectionIndex]) {
+            entries.push({ item: items[sectionIndex], index: sectionIndex });
+          }
+        }
+        if (section.isAction) {
+          body += actionGroupHtml(entries, section.title);
+        } else {
+          var sectionBody = section.layout === 'form'
+            ? formHtml(section)
+            : (section.layout === 'tree'
+              ? treeHtml(section)
+              : (asArray(section.columns).length
+              ? tableHtml(section)
+            : (section.title ? '<div class="choice-separator">' + escapeHtml(section.title) + '</div>' : '') +
+              entries.map(choiceHtml).join('')));
+          if (sectionBody) {
+            body += '<div class="choice-list" role="listbox" aria-label="' +
+              escapeAttribute(section.title || prompt.title || 'Options') + '">' + sectionBody + '</div>';
+          }
+        }
+      });
+    } else if (sections.length === 1) {
+      if (sections[0].isAction) {
+        body += actionGroupHtml(items.map(function (item, index) {
+          return { item: item, index: index };
+        }), sections[0].title);
+      } else {
+        var singleSectionBody = sections[0].layout === 'form'
+          ? formHtml(sections[0])
+          : (sections[0].layout === 'tree'
+            ? treeHtml(sections[0])
+            : (asArray(sections[0].columns).length
+            ? tableHtml(sections[0])
+            : items.map(function (item, index) {
+              return choiceHtml({ item: item, index: index });
+            }).join('')));
+        body += '<div class="choice-list" role="listbox" aria-label="' +
+          escapeAttribute(prompt.title || 'Options') + '">' + singleSectionBody + '</div>';
+      }
+    } else {
+      var normalBody = normal.map(choiceHtml).join('');
+      var actionBody = actionGroupHtml(actions, prompt.actionSectionTitle || 'Actions');
+      if (actionFirst && actions.length) {
+        body += actionBody;
+      }
+      if (normalBody) {
+        body += '<div class="choice-list" id="choice-list" role="listbox" aria-label="' +
+          escapeAttribute(prompt.title || 'Options') + '">' + normalBody + '</div>';
+      }
+      if (!actionFirst && actions.length) {
+        body += actionBody;
+      }
     }
 
     var filter = items.length > 5
@@ -4456,8 +4983,7 @@ $script:SetupWebUiJavaScript = @'
         '<span class="field-hint" id="choice-count">' + items.length + ' options</span></div>'
       : '';
 
-    return '<section class="card">' + promptHeader(prompt, items.length > 5 ? 'Searchable list' : 'Choose one') + filter +
-      '<div class="choice-list" id="choice-list" role="listbox" aria-label="' + escapeAttribute(prompt.title || 'Options') + '">' + body + '</div>' +
+    return '<section class="card">' + promptHeader(prompt, items.length > 5 ? 'Searchable list' : 'Choose one') + filter + body +
       '<p class="field-hint no-results" id="choice-empty" hidden>No matching options. Try a different search.</p>' +
       promptFooter(prompt, '') + '</section>';
   }
@@ -4522,12 +5048,12 @@ $script:SetupWebUiJavaScript = @'
   }
 
   function renderConfirm(prompt) {
-    var body = '<div class="choice-list"><button class="choice is-action" type="button" data-confirm="yes">' +
-      '<span class="choice-marker" aria-hidden="true"></span><span class="choice-text">' + escapeHtml(prompt.confirmLabel || 'Continue') + '</span></button>' +
-      '<button class="choice" type="button" data-confirm="no"><span class="choice-marker" aria-hidden="true"></span>' +
-      '<span class="choice-text">' + escapeHtml(prompt.declineLabel || 'No') + '</span></button></div>';
-    return '<section class="card">' + promptHeader(prompt, 'Confirmation') + body +
-      (prompt.allowBack ? '<div class="prompt-actions"><button class="btn btn-ghost" type="button" data-back>Back</button></div>' : '') + '</section>';
+    var confirmButtons = '<button class="btn btn-primary" type="button" data-confirm="yes">' +
+      escapeHtml(prompt.confirmLabel || 'Continue') + '</button>' +
+      '<button class="btn btn-secondary" type="button" data-confirm="no">' +
+      escapeHtml(prompt.declineLabel || 'No') + '</button>';
+    return '<section class="card">' + promptHeader(prompt, 'Confirmation') +
+      promptFooter(prompt, confirmButtons) + '</section>';
   }
 
   function renderYesNo(prompt) {
@@ -4537,6 +5063,17 @@ $script:SetupWebUiJavaScript = @'
       '<div class="segmented"><button class="' + yesClass + '" type="button" data-confirm="yes">Yes</button>' +
       '<button class="' + noClass + '" type="button" data-confirm="no">No</button></div>' +
       promptFooter(prompt, '') + '</section>';
+  }
+
+  function renderMultiSelect(prompt) {
+    var choices = asArray(prompt.items).map(function (item, index) {
+      return '<label class="multi-choice"><input type="checkbox" data-multi-choice="' + index + '"' +
+        (item.selected ? ' checked' : '') + '><span>' + escapeHtml(item.label) + '</span></label>';
+    }).join('');
+    var submitButton = '<button class="btn btn-primary" type="button" data-multi-submit>Done</button>';
+    return '<section class="card">' + promptHeader(prompt, 'Choose any that apply') +
+      '<div class="multi-choice-list" role="group" aria-label="' + escapeAttribute(prompt.title || 'Options') + '">' +
+      choices + '</div>' + promptFooter(prompt, submitButton) + '</section>';
   }
 
   function renderTextPrompt(prompt) {
@@ -5264,7 +5801,9 @@ $script:SetupWebUiJavaScript = @'
     if (prompt.kind === 'text' || prompt.kind === 'secret' || prompt.kind === 'multiline') {
       element = stage.querySelector('#prompt-value');
     } else if (prompt.kind === 'menu') {
-      element = stage.querySelector('#choice-filter') || stage.querySelector('.choice');
+      element = stage.querySelector('#choice-filter') || stage.querySelector('[data-choice]');
+    } else if (prompt.kind === 'multiselect') {
+      element = stage.querySelector('[data-multi-choice]') || stage.querySelector('[data-multi-submit]');
     } else if (prompt.kind === 'browse') {
       element = stage.querySelector('#browse-filter') || stage.querySelector('.browse-tile') || stage.querySelector('[data-browse-use]');
     } else if (prompt.kind === 'review') {
@@ -5301,6 +5840,10 @@ $script:SetupWebUiJavaScript = @'
 
   function submitChoice(index) {
     postAction({ action: 'choose', value: index });
+  }
+
+  function submitRowAction(index, action) {
+    postAction({ action: 'rowAction', value: index, rowAction: action });
   }
 
   function openDashboardActionDialog(operation, branchName, branchCommits) {
@@ -5373,7 +5916,7 @@ $script:SetupWebUiJavaScript = @'
 
   function wireEvents() {
     stage.addEventListener('click', async function (event) {
-      var target = event.target.closest('button, a');
+      var target = event.target.closest('button, a, [data-choice]');
       if (!target) {
         return;
       }
@@ -5384,6 +5927,21 @@ $script:SetupWebUiJavaScript = @'
           filterField.dispatchEvent(new Event('input', { bubbles: true }));
           filterField.focus();
         }
+        return;
+      }
+      if (target.hasAttribute('data-multi-submit')) {
+        var selectedChoices = Array.prototype.slice.call(stage.querySelectorAll('[data-multi-choice]:checked'));
+        postAction({
+          action: 'submit',
+          values: selectedChoices.map(function (choice) { return Number(choice.getAttribute('data-multi-choice')); })
+        });
+        return;
+      }
+      if (target.hasAttribute('data-row-action')) {
+        submitRowAction(
+          Number(target.getAttribute('data-choice')),
+          target.getAttribute('data-row-action')
+        );
         return;
       }
       if (target.hasAttribute('data-choice')) {
@@ -5544,12 +6102,12 @@ $script:SetupWebUiJavaScript = @'
         clearButton.hidden = !filterText;
       }
 
-      var choiceList = stage.querySelector('#choice-list');
       var noResults = stage.querySelector('#choice-empty');
       if (noResults) {
         noResults.hidden = visibleCount > 0 || !filterText;
       }
-      if (choiceList) {
+      var choiceLists = Array.prototype.slice.call(stage.querySelectorAll('.choice-list'));
+      choiceLists.forEach(function (choiceList) {
         var children = Array.prototype.slice.call(choiceList.children);
         children.forEach(function (child, childIndex) {
           if (!child.classList.contains('choice-separator')) {
@@ -5560,14 +6118,17 @@ $script:SetupWebUiJavaScript = @'
             if (children[index].classList.contains('choice-separator')) {
               break;
             }
-            if (children[index].classList.contains('choice') && !children[index].hidden) {
+            var containedChoices = children[index].classList.contains('choice')
+              ? [children[index]]
+              : Array.prototype.slice.call(children[index].querySelectorAll('.choice'));
+            if (containedChoices.some(function (choice) { return !choice.hidden; })) {
               hasVisibleChoice = true;
               break;
             }
           }
           child.hidden = !hasVisibleChoice;
         });
-      }
+      });
     });
 
     stage.addEventListener('input', function (event) {
@@ -5709,6 +6270,9 @@ $script:SetupWebUiJavaScript = @'
         if (nextIndex < 0) { nextIndex = choices.length - 1; }
         if (nextIndex >= choices.length) { nextIndex = 0; }
         choices[nextIndex].focus();
+      } else if (event.key === 'Enter' && document.activeElement.classList.contains('table-choice')) {
+        event.preventDefault();
+        document.activeElement.click();
       } else if (event.key === 'Enter' && currentIndex < 0) {
         event.preventDefault();
         choices[0].click();

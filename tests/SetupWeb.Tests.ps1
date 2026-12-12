@@ -90,6 +90,22 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'api/state'
         $js | Should -Match 'wizard'
         $js | Should -Match 'choice-filter'
+        $js | Should -Match 'menu-action btn-'
+        $js | Should -Match 'renderMultiSelect'
+        $js | Should -Match 'data-row-action'
+        $js | Should -Match 'menu-table-row-action-primary'
+        $js | Should -Match 'item\.editable === false'
+        $js | Should -Match 'var rowLabel = item\.editable === false'
+        $js | Should -Match 'function formHtml\(section\)'
+        $js | Should -Match 'function treeHtml\(section\)'
+        $js | Should -Match 'menu-tree-children'
+        $js | Should -Match 'type="text" readonly tabindex="-1"'
+        $css | Should -Match '\.menu-action-section'
+        $css | Should -Match '\.menu-table-row-actions'
+        $css | Should -Match '\.menu-tree-children'
+        $css | Should -Match '\.menu-form-field'
+        $css | Should -Match '\.menu-action-buttons'
+        $css | Should -Match '\.multi-choice-list'
         $js | Should -Not -Match 'showBusy'
         $js | Should -Match 'buildSubItemTree'
         $js | Should -Match 'renderSubItemTree'
@@ -330,6 +346,32 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts.Count | Should -Be 0
     }
 
+    It 'publishes and returns browser multi-selections in source order' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'submit'; values = @(2, 0) })
+        $selection = Read-SetupWebMultipleSelection `
+            -Title 'Choose environments' `
+            -Items @('Development', 'Test', 'Production') `
+            -SelectedItems @('Test')
+
+        $selection.Items | Should -Be @('Development', 'Production')
+        $selection.Cancelled | Should -BeFalse
+        $prompt = $script:publishedPrompts[0]
+        $prompt.kind | Should -Be 'multiselect'
+        $prompt.items[0].label | Should -Be 'Development'
+        $prompt.items[1].selected | Should -BeTrue
+        $prompt.items[2].selected | Should -BeFalse
+    }
+
+    It 'returns the original browser multi-selection when cancelled' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'cancel' })
+        $selection = Read-SetupWebMultipleSelection `
+            -Title 'Choose environments' `
+            -Items @('Development', 'Test') `
+            -SelectedItems @('Test')
+        $selection.Items | Should -Be @('Test')
+        $selection.Cancelled | Should -BeTrue
+    }
+
     It 'shows per-item help under the browser menu choices' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 0 })
         Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two') -ItemHelp @{ One = 'First option.' } | Should -Be 0
@@ -414,7 +456,168 @@ Describe 'Browser prompt readers' {
         $prompt.actionFirst | Should -BeTrue
         $prompt.actionSectionTitle | Should -Be 'Actions'
         @($prompt.items | Where-Object { $_.label -eq 'Action' })[0].action | Should -BeTrue
+        @($prompt.items | Where-Object { $_.label -eq 'Action' })[0].actionRole | Should -Be 'secondary'
         @($prompt.items | Where-Object { $_.label -eq 'Dimmed one' })[0].dimmed | Should -BeTrue
+    }
+
+    It 'publishes ordered menu sections while preserving the original choice indexes' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
+        $result = Read-SetupWebMenu `
+            -Title 'Configure records' `
+            -Items @('Add record', 'Configured record', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{ Title = 'Configured records'; StartIndex = 1; ItemCount = 1; IsAction = $false }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 2; ItemCount = 1; IsAction = $true }
+            )
+
+        $result | Should -Be 1
+        $prompt = $script:publishedPrompts[0]
+        $prompt.sections.Count | Should -Be 3
+        $prompt.sections[0].title | Should -Be 'Add'
+        $prompt.sections[0].isAction | Should -BeTrue
+        $prompt.sections[1].startIndex | Should -Be 1
+        $prompt.sections[1].isAction | Should -BeFalse
+        $prompt.sections[2].itemCount | Should -Be 1
+        $prompt.sections[2].isAction | Should -BeTrue
+        $prompt.items[0].action | Should -BeTrue
+        $prompt.items[0].actionRole | Should -Be 'primary'
+        $prompt.items[1].action | Should -BeFalse
+        $prompt.items[2].action | Should -BeTrue
+        $prompt.items[2].actionRole | Should -Be 'primary'
+    }
+
+    It 'publishes row actions and returns a validated table action result' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action    = 'rowAction'
+                value     = 1
+                rowAction = 'Remove'
+            })
+
+        $result = Read-SetupWebMenu `
+            -Title 'Configure records' `
+            -Items @('Add record', 'Configured record', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{
+                    Title = 'Configured records'
+                    StartIndex = 1
+                    ItemCount = 1
+                    Columns = @('Name')
+                    Rows = @([pscustomobject]@{
+                            Cells = @('Configured record')
+                            CanEdit = $false
+                            Actions = @([pscustomobject]@{ Name = 'Remove' })
+                        })
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 2; ItemCount = 1; IsAction = $true }
+            )
+
+        $result.Kind | Should -Be 'RowAction'
+        $result.Index | Should -Be 1
+        $result.Action | Should -Be 'Remove'
+        $script:publishedPrompts[0].items[1].rowActions[0].name | Should -Be 'Remove'
+        $script:publishedPrompts[0].items[1].editable | Should -BeFalse
+    }
+
+    It 'publishes nested menu rows with icons and validated row actions' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action    = 'rowAction'
+                value     = 1
+                rowAction = 'Remove'
+            })
+
+        $result = Read-SetupWebMenu `
+            -Title 'Configure branches and environments' `
+            -Items @('Add a branch mapping', 'main', 'DEV: Dev-main - Full environment details', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{
+                    Title = 'Branches and environments'
+                    StartIndex = 1
+                    ItemCount = 2
+                    Layout = 'Tree'
+                    Rows = @(
+                        [pscustomobject]@{
+                            Depth = 1
+                            Icon = 'branch'
+                            Actions = @([pscustomobject]@{ Name = 'Remove' })
+                        }
+                        [pscustomobject]@{
+                            Depth = 2
+                            Icon = 'environment'
+                            ConsoleLabel = 'DEV: Dev-main'
+                            Actions = @()
+                        }
+                    )
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 3; ItemCount = 1; IsAction = $true }
+            )
+
+        $result.Kind | Should -Be 'RowAction'
+        $result.Index | Should -Be 1
+        $result.Action | Should -Be 'Remove'
+        $prompt = $script:publishedPrompts[0]
+        $prompt.sections[1].layout | Should -Be 'tree'
+        $prompt.items[1].depth | Should -Be 1
+        $prompt.items[1].icon | Should -Be 'branch'
+        $prompt.items[1].editable | Should -BeTrue
+        $prompt.items[1].rowActions[0].name | Should -Be 'Remove'
+        $prompt.items[2].depth | Should -Be 2
+        $prompt.items[2].icon | Should -Be 'environment'
+        $prompt.items[2].label | Should -Be 'DEV: Dev-main - Full environment details'
+    }
+
+    It 'publishes read-only form fields with their original edit indexes' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
+
+        $result = Read-SetupWebMenu `
+            -Title 'Configure settings' `
+            -Items @('Enabled: true', 'Geography: Europe') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Settings'
+                    StartIndex = 0
+                    ItemCount = 2
+                    Layout = 'Form'
+                    Columns = @('Field', 'Value')
+                    Rows = @(
+                        [pscustomobject]@{ Cells = @('Enabled', 'true') }
+                        [pscustomobject]@{ Cells = @('Geography', 'Europe') }
+                    )
+                }
+            )
+
+        $result | Should -Be 1
+        $prompt = $script:publishedPrompts[0]
+        $prompt.sections[0].layout | Should -Be 'form'
+        $prompt.items[1].label | Should -Be 'Geography: Europe'
+        $prompt.items[1].cells | Should -Be @('Geography', 'Europe')
+    }
+
+    It 'rejects table actions that are not declared on the selected row' {
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action    = 'rowAction'
+                value     = 1
+                rowAction = 'MoveDown'
+            })
+
+        $result = Read-SetupWebMenu `
+            -Title 'Configure records' `
+            -Items @('Add record', 'Configured record', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{
+                    Title = 'Configured records'
+                    StartIndex = 1
+                    ItemCount = 1
+                    Columns = @('Name')
+                    Rows = @([pscustomobject]@{ Cells = @('Configured record'); Actions = @() })
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 2; ItemCount = 1; IsAction = $true }
+            )
+
+        $result | Should -BeNullOrEmpty
     }
 
     It 'returns null for an invalid menu choice' {
@@ -1165,24 +1368,6 @@ Describe 'Browser change review and display helpers' {
         $blocks[1].rows[0][4] | Should -Be 'Independent'
         $blocks[1].rows[1][3] | Should -Be 'Deactivate'
         $blocks[1].rows[1][4] | Should -Be 'Previous entries'
-    }
-
-    It 'projects deployment assets and hook stages into the editor table' {
-        Show-SetupDeploymentAssetAndHookTable -Configuration ([pscustomobject]@{ Assets = @(); Hooks = [ordered]@{} })
-        Show-SetupDeploymentAssetAndHookTable -Configuration ([pscustomobject]@{
-                Assets = @('scripts')
-                Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1'); notAStage = @('scripts/pre.ps1') }
-            })
-
-        $blocks = @(Get-SetupWebContentQueue)
-        $blocks.Count | Should -Be 2
-        $blocks[0].rows.Count | Should -Be 0
-        $blocks[1].heading | Should -Be 'Deployment assets and hooks'
-        $blocks[1].rows[0][0] | Should -Be 'Assets'
-        $blocks[1].rows[0][1] | Should -Be 'scripts'
-        $blocks[1].rows[1][0] | Should -Be 'Hook: postDeploy'
-        $blocks[1].rows[1][2] | Should -Be 'Ready'
-        $blocks[1].rows[2][2] | Should -Be 'Unsupported'
     }
 
     It 'projects branch and environment tables without secrets' {

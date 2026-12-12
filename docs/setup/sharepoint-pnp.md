@@ -11,11 +11,13 @@ are supplied by the target Azure DevOps variable group or GitHub environment at
 EXPORT and DEPLOY time. The default site URL variable is
 `SHAREPOINT_SITE_URL`; an individual template set can override it.
 
-Select a numbered template set to rename it or change its path, URL variable
-override, or EXPORT setting. The number distinguishes sets if their names are
-already duplicated, so setup can repair an invalid configuration. Add a set
-when the repository contains templates for another site. Select **Done** to
-return to setup and keep the changes.
+Configured sets appear as rows in the editor table. Select a row to open its
+read-only fields and choose **Edit** beside the name, path, URL variable override,
+or EXPORT setting. Remove a set directly from its row or from the set's action
+menu. The table keeps duplicate or invalid names distinguishable so setup can
+repair them. The default site URL variable appears above the sets as a field with
+its own **Edit** action. Add a set when the repository contains templates for
+another site. Select **Done** to return to setup and keep the changes.
 
 EXPORT writes one XML file named after the set folder inside that folder. The
 file name stays the same if you rename the set. BUILD and DEPLOY require every

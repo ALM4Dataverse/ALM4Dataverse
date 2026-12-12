@@ -1500,6 +1500,7 @@ function Show-SetupChangeReview {
     .DESCRIPTION
         Resource changes must not contain secrets. Every resource and file action is
         selectable; file actions open a diff and resource actions open their details.
+        The detail view remains open until the user returns to the complete plan.
         SkipReview prints the complete action list for unattended ApplyConfig previews.
         SummaryAction runs synchronously in the caller's scope so it can resolve setup
         helpers and access the current setup-step state.
@@ -1573,6 +1574,20 @@ function Show-SetupChangeReview {
                 -Title 'Repository file changes' `
                 -FileChanges @($selectedItem.FileChange) `
                 -NoPaging:$PreviewOnly
+        }
+
+        $detailSelection = Select-FromMenu `
+            -Title 'Action details' `
+            -Items @('Back to setup changes') `
+            -ActionItems @('Back to setup changes') `
+            -PromptGuidanceLines @('Review the details above, then return to the complete plan.') `
+            -PreserveExistingContent
+
+        if ($null -eq $detailSelection) {
+            throw 'Action detail review was cancelled.'
+        }
+        if ($detailSelection -ne 0) {
+            throw "Unrecognized action detail selection: $detailSelection"
         }
     }
 }
