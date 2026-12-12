@@ -55,9 +55,9 @@ function Get-AlmCloudConfiguration {
     .PARAMETER Cloud
         Cloud name from alm-config.psd1. Null or empty selects public.
     .OUTPUTS
-        PSCustomObject with Name, PowerPlatformApiUrl, BapApiUrl, DiscoveryServiceUrl,
-        AuthorityHost, AuthorityHostWithSlash, AzureEnvironment, PacCloud and
-        PowerAppsServiceResource.
+        PSCustomObject with Name, PowerPlatformApiUrl, EnvironmentApiHost, BapApiUrl,
+        DiscoveryServiceUrl, AuthorityHost, AuthorityHostWithSlash, GraphApiUrl,
+        GraphApiBaseUrl, AzureEnvironment, PacCloud and PowerAppsServiceResource.
     #>
     [OutputType([pscustomobject])]
     param(
@@ -72,6 +72,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -83,6 +84,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://test.api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -94,6 +96,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://preprod.api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -105,6 +108,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://gov.api.bap.microsoft.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm9.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGov'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -116,6 +120,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://high.api.bap.microsoft.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.microsoftdynamics.us'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGovHigh'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -127,6 +132,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.appsplatform.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.appsplatform.us'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGovDod'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -138,6 +144,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.partner.microsoftonline.cn'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.cn'
                 AuthorityHost = 'https://login.chinacloudapi.cn'
+                GraphApiUrl = 'https://microsoftgraph.chinacloudapi.cn'
                 AzureEnvironment = 'AzureChinaCloud'
                 PacCloud = 'China'
                 PowerAppsServiceResource = 'https://service.powerapps.cn/'
@@ -146,16 +153,19 @@ function Get-AlmCloudConfiguration {
     }
 
     return [pscustomobject]@{
-        Name                  = $name
-        PowerPlatformApiUrl   = $values.PowerPlatformApiUrl
-        PowerPlatformApiScope = "$($values.PowerPlatformApiUrl)/.default"
-        BapApiUrl             = $values.BapApiUrl
-        BapApiScope           = "$($values.BapApiUrl)/.default"
-        DiscoveryServiceUrl   = $values.DiscoveryServiceUrl
-        AuthorityHost         = $values.AuthorityHost
-        AuthorityHostWithSlash = "$($values.AuthorityHost)/"
-        AzureEnvironment      = $values.AzureEnvironment
-        PacCloud              = $values.PacCloud
+        Name                     = $name
+        PowerPlatformApiUrl      = $values.PowerPlatformApiUrl
+        PowerPlatformApiScope    = "$($values.PowerPlatformApiUrl)/.default"
+        EnvironmentApiHost       = "environment.$(([uri]$values.PowerPlatformApiUrl).Host)"
+        BapApiUrl                = $values.BapApiUrl
+        BapApiScope              = "$($values.BapApiUrl)/.default"
+        DiscoveryServiceUrl      = $values.DiscoveryServiceUrl
+        AuthorityHost            = $values.AuthorityHost
+        AuthorityHostWithSlash   = "$($values.AuthorityHost)/"
+        GraphApiUrl              = $values.GraphApiUrl
+        GraphApiBaseUrl          = "$($values.GraphApiUrl)/v1.0"
+        AzureEnvironment         = $values.AzureEnvironment
+        PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
     }
 }
@@ -183,8 +193,9 @@ function Get-SetupCloudConfiguration {
     .DESCRIPTION
         Prefers a value already set by the setup flow, then the application
         alm-config.psd1 under the supplied or current path, then the ALM_CLOUD
-        environment variable, then public. Setup does not prompt for this value;
-        a new repository starts on public, and reruns read the committed setting.
+        environment variable, then public. Guided setup edits the value through
+        Invoke-SetupCloudConfigurationEditor; non-interactive runs start on public
+        unless the committed configuration or ALM_CLOUD selects another cloud.
     .PARAMETER ConfigPath
         Optional alm-config.psd1 path to read before probing the current directory.
     #>
@@ -239,6 +250,227 @@ function Initialize-SetupCloudConfiguration {
 
     $script:SetupCloudConfiguration = Get-AlmConfiguredCloud -Config $Config
     return $script:SetupCloudConfiguration
+}
+
+function Set-SetupCloudConfigurationSetting {
+    <#
+    .SYNOPSIS
+        Stores a changed setup cloud in a configuration settings map.
+    .DESCRIPTION
+        The settings writer preserves root keys that are not supplied, so the cloud
+        is written only when the current setup selection differs from the committed
+        value. That keeps an unchanged one-line `cloud` entry and its comment intact.
+        Returns whether the map changed.
+    .PARAMETER Settings
+        Root setup settings map passed to the artifact generator.
+    .PARAMETER CommittedCloudName
+        Cloud value from the existing alm-config.psd1, or public when it has none.
+    #>
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Settings,
+        [Parameter(Mandatory)][string]$CommittedCloudName
+    )
+
+    if (-not $PSCmdlet.ShouldProcess('setup cloud setting', 'Update cloud configuration setting')) {
+        return $false
+    }
+
+    $currentCloudName = (Get-SetupCloudConfiguration).Name
+    $committedCloudName = Resolve-AlmCloudName -Cloud $CommittedCloudName
+    if ($currentCloudName -ne $committedCloudName) {
+        $Settings['cloud'] = $currentCloudName
+        return $true
+    }
+    if ($Settings.Contains('cloud')) {
+        $Settings.Remove('cloud')
+    }
+    return $false
+}
+
+function Get-SetupGraphApiUrl {
+    <#
+    .SYNOPSIS
+        Returns the Microsoft Graph host for the configured cloud.
+    .DESCRIPTION
+        Entra identity provisioning uses Graph, whose host changes with the cloud.
+        Callers append the API version path or use Get-SetupGraphApiBaseUrl.
+    #>
+    [OutputType([string])]
+    param()
+
+    return (Get-SetupCloudConfiguration).GraphApiUrl
+}
+
+function Get-SetupGraphApiBaseUrl {
+    <#
+    .SYNOPSIS
+        Returns the versioned Microsoft Graph base URL for the configured cloud.
+    #>
+    [OutputType([string])]
+    param()
+
+    return (Get-SetupCloudConfiguration).GraphApiBaseUrl
+}
+
+function Get-SetupCloudDisplayName {
+    <#
+    .SYNOPSIS
+        Returns the user-facing name for one cloud setting.
+    .PARAMETER Name
+        Canonical cloud name from Get-AlmCloudNames.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns one display label for a cloud name.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    switch (Resolve-AlmCloudName -Cloud $Name) {
+        'public' { return 'Public cloud' }
+        'test' { return 'Microsoft 365 test cloud' }
+        'preprod' { return 'Microsoft 365 pre-production cloud' }
+        'usgov' { return 'US Government GCC' }
+        'usgovhigh' { return 'US Government GCC High' }
+        'usgovdod' { return 'US Government DoD' }
+        'china' { return 'Microsoft Cloud for China' }
+    }
+}
+
+function Get-SetupCloudConfigurationSummary {
+    <#
+    .SYNOPSIS
+        Summarizes the cloud shown on the guided setup step.
+    .PARAMETER Cloud
+        Cloud configuration from Get-SetupCloudConfiguration or a cloud name.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Summarizes the single configured cloud.')]
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][AllowNull()][object]$Cloud
+    )
+
+    $name = if ($Cloud -is [string]) {
+        Resolve-AlmCloudName -Cloud $Cloud
+    }
+    elseif ($null -ne $Cloud) {
+        [string]$Cloud.Name
+    }
+    else {
+        'public'
+    }
+    $label = Get-SetupCloudDisplayName -Name $name
+    # The support note is deliberately visible in the menu so a non-public choice
+    # is never presented as validated when only the public cloud has been tested.
+    $suffix = if ($name -eq 'public') { '' } else { ' (not tested)' }
+    return "$label ($name)$suffix"
+}
+
+function Invoke-SetupCloudConfigurationEditor {
+    <#
+    .SYNOPSIS
+        Selects the cloud used by guided setup and caches it for later steps.
+    .DESCRIPTION
+        Presents the supported clouds and returns whether the choice changed.
+        The selection applies immediately to subsequent Power Platform, Dataverse
+        discovery, authentication and CMR calls in this setup run. Cached Dataverse
+        discovery and Entra lookups are cleared on change so a later picker cannot
+        reuse results listed from the previous cloud.
+    .PARAMETER CurrentCloud
+        Current cloud configuration or cloud name. Null starts from public.
+    .PARAMETER HelpDocRelativePath
+        Configuration reference opened from the prompt help.
+    .PARAMETER HelpRef
+        Ref used for prompt help links.
+    .OUTPUTS
+        PSCustomObject with Changed, Name and Configuration.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter()][AllowNull()][object]$CurrentCloud,
+        [Parameter()][string]$HelpDocRelativePath,
+        [Parameter()][string]$HelpRef
+    )
+
+    $current = if ($CurrentCloud -is [string]) {
+        Get-AlmCloudConfiguration -Cloud $CurrentCloud
+    }
+    elseif ($null -ne $CurrentCloud) {
+        $CurrentCloud
+    }
+    else {
+        Get-SetupCloudConfiguration
+    }
+
+    $names = @(Get-AlmCloudNames)
+    $items = @($names | ForEach-Object {
+            $label = "$(Get-SetupCloudDisplayName -Name $_) ($_)"
+            if ($_ -eq $current.Name) { "$label - current" } else { $label }
+        })
+    $itemHelp = @{}
+    foreach ($name in $names) {
+        $itemHelp["$(Get-SetupCloudDisplayName -Name $name) ($name)"] = switch ($name) {
+            'public' { 'Commercial cloud; the default and the only cloud tested end to end.' }
+            'test' { 'Microsoft 365 test cloud for partners; requires Microsoft allowlisting.' }
+            'preprod' { 'Microsoft 365 pre-production cloud for partners.' }
+            'usgov' { 'US Government Community Cloud (GCC).' }
+            'usgovhigh' { 'US Government GCC High.' }
+            'usgovdod' { 'US Government Department of Defense.' }
+            'china' { 'Microsoft Cloud for China operated by 21Vianet.' }
+        }
+        if ($name -eq $current.Name) {
+            $itemHelp["$(Get-SetupCloudDisplayName -Name $name) ($name) - current"] = $itemHelp["$(Get-SetupCloudDisplayName -Name $name) ($name)"]
+        }
+    }
+
+    $selection = Select-FromMenu `
+        -Title 'Select the cloud for Power Platform and Dataverse' `
+        -Items $items `
+        -ItemHelp $itemHelp `
+        -PromptGuidanceLines @(
+            'Setup uses this cloud for sign-in, Power Platform, Dataverse discovery and CMR calls.',
+            'Only the public cloud has been tested end to end. Report problems at https://github.com/ALM4Dataverse/ALM4Dataverse/issues.',
+            'The value is written to alm-config.psd1 when you apply changes.',
+            'Restart setup after changing this value if you already signed in or loaded environments.'
+        ) `
+        -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+        -PromptGuidanceRef $HelpRef
+    # A row action returns an object instead of an index. This menu has no actions,
+    # but treating any non-numeric result as cancel keeps the caller contract safe.
+    if ($null -eq $selection -or $selection -isnot [System.ValueType]) {
+        return [pscustomobject]@{
+            Changed       = $false
+            Name          = [string]$current.Name
+            Configuration = $current
+        }
+    }
+
+    $selectedName = $names[[int]$selection]
+    $changed = $selectedName -ne $current.Name
+    $configuration = Get-AlmCloudConfiguration -Cloud $selectedName
+    $script:SetupCloudConfiguration = $configuration
+    if ($changed) {
+        # Discovery and Entra lookups are cached per process and keyed by tenant,
+        # not cloud, so results from the previous cloud must not stay selectable.
+        foreach ($cacheName in @(
+                'dataverseEnvironmentCatalog'
+                'entraApplicationCache'
+                'entraIdApplicationManagementStateCache'
+                'entraIdApplicationManagementCache'
+            )) {
+            Remove-Variable -Name $cacheName -Scope Script -ErrorAction SilentlyContinue
+        }
+        Write-Host "Cloud changed to $(Get-SetupCloudConfigurationSummary -Cloud $configuration). Later setup requests use this cloud." -ForegroundColor Yellow
+    }
+    return [pscustomobject]@{
+        Changed       = $changed
+        Name          = $selectedName
+        Configuration = $configuration
+    }
 }
 
 function Get-SetupDataverseEnvironmentDiscovery {

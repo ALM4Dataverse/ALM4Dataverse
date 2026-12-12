@@ -475,13 +475,15 @@ function ConvertTo-CmrSafeMessage {
 function Assert-CmrManagedGitUrl {
     param([Parameter(Mandatory)][string]$Url)
 
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    $expectedHostSuffix = ".$($cloud.EnvironmentApiHost)"
     $uri = $null
     if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$uri) -or
         $uri.Scheme -ne 'https' -or
         $uri.UserInfo -or
         $uri.Query -or
         $uri.Fragment -or
-        -not $uri.Host.EndsWith('.environment.api.powerplatform.com', [System.StringComparison]::OrdinalIgnoreCase)) {
+        -not $uri.Host.EndsWith($expectedHostSuffix, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw 'CMR app info returned an unsupported platform-managed Git URL.'
     }
 }

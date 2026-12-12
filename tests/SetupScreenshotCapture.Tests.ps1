@@ -104,6 +104,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'azdo-menu-existing-repository'
         $scenes.Name | Should -Contain 'azdo-menu-unavailable-shared-repository'
         $scenes.Name | Should -Contain 'setup-mode-choice'
+        $scenes.Name | Should -Contain 'cloud-selection'
         $scenes.Name | Should -Contain 'github-dashboard'
         $scenes.Name | Should -Contain 'azdo-authentication'
         $scenes.Name | Should -Contain 'azdo-project-selection'

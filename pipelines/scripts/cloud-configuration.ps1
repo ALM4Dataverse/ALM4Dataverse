@@ -53,9 +53,9 @@ function Get-AlmCloudConfiguration {
     .PARAMETER Cloud
         Cloud name from alm-config.psd1. Null or empty selects public.
     .OUTPUTS
-        PSCustomObject with Name, PowerPlatformApiUrl, BapApiUrl, DiscoveryServiceUrl,
-        AuthorityHost, AuthorityHostWithSlash, AzureEnvironment, PacCloud and
-        PowerAppsServiceResource.
+        PSCustomObject with Name, PowerPlatformApiUrl, EnvironmentApiHost, BapApiUrl,
+        DiscoveryServiceUrl, AuthorityHost, AuthorityHostWithSlash, GraphApiUrl,
+        GraphApiBaseUrl, AzureEnvironment, PacCloud and PowerAppsServiceResource.
     #>
     [OutputType([pscustomobject])]
     param(
@@ -70,6 +70,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -81,6 +82,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://test.api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -92,6 +94,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://preprod.api.bap.microsoft.com'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.com'
+                GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
@@ -103,6 +106,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://gov.api.bap.microsoft.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm9.dynamics.com'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGov'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -114,6 +118,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://high.api.bap.microsoft.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.microsoftdynamics.us'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGovHigh'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -125,6 +130,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.appsplatform.us'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.appsplatform.us'
                 AuthorityHost = 'https://login.microsoftonline.us'
+                GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
                 PacCloud = 'UsGovDod'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
@@ -136,6 +142,7 @@ function Get-AlmCloudConfiguration {
                 BapApiUrl = 'https://api.bap.partner.microsoftonline.cn'
                 DiscoveryServiceUrl = 'https://globaldisco.crm.dynamics.cn'
                 AuthorityHost = 'https://login.chinacloudapi.cn'
+                GraphApiUrl = 'https://microsoftgraph.chinacloudapi.cn'
                 AzureEnvironment = 'AzureChinaCloud'
                 PacCloud = 'China'
                 PowerAppsServiceResource = 'https://service.powerapps.cn/'
@@ -144,16 +151,19 @@ function Get-AlmCloudConfiguration {
     }
 
     return [pscustomobject]@{
-        Name                  = $name
-        PowerPlatformApiUrl   = $values.PowerPlatformApiUrl
-        PowerPlatformApiScope = "$($values.PowerPlatformApiUrl)/.default"
-        BapApiUrl             = $values.BapApiUrl
-        BapApiScope           = "$($values.BapApiUrl)/.default"
-        DiscoveryServiceUrl   = $values.DiscoveryServiceUrl
-        AuthorityHost         = $values.AuthorityHost
-        AuthorityHostWithSlash = "$($values.AuthorityHost)/"
-        AzureEnvironment      = $values.AzureEnvironment
-        PacCloud              = $values.PacCloud
+        Name                     = $name
+        PowerPlatformApiUrl      = $values.PowerPlatformApiUrl
+        PowerPlatformApiScope    = "$($values.PowerPlatformApiUrl)/.default"
+        EnvironmentApiHost       = "environment.$(([uri]$values.PowerPlatformApiUrl).Host)"
+        BapApiUrl                = $values.BapApiUrl
+        BapApiScope              = "$($values.BapApiUrl)/.default"
+        DiscoveryServiceUrl      = $values.DiscoveryServiceUrl
+        AuthorityHost            = $values.AuthorityHost
+        AuthorityHostWithSlash   = "$($values.AuthorityHost)/"
+        GraphApiUrl              = $values.GraphApiUrl
+        GraphApiBaseUrl          = "$($values.GraphApiUrl)/v1.0"
+        AzureEnvironment         = $values.AzureEnvironment
+        PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
     }
 }

@@ -586,6 +586,20 @@ Describe 'CMR cloud selection' {
         { Get-CmrAppEntry -Config @{ cmrApps = @([guid]::NewGuid().ToString()); cloud = 'moon' } -BaseDirectory $TestDrive -AllowMissingProject } |
             Should -Throw '*cloud ''moon'' is invalid*'
     }
+
+    It 'accepts managed Git URLs only from the configured cloud' {
+        $savedCloud = $script:AlmCloudConfiguration
+        $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+        try {
+            { Assert-CmrManagedGitUrl -Url 'https://example.environment.api.gov.powerplatform.microsoft.us/git/clone' } |
+                Should -Not -Throw
+            { Assert-CmrManagedGitUrl -Url 'https://example.environment.api.powerplatform.com/git/clone' } |
+                Should -Throw '*unsupported platform-managed Git URL*'
+        }
+        finally {
+            $script:AlmCloudConfiguration = $savedCloud
+        }
+    }
 }
 
 Describe 'CMR CLI version selection' {
