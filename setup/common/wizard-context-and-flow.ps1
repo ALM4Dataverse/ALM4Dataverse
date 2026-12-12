@@ -650,7 +650,7 @@ function Invoke-SetupWizard {
                     }
                     $warningText = $warningTexts -join ' '
                     if ($warningTexts.Count -gt 0) {
-                        $warningNotices += $warningTexts
+                        $warningNotices += @($warningTexts | ForEach-Object { "$($stepNames[$stepIndex]): $_" })
                     }
                     $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
                     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($isOptionalStep) { '' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }
@@ -666,8 +666,12 @@ function Invoke-SetupWizard {
                         $lockedAfterCompletion -or
                         ($requireSequentialSteps -and $stepIndex -gt ($furthestStepIndex + 1))
                     )
+                    $stepMenuTitle = [string]$stepNames[$stepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+                        $stepMenuTitle += " - $warningText"
+                    }
                     $stepMenuItem = if ($subItems.Count -gt 0) {
-                        "$statusPrefix$($stepNames[$stepIndex])"
+                        "$statusPrefix$stepMenuTitle"
                     }
                     else {
                         "$statusPrefix$($stepNames[$stepIndex]) - $summaryText"

@@ -65,7 +65,7 @@ function Wait-AzDoGitRepositoryImport {
 
     $importId = $null
     foreach ($prop in @('importRequestId', 'id', 'ImportRequestId')) {
-        if ($ImportResponse.PSObject.Properties.Name -contains $prop) {
+        if ($null -ne $ImportResponse.PSObject.Properties[$prop]) {
             $importId = $ImportResponse.$prop
             if ($importId) { break }
         }
@@ -88,7 +88,7 @@ function Wait-AzDoGitRepositoryImport {
 
         $state = $null
         foreach ($prop in @('status', 'state')) {
-            if ($status.PSObject.Properties.Name -contains $prop) {
+            if ($null -ne $status.PSObject.Properties[$prop]) {
                 $state = $status.$prop
                 if ($state) { break }
             }
@@ -873,7 +873,9 @@ function Initialize-AzDoProjectAndRepository {
     .NOTES
     Depends on authenticated script context. Sets branch and DEV-name script state.
     Normal setup may install extensions and push shared-repository history. Rebase/reset
-    require an explicit menu choice; main-clone cleanup belongs to the outer setup flow.
+    of existing shared repositories require an explicit menu choice. A shared repository
+    created during setup is seeded automatically; main-clone cleanup belongs to the outer
+    setup flow.
     ExistingSetupMode restricts project and application-repository selection to existing
     resources. DashboardOnly returns after preparing the main repository and does not
     provision extensions or select/update the shared repository. SharedRepositoryOnly
@@ -1331,15 +1333,22 @@ function Initialize-AzDoProjectAndRepository {
             throw "Could not determine remoteUrl for repository '$sharedRepoName'."
         }
 
-        [void](Invoke-AzDoSharedRepositorySync `
-            -ProjectName $selectedProject.Name `
-            -RepositoryId ([string]$repo.Id) `
-            -RepositoryName $sharedRepoName `
-            -RepositoryRemoteUrl $repositoryRemoteUrl `
-            -UpstreamGitSource $upstreamRepo `
-            -Reference $ALM4DataverseRef `
-            -AccessToken $azDevOpsAccessToken `
-            -PromptForStrategy)
+        $syncParameters = @{
+            ProjectName = $selectedProject.Name
+            RepositoryId = [string]$repo.Id
+            RepositoryName = $sharedRepoName
+            RepositoryRemoteUrl = $repositoryRemoteUrl
+            UpstreamGitSource = $upstreamRepo
+            Reference = $ALM4DataverseRef
+            AccessToken = $azDevOpsAccessToken
+        }
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'CreatedDuringSetup')) {
+            $syncParameters.UpdateStrategy = 'Seed'
+        }
+        else {
+            $syncParameters.PromptForStrategy = $true
+        }
+        [void](Invoke-AzDoSharedRepositorySync @syncParameters)
     }
 
     return [pscustomobject]@{

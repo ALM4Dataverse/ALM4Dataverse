@@ -565,12 +565,6 @@
             @{ Action = 'Select'; Text = 'Done' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
 
-            # Complete publication planning before branch edits, which invalidate later steps.
-            @{ Action = 'Select'; Text = 'Choose publication method' }
-            @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
-            @{ Action = 'Select'; Text = "Commit directly to 'main'" }
-            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
-
             # Revisit each saved target: an environment can have complete values but
             # still need its provider-configuration state confirmed before preview.
             @{ Action = 'Select'; Text = 'DEV:' }
@@ -654,6 +648,11 @@
 
             @{ Action = 'Select'; Text = 'Back to setup' }
             @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 300 }
+
+            @{ Action = 'Select'; Text = 'Choose publication method' }
+            @{ Action = 'Wait'; Text = 'How should the GitHub changes for branch' }
+            @{ Action = 'Select'; Text = "Commit directly to 'main'" }
+            @{ Action = 'Wait'; Text = 'GitHub Actions ALM4Dataverse setup menu'; TimeoutSeconds = 600 }
 
             @{ Action = 'Select'; Text = 'Preview changes' }
             @{ Action = 'Wait'; Text = 'Review setup changes'; TimeoutSeconds = 180 }

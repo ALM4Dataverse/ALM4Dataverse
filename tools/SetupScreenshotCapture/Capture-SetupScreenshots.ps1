@@ -1639,7 +1639,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'dataverse-runtime-values-menu'
             Provider = 'common'
-            ExpectedText = 'Environment variable and connection reference values: action needed (1 missing)'
+            ExpectedText = 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
             Rows = 36
             Interactions = @()
         },
@@ -4466,7 +4466,7 @@ IsOptional = $true
                 $step
             }
         )
-        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + @($publicationStep) + $branchSteps
+        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + $branchSteps + @($publicationStep)
         $setupSteps += [pscustomobject]@{
             Name = 'PREVIEW: Show project dashboard'
             IsOptional = $true

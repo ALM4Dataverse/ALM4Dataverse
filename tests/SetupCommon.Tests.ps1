@@ -1813,7 +1813,7 @@ Describe 'Setup selector state transitions' {
         $solutionData.RuntimeValueRequirements.RuntimeName | Should -Be @('DataverseEnvVar_Example')
         (Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $solutionData.RuntimeValueRequirements |
             Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }).Label |
-            Should -Be 'Environment variable and connection reference values: action needed (1 missing)'
+            Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_Example)'
 
         $null = Update-SetupDataverseRuntimeValueRequirementState `
             -SolutionData $solutionData `
@@ -1923,11 +1923,11 @@ Describe 'Setup selector state transitions' {
         $menuItems = @(Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $requirements)
         $runtimeItems = @($menuItems | Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' })
         $runtimeItems.Count | Should -Be 2
-        $runtimeItems[0].Label | Should -Be 'Environment variable and connection reference values: action needed (2 missing)'
+        $runtimeItems[0].Label | Should -Be 'Dataverse values: action needed (2 missing: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[0].Depth | Should -Be 3
         $runtimeItems[0].Icon | Should -Be 'warning'
         $runtimeItems[0].Target.EnvironmentKind | Should -Be 'Dev'
-        $runtimeItems[1].Label | Should -Be 'Environment variable and connection reference values: action needed (1 missing)'
+        $runtimeItems[1].Label | Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[1].Icon | Should -Be 'warning'
         $runtimeItems[1].Target.EnvironmentKind | Should -Be 'Deployment'
 
@@ -1947,7 +1947,7 @@ Describe 'Setup selector state transitions' {
                 Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }
         )
         $configuredRuntimeItems | ForEach-Object {
-            $_.Label | Should -Be 'Environment variable and connection reference values: configured'
+            $_.Label | Should -Be 'Dataverse values: configured'
             $_.Icon | Should -Be 'runtimevalues'
         }
     }
@@ -2741,8 +2741,8 @@ Describe 'Setup wizard navigation menu' {
         $result | Should -Be 'done'
         $script:applied | Should -Be 1
         $script:applyWarningCalls | Should -Be 2
-        $script:applyWarningGuidance | Should -Contain 'Warning: Something is not ideal.'
-        $script:applyWarningGuidance | Should -Contain 'Warning: A second issue also needs review.'
+        $script:applyWarningGuidance | Should -Contain 'Warning: Configure: Something is not ideal.'
+        $script:applyWarningGuidance | Should -Contain 'Warning: Configure: A second issue also needs review.'
     }
 
     It 'keeps optional environment steps unavailable until the enable step is completed' {
@@ -3387,6 +3387,51 @@ Describe 'Setup menu branch items' {
             -IncludeBaseline `
             -BaselineConfigured |
             Should -Be 'Build (https://build.example.com) - WIF - app - build@example.com - no baseline'
+    }
+
+    It 'uses fallback names for incomplete branch and environment records' {
+        $items = @(Get-SetupBranchMenuItem -BranchStates @(
+                $null
+                [pscustomobject]@{ BranchName = ' ' }
+                [pscustomobject]@{
+                    BranchName = 'main'
+                    DevEnvironmentConfiguration = [pscustomobject]@{
+                        FriendlyName = 'Development'
+                        Url = 'https://dev.example.com'
+                        Credentials = $null
+                        ServiceAccountUPN = ''
+                    }
+                    BuildValidationEnabled = $true
+                    BuildValidationEnvironmentName = ''
+                    BuildValidationEnvironmentConfiguration = $null
+                    ExistingBuildValidationEnvironment = [pscustomobject]@{
+                        FriendlyName = 'Build'
+                        Url = 'https://build.example.com'
+                        Credentials = $null
+                        ServiceAccountUPN = ''
+                    }
+                    DeploymentEnvironments = @(
+                        $null
+                        [pscustomobject]@{
+                            FriendlyName = 'QA'
+                            Url = 'https://qa.example.com'
+                            Credentials = $null
+                            ServiceAccountUPN = ''
+                        }
+                        [pscustomobject]@{
+                            Url = 'https://other.example.com'
+                            Credentials = $null
+                            ServiceAccountUPN = ''
+                        }
+                    )
+                }
+            ))
+
+        $items.Count | Should -Be 7
+        $items[1].Label | Should -Match '^DEV: Development'
+        $items[2].Label | Should -Match '^BUILD validation: Configured - Build'
+        $items[3].Label | Should -Match '^Deployment: QA'
+        $items[4].Label | Should -Match '^Deployment: Environment 2'
     }
 
     It 'detects complete saved branch and environment configuration' {

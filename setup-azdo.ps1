@@ -1085,7 +1085,6 @@ $initialSetupSteps += [pscustomobject]@{
             -SharedSourceProvider $SharedSourceProvider `
             -SharedSourceRepository $SharedSourceRepository `
             -SharedSourceRef $SharedSourceRef)
-        $script:sharedRepositoryState.CreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $script:sharedRepositoryState.Repository -PropertyName 'CreatedDuringSetup')
         & $refreshSharedRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)
@@ -1126,48 +1125,54 @@ $initialSetupSteps += [pscustomobject]@{
         }
 
         $repositoryName = [string]$script:sharedRepositoryState.Name
-        $menuItems = switch ($updateKind) {
-            'Seed' {
-                @(
-                    "Seed '$repositoryName' from '$sharedTemplateRef'"
-                    "Leave '$repositoryName' empty"
-                )
-            }
-            'FastForward' {
-                @(
-                    "Fast-forward '$repositoryName' to '$sharedTemplateRef'"
-                    "Leave '$repositoryName' unchanged"
-                )
-            }
-            default {
-                @(
-                    "Rebase '$repositoryName' onto '$sharedTemplateRef'"
-                    "Reset '$repositoryName' to '$sharedTemplateRef' (force push)"
-                    "Leave '$repositoryName' unchanged"
-                )
-            }
+        if ([bool]$script:sharedRepositoryState.CreatedDuringSetup -and $updateKind -eq 'Seed') {
+            $updateStrategy = 'Seed'
+            Write-Host "New shared repository '$repositoryName' will be seeded from '$sharedTemplateRef' without an update-strategy prompt." -ForegroundColor Green
         }
-        $strategies = switch ($updateKind) {
-            'Seed' { @('Seed', 'LeaveUnchanged') }
-            'FastForward' { @('FastForward', 'LeaveUnchanged') }
-            default { @('Rebase', 'Reset', 'LeaveUnchanged') }
-        }
+        else {
+            $menuItems = switch ($updateKind) {
+                'Seed' {
+                    @(
+                        "Seed '$repositoryName' from '$sharedTemplateRef'"
+                        "Leave '$repositoryName' empty"
+                    )
+                }
+                'FastForward' {
+                    @(
+                        "Fast-forward '$repositoryName' to '$sharedTemplateRef'"
+                        "Leave '$repositoryName' unchanged"
+                    )
+                }
+                default {
+                    @(
+                        "Rebase '$repositoryName' onto '$sharedTemplateRef'"
+                        "Reset '$repositoryName' to '$sharedTemplateRef' (force push)"
+                        "Leave '$repositoryName' unchanged"
+                    )
+                }
+            }
+            $strategies = switch ($updateKind) {
+                'Seed' { @('Seed', 'LeaveUnchanged') }
+                'FastForward' { @('FastForward', 'LeaveUnchanged') }
+                default { @('Rebase', 'Reset', 'LeaveUnchanged') }
+            }
 
-        $selection = Select-FromMenu `
-            -Title "Choose how to update shared repository '$repositoryName'" `
-            -Items $menuItems `
-            -PromptGuidanceLines @(
-                "The repository differs from the selected template source ref '$sharedTemplateRef'.",
-                'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
-                'The selected update runs now so the preview uses the updated template source.'
-            ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
-        if ($null -eq $selection) {
-            Request-SetupWizardBack
-        }
+            $selection = Select-FromMenu `
+                -Title "Choose how to update shared repository '$repositoryName'" `
+                -Items $menuItems `
+                -PromptGuidanceLines @(
+                    "The repository differs from the selected template source ref '$sharedTemplateRef'.",
+                    'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
+                    'The selected update runs now so the preview uses the updated template source.'
+                ) `
+                -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                -PromptGuidanceRef $ALM4DataverseRef
+            if ($null -eq $selection) {
+                Request-SetupWizardBack
+            }
 
-        $updateStrategy = [string]$strategies[$selection]
+            $updateStrategy = [string]$strategies[$selection]
+        }
         $repository = $script:sharedRepositoryState.Repository
         $repositoryRemoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'remoteUrl')
         $updateState = Invoke-AzDoSharedRepositorySync `
@@ -1222,7 +1227,7 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     )
-    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedRepositoryState.CreatedDuringSetup)
 }
 
 try {

@@ -203,7 +203,8 @@ Describe 'Setup E2E scenarios' {
         $deploymentStrategyIndex = -1
         $branchIndex = -1
         $publicationIndex = -1
-        for ($index = 0; $index -lt $advancedIndex; $index++) {
+        $previewIndex = -1
+        for ($index = 0; $index -lt $steps.Count; $index++) {
             if ($steps[$index].Action -ne 'Select') {
                 continue
             }
@@ -212,12 +213,15 @@ Describe 'Setup E2E scenarios' {
                 'Configure GitHub deployment strategy' { $deploymentStrategyIndex = $index }
                 'Choose publication method' { $publicationIndex = $index }
                 'Choose branches and environments' { $branchIndex = $index }
+                'Preview changes' { $previewIndex = $index }
             }
         }
         $sharedStrategyIndex | Should -BeGreaterThan -1
         $deploymentStrategyIndex | Should -BeGreaterThan $sharedStrategyIndex
         $publicationIndex | Should -BeGreaterThan $deploymentStrategyIndex
-        $branchIndex | Should -BeGreaterThan $publicationIndex -Because 'editing earlier setup steps invalidates later completion'
+        $publicationIndex | Should -BeGreaterThan $branchIndex -Because 'publication is selected after setup is configured'
+        $publicationIndex | Should -BeGreaterThan $advancedIndex -Because 'publication follows all setup configuration'
+        $previewIndex | Should -BeGreaterThan $publicationIndex -Because 'publication is selected before Preview'
 
         $optionalConfigurationSteps = @(
             'Configure environment settings'

@@ -3650,12 +3650,20 @@ function Get-SetupWebWizardView {
             }
         }
     )
+    $warningSummaries = @(
+        foreach ($stepView in $stepViews) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$stepView.warning)) {
+                "$($stepView.name): $($stepView.warning)"
+            }
+        }
+    )
 
     return [ordered]@{
         title       = $Title
         steps       = $stepViews.ToArray()
         menuActions = $menuActions.ToArray()
         blockingSteps = @($blockingStepNames)
+        warnings    = $warningSummaries
         actions     = @($Actions)
         notice      = $Notice
         noticeTone  = $NoticeTone
@@ -4239,6 +4247,7 @@ function Invoke-SetupWebWizard {
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                     $script:SetupWebPrompt = $null
+                    $applyAttempted = $false
                     try {
                         if ($ConfirmApplyAction -and -not (& $ConfirmApplyAction)) {
                             $notice = 'Apply was cancelled. Review the plan before applying changes.'
@@ -4247,19 +4256,28 @@ function Invoke-SetupWebWizard {
                         }
                         $script:SetupWebBusy = "Applying $ApplyActionName..."
                         Publish-SetupWebState -Force
+                        $applyAttempted = $true
                         if ($PreApplyAction) {
                             & $PreApplyAction
                         }
-                        return (& $ApplyAction)
+                        $applyResult = & $ApplyAction
+                        Set-SetupReviewOutcomeState -State 'Succeeded'
+                        return $applyResult
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
                             continue
                         }
                         if (Test-IsUserInterruptException -Exception $_.Exception) {
+                            if ($applyAttempted) {
+                                Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                            }
                             throw
                         }
 
+                        if ($applyAttempted) {
+                            Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                        }
                         Write-SetupWebWizardApplyFailure -OperationName $ApplyActionName -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
@@ -4377,8 +4395,9 @@ function Show-SetupWebSideBySideDiff {
         Renders a before/after file comparison in the browser.
     .DESCRIPTION
         Displays one file and waits for the close action. Rows use the same pairing
-        helper as the console viewer. NoPaging is accepted for caller compatibility;
-        the browser scrolls instead of paging.
+        helper as the console viewer. Runs of more than twelve unchanged lines are
+        collapsed by default and can be expanded. NoPaging is accepted for caller
+        compatibility; the browser scrolls instead of paging.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'NoPaging', Justification = 'Compatibility parameter retained; the browser viewer always shows the complete file.')]
     [CmdletBinding()]
@@ -4414,15 +4433,56 @@ function Show-SetupWebSideBySideDiff {
             })
     }
 
-    $rows = @(
-        foreach ($diffRow in $diffRows) {
-            [ordered]@{
-                type = [string]$diffRow.Type
-                left = [string]$diffRow.LeftText
-                right = [string]$diffRow.RightText
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $contextRows = [System.Collections.Generic.List[object]]::new()
+    $appendContextRows = {
+        param(
+            [System.Collections.Generic.List[object]]$DisplayRows,
+            [System.Collections.Generic.List[object]]$PendingRows
+        )
+
+        if ($PendingRows.Count -eq 0) {
+            return
+        }
+
+        $normalizedRows = @(
+            foreach ($contextRow in $PendingRows) {
+                [ordered]@{
+                    type  = [string]$contextRow.Type
+                    left  = [string]$contextRow.LeftText
+                    right = [string]$contextRow.RightText
+                }
+            }
+        )
+        if ($PendingRows.Count -gt 12) {
+            $DisplayRows.Add([ordered]@{
+                    type        = 'CollapsedContext'
+                    count       = $PendingRows.Count
+                    contextRows = $normalizedRows
+                })
+        }
+        else {
+            foreach ($normalizedRow in $normalizedRows) {
+                $DisplayRows.Add($normalizedRow)
             }
         }
-    )
+        $PendingRows.Clear()
+    }
+
+    foreach ($diffRow in $diffRows) {
+        if ($diffRow.Type -eq 'Context') {
+            $contextRows.Add($diffRow)
+            continue
+        }
+
+        & $appendContextRows $rows $contextRows
+        $rows.Add([ordered]@{
+                type  = [string]$diffRow.Type
+                left  = [string]$diffRow.LeftText
+                right = [string]$diffRow.RightText
+            })
+    }
+    & $appendContextRows $rows $contextRows
 
     $prompt = Get-SetupWebPromptBase -Kind 'diff' -Title $Title
     $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'TargetBranch')
@@ -4440,7 +4500,7 @@ function Show-SetupWebSideBySideDiff {
         repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
         branch        = $branchName
     }
-    $prompt['rows'] = $rows
+    $prompt['rows'] = $rows.ToArray()
     $prompt['summary'] = if ($hasTextChanges) {
         "$(@($diffRows | Where-Object { $_.Type -in @('Added', 'Modified') }).Count) added or changed line(s), $(@($diffRows | Where-Object { $_.Type -in @('Deleted', 'Modified') }).Count) removed or changed line(s)."
     }

@@ -49,6 +49,33 @@ Describe 'ALM configuration loading' {
         $config.buildVersion.branches | Should -BeOfType [hashtable]
     }
 
+    It 'groups configuration diagnostics with provider-native collapsed log markers' {
+        $githubActions = [Environment]::GetEnvironmentVariable('GITHUB_ACTIONS')
+        try {
+            Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value "@{ custom = 'example' }"
+            $script:configLogMessages = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:configLogMessages.Add([string]$Object[0]) }
+
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', 'true')
+            Get-AlmConfig -BaseDirectory $TestDrive | Out-Null
+            $script:configLogMessages | Should -Contain '::group::Loaded merged alm-config.psd1'
+            @($script:configLogMessages | Where-Object { $_ -like 'Loaded configuration: *' }).Count | Should -Be 1
+            @($script:configLogMessages | Where-Object { $_ -eq '::endgroup::' }).Count | Should -Be 2
+
+            $script:configLogMessages.Clear()
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $null)
+            Get-AlmConfig -BaseDirectory $TestDrive | Out-Null
+            $script:configLogMessages | Should -Contain '##[group] Loaded merged alm-config.psd1'
+            @($script:configLogMessages | Where-Object {
+                $_.StartsWith('##[debug]Loaded configuration: ', [StringComparison]::Ordinal)
+            }).Count | Should -Be 1
+            @($script:configLogMessages | Where-Object { $_ -eq '##[endgroup]' }).Count | Should -Be 2
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('GITHUB_ACTIONS', $githubActions)
+        }
+    }
+
     It 'pins Az.Accounts to a Dataverse-compatible version' {
         $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
         $defaults.scriptDependencies['Az.Accounts'] | Should -Be '5.5.0'

@@ -1181,7 +1181,8 @@ function Set-AzDoSharedRepositoryState {
     and checks out its selected ref before reading templates. An unavailable configured
     repository also uses the upstream scaffold so setup can reach the menu and let the
     user select a replacement. An empty newly selected repository uses the upstream
-    scaffold until its version-update step seeds it.
+    scaffold until it is seeded; repositories created during setup default to this seed
+    without asking for an update strategy.
     Replaced temporary clones are removed after the new source is ready. Cloning and
     replacing the template source are gated by ShouldProcess.
     .PARAMETER RepositoryState
@@ -1392,6 +1393,7 @@ function Set-AzDoSharedRepositoryState {
     $RepositoryState.Repository = $selectedSharedRepository
     $RepositoryState.Name = $selectedSharedRepositoryName
     $RepositoryState.Id = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
+    $RepositoryState.CreatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'CreatedDuringSetup')
     $RepositoryState.Ref = [string]$Initialization.SharedRepositoryRef
     $RepositoryState.CopyRoot = $newCopyRoot
     $RepositoryState.ClonePath = $newClonePath

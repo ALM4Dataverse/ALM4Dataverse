@@ -109,4 +109,33 @@ Describe 'two' { It 'fails as designed' { 1 | Should -Be 2 } }
         $report = [xml](Get-Content -LiteralPath (Join-Path $root 'TestResults/powershell.xml') -Raw)
         $report.'test-results'.failures | Should -Be '1'
     }
+
+    It 'writes each shard coverage report to a separate XML path' {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        Initialize-ShardFixture -Root $root -PassingTest @'
+Describe 'one' {
+    It 'executes the instrumented source' {
+        $result = & (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/coverage-fixture.ps1')
+        $result | Should -Be 'covered'
+    }
+}
+'@ -SecondTest @'
+Describe 'two' {
+    It 'also executes the instrumented source' {
+        $result = & (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/coverage-fixture.ps1')
+        $result | Should -Be 'covered'
+    }
+}
+'@
+        $sourcePath = Join-Path $root 'scripts/coverage-fixture.ps1'
+        Set-Content -LiteralPath $sourcePath -Value "Write-Output 'covered'"
+
+        $result = Invoke-ShardedPester -RepositoryRoot $root -ShardCount 2 -InstrumentedPath @($sourcePath)
+
+        $result.PassedCount | Should -Be 2
+        $coverageReports = @(Get-ChildItem -LiteralPath (Join-Path $root 'TestResults') -Filter 'shard-*-coverage.xml')
+        $coverageReports.Count | Should -Be 2
+        @($coverageReports.Name | Sort-Object -Unique).Count | Should -Be 2
+        Test-Path -LiteralPath (Join-Path $root 'coverage.xml') | Should -BeFalse
+    }
 }

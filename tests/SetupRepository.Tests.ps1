@@ -31,6 +31,24 @@ BeforeAll {
         [CmdletBinding()]
         param($ProjectName)
     }
+    function Get-VSTeamGitCommit {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'RepositoryId', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Top', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [CmdletBinding()]
+        param($ProjectName, $RepositoryId, $Top)
+        throw 'Unexpected live commit lookup.'
+    }
+    function Invoke-VSTeamRequest {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Method', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Resource', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Body', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ContentType', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Version', Justification = 'Mock command signature; Pester inspects this argument.')]
+        [CmdletBinding()]
+        param($Method, $Resource, $Body, $ContentType, $Version)
+        throw 'Unexpected live Azure DevOps request.'
+    }
     function Add-VSTeamGitRepository {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ProjectName', Justification = 'Pester mock command parameter.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Name', Justification = 'Pester mock command parameter.')]
@@ -154,6 +172,83 @@ Describe 'Azure DevOps repository selection and working trees' {
         $env:TEMP = $script:workingTemp
         if ($script:workingExitCode) { $global:LASTEXITCODE = $script:workingExitCode.Value }
         else { Remove-Variable LASTEXITCODE -Scope Global -ErrorAction SilentlyContinue }
+    }
+
+    It 'checks commit presence and treats lookup failures as empty' {
+        Mock Get-VSTeamGitCommit { [pscustomobject]@{ commitId = 'commit-1' } }
+        Test-AzDoGitRepositoryCommit -Project project -RepositoryId shared-id | Should -BeTrue
+
+        Mock Get-VSTeamGitCommit {}
+        Test-AzDoGitRepositoryCommit -Project project -RepositoryId shared-id | Should -BeFalse
+
+        Mock Get-VSTeamGitCommit { throw 'lookup failed' }
+        Test-AzDoGitRepositoryCommit -Project project -RepositoryId shared-id | Should -BeFalse
+    }
+
+    It 'starts an Azure DevOps repository import with its source URL' {
+        Mock Invoke-VSTeamRequest { [pscustomobject]@{ id = 'import-1' } }
+
+        $result = Start-AzDoGitRepositoryImport `
+            -RepositoryId shared-id `
+            -SourceGitUrl 'https://example.invalid/template.git'
+
+        $result.id | Should -Be 'import-1'
+        Should -Invoke Invoke-VSTeamRequest -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and
+            $Resource -eq 'git/repositories/shared-id/importRequests' -and
+            $Body -like '*https://example.invalid/template.git*'
+        }
+
+        Start-AzDoGitRepositoryImport `
+            -RepositoryId shared-id `
+            -SourceGitUrl 'https://example.invalid/template.git' `
+            -WhatIf | Should -BeNullOrEmpty
+        Should -Invoke Invoke-VSTeamRequest -Times 1 -Exactly
+    }
+
+    It 'waits for import completion and reports failed, invalid and timed-out requests' {
+        Mock Start-Sleep {}
+        Mock Invoke-VSTeamRequest { [pscustomobject]@{ status = 'completed' } }
+
+        $result = Wait-AzDoGitRepositoryImport `
+            -RepositoryId shared-id `
+            -ImportResponse ([pscustomobject]@{ ImportRequestId = 'import-1' })
+
+        $result.status | Should -Be 'completed'
+        Should -Invoke Start-Sleep -Times 1 -Exactly -ParameterFilter { $Seconds -eq 5 }
+
+        Mock Invoke-VSTeamRequest { [pscustomobject]@{ state = 'failed'; message = 'example failure' } }
+        {
+            Wait-AzDoGitRepositoryImport `
+                -RepositoryId shared-id `
+                -ImportResponse ([pscustomobject]@{ id = 'import-2' })
+        } | Should -Throw '*Repository import did not succeed. Status: failed*'
+
+        {
+            Wait-AzDoGitRepositoryImport -RepositoryId shared-id -ImportResponse ([pscustomobject]@{})
+        } | Should -Throw '*Unable to determine import request ID*'
+
+        {
+            Wait-AzDoGitRepositoryImport `
+                -RepositoryId shared-id `
+                -ImportResponse ([pscustomobject]@{ importRequestId = 'import-3' }) `
+                -TimeoutSeconds 0
+        } | Should -Throw '*Timed out waiting for repository import*'
+    }
+
+    It 'continues polling when an import status response has no fields' {
+        Mock Start-Sleep {}
+        $script:importStatusResponses = [System.Collections.Generic.Queue[object]]::new()
+        $script:importStatusResponses.Enqueue([pscustomobject]@{})
+        $script:importStatusResponses.Enqueue([pscustomobject]@{ status = 'succeeded' })
+        Mock Invoke-VSTeamRequest { $script:importStatusResponses.Dequeue() }
+
+        $result = Wait-AzDoGitRepositoryImport `
+            -RepositoryId shared-id `
+            -ImportResponse ([pscustomobject]@{ id = 'import-1' })
+
+        $result.status | Should -Be 'succeeded'
+        Should -Invoke Invoke-VSTeamRequest -Times 2 -Exactly
     }
 
     It 'loads the caller pipeline helper before preparing the main repository working tree' {
@@ -483,7 +578,9 @@ Describe 'Azure DevOps repository selection and working trees' {
             SharedRepo = $script:workingRepository
             SharedRepoName = 'new-shared'
             SharedRepositoryRef = 'main'
+            SharedRepositorySelectionError = ''
         }
+        Add-Member -InputObject $initialization.SharedRepo -NotePropertyName 'CreatedDuringSetup' -NotePropertyValue $true -Force
 
         try {
             $result = Set-AzDoSharedRepositoryState `
@@ -493,6 +590,7 @@ Describe 'Azure DevOps repository selection and working trees' {
                 -UpstreamGitSource https://example.invalid/upstream
 
             $result.ClonePath | Should -Match 'ALM4Dataverse-UpstreamTemplates-'
+            $result.CreatedDuringSetup | Should -BeTrue
             (Test-Path -LiteralPath $result.CopyRoot -PathType Container) | Should -BeTrue
             $script:sharedCloneCount | Should -Be 2
         }
@@ -1525,6 +1623,17 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $script:sharedRepoCreateArgs = @($args)
             $global:LASTEXITCODE = 0
         }
+        Mock Get-GitHubForkSyncState {
+            [pscustomobject]@{
+                IsEmpty = $script:sharedRepoCreateArgs -contains '--private'
+                UpstreamRef = 'upstream/stable'
+                LocalHash = 'one'
+                UpstreamHash = 'one'
+                CanFastForward = $false
+                IsAhead = $false
+                MatchesCanonicalUpstreamDefault = $false
+            }
+        }
 
         $result = Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner main-org -UpstreamGitSource $repoRoot -Reference stable
 
@@ -1542,6 +1651,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             $script:sharedRepoCreateArgs | Should -Contain 'create'
             $script:sharedRepoCreateArgs | Should -Contain 'main-org/shared'
             $script:sharedRepoCreateArgs | Should -Contain '--private'
+            $script:sharedRepoCreateArgs | Should -Not -Contain '--add-readme'
         }
     }
 
@@ -1559,6 +1669,17 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:creationConfirmed = $false
         Mock Read-YesNo { $script:creationConfirmed = [bool]$DefaultNo; $true }
         Mock gh { $global:LASTEXITCODE = 0 }
+        Mock Get-GitHubForkSyncState {
+            [pscustomobject]@{
+                IsEmpty = $true
+                UpstreamRef = 'upstream/stable'
+                LocalHash = ''
+                UpstreamHash = 'abcdef'
+                CanFastForward = $false
+                IsAhead = $false
+                MatchesCanonicalUpstreamDefault = $false
+            }
+        }
 
         $result = Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner main-org -UpstreamGitSource $repoRoot -Reference stable
 
@@ -1567,6 +1688,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
             $Prompt -like 'Create private repository*' -and $DefaultNo
         }
+        Should -Invoke Select-FromMenu -Times 2 -Exactly
     }
 
     It 'cancels GitHub shared workflow repository creation when the confirmation is declined' -Skip:($Provider -ne 'GitHub') {
@@ -2000,12 +2122,41 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $script:sync.UpstreamHash = 'two'
         if ($Provider -eq 'GitHub') {
             $script:repositorySelection = 2
+            Mock Select-FromMenu {
+                if ($Title -like 'How should*') { 1 }
+                else { $script:repositorySelection }
+            }
+            Mock Get-GitHubForkSyncState {
+                [pscustomobject]@{
+                    IsEmpty = $true
+                    UpstreamRef = 'upstream/stable'
+                    LocalHash = ''
+                    UpstreamHash = 'two'
+                    CanFastForward = $false
+                    IsAhead = $false
+                    MatchesCanonicalUpstreamDefault = $false
+                }
+            }
             Initialize-GitHubSharedWorkflowFork -UpstreamFullName upstream/shared -DefaultOwner owner -UpstreamGitSource $repoRoot -Reference stable | Out-Null
-            Should -Invoke gh -Times 1 -Exactly -ParameterFilter { $args -contains 'create' }
-            Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'reset' }
+            Should -Invoke gh -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'create' -and $args -notcontains '--add-readme'
+            }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter {
+                $args -contains 'checkout' -and $args -contains '-b' -and $args -contains 'main'
+            }
+            Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
+            Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter { $Prompt -like 'Create private repository*' }
         }
         else {
             Mock Test-AzDoGitRepositoryCommit { $false }
+            Mock Select-AzDoSharedRepository {
+                [pscustomobject]@{
+                    Id = 'shared-id'
+                    Name = 'shared'
+                    remoteUrl = 'https://example.invalid/shared'
+                    CreatedDuringSetup = $true
+                }
+            }
             Initialize-AzDoProjectAndRepository | Out-Null
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'init' }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter {
@@ -2015,6 +2166,7 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
                 $args -contains 'origin/stable'
             }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
+            Should -Invoke Read-YesNo -Times 0 -Exactly -ParameterFilter { $Prompt -like 'Seed Azure DevOps shared repository*' }
         }
     }
 

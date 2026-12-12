@@ -912,6 +912,7 @@ if ($existingSetupState.SharedWorkflowReference) {
 Write-Section -Message $(if ($ApplyConfig) { 'Reading shared workflow source from alm-config.psd1' } else { 'Selecting Shared Workflow Repository' })
 
 $sharedWorkflowRepositoryValidationError = ''
+$sharedWorkflowRepositoryNewlyCreated = $false
 if ($ApplyConfig -or $useConfiguredSource) {
     $sharedWorkflowRepository = [string]$existingConfiguration.repository
     $sharedWorkflowReference = [string]$existingConfiguration.ref
@@ -1019,6 +1020,9 @@ else {
             -DefaultBranch $sharedWorkflowDefaultBranch `
             -UpstreamReference $ALM4DataverseRef
     }
+    $sharedWorkflowRepositoryNewlyCreated = [bool](Get-OptionalObjectPropertyValue `
+            -InputObject $sharedWorkflowRepo `
+            -PropertyName 'NewlyCreated')
 }
 
 Write-Host "Shared workflow repository: $sharedWorkflowRepository" -ForegroundColor Green
@@ -1029,7 +1033,7 @@ $script:sharedWorkflowRepositoryState = [ordered]@{
     Reference                       = $sharedWorkflowReference
     IsUpstreamRepository            = ($sharedWorkflowRepository -ieq $upstreamWorkflowRepoFullName)
     ValidationError                 = $sharedWorkflowRepositoryValidationError
-    NewlyCreated                    = $false
+    NewlyCreated                    = $sharedWorkflowRepositoryNewlyCreated
     UpdateKind                      = 'Unknown'
     PendingUpdate                   = $false
     UpdateStatus                    = ''
@@ -1140,6 +1144,13 @@ $initialSetupSteps += [pscustomobject]@{
         }
 
         $selectedRepository = [string]$script:sharedWorkflowRepositoryState.Repository
+        if ([bool]$script:sharedWorkflowRepositoryState.NewlyCreated) {
+            $script:sharedWorkflowRepositoryState.UpdateStrategy = if ($updateKind -eq 'Align') { 'Reset' } else { 'FastForward' }
+            $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = $false
+            Write-Host "New shared workflow repository: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
+            return
+        }
+
         $menuItems = switch ($updateKind) {
             'Align' {
                 @(
@@ -1199,7 +1210,7 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     )
-    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
+    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedWorkflowRepositoryState.NewlyCreated)
 }
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
