@@ -47,8 +47,9 @@ See [organization requirements](azdo-organisation-requirements.md).
 > Setup preserves the `cloud` setting in `alm-config.psd1` and reads it for Power
 > Platform, Dataverse discovery and authentication calls. A new repository starts on
 > `public`; set `ALM_CLOUD` before the first setup run when the repository belongs to
-> `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod` or `china`. See
-> [Cloud selection](../config/alm-config.md#cloud-selection).
+> `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod` or `china`. Only the public cloud
+> has been tested so far; see [Cloud selection](../config/alm-config.md#cloud-selection)
+> for the current support note and feedback link.
 
 ## Run Setup
 

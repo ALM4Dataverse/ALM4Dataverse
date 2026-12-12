@@ -650,6 +650,12 @@ than falling back to public. Guided setup preserves `cloud` but does not edit it
 `ALM_CLOUD` when running setup before an `alm-config.psd1` with `cloud` exists, or set
 `cloud` in the configuration and rerun setup.
 
+> [!IMPORTANT]
+> Only the **public** cloud has been tested so far. The `test`, `preprod`, `usgov`,
+> `usgovhigh`, `usgovdod` and `china` mappings use Microsoft's documented endpoints but
+> have not been validated against live tenants. Please report results or corrections by
+> [opening an issue](https://github.com/ALM4Dataverse/ALM4Dataverse/issues).
+
 Cloud-aware Dataverse environment discovery needs a `Rnwood.Dataverse.Data.PowerShell`
 version that supports the `Get-DataverseEnvironment -DiscoveryServiceUrl` parameter.
 The public cloud keeps working with earlier versions.
