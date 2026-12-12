@@ -98,7 +98,7 @@ Describe 'Dependency installation' {
         Mock Test-Path {
             param($Path, $LiteralPath)
             $testPath = if ($Path) { $Path } else { $LiteralPath }
-            if ($testPath -match '[\\/]\.alm4dataverse[\\/]tools(?:[\\/]pac)?$') {
+            if ($testPath -match '[\\/]\.alm4dataverse[\\/]tools') {
                 return $true
             }
             $fullPath = if ([System.IO.Path]::IsPathRooted($testPath)) {
