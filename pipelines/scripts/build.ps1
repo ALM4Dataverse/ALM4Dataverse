@@ -1505,7 +1505,7 @@ $lockConfig = @{
     terraformCliVersion = [string]$config.terraformCliVersion
     cmrCliVersion = [string]$config['cmrCliVersion']
     cmrNodeVersion = [string]$config['cmrNodeVersion']
-    cmrCloud = [string]$config['cmrCloud']
+    cloud = [string]$config['cloud']
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName

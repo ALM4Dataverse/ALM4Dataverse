@@ -134,6 +134,7 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+    $null = Initialize-SetupCloudConfiguration -Config $existingConfiguration
     $initialSolutionData = if ($existingConfiguration.Contains('solutions')) {
         [pscustomobject]@{
             Solutions = @($existingConfiguration['solutions'])

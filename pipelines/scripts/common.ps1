@@ -6,6 +6,8 @@
     such as build.ps1, deploy.ps1, and export.ps1.
 #>
 
+. (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
+
 function Get-SolutionPackagerMappingEntry {
     <#
     .SYNOPSIS
@@ -304,6 +306,7 @@ function Get-AlmConfig {
 
     $config["_main"] = $mainConfig
     $config["_defaults"] = $defaultConfig
+    $script:AlmCloudConfiguration = Get-AlmConfiguredCloud -Config $config
 
     if ($LogConfig) {
         $sanitizedConfig = ConvertTo-AlmConfigLogValue -Value $config
@@ -1818,6 +1821,12 @@ function Get-DefaultAzureCredentialAccessToken {
         Add-Type -Path (Join-Path $assemblyDirectory 'Azure.Identity.dll') -ErrorAction Stop
     }
 
+    # Azure.Identity reads the authority host when the credential is created.
+    # The pipeline scripts set this from the configured cloud before connecting.
+    if ($null -ne $script:AlmCloudConfiguration) {
+        $env:AZURE_AUTHORITY_HOST = $script:AlmCloudConfiguration.AuthorityHostWithSlash
+    }
+
     $credential = [Azure.Identity.DefaultAzureCredential]::new()
     try {
         $context = [Azure.Core.TokenRequestContext]::new([string[]]@($Scope))
@@ -1884,8 +1893,17 @@ function Get-ConfiguredIdentityAccessToken {
         }
 
         $tenant = [System.Uri]::EscapeDataString($tenantId)
+        $authorityHost = if ($null -ne $script:AlmCloudConfiguration) {
+            $script:AlmCloudConfiguration.AuthorityHost
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($env:AZURE_AUTHORITY_HOST)) {
+            $env:AZURE_AUTHORITY_HOST.TrimEnd('/')
+        }
+        else {
+            'https://login.microsoftonline.com'
+        }
         $tokenResponse = Invoke-RestMethod `
-            -Uri "https://login.microsoftonline.com/$tenant/oauth2/v2.0/token" `
+            -Uri "$authorityHost/$tenant/oauth2/v2.0/token" `
             -Method Post `
             -ContentType 'application/x-www-form-urlencoded' `
             -Body @{
@@ -1919,7 +1937,8 @@ function Get-PowerPlatformApiAccessToken {
     #>
     param()
 
-    return Get-ConfiguredIdentityAccessToken -Scope 'https://api.powerplatform.com/.default'
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    return Get-ConfiguredIdentityAccessToken -Scope $cloud.PowerPlatformApiScope
 }
 
 function Get-BapApiAccessToken {
@@ -1933,7 +1952,8 @@ function Get-BapApiAccessToken {
     #>
     param()
 
-    return Get-ConfiguredIdentityAccessToken -Scope 'https://api.bap.microsoft.com/.default'
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    return Get-ConfiguredIdentityAccessToken -Scope $cloud.BapApiScope
 }
 
 function Resolve-PowerPlatformEnvironmentIdFromBap {
@@ -1960,7 +1980,8 @@ function Resolve-PowerPlatformEnvironmentIdFromBap {
         [string]$DataverseUrl
     )
 
-    $uri = 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01'
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    $uri = "$($cloud.BapApiUrl)/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01"
     $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
         Authorization = "Bearer $AccessToken"
     } -ErrorAction Stop
@@ -2029,7 +2050,8 @@ function Resolve-PowerPlatformEnvironmentId {
     $powerPlatformError = $null
     try {
         $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
-        $uri = "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01"
+        $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+        $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01"
         $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
             Authorization = "Bearer $AccessToken"
         } -ErrorAction Stop
@@ -2116,7 +2138,8 @@ function Invoke-PowerPlatformSettingMap {
         return
     }
 
-    $uri = "https://api.powerplatform.com/environmentmanagement/environments/$($EnvironmentContext.EnvironmentId)/settings?api-version=2024-10-01"
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$($EnvironmentContext.EnvironmentId)/settings?api-version=2024-10-01"
     $body = $inputObject | ConvertTo-Json -Depth 10 -Compress
     $null = Invoke-RestMethod -Uri $uri -Method Patch -Headers @{
         Authorization = "Bearer $accessToken"
@@ -3935,6 +3958,10 @@ function Write-AlmBuildVersionInfo {
             $createArgs += '--managedIdentity'
         }
         $createArgs += @('--name', $ProfileName)
+        $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+        if ($cloud.PacCloud -ne 'Public') {
+            $createArgs += @('--cloud', $cloud.PacCloud)
+        }
         if (-not [string]::IsNullOrWhiteSpace($Url)) {
             $createArgs += @('--environment', $Url)
         }

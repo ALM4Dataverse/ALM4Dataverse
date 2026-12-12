@@ -44,7 +44,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'nugetDependencies'                = 'Managed'
         'pacCliVersion'                    = 'Managed'
         'nodeVersion'                      = 'Managed'
-        'cmrCloud'                         = 'Preserved'
+        'cloud'                         = 'Preserved'
         'cmrApps'                          = 'Preserved'
         'cmrCliVersion'                    = 'Preserved'
         'cmrNodeVersion'                   = 'Preserved'

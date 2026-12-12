@@ -128,9 +128,10 @@ function Get-ServiceAccountValidationIssue {
         if (-not [string]::IsNullOrWhiteSpace($EnvironmentUrl)) {
             $securityGroupId = $null
             try {
-                $bapToken = Get-ServiceAccountAccessToken -ResourceUrl 'https://api.bap.microsoft.com' -TenantId $TenantId
+                $cloud = Get-SetupCloudConfiguration
+                $bapToken = Get-ServiceAccountAccessToken -ResourceUrl $cloud.BapApiUrl -TenantId $TenantId
                 $environments = Invoke-ServiceAccountGraphGet -AccessToken $bapToken `
-                    -Uri 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/environments?api-version=2021-04-01&$expand=properties.linkedEnvironmentMetadata'
+                    -Uri "$($cloud.BapApiUrl)/providers/Microsoft.BusinessAppPlatform/environments?api-version=2021-04-01&`$expand=properties.linkedEnvironmentMetadata"
                 $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl
                 $environment = @($environments.value) | Where-Object {
                     $metadata = Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'properties') -PropertyName 'linkedEnvironmentMetadata'

@@ -24,7 +24,7 @@ For the complete property rules, see
 [`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
 
 > [!NOTE]
-> The experimental Copilot Managed Runtime settings `cmrCloud`, `cmrApps`,
+> The experimental Copilot Managed Runtime settings `cloud`, `cmrApps`,
 > `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup but edited manually.
 > Only the CMR `test` cloud is currently supported end to end. See
 > [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).

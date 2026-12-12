@@ -679,13 +679,15 @@
     # bicepCliVersion = '0.37.4'
     # terraformCliVersion = '1.13.3'
 
+    # Cloud used by the Power Platform API, BAP, Dataverse discovery, CMR,
+    # Azure CLI/Az authentication and PAC.
+    # Supported values: 'public', 'test', 'preprod', 'usgov', 'usgovhigh',
+    # 'usgovdod' and 'china'. The value must match the target environments.
+    # cloud = 'public'
+    #
     # Experimental: Copilot Managed Runtime (CMR) apps.
     # CMR end-to-end automation currently works only in Microsoft's 'test' cloud.
     # App-only public-cloud deployment is blocked by Microsoft authorization.
-    # Supported values: 'public', 'test', 'preprod', 'usgov', 'usgovhigh',
-    # 'usgovdod' and 'china'. The value must match the target environment's cloud.
-    # cmrCloud = 'test'
-    #
     # Optional CMR app IDs, or hashtables with appId, deploymentMode
     # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
     # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name

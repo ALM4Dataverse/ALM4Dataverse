@@ -43,6 +43,13 @@ See [organization requirements](azdo-organisation-requirements.md).
 > roles required by CMR app deployment; treat workflow and hook changes as privileged
 > code.
 
+> [!NOTE]
+> Setup preserves the `cloud` setting in `alm-config.psd1` and reads it for Power
+> Platform, Dataverse discovery and authentication calls. A new repository starts on
+> `public`; set `ALM_CLOUD` before the first setup run when the repository belongs to
+> `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod` or `china`. See
+> [Cloud selection](../config/alm-config.md#cloud-selection).
+
 ## Run Setup
 
 Download and review the released script for your provider, then run it in PowerShell:

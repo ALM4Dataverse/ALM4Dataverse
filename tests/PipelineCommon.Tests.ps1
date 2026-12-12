@@ -629,6 +629,50 @@ Describe 'Power Platform environment resolution' {
         }
     }
 
+    It 'uses the configured cloud for API scopes and admin endpoints' {
+        $savedCloud = $script:AlmCloudConfiguration
+        $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+        $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        $env:AZURE_CLIENT_SECRET = $null
+        Mock Get-DefaultAzureCredentialAccessToken { 'identity-token' }
+        Mock Invoke-RestMethod {
+            [pscustomobject]@{
+                value = @(
+                    [pscustomobject]@{
+                        name = 'environment-1'
+                        properties = [pscustomobject]@{
+                            linkedEnvironmentMetadata = [pscustomobject]@{
+                                resourceId = 'organization-1'
+                                instanceUrl = 'https://org1.crm9.dynamics.com/'
+                            }
+                        }
+                    }
+                )
+            }
+        }
+        try {
+            Get-PowerPlatformApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://api.gov.powerplatform.microsoft.us/.default'
+            }
+
+            Get-BapApiAccessToken | Should -Be 'identity-token'
+            Should -Invoke Get-DefaultAzureCredentialAccessToken -Times 1 -Exactly -ParameterFilter {
+                $Scope -eq 'https://gov.api.bap.microsoft.us/.default'
+            }
+
+            Resolve-PowerPlatformEnvironmentIdFromBap -OrganizationId 'organization-1' -AccessToken 'token' |
+                Should -Be 'environment-1'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://gov.api.bap.microsoft.us/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01'
+            }
+        }
+        finally {
+            $script:AlmCloudConfiguration = $savedCloud
+            $env:AZURE_CLIENT_SECRET = $savedClientSecret
+        }
+    }
+
     It 'matches an admin API environment by Dataverse organization ID' {
         Mock Invoke-RestMethod {
             [pscustomobject]@{

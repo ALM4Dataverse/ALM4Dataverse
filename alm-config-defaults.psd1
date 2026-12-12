@@ -30,10 +30,12 @@
     # Set a major version to use an installed compatible release or download the latest stable patch.
     nodeVersion = '26'
 
+    # Microsoft cloud used by the Power Platform API, BAP, Dataverse discovery,
+    # CMR, Azure CLI/Az authentication and PAC.
+    # Valid values: public, test, preprod, usgov, usgovhigh, usgovdod, china.
+    cloud = 'public'
     # Experimental CMR app automation. Only Microsoft's 'test' cloud is currently
     # supported end to end; public-cloud app-only deployment is blocked by Microsoft.
-    # Valid values: public, test, preprod, usgov, usgovhigh, usgovdod, china.
-    cmrCloud = 'public'
     # CMR CLI and Node.js versions used when cmrApps are configured.
     # CMR CLI 1.0.1 requires Node.js 24.11 or newer; Node 24 remains isolated from codeApps' nodeVersion.
     # cmrCliVersion accepts '' (latest stable), 'prerelease', or an exact npm version.

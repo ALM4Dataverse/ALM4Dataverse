@@ -381,9 +381,11 @@ function Get-AuthToken {
         $PreferredUsername = [string]$setupPreferredUsername
     }
 
+    $cloud = Get-SetupCloudConfiguration
+    $appVariableName = if ($cloud.Name -eq 'public') { 'MsalApp' } else { "MsalApp:$($cloud.Name)" }
     $app = $null
     try {
-        $app = Get-Variable -Name "MsalApp" -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
+        $app = Get-Variable -Name $appVariableName -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
     }
     catch {
         $app = $null
@@ -392,16 +394,16 @@ function Get-AuthToken {
     if (-not $app) {
         $builder = [Microsoft.Identity.Client.PublicClientApplicationBuilder]::Create($ClientId)
 
-        $authority = "https://login.microsoftonline.com/common"
+        $authority = "$($cloud.AuthorityHost)/common"
         if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
-            $authority = "https://login.microsoftonline.com/$TenantId"
+            $authority = "$($cloud.AuthorityHost)/$TenantId"
         }
 
         $builder = $builder.WithAuthority($authority)
         $builder = $builder.WithRedirectUri("http://localhost")
         $app = $builder.Build()
 
-        Set-Variable -Name "MsalApp" -Value $app -Scope Script
+        Set-Variable -Name $appVariableName -Value $app -Scope Script
     }
 
     $msalCacheDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ALM4Dataverse'

@@ -19,7 +19,8 @@ function Get-DataverseEnvironmentCatalog {
         return @($script:dataverseEnvironmentCatalog)
     }
 
-    $discoveryResource = 'https://globaldisco.crm.dynamics.com'
+    $cloud = Get-SetupCloudConfiguration
+    $discoveryResource = $cloud.DiscoveryServiceUrl
     if ($ShowStatus) {
         Write-Host 'Authenticating to retrieve Dataverse environments...' -ForegroundColor DarkGray
     }
@@ -44,7 +45,7 @@ function Get-DataverseEnvironmentCatalog {
     }.GetNewClosure()
 
     $fetchCatalog = {
-        @(Get-DataverseEnvironment -AccessToken $accessTokenProvider)
+        @(Get-SetupDataverseEnvironmentDiscovery -AccessToken $accessTokenProvider -Cloud $cloud)
     }
 
     if ($ShowStatus) {

@@ -377,13 +377,14 @@ function Get-SetupConfigurationSettingDevDefaults {
                 throw 'Dataverse WhoAmI returned no organization ID.'
             }
 
+            $cloud = Get-SetupCloudConfiguration
             $powerPlatformTokenCallback = Get-SetupAccessTokenCallback `
-                -ResourceUrl 'https://api.powerplatform.com' `
+                -ResourceUrl $cloud.PowerPlatformApiUrl `
                 -TenantId $TenantId
-            $powerPlatformToken = & $powerPlatformTokenCallback 'https://api.powerplatform.com'
+            $powerPlatformToken = & $powerPlatformTokenCallback $cloud.PowerPlatformApiUrl
             $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$organizationId'")
             $environmentResponse = Invoke-RestMethod `
-                -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
+                -Uri "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
                 -Method Get `
                 -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
                 -ErrorAction Stop
@@ -393,7 +394,7 @@ function Get-SetupConfigurationSettingDevDefaults {
             }
 
             $settingsResponse = Invoke-RestMethod `
-                -Uri "https://api.powerplatform.com/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01" `
+                -Uri "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01" `
                 -Method Get `
                 -Headers @{ Authorization = "Bearer $powerPlatformToken" } `
                 -ErrorAction Stop

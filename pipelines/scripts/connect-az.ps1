@@ -14,6 +14,17 @@
 
 $ErrorActionPreference = 'Stop'
 
+. (Join-Path $PSScriptRoot 'common.ps1')
+$configPath = Join-Path (Get-Location).Path 'alm-config.psd1'
+$cloud = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    Get-AlmConfiguredCloud -Config (Get-AlmConfig -BaseDirectory (Split-Path -Parent $configPath) -LogConfig:$false)
+}
+else {
+    Get-AlmCloudConfiguration
+}
+$script:AlmCloudConfiguration = $cloud
+$env:AZURE_AUTHORITY_HOST = $cloud.AuthorityHostWithSlash
+
 $clientId = $env:AZURE_CLIENT_ID
 $tenantId = $env:AZURE_TENANT_ID
 if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId)) {
@@ -45,6 +56,7 @@ if (-not [string]::IsNullOrWhiteSpace($clientSecret) -and $clientSecret -notmatc
         -ServicePrincipal `
         -Tenant $tenantId `
         -Credential $servicePrincipalCredential `
+        -Environment $cloud.AzureEnvironment `
         -SkipContextPopulation `
         -ErrorAction Stop | Out-Null
     $azLoginArguments += "--password=$($env:AZURE_CLIENT_SECRET)"
@@ -68,12 +80,17 @@ else {
         -Tenant $tenantId `
         -ApplicationId $clientId `
         -FederatedToken $federatedToken `
+        -Environment $cloud.AzureEnvironment `
         -SkipContextPopulation `
         -ErrorAction Stop | Out-Null
     $azLoginArguments += @('--federated-token', $federatedToken)
 }
 
 $azCommand = Get-Command -Name 'az' -ErrorAction Stop
+& $azCommand cloud set -n $cloud.AzureEnvironment
+if ($LASTEXITCODE -ne 0) {
+    throw "Azure CLI could not select cloud '$($cloud.AzureEnvironment)' (exit code $LASTEXITCODE)."
+}
 & $azCommand @azLoginArguments
 if ($LASTEXITCODE -ne 0) {
     throw "Azure CLI login failed with exit code $LASTEXITCODE."
