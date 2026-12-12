@@ -759,7 +759,7 @@ function Export-CmrApp {
         $sourceEnvironmentId = ''
         if (Test-Path -LiteralPath $entry.AppPath -PathType Container) {
             if (Test-Path -LiteralPath $localConfigPath -PathType Leaf) {
-                $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config.cmrCloud)
+                $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cmrCloud'])
                 $sourceAppId = $localDefinition.AppId
                 $sourceEnvironmentId = $localDefinition.EnvironmentId
             }
@@ -1022,7 +1022,7 @@ function Build-CmrApp {
     if ($entries.Count -gt 0) {
         $Config['cmrCliVersion'] = Resolve-CmrCliVersion -VersionSpecifier ([string]$Config.cmrCliVersion) -NodeVersion ([string]$Config.cmrNodeVersion)
     }
-    $definitions = @($entries | ForEach-Object { Get-CmrAppDefinition -Entry $_ -Cloud ([string]$Config.cmrCloud) })
+    $definitions = @($entries | ForEach-Object { Get-CmrAppDefinition -Entry $_ -Cloud ([string]$Config['cmrCloud']) })
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($definition in $definitions) {
         if (-not $targetNames.Add($definition.TargetDisplayName)) {
