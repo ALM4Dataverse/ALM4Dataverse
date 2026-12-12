@@ -24,6 +24,7 @@ BeforeAll {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'CreateOnly', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'PassThru', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'InputObject', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSShouldProcess', '', Justification = 'Mock command signature; the test never invokes ShouldProcess.')]
         [CmdletBinding(SupportsShouldProcess = $true)]
         param(
             $Connection,
