@@ -134,13 +134,17 @@ modules = @(
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
 | `postDeployPowerPlatformSettings` | Hashtable of setting names to values | Empty; patched after the `postDeploy` hook. |
-| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '3.5.5'`. |
+| `scriptDependencies` | Hashtable of module names and versions | `Az.Accounts = '5.5.0'` (pinned to avoid Azure assembly conflicts with Dataverse PowerShell); `Rnwood.Dataverse.Data.PowerShell = '4.1.0'`. |
 | `nugetDependencies` | Hashtable of NuGet package identifiers and exact versions | `DotLiquid = '2.3.260'`; downloaded from nuget.org and cached under `HOME/.alm4dataverse/tools/nuget`. |
 | `pacCliVersion` | String | `'2.16.1'`. |
 | `nodeVersion` | String | `'26'`; used only by BUILD/IMPORT when at least one solution configures `codeApps` or `codeSites`. |
 | `azureCliVersion` | String | `'2.77.0'`; exact Azure CLI version required by infrastructure tooling. |
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
+| `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
+| `cmrApps` | Array of app IDs or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
+| `cmrCliVersion` | String | `'1.0.1'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
+| `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 
 When infrastructure modules are configured, Bicep and Terraform archives are downloaded
 only after their vendor-published SHA-256 digests have been checked. The verified tools
@@ -623,6 +627,151 @@ and EXPORT, and validates Code App metadata and safe build output during BUILD/I
 > [Azure DevOps variable reference](azdo-environment-variable-group.md) or
 > [GitHub variable reference](github-secrets.md).
 
+### Cloud selection
+
+`cloud` selects the Microsoft cloud used by the pipeline scripts and guided setup. It
+applies to the Power Platform API, the Power Platform admin API, CMR commands and managed
+Git URLs, Dataverse environment discovery, Microsoft Graph identity provisioning, Azure
+CLI and Az PowerShell authentication, PAC authentication and the `AZURE_AUTHORITY_HOST`
+used by workload identity.
+
+| Value | Power Platform API | Dataverse discovery | Microsoft Graph | Authentication cloud |
+| --- | --- | --- | --- | --- |
+| `public` | `https://api.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `test` | `https://api.test.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `preprod` | `https://api.preprod.powerplatform.com` | `https://globaldisco.crm.dynamics.com` | `https://graph.microsoft.com` | Azure public |
+| `usgov` | `https://api.gov.powerplatform.microsoft.us` | `https://globaldisco.crm9.dynamics.com` | `https://graph.microsoft.us` | Azure Government |
+| `usgovhigh` | `https://api.high.powerplatform.microsoft.us` | `https://globaldisco.crm.microsoftdynamics.us` | `https://graph.microsoft.us` | Azure Government |
+| `usgovdod` | `https://api.appsplatform.us` | `https://globaldisco.crm.appsplatform.us` | `https://graph.microsoft.us` | Azure Government |
+| `china` | `https://api.powerplatform.partner.microsoftonline.cn` | `https://globaldisco.crm.dynamics.cn` | `https://microsoftgraph.chinacloudapi.cn` | Azure China |
+
+CMR platform-managed Git URLs use the environment API host derived from the Power
+Platform API, for example `environment.api.powerplatform.com` for the public cloud.
+
+The default is `public`. The value must match the environments and identities used by the
+repository; signing in to a Microsoft Entra tenant from a different cloud fails rather
+than falling back to public. Guided setup shows **Select cloud** before the shared
+repository and branch steps and writes a changed choice to `alm-config.psd1` when you
+apply. An existing repository starts from its committed `cloud` value. Unattended runs
+and the initial sign-in of a new repository read `ALM_CLOUD` when no configuration value
+exists, so set it before the first run when that tenant belongs to another cloud.
+
+> [!IMPORTANT]
+> Only the **public** cloud has been tested so far. The `test`, `preprod`, `usgov`,
+> `usgovhigh`, `usgovdod` and `china` mappings use Microsoft's documented endpoints but
+> have not been validated against live tenants. Please report results or corrections by
+> [opening an issue](https://github.com/ALM4Dataverse/ALM4Dataverse/issues).
+
+Cloud-aware Dataverse environment discovery needs `Rnwood.Dataverse.Data.PowerShell`
+`4.1.0` or later, which supports the `Get-DataverseEnvironment -DiscoveryServiceUrl`
+parameter. The shared defaults pin `4.1.0`; the public cloud keeps working with earlier
+versions.
+
+### Copilot Managed Runtime Apps
+
+> [!NOTE]
+> CMR app automation is experimental. Only the CMR `test` cloud is currently supported
+> end to end; public-cloud app-only deployment is blocked by Microsoft.
+
+Configure each CMR app independently of `solutions`. Use the source app's CMR app ID
+as its stable identity; there is no separate CMR schema name needed. Source code is
+stored at `cmr-apps/<appId>`:
+
+```powershell
+cloud = 'test'
+cmrApps = @(
+    @{
+        appId = '<managed-app-id-guid>'
+        deploymentMode = 'artifact' # or 'source'
+        # targetDisplayName = 'Customer Contacts (ALM4Dataverse)'
+    }
+)
+```
+
+CMR uses the global `cloud` setting for every command. The value must also match the
+source app's `ms.config.json` cloud and the target environment's cloud. This feature is
+experimental: only the `test` cloud is currently supported end to end. Public-cloud
+app-only deployment is blocked by Microsoft, and the test cloud requires the tenant to be
+allowlisted by Microsoft. Create the source app in the same cloud. Guided setup preserves
+the CMR app entries but does not edit them because the feature is experimental; select
+the matching cloud with **Select cloud**.
+
+Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
+optional `targetDisplayName`. The source app must use a platform-managed Git
+repository (`repoType = 'native'`). EXPORT clones the app from the currently
+connected environment into the derived path and removes the nested `.git` directory
+so the source belongs to the application repository. The configured ID must match
+the app ID in the exported `ms.config.json`.
+
+When `targetDisplayName` is omitted, the source app display name plus
+`(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
+artifact manifest, so target configuration does not need to repeat them.
+
+BUILD stores the resolved `cloud` value in the build manifest and passes it to every
+CMR command.
+
+`deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
+then stages the configured client build output and deployment metadata. DEPLOY creates
+or reuses a target app with no source repository and uploads the ZIP with
+`ms app deploy --artifact`.
+
+`deploymentMode = 'source'` also runs the local build during BUILD, and includes a
+filtered source tree in the build artifact. During DEPLOY, ALM4Dataverse creates or
+reuses a target app with a platform-managed Git repository, applies target-specific
+configuration and Dataverse connections, commits and pushes the source, then asks CMR
+to build and deploy that commit. This mode does not require external artifact
+deployment to be enabled. It does require Git push access to the target app's managed
+repository. CMR performs a remote build, so deployment takes longer and depends on
+the platform builder and its package-registry access. The source artifact excludes
+`ms.config.json`, Git metadata, `node_modules`, the local build output, and files
+whose names indicate secrets or credentials; those unsafe filenames fail the build.
+Do not rely on local `.npmrc` credentials or local environment files in a remote
+build.
+
+DEPLOY and IMPORT create a separate target app with no source repository, or reuse
+the app with the resolved target display name in the connected environment. Source
+mode uses a Git-backed target app instead. Names must be unique within the target
+environment. Automated target connection provisioning currently supports Dataverse
+table data sources only; it creates/reuses an SSO connection bound to the target
+environment rather than carrying the source connection ID forward.
+
+For artifact mode, enable **AllowExternalArtifactDeployment** on every target
+environment. In Dataverse-enabled environments, the pipeline identity must be an
+application user with the **System Administrator** and **System Customizer** roles.
+Guided setup assigns both roles to setup-created service principals in each configured
+environment; manually selected identities need the roles assigned separately.
+Power Platform API delegated OAuth scopes are not service-principal permissions:
+Microsoft documents delegated scopes for user-context applications and RBAC for
+service-principal access. Microsoft's CMR deployment guide documents client-secret
+service-principal authentication. The current `ms-app-deploy` action metadata says
+its end-to-end flow is supported only in the `test` cloud, but the current Learn guide
+doesn't explain that limitation. In tests against the configured public-cloud
+environment, WIF and client-secret app-only `ms app list` requests returned HTTP 403.
+A direct client-credentials token request succeeded, but `ms app deploy` with that
+client secret was rejected by the public `uploadBuild` endpoint with HTTP 403
+`AuthorizationFailed` and a user-delegated credential message; no artifact was
+accepted. The CMR `test` cloud also isn't usable from this tenant yet: its tenant
+API returns HTTP 409 `BAPForbiddenTenantAccess` because the tenant is not allowlisted
+for non-production environments. The configured public environment ID has no endpoint
+in the test cloud either. Microsoft must allowlist the tenant before the documented
+test-cloud flow can be validated.
+
+ALM4Dataverse requires `AZURE_CLIENT_SECRET` for CMR API operations. BUILD can still
+run the local `ms app pack` command without credentials: the CLI otherwise treats
+`CI=true` as requiring service-principal credentials even for this local operation,
+so ALM4Dataverse disables that implicit mode only for the pack subprocess. This does
+not enable EXPORT or DEPLOY without supported API authentication. EXPORT and source
+mode also require Git and Git Credential Manager on the runner.
+See Microsoft's [CMR deployment prerequisites and permissions](https://learn.microsoft.com/microsoft-365/copilot-managed-runtime/developer/apps/deploy-managed-apps-github-actions?view=o365-worldwide)
+and [Power Platform API authentication and service-principal RBAC](https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2).
+
+`cmrCliVersion` accepts `''` or `'latest'` to select the npm `latest` tag,
+`'prerelease'` to select the newest published prerelease, or an exact version such as
+`'1.0.1'`. BUILD resolves floating selections and records the exact version in
+`scriptDependencies.lock.json`. `cmrNodeVersion` accepts a major version or an exact
+release; the installed runtime must be Node.js 24.11 or newer. CMR uses its own Node
+runtime so it does not change `nodeVersion` for existing Code Apps.
+
 ### Node.js for Code Apps
 
 `nodeVersion` accepts a major version such as `'26'` or an exact release such as
@@ -632,6 +781,8 @@ are pinned. Downloads are checksum-verified and cached under the runner user's
 `.alm4dataverse/tools/node` directory. This setup runs only when the dependency installer
 is invoked with its build flag by BUILD or IMPORT and at least one `codeApps` or
 `codeSites` path is configured; EXPORT and deployment-only jobs do not install Node.js.
+Configured CMR apps install their separate `cmrNodeVersion` for EXPORT, BUILD, DEPLOY
+and IMPORT.
 
 ### Classic Power Pages sites
 
@@ -744,6 +895,7 @@ the next upload to that environment: PAC updates the active site by name, but re
 uploads before activation can create additional inactive sites. This also applies when
 BUILD validation uploads to the same environment as DEPLOY. See Microsoft's
 [activation instructions](https://learn.microsoft.com/en-us/power-pages/configure/create-code-sites#activate-and-test-your-site).
+
 
 ### Export Processing
 

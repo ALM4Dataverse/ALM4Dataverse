@@ -867,6 +867,21 @@ if ($ApplyConfig) {
     [void](Assert-AlmSetupConfigurationForApply -Configuration $existingConfiguration -Provider GitHub)
     Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $cloneRoot 'alm-config.psd1') -Heading 'Configuration ownership'
 }
+else {
+    $initialSetupSteps += [pscustomobject]@{
+        Name = 'Select cloud'
+        Help = Get-SetupStepHelpText -Name 'Select cloud'
+        HelpDocRelativePath = 'docs/config/alm-config.md'
+        Summary = { Get-SetupCloudConfigurationSummary -Cloud (Get-SetupCloudConfiguration) }
+        Action = {
+            $null = Invoke-SetupCloudConfigurationEditor `
+                -CurrentCloud (Get-SetupCloudConfiguration) `
+                -HelpDocRelativePath 'docs/config/alm-config.md' `
+                -HelpRef $ALM4DataverseRef
+        }
+        IsComplete = $true
+    }
+}
 
 # ---------------------------------------------------------------------
 Write-Section `

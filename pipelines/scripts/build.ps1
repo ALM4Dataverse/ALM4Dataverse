@@ -4,12 +4,12 @@
 
 .DESCRIPTION
     This script packs the solutions from the source directory into managed and unmanaged
-    zip files in the artifact staging directory. It also copies any additional assets
-    defined in alm-config.psd1 and creates a lock file for script dependencies.
-    Module dependencies outside their configured paths must be listed as assets.
-    Assets are staged before infrastructure validation and refreshed after packing.
-    Folders configured under data in alm-config.psd1 are packaged automatically; a
-    folder that has not been exported yet is skipped.
+    zip files in the artifact staging directory. It also builds configured Code Apps,
+    code sites and CMR apps, copies additional assets, and creates a lock file for
+    script dependencies. Module dependencies outside their configured paths must be
+    listed as assets. Assets are staged before infrastructure validation and refreshed
+    after packing. Folders configured under data in alm-config.psd1 are packaged
+    automatically; a folder that has not been exported yet is skipped.
 
     Hooks defined in alm-config.psd1 are invoked at various stages of the build process
     to allow for custom pre- and post-build actions.
@@ -31,7 +31,10 @@
     missing assets or unresolved installed dependency versions also fail the build.
     Invalid data configuration fails before packing starts.
     Artifact contents include deployment scripts, configuration and exact dependency
-    versions. When build.versionCollisionGuard is enabled, each solution package
+    versions. Artifacts also include CMR client build output and deployment metadata;
+    source-mode CMR artifacts include filtered project source while excluding CMR
+    configuration, installed dependencies and unsafe files. When
+    build.versionCollisionGuard is enabled, each solution package
     version is claimed against its content using a remote annotated Git tag; the
     build identity then needs permission to create tags. IMPORT skips this claim
     because its temporary package is deployed directly rather than published.
@@ -52,6 +55,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 . (Join-Path $PSScriptRoot 'common.ps1')
+. (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 
 Write-Host "##[section]Building Artifacts"
 
@@ -1104,6 +1108,7 @@ if (@($config.modules).Count -gt 0) {
     Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
     Invoke-AlmInfrastructureValidation -Modules @($config.modules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
 }
+Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
 
 $buildCommandPlans = @(Get-SolutionBuildCommandPlan -MappingPlans $mappingPlans -SourceDirectory $SourceDirectory)
 if ($buildCommandPlans.Count -gt 0) {
@@ -1498,6 +1503,9 @@ $lockConfig = @{
     azureCliVersion = [string]$config.azureCliVersion
     bicepCliVersion = [string]$config.bicepCliVersion
     terraformCliVersion = [string]$config.terraformCliVersion
+    cmrCliVersion = [string]$config['cmrCliVersion']
+    cmrNodeVersion = [string]$config['cmrNodeVersion']
+    cloud = [string]$config['cloud']
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName

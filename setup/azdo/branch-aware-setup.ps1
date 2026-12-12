@@ -62,6 +62,7 @@ function Invoke-AzDoBranchAwareSetup {
     $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
     $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
     $selectBuildValidationBaselineEnvironmentCommand = Get-SetupCommandBinding -Name Select-BuildValidationBaselineEnvironment
+    $setSetupCloudConfigurationSettingCommand = Get-SetupCommandBinding -Name Set-SetupCloudConfigurationSetting
 
     if ($null -eq $SharedRepositoryState) {
         $SharedRepositoryState = [ordered]@{
@@ -134,6 +135,22 @@ function Invoke-AzDoBranchAwareSetup {
     }
 
     $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+    $existingCloudName = if ($existingConfiguration.Contains('cloud')) {
+        Resolve-AlmCloudName -Cloud ([string]$existingConfiguration['cloud'])
+    }
+    else {
+        'public'
+    }
+    # The committed setting wins, then ALM_CLOUD/public from the setup cache. The
+    # committed value is kept separately so Preview and Apply can write only an
+    # actual change.
+    $initialCloudName = if ($existingConfiguration.Contains('cloud')) {
+        $existingCloudName
+    }
+    else {
+        (Get-SetupCloudConfiguration).Name
+    }
+    $null = Initialize-SetupCloudConfiguration -Config @{ cloud = $initialCloudName }
     $initialSolutionData = if ($existingConfiguration.Contains('solutions')) {
         [pscustomobject]@{
             Solutions = @($existingConfiguration['solutions'])
@@ -187,6 +204,15 @@ function Invoke-AzDoBranchAwareSetup {
     }
     if ($existingConfiguration.Contains('sharepointpnp')) {
         $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+    }
+    # The settings writer leaves unrelated root keys and comments untouched, so a
+    # cloud change is written only when the guided selection differs from the
+    # committed value. Capture it at preview/apply because the cloud step runs
+    # after this function starts.
+    $syncCloudConfigurationSetting = {
+        [void](& $setSetupCloudConfigurationSettingCommand `
+                -Settings $wizardState.ConfigurationSettings `
+                -CommittedCloudName $existingCloudName)
     }
 
     $ProviderOptions['azDOUseAlm4DataverseExtension'] = $UseAlm4DataverseExtension
@@ -1226,6 +1252,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1') `
                     -Heading 'Configuration ownership'
 
+                & $syncCloudConfigurationSetting
                 $artifactPreview = Get-AzDoSetupArtifactsPreview `
                     -RepoRoot $MainRepoWorkingRoot `
                     -CopyRoot $SharedRepositoryState.CopyRoot `
@@ -1434,6 +1461,7 @@ function Invoke-AzDoBranchAwareSetup {
             PullRequestTitle       = $applyConfigTitle
             PullRequestDescription = 'This pull request regenerates the Azure DevOps pipelines and configuration from the committed alm-config.psd1 settings for all configured branches.'
         }
+        & $syncCloudConfigurationSetting
         $applyResult = Invoke-AzDoBranchAwareSetupApply `
             -MainRepoWorkingRoot $MainRepoWorkingRoot `
             -MainRepo $MainRepo `
@@ -1474,6 +1502,7 @@ function Invoke-AzDoBranchAwareSetup {
         -HelpRef $ALM4DataverseRef `
         -PreApplyAction $PreApplyAction `
         -ApplyAction {
+        & $syncCloudConfigurationSetting
         $applyResult = Invoke-AzDoBranchAwareSetupApply `
             -MainRepoWorkingRoot $MainRepoWorkingRoot `
             -MainRepo $MainRepo `

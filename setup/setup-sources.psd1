@@ -25,6 +25,7 @@
         'common/branch-validation-mapping.ps1'
         'common/module-management.ps1'
         'common/setup-progress.ps1'
+        'common/cloud-configuration.ps1'
         'common/authentication.ps1'
         'common/service-account-validation.ps1'
         'common/web-setup-assets.ps1'

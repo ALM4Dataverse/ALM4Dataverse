@@ -39,8 +39,18 @@ See [organization requirements](azdo-organisation-requirements.md).
 
 > [!CAUTION]
 > Use separate application identities for production and non-production. Standard setup
-> assigns the application user the Dataverse System Administrator role; treat workflow
-> and hook changes as privileged code.
+> assigns application users the Dataverse System Administrator and System Customizer
+> roles required by CMR app deployment; treat workflow and hook changes as privileged
+> code.
+
+> [!NOTE]
+> **Select cloud** chooses the Microsoft cloud used for Microsoft 365 sign-in, Graph
+> identity provisioning, Power Platform, Dataverse discovery and CMR calls. An existing
+> repository starts from its committed `cloud` value; a new repository starts on
+> `public`. For an unattended run, or to sign in to a different cloud before the first
+> interactive step, set `ALM_CLOUD` first. Only the public cloud has been tested so far;
+> see [Cloud selection](../config/alm-config.md#cloud-selection) for the current support
+> note and feedback link.
 
 ## Run Setup
 
@@ -132,7 +142,15 @@ and revisit them later. The terminal and browser show the activity log.
 2. Select or create the application repository. For Azure DevOps, also select the
    organization and project. Keep the ALM4Dataverse extension enabled unless you must
    use Microsoft tooling only; WIF requires it.
-3. Select or create the shared repository containing the ALM4Dataverse automation. On
+3. Review **Select cloud** and choose the cloud that hosts the Power Platform and
+   Dataverse environments. Existing repositories start from their committed value. Only
+   the public cloud has been tested end to end. Changing the cloud after signing in or
+   loading environments requires restarting setup so later calls use the new authority
+   and endpoints.
+
+   ![Selecting the Microsoft cloud for Power Platform and Dataverse](./screenshots/cloud-selection.png)
+
+4. Select or create the shared repository containing the ALM4Dataverse automation. On
    GitHub, when no shared repository is already configured, the first choice uses the
    repository setup is running from at the current ALM4Dataverse ref; setup does not
    modify that source repository. This avoids maintaining a separate copy. Enterprise
@@ -144,7 +162,7 @@ and revisit them later. The terminal and browser show the activity log.
    is created during Apply, immediately before the history change. An existing empty
    shared repository is seeded from the selected ref when you apply; Preview shows this
    update before it runs.
-4. Choose the publication branch and whether to commit directly or open a pull request.
+5. Choose the publication branch and whether to commit directly or open a pull request.
    Use a pull request when review is required or the branch is protected.
 
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)
@@ -338,16 +356,17 @@ variable, or secret). In particular, review the following provider actions:
 
 | Provider | Planned changes shown in Preview |
 | --- | --- |
-| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
-| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator role for each. |
+| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
+| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
 
 ![Choosing whether to back up the GitHub shared-workflow repository during update-strategy setup](./screenshots/github-shared-history-backup-confirmation.png)
 
 For both providers, Preview identifies each affected Dataverse environment by its
 short name and URL, the tenant, application/client ID, service-account UPN, and relevant
 variable or secret names. Secret values are never displayed; provider secrets cannot be
-read back or backed up. Dataverse role changes are described as ensuring that both the
-application user and service account have **System Administrator**.
+read back or backed up. Dataverse role changes are described as ensuring that
+application users have **System Administrator** and **System Customizer**, and service
+accounts have **System Administrator**.
 
 After Preview, **Apply changes** asks for a separate default-No confirmation naming the
 provider repository/project, Entra tenant, affected Dataverse environments, repository

@@ -69,6 +69,7 @@ function Invoke-GitHubBranchAwareSetup {
     $readTextWithDefaultCommand = Get-SetupCommandBinding -Name Read-TextWithDefault
     $requestSetupWizardBackCommand = Get-SetupCommandBinding -Name Request-SetupWizardBack
     $selectBuildValidationBaselineEnvironmentCommand = Get-SetupCommandBinding -Name Select-BuildValidationBaselineEnvironment
+    $setSetupCloudConfigurationSettingCommand = Get-SetupCommandBinding -Name Set-SetupCloudConfigurationSetting
 
     if ($null -eq $SharedWorkflowRepositoryState) {
         if (
@@ -139,6 +140,22 @@ function Invoke-GitHubBranchAwareSetup {
 
     try {
         $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+        $existingCloudName = if ($existingConfiguration.Contains('cloud')) {
+            Resolve-AlmCloudName -Cloud ([string]$existingConfiguration['cloud'])
+        }
+        else {
+            'public'
+        }
+        # The committed setting wins, then ALM_CLOUD/public from the setup cache. The
+        # committed value is kept separately so Preview and Apply can write only an
+        # actual change.
+        $initialCloudName = if ($existingConfiguration.Contains('cloud')) {
+            $existingCloudName
+        }
+        else {
+            (Get-SetupCloudConfiguration).Name
+        }
+        $null = Initialize-SetupCloudConfiguration -Config @{ cloud = $initialCloudName }
         $initialSolutionResult = if ($existingConfiguration.Contains('solutions')) {
             [pscustomobject]@{
                 Solutions = @($existingConfiguration['solutions'])
@@ -202,6 +219,15 @@ function Invoke-GitHubBranchAwareSetup {
         # Preview must see the committed or default subject format even when the
         # Advanced step has not been opened in this run.
         $ProviderOptions['GitHubUseImmutableWifSubject'] = [bool]$wizardState.UseImmutableWifSubject
+        # The settings writer leaves unrelated root keys and comments untouched, so a
+        # cloud change is written only when the guided selection differs from the
+        # committed value. Capture it at preview/apply because the cloud step runs
+        # after this function starts.
+        $syncCloudConfigurationSetting = {
+            [void](& $setSetupCloudConfigurationSettingCommand `
+                    -Settings $wizardState.ConfigurationSettings `
+                    -CommittedCloudName $existingCloudName)
+        }
         $runtimeDependencySteps = @(
             foreach ($dependencyItem in @(
                     [pscustomobject]@{ Name = 'PAC CLI version'; Item = 'PacCliVersion' }
@@ -1514,6 +1540,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
                         -Heading 'Configuration ownership'
 
+                    & $syncCloudConfigurationSetting
                     $artifactPreview = Get-GitHubSetupArtifactsPreview `
                         -RepoRoot $CloneRoot `
                         -CopyRoot $copyRoot `
@@ -1740,6 +1767,7 @@ function Invoke-GitHubBranchAwareSetup {
                 PullRequestTitle       = $applyConfigTitle
                 PullRequestDescription = 'This pull request regenerates the GitHub workflow files from the committed alm-config.psd1 settings for all configured branches.'
             }
+            & $syncCloudConfigurationSetting
             $applyResult = Invoke-GitHubBranchAwareSetupApply `
                 -CloneRoot $CloneRoot `
                 -CopyRoot $copyRoot `
@@ -1778,6 +1806,7 @@ function Invoke-GitHubBranchAwareSetup {
             -HelpRef $ALM4DataverseRef `
             -PreApplyAction $PreApplyAction `
             -ApplyAction {
+            & $syncCloudConfigurationSetting
             $applyResult = Invoke-GitHubBranchAwareSetupApply `
                 -CloneRoot $CloneRoot `
                 -CopyRoot $copyRoot `
