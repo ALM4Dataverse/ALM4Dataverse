@@ -461,7 +461,7 @@ function Invoke-CmrCli {
         throw 'AZURE_CLIENT_ID and AZURE_TENANT_ID are required for CMR pipeline authentication.'
     }
     if (-not $localPackWithoutCredentials -and [string]::IsNullOrWhiteSpace($clientSecret)) {
-        throw 'CMR API operations require AZURE_CLIENT_SECRET for the CLI service-principal mode. Public-cloud tests rejected both workload-identity and client-secret app-only access with HTTP 403; client-secret "ms app deploy" was rejected at uploadBuild with a user-delegated credential message. The action metadata currently limits supported end-to-end flow to the test cloud, which has not been tested against a reachable test-cloud environment. Local "ms app pack" can run without credentials.'
+        throw 'CMR API operations require AZURE_CLIENT_SECRET for the CLI service-principal mode. Public-cloud tests rejected both workload-identity and client-secret app-only access with HTTP 403; client-secret "ms app deploy" was rejected at uploadBuild with a user-delegated credential message. The action metadata currently limits supported end-to-end flow to the test cloud; this tenant''s test-cloud API returns HTTP 409 BAPForbiddenTenantAccess because the tenant is not allowlisted for non-production environments. Local "ms app pack" can run without credentials.'
     }
 
     $resolvedCliVersion = Resolve-CmrCliVersion -VersionSpecifier $CliVersion -NodeVersion $NodeVersion
