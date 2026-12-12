@@ -181,7 +181,7 @@ Describe 'Dynamics 365 app setup configuration' {
         $script:setupD365MenuSelections.Enqueue(0)
         $script:setupD365MenuSelections.Enqueue(1)
         $script:setupD365MenuSelections.Enqueue(3)
-        Mock Select-FromMenu { return $script:setupD365MenuSelections.Dequeue() }
+        $script:setupD365MenuRequests = [System.Collections.Generic.List[object]]::new()
         Mock Get-SetupWebHost { return $null }
         Mock Get-SetupD365AppInventory {
             return [pscustomobject]@{
@@ -191,6 +191,15 @@ Describe 'Dynamics 365 app setup configuration' {
                     [pscustomobject]@{ UniqueName = 'FieldService'; DisplayName = 'Field Service'; Version = '2.0.0.0' }
                 )
             }
+        }
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections)
+            $script:setupD365MenuRequests.Add([pscustomobject]@{
+                    Title = $Title
+                    Items = @($Items)
+                    MenuSections = @($MenuSections)
+                })
+            return $script:setupD365MenuSelections.Dequeue()
         }
         $branch = [pscustomobject]@{
             BranchName = 'main'
@@ -207,10 +216,15 @@ Describe 'Dynamics 365 app setup configuration' {
         $result.Applications.Count | Should -Be 1
         $result.Applications[0].uniqueName | Should -Be 'FieldService'
         $result.Applications[0].Contains('minimumVersion') | Should -BeFalse
+        $script:setupD365MenuRequests[1].MenuSections[0].Title | Should -Be 'Installed app packages in selected DEV'
+        $script:setupD365MenuRequests[1].MenuSections[0].Columns | Should -Be @('Display name', 'Unique name', 'DEV version')
+        $script:setupD365MenuRequests[1].MenuSections[0].Rows[1].Cells[2] | Should -Be '2.0.0.0'
+        $script:setupD365MenuRequests[2].MenuSections[1].Title | Should -Be 'Configured apps'
+        $script:setupD365MenuRequests[2].MenuSections[1].Rows[0].Actions[0].Name | Should -Be 'Remove'
     }
 
     It 'keeps existing apps editable and explains when app discovery has no DEV source' {
-        Mock Select-FromMenu { return 3 }
+        Mock Select-FromMenu { return 4 }
         $application = [ordered]@{ uniqueName = 'SalesApp'; minimumVersion = '1.0.0.0' }
 
         $result = Invoke-SetupD365AppConfigurationEditor `
@@ -229,11 +243,12 @@ Describe 'Dynamics 365 app setup configuration' {
         $applications.Add([ordered]@{ uniqueName = 'SalesApp' })
         $script:setupD365MenuSelections = [System.Collections.Generic.Queue[int]]::new()
         $script:setupD365MenuSelections.Enqueue(0)
-        $script:setupD365MenuSelections.Enqueue(1)
+        $script:setupD365MenuSelections.Enqueue(2)
         $script:setupD365MenuSelections.Enqueue(3)
         $script:setupD365MenuSelections.Enqueue(2)
         Mock Select-FromMenu { return $script:setupD365MenuSelections.Dequeue() }
         Mock Read-TextWithDefault { return '2.0.0.0' }
+        Mock Read-YesNo { return $true }
 
         (Invoke-SetupD365AppEntryAction -Applications $applications -ApplicationIndex 0 -Packages @(
             [pscustomobject]@{ UniqueName = 'SalesApp'; Version = '1.0.0.0' }
@@ -248,5 +263,59 @@ Describe 'Dynamics 365 app setup configuration' {
 
         (Invoke-SetupD365AppEntryAction -Applications $applications -ApplicationIndex 0) | Should -BeTrue
         $applications.Count | Should -Be 0
+    }
+
+    It 'shows configured apps in a selectable table and confirms direct row removal' {
+        $script:setupD365MenuSelections = [System.Collections.Generic.Queue[object]]::new()
+        $script:setupD365MenuSelections.Enqueue([pscustomobject]@{
+                Kind = 'RowAction'
+                Index = 1
+                Action = 'Remove'
+            })
+        $script:setupD365MenuSelections.Enqueue(1)
+        $script:setupD365MenuRequests = [System.Collections.Generic.List[object]]::new()
+        Mock Select-FromMenu {
+            param($Title, $MenuSections)
+            $script:setupD365MenuRequests.Add([pscustomobject]@{
+                    Title = $Title
+                    MenuSections = @($MenuSections)
+                })
+            return $script:setupD365MenuSelections.Dequeue()
+        }
+        Mock Read-YesNo { return $true }
+
+        $result = Invoke-SetupD365AppConfigurationEditor `
+            -InitialApps @([ordered]@{ uniqueName = 'SalesApp'; minimumVersion = '1.2.3.4' }) `
+            -BranchStates @()
+
+        $result.Changed | Should -BeTrue
+        $result.Applications.Count | Should -Be 0
+        $appSection = @($script:setupD365MenuRequests[0].MenuSections |
+            Where-Object { $_.Title -eq 'Configured apps' })[0]
+        $appSection.Columns | Should -Be @('App package', 'DEV version', 'Minimum required')
+        $appSection.Rows[0].Cells[2] | Should -Be '1.2.3.4'
+        $appSection.Rows[0].Actions[0].Name | Should -Be 'Remove'
+    }
+
+    It 'shows minimum and DEV versions in a read-only form with only the minimum editable' {
+        $applications = [System.Collections.Generic.List[object]]::new()
+        $applications.Add([ordered]@{ uniqueName = 'SalesApp'; minimumVersion = '1.2.3.4' })
+        $script:setupD365FormRows = @()
+        Mock Select-FromMenu {
+            param($MenuSections)
+            $script:setupD365FormRows = @($MenuSections[0].Rows)
+            return 4
+        }
+
+        (Invoke-SetupD365AppEntryAction `
+                -Applications $applications `
+                -ApplicationIndex 0 `
+                -Packages @([pscustomobject]@{ UniqueName = 'SalesApp'; Version = '2.0.0.0' })) |
+            Should -BeFalse
+
+        $script:setupD365FormRows[0].Cells | Should -Be @('Minimum required version', '1.2.3.4')
+        $script:setupD365FormRows[0].CanEdit | Should -BeTrue
+        $script:setupD365FormRows[1].Cells | Should -Be @('Installed in selected DEV', '2.0.0.0')
+        $script:setupD365FormRows[1].CanEdit | Should -BeFalse
     }
 }

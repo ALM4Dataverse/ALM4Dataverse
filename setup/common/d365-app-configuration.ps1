@@ -400,68 +400,10 @@ function Get-SetupD365AppVersionForEntry {
     return [string]$package[0].Version
 }
 
-function Show-SetupD365AppSummary {
-    [CmdletBinding()]
-    param(
-        [Parameter()][AllowEmptyCollection()][object[]]$Applications = @(),
-        [Parameter()][AllowEmptyCollection()][object[]]$Packages = @()
-    )
-
-    $rows = @(
-        for ($index = 0; $index -lt $Applications.Count; $index++) {
-            $application = $Applications[$index]
-            $minimumVersion = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'minimumVersion')
-            $minimumSummary = if ([string]::IsNullOrWhiteSpace($minimumVersion)) {
-                'DEV version at EXPORT'
-            }
-            else {
-                "Pinned: $minimumVersion"
-            }
-            , @(
-                [string]($index + 1)
-                (Get-SetupD365AppIdentity -Application $application)
-                (Get-SetupD365AppVersionForEntry -Application $application -Packages $Packages)
-                $minimumSummary
-            )
-        }
-    )
-
-    $browserSetup = $null -ne (Get-SetupWebHost)
-    if ($browserSetup) {
-        Add-SetupWebContentBlock -Block ([ordered]@{
-                type    = 'table'
-                heading = 'Selected Dynamics 365 apps'
-                columns = @('#', 'App package', 'DEV version', 'Minimum required')
-                rows    = $rows
-            })
-        Write-Host 'Selected Dynamics 365 apps' -ForegroundColor Green
-        foreach ($row in $rows) {
-            Write-Host ("  {0}. {1} - DEV {2}; minimum {3}" -f $row[0], $row[1], $row[2], $row[3])
-        }
-    }
-    else {
-        [Spectre.Console.AnsiConsole]::MarkupLine('[bold green]Selected Dynamics 365 apps[/]')
-        $table = New-SpectreTable -Columns @('#', 'App package', 'DEV version', 'Minimum required')
-        foreach ($row in $rows) {
-            Add-SpectreTableRow -Table $table -Cells $row
-        }
-        [Spectre.Console.AnsiConsole]::Write($table)
-    }
-    if ($Applications.Count -eq 0) {
-        Write-Host 'No apps selected yet.'
-    }
-    if ($browserSetup) {
-        Write-Host ''
-    }
-    else {
-        [Spectre.Console.AnsiConsole]::WriteLine()
-    }
-}
-
 function Invoke-SetupD365AppEntryAction {
     <#
     .SYNOPSIS
-        Applies one menu action to a configured Dynamics 365 app.
+        Edits or removes one configured Dynamics 365 app.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -476,14 +418,54 @@ function Invoke-SetupD365AppEntryAction {
     $application = $Applications[$ApplicationIndex]
     $appName = Get-SetupD365AppIdentity -Application $application
     $devVersion = [string](Get-SetupD365AppVersionForEntry -Application $application -Packages $Packages)
-    $menuItems = @('Set minimum version', 'Use DEV version at EXPORT', 'Remove app', 'Done')
+    $currentMinimum = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'minimumVersion')
+    $minimumDisplay = if ([string]::IsNullOrWhiteSpace($currentMinimum)) {
+        'DEV version at EXPORT'
+    }
+    else {
+        $currentMinimum
+    }
+    $menuItems = @(
+        "Minimum required version: $minimumDisplay"
+        "Installed in selected DEV: $devVersion"
+    )
+    $formRows = @(
+        [pscustomobject]@{
+            Cells = @('Minimum required version', $minimumDisplay)
+            CanEdit = $true
+        }
+        [pscustomobject]@{
+            Cells = @('Installed in selected DEV', $devVersion)
+            CanEdit = $false
+        }
+    )
+    $menuSections = [System.Collections.Generic.List[object]]::new()
+    $menuSections.Add([pscustomobject]@{
+            Title = 'App package'
+            StartIndex = 0
+            ItemCount = $formRows.Count
+            Layout = 'Form'
+            Columns = @('Setting', 'Value')
+            Rows = $formRows
+        })
+    $moreOptionsStartIndex = $menuItems.Count
+    if (-not [string]::IsNullOrWhiteSpace($currentMinimum)) {
+        $menuItems += 'Use DEV version at EXPORT'
+    }
+    $menuItems += @('Remove app', 'Done')
+    $menuSections.Add([pscustomobject]@{
+            Title = 'More options'
+            StartIndex = $moreOptionsStartIndex
+            ItemCount = $menuItems.Count - $moreOptionsStartIndex
+            IsAction = $true
+        })
     $selection = Select-FromMenu `
         -Title "Manage app '$appName'" `
         -Items $menuItems `
-        -ActionItems @('Done') `
-        -ActionSectionTitle '---' `
+        -MenuSections $menuSections.ToArray() `
         -PromptGuidanceLines @(
-            "DEV version: $devVersion."
+            'Select the minimum required version to edit it.'
+            'The installed DEV version is shown for reference and cannot be edited here.'
             'An unset minimum is recorded from DEV during EXPORT.'
         ) `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
@@ -492,9 +474,7 @@ function Invoke-SetupD365AppEntryAction {
         return $false
     }
 
-    switch ($menuItems[$selection]) {
-        'Set minimum version' {
-            $currentMinimum = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'minimumVersion')
+    if ($selection -eq 0) {
             $defaultVersion = if ([string]::IsNullOrWhiteSpace($currentMinimum) -and $devVersion -ne 'Not installed in selected DEV') {
                 $devVersion
             }
@@ -528,7 +508,9 @@ function Invoke-SetupD365AppEntryAction {
             }
             $application['minimumVersion'] = $minimumVersion
             return $true
-        }
+    }
+
+    switch ($menuItems[$selection]) {
         'Use DEV version at EXPORT' {
             if ($application -is [System.Collections.IDictionary] -and
                 $application.Contains('minimumVersion')) {
@@ -538,8 +520,11 @@ function Invoke-SetupD365AppEntryAction {
             return $false
         }
         'Remove app' {
-            $Applications.RemoveAt($ApplicationIndex)
-            return $true
+            if (Read-YesNo -Prompt "Remove Dynamics 365 app '$appName'?" -DefaultNo) {
+                $Applications.RemoveAt($ApplicationIndex)
+                return $true
+            }
+            return $false
         }
         default {
             return $false
@@ -619,6 +604,20 @@ function Invoke-SetupD365AppConfigurationEditor {
                 $label = if ($_.DisplayName -ieq $_.UniqueName) { $_.UniqueName } else { "$($_.DisplayName) ($($_.UniqueName))" }
                 if (-not [string]::IsNullOrWhiteSpace($_.Version)) { "$label - DEV $($_.Version)" } else { $label }
             })
+            $packageRows = @(
+                for ($packageIndex = 0; $packageIndex -lt $availablePackages.Count; $packageIndex++) {
+                    $package = $availablePackages[$packageIndex]
+                    $displayName = if ([string]::IsNullOrWhiteSpace([string]$package.DisplayName)) {
+                        [string]$package.UniqueName
+                    }
+                    else {
+                        [string]$package.DisplayName
+                    }
+                    [pscustomobject]@{
+                        Cells = @($displayName, [string]$package.UniqueName, [string]$package.Version)
+                    }
+                }
+            )
             Write-Section `
                 -Message 'Add a Dynamics 365 app' `
                 -GuidanceLines @('Choose one app installed in the selected DEV environment. The app is added without a pinned minimum; EXPORT captures its DEV version.') `
@@ -627,6 +626,15 @@ function Invoke-SetupD365AppConfigurationEditor {
             $selection = Select-FromMenu `
                 -Title 'Select an app to add' `
                 -Items $packageLabels `
+                -MenuSections @(
+                    [pscustomobject]@{
+                        Title = 'Installed app packages in selected DEV'
+                        StartIndex = 0
+                        ItemCount = $packageRows.Count
+                        Columns = @('Display name', 'Unique name', 'DEV version')
+                        Rows = $packageRows
+                    }
+                ) `
                 -PromptGuidanceLines @('Choose one installed app package to add to d365Apps.') `
                 -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                 -PromptGuidanceRef $HelpRef
@@ -683,30 +691,90 @@ function Invoke-SetupD365AppConfigurationEditor {
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
-        Show-SetupD365AppSummary -Applications @($applications.ToArray()) -Packages $packages
-
-        $menuItems = @('Add an app')
-        $menuItems += @($applications | ForEach-Object { Get-SetupD365AppIdentity -Application $_ })
-        if ($applications.Count -gt 0) {
-            $menuItems += 'Clear list'
+        $menuItems = [System.Collections.Generic.List[string]]::new()
+        $menuActions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $appRows = [System.Collections.Generic.List[object]]::new()
+        $menuItems.Add('Add an app')
+        $menuActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'Add'
+                StartIndex = 0
+                ItemCount = 1
+                IsAction = $true
+            })
+        $appStartIndex = $menuItems.Count
+        foreach ($application in $applications) {
+            $appName = Get-SetupD365AppIdentity -Application $application
+            $devVersion = Get-SetupD365AppVersionForEntry -Application $application -Packages $packages
+            $minimumVersion = [string](Get-OptionalObjectPropertyValue -InputObject $application -PropertyName 'minimumVersion')
+            $minimumDisplay = if ([string]::IsNullOrWhiteSpace($minimumVersion)) {
+                'DEV version at EXPORT'
+            }
+            else {
+                $minimumVersion
+            }
+            $menuItems.Add("$appName | DEV: $devVersion | Minimum: $minimumDisplay")
+            $menuActions.Add([pscustomobject]@{ Kind = 'App'; Index = $appRows.Count })
+            $appRows.Add([pscustomobject]@{
+                    Cells = @($appName, $devVersion, $minimumDisplay)
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
         }
-        $menuItems += 'Done'
+        if ($appRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title = 'Configured apps'
+                    StartIndex = $appStartIndex
+                    ItemCount = $appRows.Count
+                    Columns = @('App package', 'DEV version', 'Minimum required')
+                    Rows = $appRows.ToArray()
+                })
+        }
+        $moreOptionsStartIndex = $menuItems.Count
+        if ($applications.Count -gt 0) {
+            $menuItems.Add('Clear list')
+            $menuActions.Add([pscustomobject]@{ Kind = 'Clear' })
+        }
+        $menuItems.Add('Done')
+        $menuActions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount = $menuItems.Count - $moreOptionsStartIndex
+                IsAction = $true
+            })
 
         $selection = Select-FromMenu `
             -Title 'Manage Dynamics 365 apps' `
-            -Items $menuItems `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -Items $menuItems.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PromptGuidanceLines @('Select an app to set its minimum version or remove it.') `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef `
-            -PreserveExistingContent
+            -PreserveExistingContent `
+            -SkipPromptGuidance
         if ($null -eq $selection) {
             break
         }
 
-        $selectedAppIndex = $selection - 1
-        if ($selectedAppIndex -ge 0 -and $selectedAppIndex -lt $applications.Count) {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $selectedAction = $menuActions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'App' -or $rowAction.Action -ne 'Remove') {
+                throw 'A Dynamics 365 app table action did not target a configured app.'
+            }
+            $selectedAppIndex = [int]$selectedAction.Index
+            $appName = Get-SetupD365AppIdentity -Application $applications[$selectedAppIndex]
+            if (Read-YesNo -Prompt "Remove Dynamics 365 app '$appName'?" -DefaultNo) {
+                $applications.RemoveAt($selectedAppIndex)
+                $changed = $true
+            }
+            continue
+        }
+
+        $selectedAction = $menuActions[$selection]
+        if ($selectedAction.Kind -eq 'App') {
+            $selectedAppIndex = [int]$selectedAction.Index
             if (Invoke-SetupD365AppEntryAction `
                     -Applications $applications `
                     -ApplicationIndex $selectedAppIndex `
@@ -718,8 +786,8 @@ function Invoke-SetupD365AppConfigurationEditor {
             continue
         }
 
-        switch ($menuItems[$selection]) {
-            'Add an app' {
+        switch ($selectedAction.Kind) {
+            'Add' {
                 $availablePackages = @($packages | Where-Object {
                     $packageName = [string]$_.UniqueName
                     -not ($applications | Where-Object { (Get-SetupD365AppIdentity -Application $_) -ieq $packageName })
@@ -739,9 +807,32 @@ function Invoke-SetupD365AppConfigurationEditor {
                     $label = if ($_.DisplayName -ieq $_.UniqueName) { $_.UniqueName } else { "$($_.DisplayName) ($($_.UniqueName))" }
                     if (-not [string]::IsNullOrWhiteSpace($_.Version)) { "$label - DEV $($_.Version)" } else { $label }
                 })
+                $packageRows = @(
+                    for ($packageIndex = 0; $packageIndex -lt $availablePackages.Count; $packageIndex++) {
+                        $package = $availablePackages[$packageIndex]
+                        $displayName = if ([string]::IsNullOrWhiteSpace([string]$package.DisplayName)) {
+                            [string]$package.UniqueName
+                        }
+                        else {
+                            [string]$package.DisplayName
+                        }
+                        [pscustomobject]@{
+                            Cells = @($displayName, [string]$package.UniqueName, [string]$package.Version)
+                        }
+                    }
+                )
                 $packageSelection = Select-FromMenu `
                     -Title 'Select an app to add' `
                     -Items $packageLabels `
+                    -MenuSections @(
+                        [pscustomobject]@{
+                            Title = 'Installed app packages in selected DEV'
+                            StartIndex = 0
+                            ItemCount = $packageRows.Count
+                            Columns = @('Display name', 'Unique name', 'DEV version')
+                            Rows = $packageRows
+                        }
+                    ) `
                     -PromptGuidanceLines @('Choose one installed app package to add to d365Apps.') `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef
@@ -750,7 +841,7 @@ function Invoke-SetupD365AppConfigurationEditor {
                     $changed = $true
                 }
             }
-            'Clear list' {
+            'Clear' {
                 if ($applications.Count -gt 0) {
                     $applications.Clear()
                     $changed = $true
@@ -761,7 +852,7 @@ function Invoke-SetupD365AppConfigurationEditor {
                 break
             }
         }
-        if ($menuItems[$selection] -eq 'Done') {
+        if ($selectedAction.Kind -eq 'Done') {
             break
         }
     }

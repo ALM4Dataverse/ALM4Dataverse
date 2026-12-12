@@ -1,8 +1,10 @@
 # Configure Dynamics 365 apps
 
 Use the optional **Configure Dynamics 365 apps** step to select app packages that
-deployments must keep at a minimum version. The step uses the setup menu: add one
-installed package at a time, then select an app to pin or remove it.
+deployments must keep at a minimum version. The step shows configured apps in a
+table with their selected DEV version and minimum required version. Add one
+installed package at a time, or select a configured app to view and edit its
+settings.
 
 ![Selected Dynamics 365 app packages and their minimum versions](./screenshots/d365-apps-configuration.png)
 
@@ -15,17 +17,18 @@ branch to use for app discovery. The selected app list is stored in the shared
 Existing entries remain editable when no branch has a DEV environment, but adding
 apps requires a configured DEV environment.
 
-Choose **Add an app** to list packages installed in the selected DEV environment.
-The list shows each package's unique name and current version. Selecting a package
-adds it without a pinned minimum. Select an app in the configuration menu to open
-its actions:
+Choose **Add an app** to see a table of packages installed in the selected DEV
+environment. Select a package to add it without a pinned minimum. The configured
+apps table has a direct **Remove** action for each app; selecting an app opens its
+settings:
 
 ![Choosing an installed app package from DEV](./screenshots/d365-apps-add-app.png)
 
-![Dynamics 365 app version and removal actions](./screenshots/d365-apps-app-actions.png)
+![Dynamics 365 app minimum-version form and additional actions](./screenshots/d365-apps-app-actions.png)
 
-- **Set minimum version** opens a version prompt, defaulted to the current DEV
-  version when available. Enter two to four numeric parts, such as `1.2.3.4`.
+- Select **Minimum required version** to edit it. The version prompt defaults to
+  the current DEV version when available. Enter two to four numeric parts, such
+  as `1.2.3.4`. The installed DEV version is shown for reference.
 - **Use DEV version at EXPORT** removes an explicit minimum. The next EXPORT from
   DEV records that app's installed version in `alm-config.psd1`.
 - **Remove app** removes the package from the requirements list.

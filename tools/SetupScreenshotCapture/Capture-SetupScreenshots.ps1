@@ -688,14 +688,14 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'd365-apps-add-app'
             Provider = 'common'
-            ExpectedText = 'Field Service (msdyn_FieldService)'
+            ExpectedText = 'Field Service'
             Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'd365-apps-app-actions'
             Provider = 'common'
-            ExpectedText = 'Set minimum version'
+            ExpectedText = 'Minimum required version'
             Rows = 32
             Interactions = @()
         },
