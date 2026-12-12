@@ -2,9 +2,7 @@
 # Setup installers embed only setup files, while pipeline artifacts embed only the
 # pipeline scripts, so both copies are required at runtime.
 
-if (-not (Get-Variable -Name SetupCloudConfiguration -Scope Script -ErrorAction SilentlyContinue)) {
-    $script:SetupCloudConfiguration = $null
-}
+$script:SetupCloudConfiguration = $null
 
 function Get-AlmCloudNames {
     <#
@@ -195,9 +193,8 @@ function Get-SetupCloudConfiguration {
         [Parameter()][string]$ConfigPath
     )
 
-    $cachedCloud = Get-Variable -Name SetupCloudConfiguration -Scope Script -ErrorAction SilentlyContinue
-    if ($null -ne $cachedCloud -and $null -ne $cachedCloud.Value) {
-        return $cachedCloud.Value
+    if ($null -ne $script:SetupCloudConfiguration) {
+        return $script:SetupCloudConfiguration
     }
 
     $cloudName = [Environment]::GetEnvironmentVariable('ALM_CLOUD')

@@ -106,13 +106,13 @@ Describe 'Setup cloud configuration' {
     }
 
     BeforeEach {
-        Remove-Variable -Name SetupCloudConfiguration -Scope Script -ErrorAction SilentlyContinue
+        $script:SetupCloudConfiguration = $null
         [Environment]::SetEnvironmentVariable('ALM_CLOUD', $null)
     }
 
     AfterEach {
         [Environment]::SetEnvironmentVariable('ALM_CLOUD', $null)
-        Remove-Variable -Name SetupCloudConfiguration -Scope Script -ErrorAction SilentlyContinue
+        $script:SetupCloudConfiguration = $null
         Remove-Item Function:\Get-DataverseEnvironment -ErrorAction SilentlyContinue
     }
 
