@@ -351,9 +351,9 @@ function Select-FromMenu {
         action is invoked. Explicit Back choices throw the wizard navigation marker
         rather than returning an index. Escape returns to the previous setup menu or step, or
         cancels when there is no parent. Literal labels are escaped for display;
-        duplicate labels resolve to
-        their first match. Sectioned menus preserve item indexes even when labels are
-        identical or shortened for display. A single guidance panel is always visible; nested menus
+        Unsectioned duplicate labels resolve to their first match. Sectioned menus
+        preserve the selected item index even when labels are identical or shortened
+        for display. A single guidance panel is always visible; nested menus
         preserve an existing panel. Console input mode restoration is attempted after
         selection, including prompt failure.
     .PARAMETER ShowProductBrand
@@ -800,16 +800,8 @@ function Select-FromMenu {
             return $null
         }
 
-        for ($itemIndex = 0; $itemIndex -lt $Items.Count; $itemIndex++) {
-            if ($Items[$itemIndex] -ceq $selectedValue) {
-                Write-SetupDebug -Message "Returning menu index $itemIndex for value '$selectedValue'"
-                return $itemIndex
-            }
-        }
-
-        $fallbackIndex = [Array]::IndexOf($Items, $selectedValue)
-        Write-SetupDebug -Message "Fallback menu index resolution returned $fallbackIndex for value '$selectedValue'"
-        return $fallbackIndex
+        Write-SetupDebug -Message "Returning menu index $selectedEffectiveIndex for value '$selectedValue'"
+        return $selectedEffectiveIndex
     }
     finally {
         Clear-SetupStatusBarAtBottom

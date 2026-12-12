@@ -4135,6 +4135,31 @@ Describe 'Shared setup prompt and rendering contracts' {
         $script:sectionPromptChoices[1] | Should -Match '\(option #2\)'
     }
 
+    It 'returns the selected index when sectioned menu items have duplicate labels' {
+        Mock Show-SetupPromptWithInterruptHandling {
+            $Prompt.Choices |
+                Where-Object { [string]$_ -eq '__ALM4DATAVERSE_MENU_ITEM_1' } |
+                Select-Object -First 1
+        }
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @('Same label', 'Same label') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Configured items'
+                    StartIndex = 0
+                    ItemCount = 2
+                    Columns = @('Name')
+                    Rows = @(
+                        [pscustomobject]@{ Cells = @('Same label') }
+                        [pscustomobject]@{ Cells = @('Same label') }
+                    )
+                }
+            ) |
+            Should -Be 1
+    }
+
     It 'renders read-only form fields with direct edit choices' {
         $script:sectionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
