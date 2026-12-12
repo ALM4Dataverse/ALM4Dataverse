@@ -629,11 +629,16 @@ and EXPORT, and validates Code App metadata and safe build output during BUILD/I
 
 ### Copilot Managed Runtime Apps
 
+> [!NOTE]
+> CMR app automation is experimental. Only the CMR `test` cloud is currently supported
+> end to end; public-cloud app-only deployment is blocked by Microsoft.
+
 Configure each CMR app independently of `solutions`. Use the source app's CMR app ID
 as its stable identity; there is no separate CMR schema name needed. Source code is
 stored at `cmr-apps/<appId>`:
 
 ```powershell
+cmrCloud = 'test'
 cmrApps = @(
     @{
         appId = '<managed-app-id-guid>'
@@ -642,6 +647,15 @@ cmrApps = @(
     }
 )
 ```
+
+`cmrCloud` selects the cloud for every CMR command. Valid values are `public`, `test`,
+`preprod`, `usgov`, `usgovhigh`, `usgovdod` and `china`; the default is `public`. The
+value must match the source app's `ms.config.json` cloud and the target environment's
+cloud. This feature is experimental: only the `test` cloud is currently supported end
+to end. Public-cloud app-only deployment is blocked by Microsoft, and the test cloud
+requires the tenant to be allowlisted by Microsoft. Create the source app in the same
+cloud. Guided setup preserves these CMR settings but does not edit them because the
+feature is experimental.
 
 Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
 optional `targetDisplayName`. The source app must use a platform-managed Git
@@ -654,10 +668,8 @@ When `targetDisplayName` is omitted, the source app display name plus
 `(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
 artifact manifest, so target configuration does not need to repeat them.
 
-The source `ms.config.json` `cloud` value (default `public`) is stored in the build
-manifest and passed to every CMR command. ALM4Dataverse doesn't infer or override it,
-so it must match the connected target environment's cloud. To use the CMR `test`
-cloud, create the source app there so its configuration records `cloud: test`.
+BUILD stores the resolved `cmrCloud` value in the build manifest and passes it to every
+CMR command.
 
 `deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
 then stages the configured client build output and deployment metadata. DEPLOY creates
