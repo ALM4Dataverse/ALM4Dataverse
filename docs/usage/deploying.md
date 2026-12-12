@@ -60,7 +60,8 @@ for the full JSON report. The report has two main sections:
   deployment, the report cannot check drift.
 - **Deployment impact** shows changes the proposed build may make, including solution
   components, configured data records, settings, environment variables, connection
-  references, Power Pages sites, Code App files, and infrastructure plans. Data
+  references, Dynamics 365 app installs or upgrades, Power Pages sites, Code App files,
+  and infrastructure plans. Data
   changes show the record identity and changed columns, not the record's other values.
   Configured lookups are resolved by their configured key; file and image columns are
   compared by content hash. Neither lookup values nor file or image contents are included.
@@ -128,6 +129,14 @@ Possible effects of deploying the proposed build to this environment:
 |---|---|
 | Component added to proposed build | The proposed build adds component 'new_flow' (type 29) compared with the last deployed build. |
 | Package files differ from last deployed build | The proposed package files differ from the last deployed build. This does not show exactly what an import will change. Files: customizations.xml, solution.xml. |
+
+### Dynamics 365 apps
+
+Drift assessment: **Not assessed**.
+Details: No last-deployed build is recorded.
+
+Deployment impact assessment: **Not configured**.
+No Dynamics 365 app minimum versions are configured.
 
 ### Configuration data
 
@@ -230,6 +239,12 @@ Some comparisons need extra setup or permissions:
   guess them. Store sensitive values as secrets; see the provider guides below.
 - Comparing Power Platform settings requires the
   `EnvironmentManagement.Settings.Read` permission.
+- Configured Dynamics 365 app versions require
+  `EnvironmentManagement.Environments.Read` and
+  `AppManagement.ApplicationPackages.Read`. DEPLOY also needs
+  `AppManagement.ApplicationPackages.Install` and permission to administer apps
+  in the target environment. Package installations can update solutions and
+  components and cannot be rolled back.
 - Power Pages comparisons need exactly one matching site and a successful PAC download.
 - Code App files may be compared with the last deployed BUILD instead of the live
   environment. Check the report to see which was used.
@@ -248,7 +263,7 @@ runtime-value configuration.
 
 1. Select a successful build from the intended source branch and record its exact identity.
 2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.
-3. Review solution removals, data migrations, organization settings, and other hooks in that build. Managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.
+3. Review solution removals, data migrations, organization settings, Dynamics 365 app installs or upgrades, and other hooks in that build. App package installation cannot be rolled back; managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.
 4. Check that no other import is still running against the target and that approval/concurrency controls are configured.
 5. Take or confirm the appropriate environment backup and test a recovery plan for production changes.
 

@@ -547,6 +547,18 @@
     # )
     modules = @()
 
+    # Dynamics 365 app packages required by this application. Use each package's
+    # uniqueName from the Dynamics 365 Apps Matrix or Power Platform API. EXPORT
+    # fills an omitted minimumVersion with the version installed in the connected
+    # development environment. An explicit minimumVersion is retained as entered.
+    # DEPLOY installs or upgrades packages before other deployment changes.
+    # Guided setup can add, pin or remove app packages from this list.
+    #
+    # d365Apps = @(
+    #     @{ uniqueName = 'msdyn_SalesApp' }
+    #     @{ uniqueName = 'msdyn_CustomerService' ; minimumVersion = '1.0.0.0' }
+    # )
+
     # Configuration data job scheduling. Defaults are defined in
     # alm-config-defaults.psd1.
     dataJobs = @{

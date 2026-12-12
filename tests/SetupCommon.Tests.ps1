@@ -9296,6 +9296,7 @@ Describe 'Configuration ownership reporting' {
                     )
                 }
             )
+            d365Apps            = @(@{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0'; futureProperty = 'keep' })
             data                = @(
                 @{ tableName = 'contact'; filterValues = @(@{ 'name:Like' = 'A%' }); unknownDataKey = 'keep' }
             )
@@ -9316,6 +9317,10 @@ Describe 'Configuration ownership reporting' {
 
         ($ownership | Where-Object Path -eq 'provider').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'GitHubUseEnvironments').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'd365Apps').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'd365Apps').Ownership | Should -Be 'Setup-managed'
+        ($ownership | Where-Object Path -eq 'd365Apps').Description | Should -Match 'EXPORT fills omitted minimum versions'
+        ($ownership | Where-Object Path -eq 'd365Apps[msdyn_SalesApp].futureProperty').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
