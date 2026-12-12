@@ -437,6 +437,8 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         or None/LeaveUnchanged to leave history alone.
     .PARAMETER PromptForStrategy
         Uses the interactive confirmation and divergence menus instead of UpdateStrategy.
+    .PARAMETER CreateBackup
+        Creates a backup branch before a Rebase or Reset without prompting.
     .PARAMETER AlignNewRepository
         Treats a mismatched repository as needing alignment even if it does not match the
         canonical upstream default. Used immediately after repository creation.
@@ -458,6 +460,7 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
         [Parameter()][switch]$PromptForStrategy,
         [Parameter()][switch]$PromptForBackup,
+        [Parameter()][bool]$CreateBackup = $false,
         [Parameter()][switch]$AlignNewRepository
     )
 
@@ -611,28 +614,27 @@ function Invoke-GitHubSharedWorkflowRepositorySync {
         }
     }
 
+    $shouldCreateBackup = $CreateBackup
     if (
         ($PromptForStrategy -or $PromptForBackup) -and
         $effectiveStrategy -in @('Rebase', 'Reset') -and
         $updateKind -notin @('UpToDate', 'Ahead')
     ) {
-        $createBackup = Read-YesNo `
-            -Prompt "Create a backup branch before rewriting shared workflow repository '$RepositoryFullName'?" `
-            -PromptGuidanceLines @(
-                "The backup will be created on '$RepositoryFullName' from branch '$DefaultBranch'.",
-                "It preserves only the shared repository's current history before the '$effectiveStrategy' operation.",
-                'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
-            ) `
-            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef `
-            -DefaultNo
-        if ($createBackup) {
-            $backup = New-SetupRepositoryBackupBranch -RepositoryRoot $WorkRoot -TargetBranch $DefaultBranch
-            if ($null -ne $backup) {
-                $result.BackupBranchCreated = $true
-                $result.BackupBranchName = [string]$backup.BackupBranch
-                $result.BackupSourceBranch = [string]$backup.TargetBranch
-            }
+        $shouldCreateBackup = Confirm-GitHubSharedWorkflowBackup `
+            -RepositoryFullName $RepositoryFullName `
+            -DefaultBranch $DefaultBranch `
+            -UpdateStrategy $effectiveStrategy
+    }
+    if (
+        $shouldCreateBackup -and
+        $effectiveStrategy -in @('Rebase', 'Reset') -and
+        $updateKind -notin @('UpToDate', 'Ahead')
+    ) {
+        $backup = New-SetupRepositoryBackupBranch -RepositoryRoot $WorkRoot -TargetBranch $DefaultBranch
+        if ($null -ne $backup) {
+            $result.BackupBranchCreated = $true
+            $result.BackupBranchName = [string]$backup.BackupBranch
+            $result.BackupSourceBranch = [string]$backup.TargetBranch
         }
     }
 
@@ -847,6 +849,34 @@ function Get-GitHubAccessibleForksOfRepository {
     }
 
     return @($matchingForks)
+}
+
+function Confirm-GitHubSharedWorkflowBackup {
+    <#
+    .SYNOPSIS
+        Asks whether to back up shared repository history before a rewrite.
+    .DESCRIPTION
+        This collects the decision before Preview; callers create the branch only
+        immediately before applying a Rebase or Reset.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryFullName,
+        [Parameter(Mandatory)][string]$DefaultBranch,
+        [Parameter(Mandatory)][ValidateSet('Rebase', 'Reset')][string]$UpdateStrategy
+    )
+
+    return [bool](Read-YesNo `
+            -Prompt "Create a backup branch before rewriting shared workflow repository '$RepositoryFullName'?" `
+            -PromptGuidanceLines @(
+                "The backup will be created on '$RepositoryFullName' from branch '$DefaultBranch' when you apply changes.",
+                "It preserves only the shared repository's current history before the '$UpdateStrategy' operation.",
+                'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
+            ) `
+            -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+            -PromptGuidanceRef $ALM4DataverseRef `
+            -DefaultNo)
 }
 
 function Initialize-GitHubSharedWorkflowFork {

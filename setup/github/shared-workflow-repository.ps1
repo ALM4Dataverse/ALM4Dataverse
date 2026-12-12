@@ -226,6 +226,9 @@ function Update-GitHubSharedWorkflowRepositoryState {
     Update to perform when not using CheckOnly. Seed initializes an empty repository;
     FastForward, Rebase, Reset and LeaveUnchanged apply to repositories with history.
     An update is required by the current comparison when this is empty.
+    .PARAMETER CreateBackup
+    Creates a backup branch before a Rebase or Reset without prompting. The caller
+    collects the decision before Preview; the branch is created when Apply runs.
     .PARAMETER ContinueOnCheckError
     With CheckOnly, records a failed comparison as UpdateKind Error and returns the state.
     #>
@@ -239,6 +242,7 @@ function Update-GitHubSharedWorkflowRepositoryState {
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][switch]$CheckOnly,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
+        [Parameter()][bool]$CreateBackup = $false,
         [Parameter()][switch]$PromptForBackup,
         [Parameter()][switch]$ContinueOnCheckError
     )
@@ -309,10 +313,12 @@ function Update-GitHubSharedWorkflowRepositoryState {
                 -Reference $Reference `
                 -CheckOnly:$CheckOnly `
                 -UpdateStrategy $UpdateStrategy `
+                -CreateBackup:$CreateBackup `
                 -PromptForBackup:$PromptForBackup
 
             $RepositoryState.Repository = $selectedRepository
             $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
+            $RepositoryState.DefaultBranch = $defaultBranch
             $RepositoryState.UpdateKind = [string]$syncResult.UpdateKind
             $RepositoryState.PendingUpdate = [bool]$syncResult.PendingUpdate
             $RepositoryState.UpdateStatus = [string]$syncResult.UpdateStatus

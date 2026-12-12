@@ -2959,7 +2959,7 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared workflow repository 'example-org/ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main'.",
+                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main' when you apply changes.",
                     'It preserves only the shared workflow repository history before a Rebase or Reset.',
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `
@@ -3069,7 +3069,7 @@ switch ($scene) {
         [void](Read-YesNo `
                 -Prompt "Create a backup branch before rewriting shared workflow repository 'example-org/ALM4Dataverse'?" `
                 -PromptGuidanceLines @(
-                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main'.",
+                    "The backup will be created on 'example-org/ALM4Dataverse' from branch 'main' when you apply changes.",
                     'It preserves only the shared workflow repository history before a Rebase or Reset.',
                     'It does not back up application-repository files, secrets, Entra changes, or Dataverse roles.'
                 ) `

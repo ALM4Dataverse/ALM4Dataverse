@@ -1034,6 +1034,8 @@ $script:sharedWorkflowRepositoryState = [ordered]@{
     PendingUpdate                   = $false
     UpdateStatus                    = ''
     UpdateStrategy                  = ''
+    DefaultBranch                   = ''
+    CreateBackupBeforeUpdate        = $false
     CanFastForward                  = $false
     IsAhead                         = $false
     MatchesCanonicalUpstreamDefault = $false
@@ -1118,6 +1120,7 @@ $initialSetupSteps += [pscustomobject]@{
         # Preview and Apply use the local template copy, so the repository is compared
         # here and reconciled by PreApplyAction only after the user applies.
         & $refreshSharedWorkflowRepositoryUpdateState
+        $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = $false
         $updateKind = [string]$script:sharedWorkflowRepositoryState.UpdateKind
         if ($updateKind -eq 'Error') {
             Write-Host $script:sharedWorkflowRepositoryState.UpdateStatus -ForegroundColor Red
@@ -1179,6 +1182,12 @@ $initialSetupSteps += [pscustomobject]@{
         }
 
         $script:sharedWorkflowRepositoryState.UpdateStrategy = [string]$strategies[$selection]
+        if ($script:sharedWorkflowRepositoryState.UpdateStrategy -in @('Rebase', 'Reset')) {
+            $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = Confirm-GitHubSharedWorkflowBackup `
+                -RepositoryFullName $selectedRepository `
+                -DefaultBranch ([string]$script:sharedWorkflowRepositoryState.DefaultBranch) `
+                -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy)
+        }
         Write-Host "Shared workflow repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
     IsComplete = (
@@ -1406,7 +1415,7 @@ if (-not $ApplyConfig -and -not $useConfiguredSource) {
             -UpstreamGitSource $upstreamGitSource `
             -Reference $ALM4DataverseRef `
             -UpdateStrategy ([string]$script:sharedWorkflowRepositoryState.UpdateStrategy) `
-            -PromptForBackup)
+            -CreateBackup ([bool]$script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate))
         $script:sharedWorkflowRepository = [string]$script:sharedWorkflowRepositoryState.Repository
         $script:sharedWorkflowReference = [string]$script:sharedWorkflowRepositoryState.Reference
     }

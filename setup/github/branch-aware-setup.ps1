@@ -138,13 +138,23 @@ function Invoke-GitHubBranchAwareSetup {
     }
 
     try {
+        $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+        $initialSolutionResult = if ($existingConfiguration.Contains('solutions')) {
+            [pscustomobject]@{
+                Solutions = @($existingConfiguration['solutions'])
+            }
+        }
+        else {
+            $null
+        }
+
         # Keep editable choices separate from reconstructed remote state. One BUILD
         # validation environment is shared by every branch; DEV/deploy selections are not.
         $wizardState = [pscustomobject]@{
             RepositoryRoot      = $CloneRoot
             RepositoryBranch    = [string]$DefaultBranch
             BranchStates        = @($branchStates)
-            SolutionResult      = $null
+            SolutionResult      = $initialSolutionResult
             LegacyConfigurationConversion = (Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'LegacyConfigurationConversion')
             SolutionSourceBranch = $null
             BuildValidationEnabled = [bool](Get-OptionalObjectPropertyValue -InputObject $ExistingSetupState -PropertyName 'BuildValidationEnabled')
@@ -186,7 +196,6 @@ function Invoke-GitHubBranchAwareSetup {
             PreviewPublicationTarget = $null
             PullRequestCreationPolicyUpdatedDuringSetup = $false
         }
-        $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
         if ($existingConfiguration.Contains('sharepointpnp')) {
             $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
         }
@@ -228,6 +237,19 @@ function Invoke-GitHubBranchAwareSetup {
                 -LegacyConfigurationConversion $wizardState.LegacyConfigurationConversion)
         )
 
+        $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
+        $updateDataverseRuntimeValueRequirementStateCommand = Get-SetupCommandBinding -Name 'Update-SetupDataverseRuntimeValueRequirementState'
+        $discoverConfiguredSolutionRuntimeRequirements = {
+            param($branchState, $environmentConfiguration)
+            $null = $branchState
+            $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url')
+            & $getDataverseSolutionsSelectionCommand `
+                -ExistingEnvironmentUrl $environmentUrl `
+                -ExistingEnvironmentConfiguration $environmentConfiguration `
+                -UseConfiguredEnvironment `
+                -DiscoveryOnly
+        }.GetNewClosure()
+
         $branchSetupSteps = @(
             [pscustomobject]@{
                 Name = 'Choose branches and environments'
@@ -235,6 +257,10 @@ function Invoke-GitHubBranchAwareSetup {
                 HelpDocRelativePath = 'docs/setup/automated-setup.md'
                 IsComplete = $branchStepIsComplete
                 SubItems = {
+                    $null = & $updateDataverseRuntimeValueRequirementStateCommand `
+                        -SolutionData $wizardState.SolutionResult `
+                        -BranchStates @($wizardState.BranchStates) `
+                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
                     $runtimeValueRequirements = @(
                         Get-OptionalObjectPropertyValue `
                             -InputObject $wizardState.SolutionResult `
@@ -258,6 +284,10 @@ function Invoke-GitHubBranchAwareSetup {
                     $branchWizardState = $wizardState
                     $getBranchStateEnvironmentConfigurationCommand = Get-SetupCommandBinding -Name Get-SetupBranchStateEnvironmentConfiguration
                     Set-SetupEnvironmentPeerProvider -Provider { & $getBranchStateEnvironmentConfigurationCommand -BranchStates @($branchWizardState.BranchStates) }.GetNewClosure()
+                    $runtimeValueRequirementsWarning = & $updateDataverseRuntimeValueRequirementStateCommand `
+                        -SolutionData $wizardState.SolutionResult `
+                        -BranchStates @($wizardState.BranchStates) `
+                        -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
                     $runtimeValueRequirements = @(
                         Get-OptionalObjectPropertyValue `
                             -InputObject $wizardState.SolutionResult `
@@ -278,6 +308,7 @@ function Invoke-GitHubBranchAwareSetup {
                         Get-SetupDataverseRuntimeValueWarning `
                             -BranchStates @($wizardState.BranchStates) `
                             -Requirements $runtimeValueRequirements
+                        $runtimeValueRequirementsWarning
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }
                 }
                 Action = {
@@ -943,7 +974,6 @@ function Invoke-GitHubBranchAwareSetup {
                     $candidateBranches = @($wizardState.BranchStates | Where-Object { $_.DevEnvironmentConfiguration })
                     if ($candidateBranches.Count -eq 0) {
                         Write-Host 'No branch currently has a DEV environment configured, so solution selection will be skipped for now.' -ForegroundColor Yellow
-                        $wizardState.SolutionResult = $null
                         $wizardState.SolutionSourceBranch = $null
                         return
                     }
@@ -984,7 +1014,6 @@ function Invoke-GitHubBranchAwareSetup {
 
                     if (-not $sourceBranchState) {
                         Write-Host 'No user-created unmanaged solutions were found in any configured DEV environment. Existing solution configuration will be preserved.' -ForegroundColor Yellow
-                        $wizardState.SolutionResult = $null
                         $wizardState.SolutionSourceBranch = $null
                         $wizardState.ComponentCandidates = @()
                         return

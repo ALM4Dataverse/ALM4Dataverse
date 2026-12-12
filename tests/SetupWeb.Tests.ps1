@@ -70,6 +70,10 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Not -Match 'wizard-progress'
         $js | Should -Match 'renderPromptContext'
         $js | Should -Match 'renderBrowse'
+        $js | Should -Match 'blockingSteps'
+        $js | Should -Match 'Nothing is blocking Preview or Apply'
+        $js | Should -Not -Match 'var reasons = actions\.filter'
+        $js | Should -Not -Match "actionButtons \+ '</div>' \+ reasons"
         $js | Should -Match 'data-browse-enter'
         $js | Should -Match 'data-browse-select'
         $js | Should -Match 'data-browse-use'
@@ -663,6 +667,7 @@ Describe 'Browser setup wizard' {
     It 'runs preview before apply only when every step is complete' {
         $steps = @(
             [pscustomobject]@{ Name = 'First'; IsComplete = $true; Action = { } }
+            [pscustomobject]@{ Name = 'Optional'; IsOptional = $true; Warning = 'Recommended: review'; Action = { } }
         )
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'preview' })
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
@@ -955,6 +960,27 @@ Describe 'Browser setup wizard' {
         $view.menuActions[0].enabled | Should -BeFalse
         $view.menuActions[0].reason | Should -Be 'The project dashboard is available only for existing repositories.'
         $view.notice | Should -Be 'Pay attention'
+    }
+
+    It 'distinguishes recommendations from other warnings and lists only required blockers' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Warning = 'A configured environment needs review.'; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; IsOptional = $true; Warning = 'Recommended: add a solution.'; Action = {} }
+            [pscustomobject]@{ Name = 'Choose publication method'; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Readiness' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($true, $false, $false)) `
+            -LockedSteps ([bool[]]@($false, $false, $false)) `
+            -FurthestStepIndex 2 `
+            -CurrentStepIndex 2 `
+            -RequireSequentialSteps $false `
+            -Actions @()
+
+        $view.steps[0].statusLabel | Should -Be 'Warning'
+        $view.steps[1].statusLabel | Should -Be 'Recommended'
+        $view.blockingSteps | Should -Be @('Choose publication method')
     }
 
     It 'exposes an available web menu action above the setup cards' {
