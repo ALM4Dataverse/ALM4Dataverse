@@ -1172,7 +1172,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
             Should -BeGreaterThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Define shared repository update strategy'))
         [System.Array]::IndexOf($script:setupWizardSteps, 'Choose publication method') |
-            Should -BeLessThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Choose branches and environments'))
+            Should -BeGreaterThan ([System.Array]::IndexOf($script:setupWizardSteps, 'Choose branches and environments'))
     }
 
     It 'requires mutable state when GitHub shared workflow configuration is empty' -Skip:($Provider -ne 'GitHub') {
@@ -1806,7 +1806,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             }).Target.EnvironmentName | Should -Be 'Dev-main'
         ($branchMenuItems | Where-Object {
                 $_.Target.Kind -eq 'DataverseRuntimeValues'
-            }).Label | Should -Contain 'Environment variable and connection reference values: action needed (1 missing)'
+                }).Label | Should -Contain 'Dataverse values: action needed (1 missing: DataverseEnvVar_SavedSolution)'
         $script:setupWizardStepSummary['Configure solutions'] | Should -Match 'SavedSolution'
         ($script:setupWizardStepSubItems['Configure solutions'] | ForEach-Object { $_.Label }) |
             Should -Contain 'SavedSolution'
@@ -2568,6 +2568,24 @@ Describe 'Provider setup artifact preview scopes' {
                 }))
         $sharedRepositoryChange = $sharedRepositoryChanges | Where-Object { $_.Resource -eq 'Shared repository history' }
         $sharedRepositoryChange | Should -BeNullOrEmpty
+
+        $seededSharedRepositoryChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    VersionUpdatedDuringSetup = $true
+                    UpdateStatus = "Seeded from 'stable'."
+                    UpdateStrategy = 'Seed'
+                }))
+        $seededSharedRepositoryChange = $seededSharedRepositoryChanges |
+            Where-Object { $_.Resource -eq 'Shared repository history' }
+        $seededSharedRepositoryChange.Action | Should -Be 'Already applied'
+        $seededSharedRepositoryChange.Details | Should -Match "strategy 'Seed' \(Seeded from 'stable'\.\)"
 
         $unchangedEnvironment = [pscustomobject]@{
             ShortName = 'Dev-main'

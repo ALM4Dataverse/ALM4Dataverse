@@ -1333,8 +1333,9 @@ function Get-SetupBranchMenuItem {
         Emits each configured branch followed by its DEV environment, BUILD validation
         and deployment targets, in that order, as indented menu entries with targets for
         focused editing. Each configured environment can have a nested Dataverse values
-        item when selected solutions expose runtime-value requirements. A branch without
-        DEV gets a selectable 'DEV: Not configured' row that opens the enable step. Each
+        item when selected solutions expose runtime-value requirements; missing runtime
+        names appear on that item, but configured values are never displayed. A branch
+        without DEV gets a selectable 'DEV: Not configured' row that opens the enable step. Each
         branch ends with an Add a deployment environment row, and the list ends with Add
         a branch mapping. ExistingDevEnvironment is
         discovery metadata and is used only when a record omits
@@ -1361,10 +1362,10 @@ function Get-SetupBranchMenuItem {
                 -EnvironmentConfiguration $EnvironmentConfiguration `
                 -Requirements $Requirements)
         $label = if ($missingNames.Count -gt 0) {
-            "Environment variable and connection reference values: action needed ($($missingNames.Count) missing)"
+            "Dataverse values: action needed ($($missingNames.Count) missing: $($missingNames -join ', '))"
         }
         else {
-            'Environment variable and connection reference values: configured'
+            'Dataverse values: configured'
         }
         return [pscustomobject]@{
             Label = $label

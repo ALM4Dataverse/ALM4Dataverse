@@ -361,6 +361,92 @@ function Get-SetupWizardStepInputSignature {
     return [string]$signature
 }
 
+function Get-SetupWizardStepBooleanValue {
+    <#
+    .SYNOPSIS
+    Gets a Boolean setup-step property, evaluating scriptblocks on demand.
+    .PARAMETER Step
+    Setup step that supplies the optional Boolean property.
+    .PARAMETER PropertyName
+    IsLocked or IsComplete.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][object]$Step,
+        [Parameter(Mandatory)][string]$PropertyName
+    )
+
+    if (@($Step.PSObject.Properties.Name) -notcontains $PropertyName) {
+        return $false
+    }
+
+    $value = $Step.$PropertyName
+    if ($value -is [scriptblock]) {
+        $value = & $value
+    }
+
+    return [bool]$value
+}
+
+function Sync-SetupWizardStepState {
+    <#
+    .SYNOPSIS
+    Refreshes wizard locks and dynamic completion for setup steps.
+    .PARAMETER Steps
+    Ordered setup steps.
+    .PARAMETER CompletedSteps
+    Mutable completion state for each step.
+    .PARAMETER LockedSteps
+    Mutable lock state for each step.
+    .PARAMETER CompletedStepSignatures
+    Mutable signatures for completed steps.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Steps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][bool[]]$CompletedSteps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][bool[]]$LockedSteps,
+        [Parameter(Mandatory)][object]$CompletedStepSignatures
+    )
+
+    for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
+        $wasLocked = $LockedSteps[$stepIndex]
+        $isLocked = Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsLocked'
+        $LockedSteps[$stepIndex] = $isLocked
+
+        if ($isLocked) {
+            if (-not $wasLocked -or -not $CompletedSteps[$stepIndex]) {
+                $CompletedSteps[$stepIndex] = $true
+                $CompletedStepSignatures[$stepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$stepIndex]
+            }
+            continue
+        }
+
+        if ($wasLocked) {
+            $CompletedSteps[$stepIndex] = Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsComplete'
+            $CompletedStepSignatures[$stepIndex] = if ($CompletedSteps[$stepIndex]) {
+                Get-SetupWizardStepInputSignature -Step $Steps[$stepIndex]
+            }
+            else {
+                $null
+            }
+            continue
+        }
+
+        $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
+        if (
+            -not $CompletedSteps[$stepIndex] -and
+            $stepProperties -contains 'IsComplete' -and
+            $Steps[$stepIndex].IsComplete -is [scriptblock] -and
+            (Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsComplete')
+        ) {
+            $CompletedSteps[$stepIndex] = $true
+            $CompletedStepSignatures[$stepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$stepIndex]
+        }
+    }
+}
+
 function Get-SetupCommandBinding {
     <#
     .SYNOPSIS
@@ -427,7 +513,8 @@ function Invoke-SetupWizard {
         Executes named setup steps linearly or through a guided navigation menu.
     .PARAMETER Steps
         Ordered objects with Name and Action scriptblock properties. Optional
-        IsComplete and IsLocked properties represent completed prerequisite steps;
+        IsComplete and IsLocked properties represent completed prerequisite steps and may
+        be scriptblocks evaluated when wizard state is refreshed;
         LockAfterCompletion prevents repeating one-time setup actions. Summary may
         be a string or scriptblock; scriptblocks are evaluated each time the menu is
         rendered. WebMenuAction moves a step from the browser step cards to an action
@@ -563,11 +650,10 @@ function Invoke-SetupWizard {
         $completedStepSignatures = [object[]]::new($Steps.Count)
         $previewCompleted = $false
         for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
-            $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
-            $lockedSteps[$stepIndex] = $stepProperties -contains 'IsLocked' -and [bool]$Steps[$stepIndex].IsLocked
+            $lockedSteps[$stepIndex] = Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsLocked'
             $completedSteps[$stepIndex] = (
                 $lockedSteps[$stepIndex] -or
-                ($stepProperties -contains 'IsComplete' -and [bool]$Steps[$stepIndex].IsComplete)
+                (Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsComplete')
             )
             if ($completedSteps[$stepIndex]) {
                 $completedStepSignatures[$stepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$stepIndex]
@@ -589,6 +675,22 @@ function Invoke-SetupWizard {
 
         try {
             while ($true) {
+                Sync-SetupWizardStepState `
+                    -Steps $Steps `
+                    -CompletedSteps $completedSteps `
+                    -LockedSteps $lockedSteps `
+                    -CompletedStepSignatures $completedStepSignatures
+                $furthestStepIndex = -1
+                while (($furthestStepIndex + 1) -lt $Steps.Count) {
+                    $nextIndex = $furthestStepIndex + 1
+                    $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+                    if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                        $furthestStepIndex++
+                        continue
+                    }
+                    break
+                }
+
                 $stepMenuItems = @()
                 $stepMenuIndexes = @()
                 $stepMenuTargets = @()
@@ -650,7 +752,7 @@ function Invoke-SetupWizard {
                     }
                     $warningText = $warningTexts -join ' '
                     if ($warningTexts.Count -gt 0) {
-                        $warningNotices += $warningTexts
+                        $warningNotices += @($warningTexts | ForEach-Object { "$($stepNames[$stepIndex]): $_" })
                     }
                     $isOptionalStep = $stepProperties -contains 'IsOptional' -and [bool]$Steps[$stepIndex].IsOptional
                     $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) { '⚠' } elseif ($isOptionalStep) { '' } elseif ($completedSteps[$stepIndex]) { '✓' } else { '•' }
@@ -666,11 +768,15 @@ function Invoke-SetupWizard {
                         $lockedAfterCompletion -or
                         ($requireSequentialSteps -and $stepIndex -gt ($furthestStepIndex + 1))
                     )
+                    $stepMenuTitle = [string]$stepNames[$stepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+                        $stepMenuTitle += " - $warningText"
+                    }
                     $stepMenuItem = if ($subItems.Count -gt 0) {
-                        "$statusPrefix$($stepNames[$stepIndex])"
+                        "$statusPrefix$stepMenuTitle"
                     }
                     else {
-                        "$statusPrefix$($stepNames[$stepIndex]) - $summaryText"
+                        "$statusPrefix$stepMenuTitle - $summaryText"
                     }
                     $stepMenuItems += $stepMenuItem
                     if (-not [string]::IsNullOrWhiteSpace($warningText)) {
@@ -1074,6 +1180,11 @@ function Invoke-SetupWizard {
 
                 $completedSteps[$selectedStepIndex] = $true
                 $completedStepSignatures[$selectedStepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$selectedStepIndex]
+                Sync-SetupWizardStepState `
+                    -Steps $Steps `
+                    -CompletedSteps $completedSteps `
+                    -LockedSteps $lockedSteps `
+                    -CompletedStepSignatures $completedStepSignatures
                 for ($laterStepIndex = $selectedStepIndex + 1; $laterStepIndex -lt $Steps.Count; $laterStepIndex++) {
                     if ($lockedSteps[$laterStepIndex]) {
                         continue

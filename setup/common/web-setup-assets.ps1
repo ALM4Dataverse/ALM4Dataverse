@@ -1334,6 +1334,14 @@ h3 {
   line-height: 1.45;
 }
 
+.step-warning {
+  display: block;
+  margin: 6px 0 0;
+  color: var(--warning-foreground);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .step-summary {
   display: -webkit-box;
   margin: 4px 0 0;
@@ -1571,6 +1579,29 @@ h3 {
   color: var(--neutral-foreground-2);
   font-size: 14px;
   line-height: 1.5;
+}
+
+.wizard-warnings {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--warning-foreground);
+  border-radius: var(--radius-large);
+  background: var(--warning-background);
+  color: var(--warning-foreground);
+}
+
+.wizard-warnings .block-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.wizard-warnings ul {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.wizard-warnings li + li {
+  margin-top: 4px;
 }
 
 /* Fluent buttons */
@@ -3191,6 +3222,23 @@ h3 {
   font-family: var(--font-family-monospace);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.diff-context-collapsed {
+  border-top: 1px solid var(--neutral-stroke-3);
+  background: var(--neutral-background-2);
+}
+
+.diff-context-collapsed > summary {
+  padding: 4px 10px;
+  color: var(--neutral-foreground-2);
+  cursor: pointer;
+  font-family: var(--font-family-base);
+  font-size: 12px;
+}
+
+.diff-context-rows .diff-row:first-child {
+  border-top: 1px solid var(--neutral-stroke-3);
 }
 
 .diff-header {
@@ -5308,12 +5356,20 @@ $script:SetupWebUiJavaScript = @'
         '<a href="' + escapeAttribute(safeUrl(file.repositoryUrl)) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(file.repository) + '</a>' :
         escapeHtml(file.repository)) +
       (file.branch ? ' · Branch: <code>' + escapeHtml(file.branch) + '</code> (commit to branch)' : '') + '</p>' : '';
-    var rowsHtml = rows.map(function (row) {
+    function renderDiffRow(row) {
       var type = String(row.type || 'Context').toLowerCase();
       return '<div class="diff-row is-' + escapeAttribute(type) + '">' +
         '<div class="diff-cell">' + escapeHtml(row.left) + '</div>' +
         '<div class="diff-cell">' + escapeHtml(row.right) + '</div>' +
         '</div>';
+    }
+    var rowsHtml = rows.map(function (row) {
+      if (String(row.type || '').toLowerCase() === 'collapsedcontext') {
+        return '<details class="diff-context-collapsed"><summary>Show ' + escapeHtml(row.count) +
+          ' unchanged lines</summary><div class="diff-context-rows">' +
+          asArray(row.contextRows).map(renderDiffRow).join('') + '</div></details>';
+      }
+      return renderDiffRow(row);
     }).join('');
     return '<section class="card"><div class="diff-head"><div><p class="eyebrow">File diff</p><h1>' + escapeHtml(file.status || 'Changed') + '</h1>' +
       '<p class="diff-file">' + escapeHtml(file.path || '') + '</p></div>' +
@@ -5676,6 +5732,7 @@ $script:SetupWebUiJavaScript = @'
         '<span class="step-main"><span class="step-title-row"><span class="step-title" id="step-title-' + step.index + '">' + escapeHtml(step.name) + '</span>' +
         (step.statusLabel ? '<span class="step-badge">' + escapeHtml(step.statusLabel) + '</span>' : '') + '</span>' +
         (step.help ? '<span class="step-help">' + escapeHtml(step.help) + '</span>' : '') +
+        (step.warning ? '<span class="step-warning">' + escapeHtml(step.warning) + '</span>' : '') +
         (step.summary ? '<span class="step-summary">' + escapeHtml(step.summary) + '</span>' : '') +
         '</span></button>' + subitemTree + '</article>';
     }).join('');
@@ -5715,12 +5772,18 @@ $script:SetupWebUiJavaScript = @'
     var readiness = readinessMessage
       ? '<p class="wizard-readiness" role="status">' + escapeHtml(readinessMessage) + '</p>'
       : '';
+    var warnings = asArray(wizard.warnings);
+    var warningSummary = warnings.length
+      ? '<aside class="wizard-warnings" aria-label="Warnings before Preview"><p class="block-title">Warnings to review before Preview</p><ul>' +
+        warnings.map(function (warning) { return '<li>' + escapeHtml(warning) + '</li>'; }).join('') +
+        '</ul></aside>'
+      : '';
 
     var dashboardLink = state && state.app ? '' : '';
     stage.innerHTML = '<div class="stage-inner"><section class="card"><div class="wizard-head"><p class="eyebrow">Guided setup</p><div class="wizard-title-row"><h1>' + escapeHtml(wizard.title) + '</h1>' +
       menuActionBar + '</div>' + menuActionReasonRow + '</div>' +
       (wizard.notice ? '<div class="notice' + (wizard.noticeTone === 'error' ? ' is-error' : '') + '">' + escapeHtml(wizard.notice) + '</div>' : '') +
-      '<div class="step-grid">' + cards + '</div>' + dashboardLink + readiness +
+      '<div class="step-grid">' + cards + '</div>' + dashboardLink + readiness + warningSummary +
       '<div class="action-bar">' + actionButtons + '</div></section></div>';
     currentRenderSignature = 'wizard:' + JSON.stringify(wizard);
     var firstCard = stage.querySelector('.step-card-main');

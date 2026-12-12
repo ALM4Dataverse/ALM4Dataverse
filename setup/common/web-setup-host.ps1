@@ -3650,12 +3650,20 @@ function Get-SetupWebWizardView {
             }
         }
     )
+    $warningSummaries = @(
+        foreach ($stepView in $stepViews) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$stepView.warning)) {
+                "$($stepView.name): $($stepView.warning)"
+            }
+        }
+    )
 
     return [ordered]@{
         title       = $Title
         steps       = $stepViews.ToArray()
         menuActions = $menuActions.ToArray()
         blockingSteps = @($blockingStepNames)
+        warnings    = $warningSummaries
         actions     = @($Actions)
         notice      = $Notice
         noticeTone  = $NoticeTone
@@ -3697,13 +3705,15 @@ function Invoke-SetupWebWizard {
     .DESCRIPTION
         With ApplyAction, renders a step board of clickable cards instead of a menu.
         Every step remains directly reachable when it is available; locked and blocked
-        cards explain their prerequisite in a notice. Completion, input signatures,
+        cards explain their prerequisite in a notice. IsComplete and IsLocked may be
+        scriptblocks and are refreshed when step actions change setup state. Completion, input signatures,
         sequential constraints, preview, apply failure recovery, exit confirmation and
         nested return semantics match the console wizard. Without ApplyAction the
         wizard executes steps in order while showing the guided setup trail, and Back
         returns to the previous step.
     .PARAMETER Steps
         Ordered setup step objects using the same properties as the console wizard.
+        IsComplete and IsLocked may be scriptblocks evaluated when setup state changes.
         WebMenuAction places a step in the action row above the browser step cards;
         WebMenuActionDisabledReason explains why a disabled action is unavailable.
     .PARAMETER ApplyAction
@@ -3851,11 +3861,10 @@ function Invoke-SetupWebWizard {
     $completedStepSignatures = [object[]]::new($Steps.Count)
     $previewCompleted = $false
     for ($stepIndex = 0; $stepIndex -lt $Steps.Count; $stepIndex++) {
-        $stepProperties = @($Steps[$stepIndex].PSObject.Properties.Name)
-        $lockedSteps[$stepIndex] = $stepProperties -contains 'IsLocked' -and [bool]$Steps[$stepIndex].IsLocked
+        $lockedSteps[$stepIndex] = Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsLocked'
         $completedSteps[$stepIndex] = (
             $lockedSteps[$stepIndex] -or
-            ($stepProperties -contains 'IsComplete' -and [bool]$Steps[$stepIndex].IsComplete)
+            (Get-SetupWizardStepBooleanValue -Step $Steps[$stepIndex] -PropertyName 'IsComplete')
         )
         if ($completedSteps[$stepIndex]) {
             $completedStepSignatures[$stepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$stepIndex]
@@ -3877,6 +3886,22 @@ function Invoke-SetupWebWizard {
     $noticeTone = 'info'
     try {
         while ($true) {
+            Sync-SetupWizardStepState `
+                -Steps $Steps `
+                -CompletedSteps $completedSteps `
+                -LockedSteps $lockedSteps `
+                -CompletedStepSignatures $completedStepSignatures
+            $furthestStepIndex = -1
+            while (($furthestStepIndex + 1) -lt $Steps.Count) {
+                $nextIndex = $furthestStepIndex + 1
+                $nextProperties = @($Steps[$nextIndex].PSObject.Properties.Name)
+                if ($completedSteps[$nextIndex] -or ($nextProperties -contains 'IsOptional' -and [bool]$Steps[$nextIndex].IsOptional)) {
+                    $furthestStepIndex++
+                    continue
+                }
+                break
+            }
+
             $requiredStepIndexes = @(
                 for ($requiredIndex = 0; $requiredIndex -lt $Steps.Count; $requiredIndex++) {
                     $requiredProperties = @($Steps[$requiredIndex].PSObject.Properties.Name)
@@ -4055,6 +4080,11 @@ function Invoke-SetupWebWizard {
                     Publish-SetupWebState -Force
                     $completedSteps[$selectedStepIndex] = $true
                     $completedStepSignatures[$selectedStepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$selectedStepIndex]
+                    Sync-SetupWizardStepState `
+                        -Steps $Steps `
+                        -CompletedSteps $completedSteps `
+                        -LockedSteps $lockedSteps `
+                        -CompletedStepSignatures $completedStepSignatures
                     for ($laterStepIndex = $selectedStepIndex + 1; $laterStepIndex -lt $Steps.Count; $laterStepIndex++) {
                         if ($lockedSteps[$laterStepIndex]) {
                             continue
@@ -4150,6 +4180,11 @@ function Invoke-SetupWebWizard {
                     Publish-SetupWebState -Force
                     $completedSteps[$selectedStepIndex] = $true
                     $completedStepSignatures[$selectedStepIndex] = Get-SetupWizardStepInputSignature -Step $Steps[$selectedStepIndex]
+                    Sync-SetupWizardStepState `
+                        -Steps $Steps `
+                        -CompletedSteps $completedSteps `
+                        -LockedSteps $lockedSteps `
+                        -CompletedStepSignatures $completedStepSignatures
                     for ($laterStepIndex = $selectedStepIndex + 1; $laterStepIndex -lt $Steps.Count; $laterStepIndex++) {
                         if ($lockedSteps[$laterStepIndex]) {
                             continue
@@ -4239,6 +4274,7 @@ function Invoke-SetupWebWizard {
                         -HelpDocRelativePath $HelpDocRelativePath `
                         -HelpRef $HelpRef
                     $script:SetupWebPrompt = $null
+                    $applyAttempted = $false
                     try {
                         if ($ConfirmApplyAction -and -not (& $ConfirmApplyAction)) {
                             $notice = 'Apply was cancelled. Review the plan before applying changes.'
@@ -4247,19 +4283,28 @@ function Invoke-SetupWebWizard {
                         }
                         $script:SetupWebBusy = "Applying $ApplyActionName..."
                         Publish-SetupWebState -Force
+                        $applyAttempted = $true
                         if ($PreApplyAction) {
                             & $PreApplyAction
                         }
-                        return (& $ApplyAction)
+                        $applyResult = & $ApplyAction
+                        Set-SetupReviewOutcomeState -State 'Succeeded'
+                        return $applyResult
                     }
                     catch {
                         if (Test-IsSetupWizardBackException -Exception $_.Exception) {
                             continue
                         }
                         if (Test-IsUserInterruptException -Exception $_.Exception) {
+                            if ($applyAttempted) {
+                                Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                            }
                             throw
                         }
 
+                        if ($applyAttempted) {
+                            Set-SetupReviewOutcomeState -State 'Failed' -FailureMessage $_.Exception.Message
+                        }
                         Write-SetupWebWizardApplyFailure -OperationName $ApplyActionName -ErrorRecord $_
                         $notice = [string](Get-Variable -Name 'SetupWebWizardNotice' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
                         $noticeTone = 'error'
@@ -4377,8 +4422,9 @@ function Show-SetupWebSideBySideDiff {
         Renders a before/after file comparison in the browser.
     .DESCRIPTION
         Displays one file and waits for the close action. Rows use the same pairing
-        helper as the console viewer. NoPaging is accepted for caller compatibility;
-        the browser scrolls instead of paging.
+        helper as the console viewer. Runs of more than twelve unchanged lines are
+        collapsed by default and can be expanded. NoPaging is accepted for caller
+        compatibility; the browser scrolls instead of paging.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'NoPaging', Justification = 'Compatibility parameter retained; the browser viewer always shows the complete file.')]
     [CmdletBinding()]
@@ -4414,15 +4460,56 @@ function Show-SetupWebSideBySideDiff {
             })
     }
 
-    $rows = @(
-        foreach ($diffRow in $diffRows) {
-            [ordered]@{
-                type = [string]$diffRow.Type
-                left = [string]$diffRow.LeftText
-                right = [string]$diffRow.RightText
+    $rows = [System.Collections.Generic.List[object]]::new()
+    $contextRows = [System.Collections.Generic.List[object]]::new()
+    $appendContextRows = {
+        param(
+            [System.Collections.Generic.List[object]]$DisplayRows,
+            [System.Collections.Generic.List[object]]$PendingRows
+        )
+
+        if ($PendingRows.Count -eq 0) {
+            return
+        }
+
+        $normalizedRows = @(
+            foreach ($contextRow in $PendingRows) {
+                [ordered]@{
+                    type  = [string]$contextRow.Type
+                    left  = [string]$contextRow.LeftText
+                    right = [string]$contextRow.RightText
+                }
+            }
+        )
+        if ($PendingRows.Count -gt 12) {
+            $DisplayRows.Add([ordered]@{
+                    type        = 'CollapsedContext'
+                    count       = $PendingRows.Count
+                    contextRows = $normalizedRows
+                })
+        }
+        else {
+            foreach ($normalizedRow in $normalizedRows) {
+                $DisplayRows.Add($normalizedRow)
             }
         }
-    )
+        $PendingRows.Clear()
+    }
+
+    foreach ($diffRow in $diffRows) {
+        if ($diffRow.Type -eq 'Context') {
+            $contextRows.Add($diffRow)
+            continue
+        }
+
+        & $appendContextRows $rows $contextRows
+        $rows.Add([ordered]@{
+                type  = [string]$diffRow.Type
+                left  = [string]$diffRow.LeftText
+                right = [string]$diffRow.RightText
+            })
+    }
+    & $appendContextRows $rows $contextRows
 
     $prompt = Get-SetupWebPromptBase -Kind 'diff' -Title $Title
     $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'TargetBranch')
@@ -4440,7 +4527,7 @@ function Show-SetupWebSideBySideDiff {
         repositoryUrl = [string](Get-OptionalObjectPropertyValue -InputObject $PublicationTarget -PropertyName 'RepositoryUrl')
         branch        = $branchName
     }
-    $prompt['rows'] = $rows
+    $prompt['rows'] = $rows.ToArray()
     $prompt['summary'] = if ($hasTextChanges) {
         "$(@($diffRows | Where-Object { $_.Type -in @('Added', 'Modified') }).Count) added or changed line(s), $(@($diffRows | Where-Object { $_.Type -in @('Deleted', 'Modified') }).Count) removed or changed line(s)."
     }

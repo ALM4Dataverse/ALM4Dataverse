@@ -890,10 +890,12 @@ function Initialize-GitHubSharedWorkflowFork {
         configured repository is available; it is never modified by setup.
         Duplicate fork entries are shown only once, matched case-insensitively by
         owner and repository name.
-        Newly created repositories and canonical-default matches are force-aligned
-        with lease protection to Reference; other repositories follow ancestry-based
-        update prompts. Creating a repository requires an explicit confirmation because
-        the write happens during selection, before preview and Apply. SelectOnly returns
+        Newly created repositories are initialized from Reference without a separate
+        update-strategy or backup prompt; private repositories are created empty before
+        they are seeded. Canonical-default matches are force-aligned with lease protection;
+        other repositories follow ancestry-based update prompts. Creating a repository
+        requires an explicit confirmation because the write happens during selection,
+        before preview and Apply. SelectOnly returns
         existing repository details without checking or changing its version; a
         repository created during selection is still aligned because it has no usable
         history. UsePreferredRepository skips the selection prompt and resolves
@@ -904,7 +906,7 @@ function Initialize-GitHubSharedWorkflowFork {
         UsePreferredRepository.
     .PARAMETER SelectOnly
         Returns an existing repository without checking or changing its version. A
-        repository created during selection is aligned to the upstream ref first.
+        repository created during selection is initialized from the upstream ref first.
     .PARAMETER UsePreferredRepository
         Skips the selection menu and loads PreferredRepositoryFullName directly.
     #>
@@ -1098,7 +1100,7 @@ function Initialize-GitHubSharedWorkflowFork {
         }
         else {
             $createResult = Invoke-WithSpectreStatus -Status "Creating private shared workflow repository '$selectedSharedRepositoryFullName'..." -ScriptBlock {
-                $createArgs = @('repo', 'create', $selectedSharedRepositoryFullName, '--private', '--add-readme')
+                $createArgs = @('repo', 'create', $selectedSharedRepositoryFullName, '--private')
                 $createOutput = @(& gh @createArgs 2>&1)
                 return [pscustomobject]@{
                     ExitCode = $LASTEXITCODE
@@ -1146,15 +1148,22 @@ function Initialize-GitHubSharedWorkflowFork {
     New-DirectoryIfMissing -Path $workParent
 
     try {
-        [void](Invoke-GitHubSharedWorkflowRepositorySync `
-            -RepositoryFullName $selectedSharedRepositoryFullName `
-            -DefaultBranch $defaultBranch `
-            -WorkRoot $workRoot `
-            -UpstreamFullName $UpstreamFullName `
-            -UpstreamGitSource $UpstreamGitSource `
-            -Reference $Reference `
-            -PromptForStrategy `
-            -AlignNewRepository:$createdNewSharedRepository)
+        $syncParameters = @{
+            RepositoryFullName = $selectedSharedRepositoryFullName
+            DefaultBranch = $defaultBranch
+            WorkRoot = $workRoot
+            UpstreamFullName = $UpstreamFullName
+            UpstreamGitSource = $UpstreamGitSource
+            Reference = $Reference
+        }
+        if ($createdNewSharedRepository) {
+            $syncParameters.UpdateStrategy = if ($creationModeSelection -eq 0) { 'Reset' } else { 'Seed' }
+            $syncParameters.AlignNewRepository = $true
+        }
+        else {
+            $syncParameters.PromptForStrategy = $true
+        }
+        [void](Invoke-GitHubSharedWorkflowRepositorySync @syncParameters)
     }
     finally {
         try { Remove-Item -LiteralPath $workParent -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the shared workflow repository; continuing cleanup.' }

@@ -129,8 +129,9 @@ function Select-GitHubSharedWorkflowRepositoryState {
     Re-selecting the current repository preserves its configured ref. A different repository
     uses its default branch, falling back to main when the provider returns no default; direct
     use of the upstream repository uses the setup ref. An empty current repository opens the
-    selector without a preferred choice. A repository created during selection is recorded as
-    newly created so the update-strategy step can complete without asking for a strategy.
+    selector without a preferred choice.     A repository created during selection remains recorded as newly created while that
+    repository stays selected, even if a later provider response omits the marker. A
+    different selection clears the marker so its strategy step is recalculated.
     .PARAMETER RepositoryState
     Mutable repository/ref state shared with setup previews and publication.
     #>
@@ -198,7 +199,13 @@ function Select-GitHubSharedWorkflowRepositoryState {
     $RepositoryState.Reference = $selectedReference
     $RepositoryState.IsUpstreamRepository = ($selectedRepository -ieq $UpstreamFullName)
     $RepositoryState.ValidationError = ''
-    $RepositoryState.NewlyCreated = [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'NewlyCreated')
+    $RepositoryState.NewlyCreated = (
+        [bool](Get-OptionalObjectPropertyValue -InputObject $selectedSharedWorkflowRepo -PropertyName 'NewlyCreated') -or
+        (
+            $selectedRepository -ieq $previousRepository -and
+            [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'NewlyCreated')
+        )
+    )
     return $RepositoryState
 }
 
@@ -222,6 +229,9 @@ function Update-GitHubSharedWorkflowRepositoryState {
     without changing repository content or the Actions access policy. Records UpdateKind,
     PendingUpdate and UpdateStatus on RepositoryState so the menu and preview can disclose
     the update that Apply will perform.
+    .PARAMETER AccessPolicyCheckOnly
+    Checks the selected repository's Actions access policy without comparing or changing
+    repository history or changing the policy.
     .PARAMETER UpdateStrategy
     Update to perform when not using CheckOnly. Seed initializes an empty repository;
     FastForward, Rebase, Reset and LeaveUnchanged apply to repositories with history.
@@ -241,6 +251,7 @@ function Update-GitHubSharedWorkflowRepositoryState {
         [Parameter(Mandatory)][string]$UpstreamGitSource,
         [Parameter(Mandatory)][string]$Reference,
         [Parameter()][switch]$CheckOnly,
+        [Parameter()][switch]$AccessPolicyCheckOnly,
         [Parameter()][ValidateSet('', 'None', 'Seed', 'FastForward', 'Rebase', 'Reset', 'LeaveUnchanged')][string]$UpdateStrategy = '',
         [Parameter()][bool]$CreateBackup = $false,
         [Parameter()][switch]$PromptForBackup,
@@ -271,6 +282,27 @@ function Update-GitHubSharedWorkflowRepositoryState {
         $RepositoryState.IsAhead = $false
         $RepositoryState.MatchesCanonicalUpstreamDefault = $false
         $RepositoryState.Changed = $false
+        return $RepositoryState
+    }
+    if ($AccessPolicyCheckOnly) {
+        $selectedRepositoryParts = $currentRepository.Split('/', 2)
+        if (
+            $selectedRepositoryParts.Count -ne 2 -or
+            [string]::IsNullOrWhiteSpace($selectedRepositoryParts[0]) -or
+            [string]::IsNullOrWhiteSpace($selectedRepositoryParts[1])
+        ) {
+            throw 'Shared workflow repository check did not return a valid owner/repository name.'
+        }
+
+        $accessPolicyState = Get-GitHubSharedWorkflowAccessPolicyState `
+            -Owner $selectedRepositoryParts[0] `
+            -Repo $selectedRepositoryParts[1]
+        $RepositoryState.ActionsAccessPolicyCheckedDuringSetup = $true
+        $RepositoryState.ActionsAccessPolicyChangedDuringSetup = [bool](Get-OptionalObjectPropertyValue `
+                -InputObject $RepositoryState `
+                -PropertyName 'ActionsAccessPolicyChangedDuringSetup')
+        $RepositoryState.ActionsAccessPolicyChangeRequired = [bool]$accessPolicyState.ChangeRequired
+        $RepositoryState.ActionsAccessLevel = [string]$accessPolicyState.DesiredAccessLevel
         return $RepositoryState
     }
     if (-not $CheckOnly -and [string]::IsNullOrWhiteSpace($UpdateStrategy)) {

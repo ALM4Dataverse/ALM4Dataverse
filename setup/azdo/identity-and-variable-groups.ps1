@@ -1180,8 +1180,10 @@ function Set-AzDoSharedRepositoryState {
     Reuses the local scaffold when available; otherwise clones the selected repository
     and checks out its selected ref before reading templates. An unavailable configured
     repository also uses the upstream scaffold so setup can reach the menu and let the
-    user select a replacement. An empty newly selected repository uses the upstream
-    scaffold until its version-update step seeds it.
+    user select a replacement.     An empty newly selected repository uses the selected template
+    scaffold until it is seeded; repositories created during setup default to this seed
+    without asking for an update strategy. The CreatedDuringSetup marker survives
+    refreshes of the same repository and is cleared when the selection changes.
     Replaced temporary clones are removed after the new source is ready. Cloning and
     replacing the template source are gated by ShouldProcess.
     .PARAMETER RepositoryState
@@ -1389,9 +1391,41 @@ function Set-AzDoSharedRepositoryState {
     }
 
     $previousClonePath = [string]$RepositoryState.ClonePath
+    $previousRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Id')
+    $selectedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
+    $previousRepositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Name')
+    $sameRepository = if (
+        -not [string]::IsNullOrWhiteSpace($previousRepositoryId) -and
+        -not [string]::IsNullOrWhiteSpace($selectedRepositoryId)
+    ) {
+        $selectedRepositoryId -eq $previousRepositoryId
+    }
+    else {
+        $selectedSharedRepositoryName -ieq $previousRepositoryName
+    }
+    $selectedRepositoryProperties = if ($selectedSharedRepository) {
+        @($selectedSharedRepository.PSObject.Properties.Name)
+    }
+    else {
+        @()
+    }
+    $createdDuringSetup = if ($selectedRepositoryProperties -contains 'CreatedDuringSetup') {
+        [bool]$selectedSharedRepository.CreatedDuringSetup
+    }
+    elseif (
+        $selectedSharedRepository -and
+        -not [string]::IsNullOrWhiteSpace($selectedRepositoryId) -and
+        $selectedRepositoryId -eq $previousRepositoryId
+    ) {
+        [bool](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'CreatedDuringSetup')
+    }
+    else {
+        $false
+    }
     $RepositoryState.Repository = $selectedSharedRepository
     $RepositoryState.Name = $selectedSharedRepositoryName
-    $RepositoryState.Id = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
+    $RepositoryState.Id = $selectedRepositoryId
+    $RepositoryState.CreatedDuringSetup = $createdDuringSetup
     $RepositoryState.Ref = [string]$Initialization.SharedRepositoryRef
     $RepositoryState.CopyRoot = $newCopyRoot
     $RepositoryState.ClonePath = $newClonePath
@@ -1400,6 +1434,25 @@ function Set-AzDoSharedRepositoryState {
     }
     else {
         $RepositoryState.ValidationError = $selectionError
+    }
+    $seedState = Get-OptionalObjectPropertyValue -InputObject $Initialization -PropertyName 'SharedRepositorySeedState'
+    if ($seedState) {
+        $RepositoryState.UpdateKind = [string](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'UpdateKind')
+        $RepositoryState.PendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'PendingUpdate')
+        $RepositoryState.UpdateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'UpdateStatus')
+        $RepositoryState.CanFastForward = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'CanFastForward')
+        $RepositoryState.IsAhead = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'IsAhead')
+        $RepositoryState.UpdateStrategy = 'Seed'
+        $RepositoryState.VersionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'Changed')
+    }
+    elseif (-not $sameRepository) {
+        $RepositoryState.UpdateKind = 'Unknown'
+        $RepositoryState.PendingUpdate = $false
+        $RepositoryState.UpdateStatus = ''
+        $RepositoryState.CanFastForward = $false
+        $RepositoryState.IsAhead = $false
+        $RepositoryState.UpdateStrategy = ''
+        $RepositoryState.VersionUpdatedDuringSetup = $false
     }
     $script:repo = $selectedSharedRepository
     $script:sharedRepoName = $selectedSharedRepositoryName

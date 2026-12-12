@@ -12,7 +12,8 @@
     The shard writes three files:
     - TestResultPath: NUnit XML, merged by the parent into TestResults/powershell.xml.
     - CoveragePath: the Pester coverage object, including executed and missed commands,
-      which the parent unions with the other shards.
+      which the parent unions with the other shards. Pester's JaCoCo report is written
+      beside it with an .xml extension so concurrent shards do not share the default path.
     - SummaryPath: counts and failed test names with their error text, which the parent
       turns into the failure summary and the exit decision.
 
@@ -25,7 +26,8 @@
 .PARAMETER TestResultPath
     NUnit XML output path for this shard.
 .PARAMETER CoveragePath
-    JSON output path for this shard's coverage data.
+    JSON output path for this shard's coverage data. The Pester JaCoCo report uses the
+    same path with an .xml extension.
 .PARAMETER SummaryPath
     JSON output path for this shard's counts and failures.
 .PARAMETER InstrumentedListPath
@@ -68,6 +70,9 @@ if ($instrumentedPath.Count -gt 0) {
     $configuration.CodeCoverage.Enabled = $true
     $configuration.CodeCoverage.UseBreakpoints = $false
     $configuration.CodeCoverage.Path = $instrumentedPath
+    # Pester's default coverage.xml is shared by concurrent shard processes.
+    $configuration.CodeCoverage.OutputPath = [System.IO.Path]::ChangeExtension($CoveragePath, '.xml')
+    $configuration.CodeCoverage.OutputFormat = 'JaCoCo'
     $configuration.CodeCoverage.CoveragePercentTarget = 0
 }
 

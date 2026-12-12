@@ -1703,8 +1703,8 @@ function Invoke-GitHubBranchAwareSetup {
             }
         }
         $setupSteps = @($PrerequisiteSteps) +
-            @($publicationPlanStep) +
-            @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' })
+            @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
+            @($publicationPlanStep)
         if ($ApplyConfig) {
             $setupSteps = @($PrerequisiteSteps) + @($publicationPlanStep)
         }

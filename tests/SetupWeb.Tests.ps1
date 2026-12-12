@@ -51,6 +51,9 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match '\.step-card-main'
         $css | Should -Match '\.step-subitems'
         $css | Should -Match '\.wizard-menu-actions'
+        $css | Should -Match '\.wizard-warnings'
+        $css | Should -Match '\.step-warning'
+        $css | Should -Match '\.diff-context-collapsed'
         $css | Should -Match '\.subitem-tree'
         $css | Should -Match '\.subitem-branch-icon\.is-warning'
         $js | Should -Match "typeIcon === 'warning'"
@@ -71,6 +74,9 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'renderPromptContext'
         $js | Should -Match 'renderBrowse'
         $js | Should -Match 'blockingSteps'
+        $js | Should -Match 'Warnings to review before Preview'
+        $js | Should -Match 'collapsedcontext'
+        $js | Should -Match '<details class="diff-context-collapsed">'
         $js | Should -Match 'Nothing is blocking Preview or Apply'
         $js | Should -Not -Match 'var reasons = actions\.filter'
         $js | Should -Not -Match "actionButtons \+ '</div>' \+ reasons"
@@ -768,6 +774,7 @@ Describe 'Browser setup wizard' {
         $script:applyRuns = 0
         $script:preApplyRuns = 0
         $script:entryTarget = $null
+        Set-SetupReviewOutcomePlan -ActionPlan $null
     }
 
     AfterEach {
@@ -782,6 +789,9 @@ Describe 'Browser setup wizard' {
     }
 
     It 'completes a multi-step board and returns the apply result' {
+        Set-SetupReviewOutcomePlan -ActionPlan (Get-SetupReviewActionPlan -ResourceChanges @(
+                [pscustomobject]@{ Action = 'Create'; Resource = 'GitHub environment'; Target = 'owner/repo/PROD' }
+            ))
         $steps = @(
             [pscustomobject]@{
                 Name = 'First'
@@ -806,6 +816,7 @@ Describe 'Browser setup wizard' {
         $script:firstStepRuns | Should -Be 1
         $script:secondStepRuns | Should -Be 1
         $script:applyRuns | Should -Be 1
+        (Get-SetupReviewOutcomeReport).Items[0].Outcome | Should -Be 'Completed'
         (Get-SetupWebStatePayload).wizard | Should -BeNullOrEmpty
     }
 
@@ -865,6 +876,40 @@ Describe 'Browser setup wizard' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
         Invoke-SetupWebWizard -Title 'Locked' -Steps $steps -ApplyAction { 'ok' } | Should -Be 'ok'
         $script:secondStepRuns | Should -Be 1
+    }
+
+    It 'refreshes dynamic locks and completion when repository selection changes' {
+        $script:repositoryIsNew = $true
+        $script:strategyChosen = $false
+        $script:strategyRuns = 0
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Select repository'
+                IsComplete = $true
+                Action = { $script:repositoryIsNew = $false }
+            }
+            [pscustomobject]@{
+                Name = 'Define update strategy'
+                IsLocked = { $script:repositoryIsNew }
+                IsComplete = { $script:repositoryIsNew -or $script:strategyChosen }
+                Action = {
+                    $script:strategyRuns++
+                    $script:strategyChosen = $true
+                }
+            }
+        )
+
+        Invoke-SetupWebWizard -Title 'Setup' -Steps $steps -ApplyAction {
+            $script:applyRuns++
+            'applied'
+        } | Should -Be 'applied'
+
+        $script:strategyRuns | Should -Be 1
+        $script:applyRuns | Should -Be 1
     }
 
     It 'runs preview before apply only when every step is complete' {
@@ -1184,6 +1229,10 @@ Describe 'Browser setup wizard' {
         $view.steps[0].statusLabel | Should -Be 'Warning'
         $view.steps[1].statusLabel | Should -Be 'Recommended'
         $view.blockingSteps | Should -Be @('Choose publication method')
+        $view.warnings | Should -Be @(
+            'Choose branches and environments: A configured environment needs review.'
+            'Configure solutions: Recommended: add a solution.'
+        )
     }
 
     It 'exposes an available web menu action above the setup cards' {
@@ -1252,8 +1301,8 @@ Describe 'Browser setup wizard' {
                 SubItems = {
                     [pscustomobject]@{ Label = 'main'; Depth = 1; Target = 'branch' }
                     [pscustomobject]@{ Label = 'DEV: Dev-Main'; Depth = 2; Target = 'dev' }
-                    [pscustomobject]@{ Label = 'Environment variable and connection reference values: configured'; Depth = 3; Icon = 'runtimevalues'; Target = 'runtime-values' }
-                    [pscustomobject]@{ Label = 'Environment variable and connection reference values: action needed (1 missing)'; Depth = 3; Icon = 'warning'; Target = 'runtime-values' }
+                    [pscustomobject]@{ Label = 'Dataverse values: configured'; Depth = 3; Icon = 'runtimevalues'; Target = 'runtime-values' }
+                    [pscustomobject]@{ Label = 'Dataverse values: action needed (1 missing: DataverseEnvVar_Test)'; Depth = 3; Icon = 'warning'; Target = 'runtime-values' }
                 }
                 Action = {}
             }
@@ -1421,6 +1470,19 @@ Describe 'Browser change review and display helpers' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'back' })
         Show-SetupWebSideBySideDiff -FileChanges @($unchanged)
         $script:publishedPrompts[1].rows[0].type | Should -Be 'Notice'
+
+        $unchangedLines = @(1..13 | ForEach-Object { "unchanged line $_" })
+        $longContextChange = [pscustomobject]@{
+            Path = 'long.txt'
+            Status = 'Modified'
+            BeforeContent = (@($unchangedLines) + 'old line') -join "`n"
+            AfterContent = (@($unchangedLines) + 'new line') -join "`n"
+        }
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'diff'; operation = 'close' })
+        Show-SetupWebSideBySideDiff -FileChanges @($longContextChange)
+        $script:publishedPrompts[2].rows[0].type | Should -Be 'CollapsedContext'
+        $script:publishedPrompts[2].rows[0].count | Should -Be 13
+        $script:publishedPrompts[2].rows[0].contextRows.Count | Should -Be 13
 
         Show-SetupWebSideBySideDiff -FileChanges @()
         { Show-SetupWebSideBySideDiff -FileChanges @($change, $change) } | Should -Throw '*one file at a time*'

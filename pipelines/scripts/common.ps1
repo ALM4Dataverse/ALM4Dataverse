@@ -257,8 +257,9 @@ function Get-AlmConfig {
     .PARAMETER BaseDirectory
         Directory containing alm-config.psd1; absence of that file is an error.
     .PARAMETER LogConfig
-        Writes the complete merged configuration to host diagnostics when true.
-        Disable when configuration or hook context may contain sensitive values.
+        Writes the complete merged configuration to host diagnostics in a
+        provider-native collapsible group when true. Disable when configuration or
+        hook context may contain sensitive values.
     .OUTPUTS
         Hashtable with merged keys plus _main and _defaults holding the imported
         tables before merging. Relative configuration paths are not rebased here.
@@ -272,9 +273,17 @@ function Get-AlmConfig {
 
     $config = @{}
 
-    Write-Host "##[group] Loading default configuration from $defaultConfigPath"
+    $isGitHubActions = [string]$env:GITHUB_ACTIONS -eq 'true'
+    $defaultConfigGroupStart = if ($isGitHubActions) {
+        "::group::Loading default configuration from $defaultConfigPath"
+    }
+    else {
+        "##[group] Loading default configuration from $defaultConfigPath"
+    }
+    $defaultConfigGroupEnd = if ($isGitHubActions) { '::endgroup::' } else { '##[endgroup]' }
+    Write-Host $defaultConfigGroupStart
     $defaultConfig = Import-PowerShellDataFile -Path $defaultConfigPath
-    Write-Host "##[endgroup]"
+    Write-Host $defaultConfigGroupEnd
 
     # Load main config and merge
     $configPath = Join-Path $BaseDirectory "alm-config.psd1"
@@ -307,7 +316,25 @@ function Get-AlmConfig {
 
     if ($LogConfig) {
         $sanitizedConfig = ConvertTo-AlmConfigLogValue -Value $config
-        Write-Host "##[debug]Loaded configuration: $($sanitizedConfig | ConvertTo-Json -Depth 20)"
+        $configJson = $sanitizedConfig | ConvertTo-Json -Depth 20 -Compress
+        $configGroupStart = if ($isGitHubActions) {
+            '::group::Loaded merged alm-config.psd1'
+        }
+        else {
+            '##[group] Loaded merged alm-config.psd1'
+        }
+        Write-Host $configGroupStart
+        try {
+            if ($isGitHubActions) {
+                Write-Host "Loaded configuration: $configJson"
+            }
+            else {
+                Write-Host "##[debug]Loaded configuration: $configJson"
+            }
+        }
+        finally {
+            Write-Host $defaultConfigGroupEnd
+        }
     }
 
     return $config

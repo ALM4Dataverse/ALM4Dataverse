@@ -65,7 +65,7 @@ function Wait-AzDoGitRepositoryImport {
 
     $importId = $null
     foreach ($prop in @('importRequestId', 'id', 'ImportRequestId')) {
-        if ($ImportResponse.PSObject.Properties.Name -contains $prop) {
+        if ($null -ne $ImportResponse.PSObject.Properties[$prop]) {
             $importId = $ImportResponse.$prop
             if ($importId) { break }
         }
@@ -88,7 +88,7 @@ function Wait-AzDoGitRepositoryImport {
 
         $state = $null
         foreach ($prop in @('status', 'state')) {
-            if ($status.PSObject.Properties.Name -contains $prop) {
+            if ($null -ne $status.PSObject.Properties[$prop]) {
                 $state = $status.$prop
                 if ($state) { break }
             }
@@ -853,8 +853,8 @@ function Initialize-AzDoProjectAndRepository {
     Selects project/repositories, prepares the main clone and optionally reconciles shared template history.
     .OUTPUTS
     System.Management.Automation.PSCustomObject. SelectedProject, MainRepo, MainRepoWorkingTree,
-    MainRepoWorkingRoot, AzDevOpsAccessToken, SharedRepo, SharedRepoName and
-    SharedRepositorySelectionError; null on project cancellation.
+    MainRepoWorkingRoot, AzDevOpsAccessToken, SharedRepo, SharedRepoName,
+    SharedRepositorySelectionError and SharedRepositorySeedState; null on project cancellation.
     .PARAMETER DashboardOnly
     Selects an existing project and application repository without provisioning extensions
     or selecting/updating the shared workflow repository.
@@ -862,7 +862,13 @@ function Initialize-AzDoProjectAndRepository {
     Reuses supplied project and application-repository context for shared-repository operations;
     cannot be combined with ApplyConfig.
     .PARAMETER SkipSharedRepositoryVersionUpdate
-    Selects the shared repository without checking or changing its version.
+    Skips version checks and reconciliation for existing shared repositories. A new
+    shared repository created during this invocation is still seeded automatically.
+    .PARAMETER SharedTemplateGitSource
+    Git source selected for seeding a newly created shared repository. Defaults to the
+    upstream ALM4Dataverse repository.
+    .PARAMETER SharedTemplateRef
+    Ref selected for seeding a newly created shared repository. Defaults to the setup ref.
     .PARAMETER DeferSharedRepositorySelection
     Checks the configured shared repository without prompting and returns an unavailable
     reason for the guided menu when it cannot be selected. Requires ExistingSetupMode and
@@ -873,7 +879,9 @@ function Initialize-AzDoProjectAndRepository {
     .NOTES
     Depends on authenticated script context. Sets branch and DEV-name script state.
     Normal setup may install extensions and push shared-repository history. Rebase/reset
-    require an explicit menu choice; main-clone cleanup belongs to the outer setup flow.
+    of existing shared repositories require an explicit menu choice. A shared repository
+    created during setup is seeded automatically; main-clone cleanup belongs to the outer
+    setup flow.
     ExistingSetupMode restricts project and application-repository selection to existing
     resources. DashboardOnly returns after preparing the main repository and does not
     provision extensions or select/update the shared repository. SharedRepositoryOnly
@@ -889,6 +897,8 @@ function Initialize-AzDoProjectAndRepository {
         [Parameter()][switch]$SkipSharedRepositoryVersionUpdate,
         [Parameter()][switch]$DeferSharedRepositorySelection,
         [Parameter()][switch]$UsePreferredSharedRepository,
+        [Parameter()][string]$SharedTemplateGitSource = $upstreamRepo,
+        [Parameter()][string]$SharedTemplateRef = $ALM4DataverseRef,
         [Parameter()][object]$SelectedProjectForSharedRepository,
         [Parameter()][object]$MainRepoForSharedRepository,
         [Parameter()][object]$MainRepoWorkingTreeForSharedRepository,
@@ -1322,7 +1332,9 @@ function Initialize-AzDoProjectAndRepository {
         throw "This script must be run in an interactive PowerShell session."
     }
 
-    if (-not $ApplyConfig -and -not $SkipSharedRepositoryVersionUpdate) {
+    $newSharedRepository = [bool](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'CreatedDuringSetup')
+    $sharedRepositorySeedState = $null
+    if (-not $ApplyConfig -and (-not $SkipSharedRepositoryVersionUpdate -or $newSharedRepository)) {
         Write-Section `
             -Message "Creating/updating shared repository '$sharedRepoName'"
 
@@ -1331,15 +1343,25 @@ function Initialize-AzDoProjectAndRepository {
             throw "Could not determine remoteUrl for repository '$sharedRepoName'."
         }
 
-        [void](Invoke-AzDoSharedRepositorySync `
-            -ProjectName $selectedProject.Name `
-            -RepositoryId ([string]$repo.Id) `
-            -RepositoryName $sharedRepoName `
-            -RepositoryRemoteUrl $repositoryRemoteUrl `
-            -UpstreamGitSource $upstreamRepo `
-            -Reference $ALM4DataverseRef `
-            -AccessToken $azDevOpsAccessToken `
-            -PromptForStrategy)
+        $syncParameters = @{
+            ProjectName = $selectedProject.Name
+            RepositoryId = [string]$repo.Id
+            RepositoryName = $sharedRepoName
+            RepositoryRemoteUrl = $repositoryRemoteUrl
+            UpstreamGitSource = $SharedTemplateGitSource
+            Reference = $SharedTemplateRef
+            AccessToken = $azDevOpsAccessToken
+        }
+        if ($newSharedRepository) {
+            $syncParameters.UpdateStrategy = 'Seed'
+        }
+        else {
+            $syncParameters.PromptForStrategy = $true
+        }
+        $syncState = Invoke-AzDoSharedRepositorySync @syncParameters
+        if ($newSharedRepository) {
+            $sharedRepositorySeedState = $syncState
+        }
     }
 
     return [pscustomobject]@{
@@ -1352,6 +1374,7 @@ function Initialize-AzDoProjectAndRepository {
         SharedRepo           = $repo
         SharedRepoName       = $sharedRepoName
         SharedRepositoryRef  = $sharedRepositoryRef
+        SharedRepositorySeedState = $sharedRepositorySeedState
         InstalledExtensionsDuringSetup = @($installedExtensionsDuringSetup)
         SharedRepositorySelectionError = $sharedRepositorySelectionError
     }

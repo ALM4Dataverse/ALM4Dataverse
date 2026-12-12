@@ -138,14 +138,14 @@ and revisit them later. The terminal and browser show the activity log.
    modify that source repository. This avoids maintaining a separate copy. Enterprise
    teams should use a fork they control for change control and release management.
    When a shared repository is already configured, setup keeps it as the first choice.
-   If setup asks for an update strategy, choose the offered fast-forward when appropriate
-   or review the [strategy details](shared-repository-updates.md). Choosing Rebase or
-   Reset also asks whether to create a backup branch before Preview; if chosen, the branch
-   is created during Apply, immediately before the history change. An existing empty
-   shared repository is seeded from the selected ref when you apply; Preview shows this
-   update before it runs.
-4. Choose the publication branch and whether to commit directly or open a pull request.
-   Use a pull request when review is required or the branch is protected.
+   A newly created shared repository is initialized from the selected ref without a
+   separate update-strategy or backup prompt. Private GitHub repositories start empty
+   and are seeded automatically. For an existing repository, choose an offered
+   update strategy or review the [strategy details](shared-repository-updates.md).
+   Choosing Rebase or Reset on an existing GitHub repository also asks whether to create
+   a backup branch before Preview; if chosen, the branch is created during Apply,
+   immediately before the history change. An existing empty GitHub repository is seeded
+   when you apply; Preview shows this update before it runs.
 
 ![Selecting or creating the shared workflow repository](./screenshots/github-shared-workflow-repository.png)
 
@@ -157,9 +157,12 @@ and revisit them later. The terminal and browser show the activity log.
 > happen immediately during selection, before preview. These writes require explicit
 > default-No confirmations; a new Entra app, its service principal, and its initial
 > secret may be covered by one combined prompt. Azure DevOps shared-repository seeding or
-> history updates also happen during selection and require confirmation; GitHub
-> shared-workflow history updates are deferred until Apply. Preview marks completed
-> early operations as **Already applied**; it does not undo them.
+> history updates for existing repositories also happen during selection and require
+> confirmation. A newly created Azure DevOps shared repository is seeded automatically
+> after the repository-creation confirmation. Existing GitHub shared-workflow history
+> updates are deferred until Apply; newly created repositories are initialized during
+> selection. Preview marks completed early operations as **Already applied**; it does not
+> undo them.
 
 ### 2. Configure branches and environments
 
@@ -229,8 +232,9 @@ Per-solution options and Solution Checker are covered in
 [solutions and Solution Checker](solutions-and-solution-checker.md).
 Setup discovers the selected solutions' connection references and environment variables.
 Use the environment's nested **Environment variable and connection reference values**
-item to enter target values; missing
-required values remain in the setup warning until saved. See
+item to enter target values. Missing runtime names appear on that environment's menu item
+and in the warning summary above Preview; required values remain in the warning until
+saved, but their values are never shown. See
 [Dataverse environment values](dataverse-runtime-values.md).
 
 ### 4. Review optional configuration
@@ -251,8 +255,14 @@ the relevant guide:
 
 ### 5. Preview and apply
 
-Choose **Preview changes** to review generated files, the configuration diff and
-external changes that remain to be made. Actions already completed during setup are
+Immediately before Preview, choose the publication branch and whether to commit directly
+or open a pull request. Use a pull request when review is required or the branch is
+protected.
+
+The setup board repeats warnings above the Preview button. Choose **Preview changes** to
+review generated files, the configuration diff and external changes that remain to be
+made. In the browser, long runs of unchanged lines in file diffs start collapsed and can
+be expanded when needed. Actions already completed during setup are
 omitted from Preview and shown in the final action results. Preview does not itself
 change the repository or target environments. A successful preview is required before
 **Apply changes** is enabled. Re-running any setup step invalidates the preview, so
@@ -296,7 +306,7 @@ from Preview and shown as completed in the final action results:
 | Install a missing Azure DevOps extension | During Azure DevOps setup, before Preview; default-No confirmation names the extension and organization. | Installed extension is identified as completed during setup. |
 | Create an Entra app registration/service principal or generate a client secret | During credential selection, before Preview; default-No confirmation names the tenant and application. If a new registration's generated display name is already used, setup selects the next available numeric suffix. A new app and its service principal/initial secret can share a prompt; creating a secret for an existing app has its own prompt. | App registration, service principal, and any newly generated secret are shown separately as completed. Secret values are never shown or recoverable. |
 | Enable GitHub Actions to create and approve pull-request reviews | When pull-request publication is selected, before Preview; default-No confirmation names the repository and explains the immediate permission change. | If changed, shown as completed during setup, including the ability to approve reviews. |
-| Seed, fast-forward, rebase, or reset Azure DevOps shared-repository history | During shared-repository selection, before Preview; default-No confirmation names the repository, ref, and history action. | Completed update and selected strategy are identified as completed during setup. |
+| Seed, fast-forward, rebase, or reset existing Azure DevOps shared-repository history | During shared-repository selection, before Preview; default-No confirmation names the repository, ref, and history action. A newly created repository is seeded automatically after its creation confirmation. | Completed update and selected strategy are identified as completed during setup. |
 | Create an Azure DevOps shared-repository backup branch | Offered only before a shared-repository Rebase or Reset, never for application-repository commits or pull requests. The default-No confirmation names the shared repository and source branch. | If created, the backup branch and source branch are shown as completed during setup. |
 
 Examples of default-No point-of-action confirmations:

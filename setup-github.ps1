@@ -912,6 +912,7 @@ if ($existingSetupState.SharedWorkflowReference) {
 Write-Section -Message $(if ($ApplyConfig) { 'Reading shared workflow source from alm-config.psd1' } else { 'Selecting Shared Workflow Repository' })
 
 $sharedWorkflowRepositoryValidationError = ''
+$sharedWorkflowRepositoryNewlyCreated = $false
 if ($ApplyConfig -or $useConfiguredSource) {
     $sharedWorkflowRepository = [string]$existingConfiguration.repository
     $sharedWorkflowReference = [string]$existingConfiguration.ref
@@ -1019,6 +1020,9 @@ else {
             -DefaultBranch $sharedWorkflowDefaultBranch `
             -UpstreamReference $ALM4DataverseRef
     }
+    $sharedWorkflowRepositoryNewlyCreated = [bool](Get-OptionalObjectPropertyValue `
+            -InputObject $sharedWorkflowRepo `
+            -PropertyName 'NewlyCreated')
 }
 
 Write-Host "Shared workflow repository: $sharedWorkflowRepository" -ForegroundColor Green
@@ -1029,7 +1033,7 @@ $script:sharedWorkflowRepositoryState = [ordered]@{
     Reference                       = $sharedWorkflowReference
     IsUpstreamRepository            = ($sharedWorkflowRepository -ieq $upstreamWorkflowRepoFullName)
     ValidationError                 = $sharedWorkflowRepositoryValidationError
-    NewlyCreated                    = $false
+    NewlyCreated                    = $sharedWorkflowRepositoryNewlyCreated
     UpdateKind                      = 'Unknown'
     PendingUpdate                   = $false
     UpdateStatus                    = ''
@@ -1054,8 +1058,13 @@ $refreshSharedWorkflowRepositoryUpdateState = {
     }
 
     if ([bool]$script:sharedWorkflowRepositoryState.NewlyCreated) {
-        # Selection already created and aligned the repository, so a fresh comparison
-        # would only add a redundant strategy prompt (and could race the first push).
+        [void](Update-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $script:sharedWorkflowRepositoryState `
+            -UpstreamFullName $upstreamWorkflowRepoFullName `
+            -DefaultOwner $repoOwner `
+            -UpstreamGitSource $upstreamGitSource `
+            -Reference $ALM4DataverseRef `
+            -AccessPolicyCheckOnly)
         $script:sharedWorkflowRepositoryState.UpdateKind = 'UpToDate'
         $script:sharedWorkflowRepositoryState.PendingUpdate = $false
         $script:sharedWorkflowRepositoryState.UpdateStatus = "Created and aligned to '$ALM4DataverseRef'."
@@ -1140,6 +1149,13 @@ $initialSetupSteps += [pscustomobject]@{
         }
 
         $selectedRepository = [string]$script:sharedWorkflowRepositoryState.Repository
+        if ([bool]$script:sharedWorkflowRepositoryState.NewlyCreated) {
+            $script:sharedWorkflowRepositoryState.UpdateStrategy = if ($updateKind -eq 'Align') { 'Reset' } else { 'FastForward' }
+            $script:sharedWorkflowRepositoryState.CreateBackupBeforeUpdate = $false
+            Write-Host "New shared workflow repository: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
+            return
+        }
+
         $menuItems = switch ($updateKind) {
             'Align' {
                 @(
@@ -1190,7 +1206,7 @@ $initialSetupSteps += [pscustomobject]@{
         }
         Write-Host "Shared workflow repository update strategy: $(Get-GitHubSharedWorkflowRepositoryUpdateSummary -RepositoryState $script:sharedWorkflowRepositoryState -Reference $ALM4DataverseRef)." -ForegroundColor Green
     }
-    IsComplete = (
+    IsComplete = {
         $ApplyConfig -or $useConfiguredSource -or (
             [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError) -and
             [string]$script:sharedWorkflowRepositoryState.UpdateKind -ne 'Error' -and (
@@ -1198,8 +1214,16 @@ $initialSetupSteps += [pscustomobject]@{
                 -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.UpdateStrategy)
             )
         )
-    )
-    IsLocked = [bool]($ApplyConfig -or $useConfiguredSource)
+    }
+    IsLocked = {
+        [bool](
+            $ApplyConfig -or $useConfiguredSource -or (
+                $script:sharedWorkflowRepositoryState.NewlyCreated -and
+                $script:sharedWorkflowRepositoryState.UpdateKind -eq 'UpToDate' -and
+                -not $script:sharedWorkflowRepositoryState.PendingUpdate
+            )
+        )
+    }
 }
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'
