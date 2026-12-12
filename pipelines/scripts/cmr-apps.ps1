@@ -1,7 +1,8 @@
+. (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
+
 $script:CmrArtifactManifestFileName = 'cmr-app.json'
 $script:CmrMinimumNodeVersion = [version]'24.11.0'
 $script:CmrResolvedCliVersions = @{}
-$script:CmrSupportedClouds = @('public', 'test', 'preprod', 'usgov', 'usgovhigh', 'usgovdod', 'china')
 
 function Assert-CmrCloud {
     <#
@@ -14,15 +15,16 @@ function Assert-CmrCloud {
     #>
     param(
         [Parameter()][AllowNull()][AllowEmptyString()][string]$Cloud,
-        [Parameter()][string]$SettingName = 'cmrCloud'
+        [Parameter()][string]$SettingName = 'cloud'
     )
 
     if ([string]::IsNullOrWhiteSpace($Cloud)) {
         return ''
     }
     $normalized = $Cloud.Trim().ToLowerInvariant()
-    if ($normalized -notin $script:CmrSupportedClouds) {
-        throw "$SettingName '$Cloud' is invalid. Use one of: $($script:CmrSupportedClouds -join ', ')."
+    $supported = Get-AlmCloudNames
+    if ($normalized -notin $supported) {
+        throw "$SettingName '$Cloud' is invalid. Use one of: $($supported -join ', ')."
     }
     return $normalized
 }
@@ -32,7 +34,7 @@ function Resolve-CmrCloud {
     .SYNOPSIS
         Resolves the configured cloud and validates it against the source app.
     .DESCRIPTION
-        cmrCloud overrides the source app's ms.config.json cloud, but a mismatch is
+        cloud overrides the source app's ms.config.json cloud, but a mismatch is
         rejected because the source app and target environment must be in the same
         cloud. When neither value is set, the public cloud is used.
     #>
@@ -45,7 +47,7 @@ function Resolve-CmrCloud {
     $configured = Assert-CmrCloud -Cloud $ConfiguredCloud
     $source = Assert-CmrCloud -Cloud $SourceCloud -SettingName 'ms.config.json cloud'
     if ($configured -and $source -and $configured -ne $source) {
-        throw "cmrCloud '$configured' does not match the source app's ms.config.json cloud '$source'. The source app and target environment must use the same cloud."
+        throw "cloud '$configured' does not match the source app's ms.config.json cloud '$source'. The source app and target environment must use the same cloud."
     }
     if ($configured) {
         return $configured
@@ -144,7 +146,7 @@ function Get-CmrAppEntry {
     if ($configuredApps -isnot [array]) {
         throw 'cmrApps must be an array of app IDs or app configuration hashtables.'
     }
-    $null = Assert-CmrCloud -Cloud ([string]$Config['cmrCloud'])
+    $null = Assert-CmrCloud -Cloud ([string]$Config['cloud'])
 
     $basePath = [System.IO.Path]::GetFullPath($BaseDirectory)
     if (-not (Test-Path -LiteralPath $basePath -PathType Container)) {
@@ -277,7 +279,7 @@ function Get-CmrAppDefinition {
     .PARAMETER Entry
         Resolved cmrApps entry that identifies the project path and deployment mode.
     .PARAMETER Cloud
-        Configured cmrCloud value. When set, it must match the source app's
+        Configured cloud value. When set, it must match the source app's
         ms.config.json cloud; when empty, the source value or public is used.
     #>
     [OutputType([pscustomobject])]
@@ -759,7 +761,7 @@ function Export-CmrApp {
         $sourceEnvironmentId = ''
         if (Test-Path -LiteralPath $entry.AppPath -PathType Container) {
             if (Test-Path -LiteralPath $localConfigPath -PathType Leaf) {
-                $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cmrCloud'])
+                $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cloud'])
                 $sourceAppId = $localDefinition.AppId
                 $sourceEnvironmentId = $localDefinition.EnvironmentId
             }
@@ -1022,7 +1024,7 @@ function Build-CmrApp {
     if ($entries.Count -gt 0) {
         $Config['cmrCliVersion'] = Resolve-CmrCliVersion -VersionSpecifier ([string]$Config.cmrCliVersion) -NodeVersion ([string]$Config.cmrNodeVersion)
     }
-    $definitions = @($entries | ForEach-Object { Get-CmrAppDefinition -Entry $_ -Cloud ([string]$Config['cmrCloud']) })
+    $definitions = @($entries | ForEach-Object { Get-CmrAppDefinition -Entry $_ -Cloud ([string]$Config['cloud']) })
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($definition in $definitions) {
         if (-not $targetNames.Add($definition.TargetDisplayName)) {

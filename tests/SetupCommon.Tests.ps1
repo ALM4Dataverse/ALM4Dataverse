@@ -9357,7 +9357,7 @@ Describe 'Configuration ownership reporting' {
             repository          = 'owner/repo'
             ref                 = 'main'
             GitHubUseEnvironments = $true
-            cmrCloud            = 'test'
+            cloud            = 'test'
             cmrApps             = @()
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
             branches            = @{
@@ -9403,7 +9403,7 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'd365Apps').Ownership | Should -Be 'Setup-managed'
         ($ownership | Where-Object Path -eq 'd365Apps').Description | Should -Match 'EXPORT fills omitted minimum versions'
         ($ownership | Where-Object Path -eq 'd365Apps[msdyn_SalesApp].futureProperty').Status | Should -Be 'Preserved'
-        ($ownership | Where-Object Path -eq 'cmrCloud').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'cloud').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'

@@ -551,7 +551,7 @@ Describe 'CMR cloud selection' {
         $appId = [guid]::NewGuid().ToString()
         $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
         Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString())
-        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @($appId); cmrCloud = 'test' } -BaseDirectory $sourceRoot)[0]
+        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @($appId); cloud = 'test' } -BaseDirectory $sourceRoot)[0]
 
         $definition = Get-CmrAppDefinition -Entry $entry -Cloud 'test'
 
@@ -582,9 +582,9 @@ Describe 'CMR cloud selection' {
     }
 
     It 'rejects unsupported cloud names' {
-        { Assert-CmrCloud -Cloud 'moon' } | Should -Throw '*cmrCloud ''moon'' is invalid*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @([guid]::NewGuid().ToString()); cmrCloud = 'moon' } -BaseDirectory $TestDrive -AllowMissingProject } |
-            Should -Throw '*cmrCloud ''moon'' is invalid*'
+        { Assert-CmrCloud -Cloud 'moon' } | Should -Throw '*cloud ''moon'' is invalid*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @([guid]::NewGuid().ToString()); cloud = 'moon' } -BaseDirectory $TestDrive -AllowMissingProject } |
+            Should -Throw '*cloud ''moon'' is invalid*'
     }
 }
 

@@ -139,6 +139,7 @@ function Invoke-GitHubBranchAwareSetup {
 
     try {
         $existingConfiguration = Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
+        $null = Initialize-SetupCloudConfiguration -Config $existingConfiguration
         $initialSolutionResult = if ($existingConfiguration.Contains('solutions')) {
             [pscustomobject]@{
                 Solutions = @($existingConfiguration['solutions'])

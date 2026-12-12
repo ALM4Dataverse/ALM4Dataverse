@@ -24,6 +24,18 @@ param(
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
+$configPath = Join-Path (Get-Location).Path 'alm-config.psd1'
+$cloud = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    Get-AlmConfiguredCloud -Config (Get-AlmConfig -BaseDirectory (Split-Path -Parent $configPath) -LogConfig:$false)
+}
+else {
+    Get-AlmCloudConfiguration
+}
+$script:AlmCloudConfiguration = $cloud
+# DefaultAzureCredential and the Dataverse module read this before acquiring the
+# organization-scoped token. The organization URL still selects the Dataverse API.
+$env:AZURE_AUTHORITY_HOST = $cloud.AuthorityHostWithSlash
+
 Initialize-PacAuthentication -Url $url
 
 $env:DATAVERSE_URL = $url
