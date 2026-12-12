@@ -5,7 +5,7 @@
         # 3.5.5 converts organization setting values using metadata and includes connection-handling fixes.
         "Rnwood.Dataverse.Data.PowerShell" = "3.5.5"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
-        "Az.Accounts" = "5.5.0"
+        "Az.Accounts" = "5.5.5"
     }
 
     # Power Apps CLI version used by pipeline scripts.
