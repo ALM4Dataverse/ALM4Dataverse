@@ -142,7 +142,7 @@ function Show-SetupStatusBarAtBottom {
     # row-range details share the same bottom bar as other prompt hints.
     [CmdletBinding()]
     param(
-        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'Diff')][string]$PromptKind = 'Text',
+        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'MultiSelect', 'Diff')][string]$PromptKind = 'Text',
         [Parameter()][switch]$SearchEnabled,
         [Parameter()][string]$StatusDetail
     )
@@ -177,6 +177,17 @@ function Show-SetupStatusBarAtBottom {
             @(
                 'Up/Down=move',
                 'Enter=select',
+                $(if ($SearchEnabled) { 'Type=filter' } else { $null }),
+                $helpHint,
+                $escapeHint,
+                'Ctrl+C=exit'
+            )
+        }
+        'MultiSelect' {
+            @(
+                'Up/Down=move',
+                'Space=toggle',
+                'Enter=done',
                 $(if ($SearchEnabled) { 'Type=filter' } else { $null }),
                 $helpHint,
                 $escapeHint,
@@ -489,7 +500,7 @@ function Write-SetupPromptFrame {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$PromptText,
-        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline')][string]$PromptKind,
+        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'MultiSelect')][string]$PromptKind,
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,

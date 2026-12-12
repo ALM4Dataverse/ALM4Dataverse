@@ -312,6 +312,11 @@ function Invoke-AzDoBranchAwareSetup {
                         PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                     }
                 })
+                $runtimeValueRequirements = @(
+                    Get-OptionalObjectPropertyValue `
+                        -InputObject $wizardState.SolutionData `
+                        -PropertyName 'RuntimeValueRequirements'
+                )
 
                 Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                 $selectedBranchMappings = @(Select-BranchEnvironmentMapping `
@@ -321,6 +326,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -DocRelativePath 'docs/setup/automated-setup.md' `
                     -Ref $ALM4DataverseRef `
                     -InitialEditTarget $initialEditTarget `
+                    -DataverseRuntimeValueRequirements $runtimeValueRequirements `
                     -IsNewRepository:$IsNewRepository `
                     -PullRequestsRequired $pullRequestsRequired `
                     -DefaultBranch $DefaultBranch `

@@ -462,14 +462,12 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit BUILD validation' }
             )
             WebWaitText = 'Enable Dataverse deployment validation'
@@ -480,14 +478,12 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Test'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit BUILD validation'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = "Enable Dataverse deployment validation during BUILD for branch 'main'"; Input = "y`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit BUILD validation' }
             )
             WebWaitText = 'Enable Dataverse deployment validation'
@@ -523,12 +519,10 @@ function Get-CaptureScene {
             ExpectedText = 'Edit DEV environment'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
             )
             WebWaitText = 'Enable DEV environment'
@@ -539,16 +533,14 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
                 [ordered]@{ waitText = 'Enable DEV environment' }
                 [ordered]@{ clickText = 'Enable DEV environment' }
@@ -698,7 +690,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'solution-checker-global-menu'
             Provider = 'common'
-            ExpectedText = 'Fail threshold:'
+            ExpectedText = 'Fail threshold'
             Rows = 40
             Interactions = @()
         },
@@ -1183,9 +1175,15 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'component-mapping-edit'
             Provider = 'common'
-            ExpectedText = 'Edit a configured mapping'
+            ExpectedText = 'Edit component'
             Rows = 44
-            Interactions = @()
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Mapping: webresources/contoso -> WebResources\Contoso | Solution: ContosoApp | Status: Mapped'; Input = "$arrowDown$arrowDown$arrowDown`r" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Mapping: webresources/contoso -> WebResources\Contoso | Solution: ContosoApp | Status: Mapped' }
+            )
+            WebWaitText = 'Edit component'
         },
         [pscustomobject]@{
             Name = 'component-mapping-browser'
@@ -1207,7 +1205,7 @@ function Get-CaptureScene {
             ExpectedText = 'Data scheduling settings'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown`r" }
+                [pscustomobject]@{ WaitForText = 'Add a data entry'; Input = "$arrowDown$arrowDown$arrowDown`r" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
@@ -1244,7 +1242,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'assets-and-hooks-editor'
             Provider = 'common'
-            ExpectedText = 'Edit assets (1 configured)'
+            ExpectedText = 'Configured assets and supported hook stages'
             Rows = 40
             Interactions = @()
         },
@@ -1272,13 +1270,13 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'sharepoint-pnp-editor'
             Provider = 'common'
-            ExpectedText = 'Default site URL variable: SHAREPOINT_SITE_URL'
+            ExpectedText = 'Default SharePoint site URL variable'
             Rows = 36
             Interactions = @()
             WebActions = @(
                 [ordered]@{ clickText = 'Configure SharePoint PnP templates' }
             )
-            WebWaitText = 'Default site URL variable: SHAREPOINT_SITE_URL'
+            WebWaitText = 'Default SharePoint site URL variable'
         },
         [pscustomobject]@{
             Name = 'sharepoint-pnp-default-variable'
@@ -1446,14 +1444,14 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'data-entry-menu'
             Provider = 'common'
-            ExpectedText = 'Table: contoso_setting'
+            ExpectedText = 'Table'
             Rows = 40
             Interactions = @()
             WebViewportHeight = 1100
             WebActions = @(
                 [ordered]@{ clickText = 'Configure data' }
             )
-            WebWaitText = 'Table: contoso_setting'
+            WebWaitText = 'Entry fields'
         },
         [pscustomobject]@{
             Name = 'github-advanced-settings'
@@ -1537,7 +1535,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'module-configuration-editor'
             Provider = 'common'
-            ExpectedText = 'Bicep/Terraform modules'
+            ExpectedText = 'Configured modules'
             Rows = 40
             Interactions = @()
         },
@@ -1621,6 +1619,13 @@ function Get-CaptureScene {
             Name = 'branch-mapping'
             Provider = 'common'
             ExpectedText = 'develop'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'branch-environment-selection'
+            Provider = 'common'
+            ExpectedText = 'PROD - Contoso Production'
             Rows = 32
             Interactions = @()
         },
@@ -1644,12 +1649,10 @@ function Get-CaptureScene {
             ExpectedText = 'Edit DEV environment'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" }
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" }
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
             )
             WebWaitText = 'Enable DEV environment'
@@ -1660,16 +1663,14 @@ function Get-CaptureScene {
             ExpectedText = 'Contoso Development'
             Rows = 32
             Interactions = @(
-                [pscustomobject]@{ WaitForText = 'Edit a branch mapping'; Input = "$arrowDown`r" },
-                [pscustomobject]@{ WaitForText = 'Select branch mapping to edit'; Input = "`r" },
+                [pscustomobject]@{ WaitForText = 'Add a branch mapping'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Edit DEV environment'; Input = "$arrowDown`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Not enabled'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment (recommended)'; Input = "`r" },
                 [pscustomobject]@{ WaitForText = 'Enable DEV environment - Enabled'; Input = "$([char]27)[B`r" }
             )
             WebActions = @(
-                [ordered]@{ clickText = 'Edit a branch mapping' }
-                [ordered]@{ clickText = 'main' }
+                [ordered]@{ clickText = 'Select to manage branch settings' }
                 [ordered]@{ clickText = 'Edit DEV environment' }
                 [ordered]@{ waitText = 'Enable DEV environment' }
                 [ordered]@{ clickText = 'Enable DEV environment' }
@@ -1831,6 +1832,7 @@ function Get-CaptureScene {
         'branch-strategy'
         'branch-name'
         'branch-mapping'
+        'branch-environment-selection'
         'environment-detail-menu'
         'solutions-configuration'
         'setup-change-side-by-side-diff'
@@ -3312,11 +3314,42 @@ switch ($scene) {
             }
             'classic-power-pages-profile' { [void](Read-SetupClassicPowerPagesSiteField -Entry $entry -Field Profiles @fieldArguments) }
             'classic-power-pages-edit-site' {
-                Select-FromMenu -Title 'Edit site: ContosoPortal' -Items @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles', 'Done') `
-                    -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance | Out-Null
+                $site = [ordered]@{
+                    name = 'ContosoPortal'
+                    path = 'power-pages/contoso-portal'
+                    websiteId = '00000000-0000-0000-0000-000000000001'
+                    modelVersion = 2
+                    deploymentProfiles = @{ Test = 'test'; Prod = 'prod' }
+                }
+                $siteRow = (Get-SetupClassicPowerPagesSiteTable -Site @($site)).Rows[0]
+                $fieldLabels = @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles')
+                $fieldValues = @($siteRow.Cells[0], $siteRow.Cells[1], $site['websiteId'], $siteRow.Cells[2], $siteRow.Cells[3])
+                $fieldItems = @(
+                    for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                        "$($fieldLabels[$fieldIndex]): $($fieldValues[$fieldIndex])"
+                    }
+                ) + @('Remove site', 'Done')
+                Select-FromMenu -Title 'Edit site: ContosoPortal' -Items $fieldItems `
+                    -MenuSections @(
+                        [pscustomobject]@{
+                            Title = 'Site fields'
+                            StartIndex = 0
+                            ItemCount = $fieldLabels.Count
+                            IsAction = $false
+                            Layout = 'Form'
+                            Columns = @('Field', 'Value')
+                            Rows = @(
+                                for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                    [pscustomobject]@{ Cells = @($fieldLabels[$fieldIndex], $fieldValues[$fieldIndex]) }
+                                }
+                            )
+                        }
+                        [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldLabels.Count; ItemCount = 2; IsAction = $true }
+                    ) -PreserveExistingContent -SkipPromptGuidance | Out-Null
             }
             'classic-power-pages-remove' {
-                Select-FromMenu -Title 'Remove a classic Power Pages site' -Items @('ContosoPortal (power-pages/contoso-portal)') `
+                $site = [ordered]@{ name = 'ContosoPortal'; path = 'power-pages/contoso-portal'; modelVersion = 1 }
+                Select-FromMenu -Title "Manage site: $(Get-SetupClassicPowerPagesSiteMenuLabel -Site $site)" -Items @('Edit site', 'Remove site') `
                     -PromptGuidanceLines @('Removing a site stops exporting and deploying it. Its folder is left in the repository.') `
                     -PromptGuidanceDocRelativePath 'docs/config/alm-config.md' -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
             }
@@ -4932,6 +4965,20 @@ IsOptional = $true
             -EnvironmentConfigurations @($developmentEnvironment, $testEnvironment, $uatEnvironment, $productionEnvironment) `
             -InitialBranchMappings @($mainBranch, $developBranch) `
             -Ref $script:ALM4DataverseRef
+    }
+    'branch-environment-selection' {
+        Select-MultipleFromMenu `
+            -Title "Assign deployment environments to 'develop'" `
+            -Items @(
+                'TEST - Contoso Test'
+                'UAT - Contoso UAT'
+                'PROD - Contoso Production'
+            ) `
+            -SelectedItems @('UAT - Contoso UAT') `
+            -PromptGuidanceLines @(
+                'Choose which configured environments should run in the develop deployment workflow.',
+                'Each deployment environment can be assigned to only one branch.'
+            )
     }
     'dataverse-runtime-values-menu' {
         $runtimeValueRequirements = @(

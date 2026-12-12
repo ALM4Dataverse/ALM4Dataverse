@@ -1157,10 +1157,15 @@ Describe 'Setup selector state transitions' {
         # extra prompts fail immediately rather than silently navigating a different branch.
         $script:menuAnswers = [System.Collections.Generic.Queue[object]]::new()
         $script:textAnswers = [System.Collections.Generic.Queue[string]]::new()
+        $script:menuSections = @()
         Mock Select-FromMenu {
             if ($script:menuAnswers.Count -eq 0) { throw "Unexpected menu: $Title" }
+            $script:menuSections = @($MenuSections)
             $answer = $script:menuAnswers.Dequeue()
             if ($answer -is [scriptblock]) { $answer = & $answer $Items }
+            if ($answer -is [System.Collections.IDictionary] -and $answer.Contains('Kind')) {
+                return [pscustomobject]$answer
+            }
             $index = [array]::IndexOf($Items, $answer)
             if ($index -lt 0) { throw "Unavailable answer '$answer' in '$Title': $($Items -join ', ')" }
             $index
@@ -1230,7 +1235,9 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'adds, reorders and removes solutions without changing their identity' {
-        foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', 'Two (two)', 'Move up', 'Move down', 'Remove solution', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        Mock Read-YesNo { $true }
+        $selectSecondSolution = { param($items) @($items | Where-Object { $_ -like '2. Two (two) -*' })[0] }
+        foreach ($answer in @('Add a solution', 'One (one)', 'Add a solution', 'Two (two)', $selectSecondSolution, 'Move up', 'Move down', 'Remove solution', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $solutions = @([pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }, [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' })
         $selected = @(Select-OrderedSolution -AvailableSolutions $solutions)
         $selected.Count | Should -Be 1
@@ -1251,6 +1258,19 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'moves a selected solution directly from its table row action' {
+        $script:menuAnswers.Enqueue(@{ Kind = 'RowAction'; Index = 2; Action = 'MoveUp' })
+        $script:menuAnswers.Enqueue('Done')
+        $solutions = @(
+            [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
+            [pscustomobject]@{ friendlyname = 'Two'; uniquename = 'two' }
+        )
+
+        $selected = @(Select-OrderedSolution -AvailableSolutions $solutions -InitiallySelectedSolutions $solutions)
+
+        $selected.uniquename | Should -Be @('two', 'one')
+    }
+
     It 'edits advanced solution settings from the solution action menu' {
         $codeAppPath = Join-Path $TestDrive 'code-apps/portal'
         New-Item -ItemType Directory -Path $codeAppPath -Force | Out-Null
@@ -1267,8 +1287,9 @@ Describe 'Setup selector state transitions' {
         $publishItem = { param($items) @($items | Where-Object { $_ -like 'Code app publish method:*' })[0] }
         $checkItem = { param($items) @($items | Where-Object { $_ -like 'Solution check override:*' })[0] }
         $checkEnabledItem = { param($items) @($items | Where-Object { $_ -like 'Enabled:*' })[0] }
+        $selectOneSolution = { param($items) @($items | Where-Object { $_ -like '1. One (one) -*' })[0] }
         foreach ($answer in @(
-                'One (one)'
+                $selectOneSolution
                 'Advanced settings'
                 $deployItem
                 'Deploy the unmanaged package'
@@ -1428,10 +1449,11 @@ Describe 'Setup selector state transitions' {
     It 'rejects invalid Code App paths without changing the configured solution' {
         $solution = [pscustomobject]@{ friendlyname = 'One'; uniquename = 'one' }
         $settings = @{ one = @{ name = 'one'; codeApps = @('code-apps/existing') } }
+        $selectOneSolution = { param($items) @($items | Where-Object { $_ -like '1. One (one) -*' })[0] }
         $codeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Code app paths:*' })[0] }
         $editCodeAppsItem = { param($items) @($items | Where-Object { $_ -like 'Add or edit code app paths:*' })[0] }
         foreach ($answer in @(
-                'One (one)'
+                $selectOneSolution
                 'Advanced settings'
                 $codeAppsItem
                 $editCodeAppsItem
@@ -1470,7 +1492,7 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
-    It 'summarizes solutions as browser text when a web host is active' {
+    It 'renders selected solutions as editable rows in the menu table' {
         Mock Get-SetupWebHost { [pscustomobject]@{ Active = $true } }
         Mock Write-Section {}
         Mock Write-Host {}
@@ -1481,17 +1503,15 @@ Describe 'Setup selector state transitions' {
         $selected = @(Select-OrderedSolution -AvailableSolutions @($solution) -InitiallySelectedSolutions @($solution))
 
         $selected.Count | Should -Be 1
-        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
-            $Object -eq 'Selected solutions (dependency order)'
-        }
-        Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
-            $Object -eq '  1. One (one) - managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
-        }
-        $blocks = @(Get-SetupWebContentQueue)
-        $blocks.Count | Should -Be 1
-        $blocks[0].type | Should -Be 'table'
-        ($blocks[0].columns -join '|') | Should -Be '#|Solution|Advanced settings'
-        (@($blocks[0].rows[0]) -join '|') | Should -Be '1|One (one)|managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
+        $solutionTable = @($script:menuSections | Where-Object { $_.Title -eq 'Selected solutions (dependency order)' })[0]
+        $solutionTable.Columns | Should -Be @('#', 'Solution', 'Advanced settings')
+        $solutionTable.Rows[0].Cells | Should -Be @(
+            '1'
+            'One (one)'
+            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
+        )
+        $solutionTable.Rows[0].Actions.Name | Should -Contain 'Remove'
+        @(Get-SetupWebContentQueue).Count | Should -Be 0
     }
 
     It 'initializes both supported bootstrap branch strategies and calls environment editors' -ForEach @(
@@ -1551,17 +1571,19 @@ Describe 'Setup selector state transitions' {
         Should -Invoke Read-TextWithDefault -Times 0 -Exactly
     }
 
-    It 'reports branch validation through browser output when a web host is active' {
+    It 'reports branch validation through browser output and accepts a corrected name' {
         Mock Get-SetupWebHost { [pscustomobject]@{ Active = $true } }
         Mock Show-BranchEnvironmentMappingTable {}
         Mock Write-Host {}
         $script:menuAnswers.Enqueue('Add a branch mapping')
         $script:menuAnswers.Enqueue('Done')
         $script:textAnswers.Enqueue('   ')
+        $script:textAnswers.Enqueue('release')
 
         $result = @(Select-BranchEnvironmentMapping -InitialBranchMappings @() -BranchOnly)
 
-        $result.Count | Should -Be 0
+        $result.Count | Should -Be 1
+        $result[0].BranchName | Should -Be 'release'
         Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
             $Object -eq 'Branch name is required.'
         }
@@ -1647,8 +1669,7 @@ Describe 'Setup selector state transitions' {
         Should -Invoke Read-YesNo -Times 0 -Exactly
     }
 
-    It 'shows the selected branch setup before opening its edit menu' {
-        $script:menuAnswers.Enqueue('Done')
+    It 'shows branches and environments in a nested menu with branch actions' {
         $initial = @(
             [pscustomobject]@{ BranchName = 'main'; Environments = @() }
             [pscustomobject]@{
@@ -1660,27 +1681,53 @@ Describe 'Setup selector state transitions' {
                 BuildValidationBaselineRelease = 'stable'
             }
         )
+        $script:branchMenuItems = @()
+        $script:branchMenuSections = @()
+        Mock Select-FromMenu {
+            $script:branchMenuItems = @($Items)
+            $script:branchMenuSections = @($MenuSections)
+            [array]::IndexOf($Items, 'Done')
+        }
         Mock Show-BranchEnvironmentMappingTable {
             $script:branchSummaryMappings = @($BranchMappings)
         }
 
         $result = @(Select-BranchEnvironmentMapping `
             -InitialBranchMappings $initial `
-            -BranchOnly `
-            -InitialEditTarget ([pscustomobject]@{ Kind = 'Branch'; BranchName = 'develop' }))
+            -BranchOnly)
 
         @($result.BranchName) | Should -Be @('main', 'develop')
-        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
-            $Title -eq "Edit branch 'develop'"
+        $script:branchMenuSections[0].Title | Should -Be 'Add'
+        $script:branchMenuSections[0].IsAction | Should -BeTrue
+        $branchTree = @($script:branchMenuSections | Where-Object { $_.Title -eq 'Branches and environments' })[0]
+        $branchTree.Layout | Should -Be 'Tree'
+        $branchTree.Rows[0].Depth | Should -Be 1
+        $branchTree.Rows[0].Icon | Should -Be 'branch'
+        $script:branchMenuItems[$branchTree.StartIndex] | Should -Be 'main'
+        $treeLabels = @(
+            for ($treeIndex = $branchTree.StartIndex; $treeIndex -lt ($branchTree.StartIndex + $branchTree.ItemCount); $treeIndex++) {
+                $script:branchMenuItems[$treeIndex]
+            }
+        )
+        @($treeLabels | Where-Object { $_ -like 'DEV: Dev-develop*' }).Count | Should -Be 1
+        @($treeLabels | Where-Object { $_ -like 'Deployment: PROD*' }).Count | Should -Be 1
+        @($treeLabels | Where-Object { $_ -like 'BUILD validation: Build-develop*' }).Count | Should -Be 1
+        @($branchTree.Rows | Where-Object { $_.Depth -eq 2 }).Count | Should -BeGreaterThan 0
+        $devMenuIndex = -1
+        for ($treeIndex = $branchTree.StartIndex; $treeIndex -lt ($branchTree.StartIndex + $branchTree.ItemCount); $treeIndex++) {
+            if ($script:branchMenuItems[$treeIndex] -like 'DEV: Dev-develop*') {
+                $devMenuIndex = $treeIndex
+                break
+            }
         }
-        Should -Invoke Show-BranchEnvironmentMappingTable -Times 1 -Exactly -ParameterFilter {
-            $BranchMappings.Count -eq 1 -and $BranchMappings[0].BranchName -eq 'develop'
-        }
-        $script:branchSummaryMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-develop'
-        $script:branchSummaryMappings[0].Environments[0].ShortName | Should -Be 'PROD'
-        $script:branchSummaryMappings[0].BuildValidationEnvironmentName | Should -Be 'Build-develop'
-        $script:branchSummaryMappings[0].BuildValidationBaselineRelease | Should -Be 'stable'
-        $script:menuAnswers.Count | Should -Be 0
+        $branchTree.Rows[$devMenuIndex - $branchTree.StartIndex].ConsoleLabel | Should -Be 'DEV: Dev-develop'
+        $script:branchMenuSections[-1].Title | Should -Be 'More options'
+        $script:branchMenuSections[-1].IsAction | Should -BeTrue
+        $script:branchMenuItems[0] | Should -Be 'Add a branch mapping'
+        $script:branchMenuItems[-1] | Should -Be 'Done'
+        $developBranchIndex = [array]::IndexOf($script:branchMenuItems, 'develop')
+        $branchTree.Rows[$developBranchIndex - $branchTree.StartIndex].Actions.Name | Should -Contain 'Remove'
+        Should -Invoke Show-BranchEnvironmentMappingTable -Times 0 -Exactly
     }
 
     It 'loads saved runtime requirements and refreshes them when the solution or DEV environment changes' {
@@ -2158,7 +2205,7 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'disables a configured DEV environment from the branch editor' {
-        foreach ($answer in @('Edit a branch mapping', 'main', 'Disable DEV environment', 'Done', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @('main', 'Disable DEV environment', 'Done', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $dev = [pscustomobject]@{ ShortName = 'Dev-main'; Url = 'https://dev.example.com' }
         $initial = @([pscustomobject]@{
             BranchName = 'main'
@@ -2177,7 +2224,20 @@ Describe 'Setup selector state transitions' {
     }
 
     It 'renames a branch, assigns a target exclusively, then removes another branch' {
-        foreach ($answer in @('Edit a branch mapping', 'main', 'Rename branch', 'Assign environments', 'QA - QA [not selected]', 'Done', 'Done', 'Remove a branch mapping', 'develop', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        Mock Select-MultipleFromMenu {
+            $script:assignmentItems = @($Items)
+            [pscustomobject]@{ Items = @('QA - QA'); Cancelled = $false }
+        }
+        Mock Read-YesNo { $true }
+        foreach ($answer in @(
+                'main'
+                'Rename branch'
+                'Assign environments'
+                'Done'
+                'develop'
+                'Remove branch mapping'
+                'Done'
+            )) { $script:menuAnswers.Enqueue($answer) }
         $script:textAnswers.Enqueue('release')
         $qa = [pscustomobject]@{ ShortName = 'QA'; FriendlyName = 'QA'; Url = 'https://qa.example.com' }
         $prod = [pscustomobject]@{ ShortName = 'PROD'; FriendlyName = 'Production'; Url = 'https://prod.example.com' }
@@ -2186,12 +2246,13 @@ Describe 'Setup selector state transitions' {
         $result.Count | Should -Be 1
         $result[0].BranchName | Should -Be release
         $result[0].Environments[0].ShortName | Should -Be QA
+        $script:assignmentItems | Should -Be @('QA - QA')
         $script:menuAnswers.Count | Should -Be 0
     }
 
     It 'adds and edits a deployment target and invokes both callback contracts' {
         Mock Read-YesNo { $false }
-        foreach ($answer in @('Add an environment', 'Edit an environment', 'TEST - Test (https://test.example.com)', 'Done')) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @('Add an environment', 'TEST - Test (https://test.example.com)', 'Edit environment', 'Done')) { $script:menuAnswers.Enqueue($answer) }
         $result = @(Select-ConfiguredDeploymentEnvironment -AddEnvironmentScriptBlock {
             param($currentSelections)
             @($currentSelections).Count | Should -Be 0
@@ -2244,7 +2305,7 @@ Describe 'Setup selector state transitions' {
             return $true
         }
         Mock Show-EnvironmentConfigurationTable {}
-        foreach ($answer in @('Edit an environment', 'TEST - Test (https://test.example.com)', 'Done')) {
+        foreach ($answer in @('TEST - Test (https://test.example.com)', 'Edit environment', 'Done')) {
             $script:menuAnswers.Enqueue($answer)
         }
         $initialEnvironment = [pscustomobject]@{
@@ -2796,14 +2857,14 @@ Describe 'Setup wizard navigation menu' {
         $script:wizardMenuItems[0] | Should -Be @(
             '• Configure branches, dev and deployment envs'
             '  ├ main'
-            '    ▸ DEV: Dev-main (main)'
+            '    > DEV: Dev-main (main)'
             'Apply changes (finish all setup steps first) - Not ready'
             'Exit without applying changes'
         )
         $script:wizardMenuItems[1][2] | Should -Be '✓ Configure branches, dev and deployment envs'
         $script:wizardItemStyles[0]['  ├ main'] | Should -Be 'magenta'
         $script:wizardItemStyles[0]['• Configure branches, dev and deployment envs'] | Should -Be 'white'
-        $script:wizardItemStyles[0].ContainsKey('    ▸ DEV: Dev-main (main)') | Should -BeFalse
+        $script:wizardItemStyles[0].ContainsKey('    > DEV: Dev-main (main)') | Should -BeFalse
         $script:selectedMenuTargets.Count | Should -Be 1
         $script:selectedMenuTargets[0].Kind | Should -Be DevEnvironment
         $script:selectedMenuTargets[0].BranchName | Should -Be main
@@ -2811,9 +2872,9 @@ Describe 'Setup wizard navigation menu' {
 
     It 'uses a type-specific marker for every nested console row' {
         Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'Branch' } }) | Should -Be '├'
-        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DevEnvironment' } }) | Should -Be '▸'
-        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'BuildValidation' } }) | Should -Be '▸'
-        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DeploymentEnvironment' } }) | Should -Be '▸'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DevEnvironment' } }) | Should -Be '>'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'BuildValidation' } }) | Should -Be '>'
+        Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'DeploymentEnvironment' } }) | Should -Be '>'
         Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Target = [pscustomobject]@{ Kind = 'Solution' } }) | Should -Be '-'
         Get-SetupWizardSubItemMarker -SubItem ([pscustomobject]@{ Icon = 'plus'; Target = [pscustomobject]@{ Kind = 'AddBranch' } }) | Should -Be '+'
     }
@@ -3808,7 +3869,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         $script:singleActionPromptTypes | ForEach-Object { $_ | Should -BeLike 'SelectionPrompt*' }
     }
 
-    It 'groups action choices separately, renders top-level choices white, and preserves their item indexes' {
+    It 'groups actions separately, applies semantic styles, and preserves item indexes' {
         $script:actionPromptChoices = @()
         Mock Show-SetupPromptWithInterruptHandling {
             $script:actionPromptChoices = @($Prompt.Choices)
@@ -3826,8 +3887,268 @@ Describe 'Shared setup prompt and rendering contracts' {
         $script:actionPromptChoices[1] | Should -Be '[white]Configure branches, dev and deployment envs[/]'
         $script:actionPromptChoices[2] | Should -Be '[grey]---[/]'
         $script:actionPromptChoices[3] | Should -Be '[white]Preview changes[/]'
-        $script:actionPromptChoices[4] | Should -Be '[white]Apply changes - Not ready[/]'
-        $script:actionPromptChoices[5] | Should -Be '[white]Exit without applying changes[/]'
+        $script:actionPromptChoices[4] | Should -Be '[bold springgreen2]Apply changes - Not ready[/]'
+        $script:actionPromptChoices[5] | Should -Be '[grey]Exit without applying changes[/]'
+    }
+
+    It 'classifies common menu actions for consistent presentation' {
+        Get-SetupMenuActionRole -Label 'Back to advanced settings' | Should -Be 'navigation'
+        Get-SetupMenuActionRole -Label 'Cancel setup' | Should -Be 'navigation'
+        Get-SetupMenuActionRole -Label 'Exit without applying changes' | Should -Be 'navigation'
+        Get-SetupMenuActionRole -Label 'Add a data entry' | Should -Be 'primary'
+        Get-SetupMenuActionRole -Label 'Next step' | Should -Be 'primary'
+        Get-SetupMenuActionRole -Label 'Done' | Should -Be 'primary'
+        Get-SetupMenuActionRole -Label 'Remove a branch mapping' | Should -Be 'destructive'
+        Get-SetupMenuActionRole -Label 'Choose a configuration' | Should -Be 'secondary'
+    }
+
+    It 'recognizes supported table row actions and rejects malformed results' {
+        $selection = [pscustomobject]@{ Kind = 'RowAction'; Index = '2'; Action = 'MoveDown' }
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+
+        $rowAction.Index | Should -Be 2
+        $rowAction.Action | Should -Be 'MoveDown'
+        Get-SetupMenuRowAction -Selection 2 | Should -BeNullOrEmpty
+        {
+            Get-SetupMenuRowAction -Selection ([pscustomobject]@{ Kind = 'RowAction'; Index = -1; Action = 'Remove' })
+        } | Should -Throw '*valid index and supported action*'
+    }
+
+    It 'uses Spectre multi-selection and returns selected labels with cancellation state' {
+        $script:capturedMultiSelectionPrompt = $null
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:capturedMultiSelectionPrompt = $Prompt
+            [string[]]@('Second')
+        }
+
+        $selection = Select-MultipleFromMenu `
+            -Title 'Choose environments' `
+            -Items @('First', 'Second') `
+            -SelectedItems @('First')
+
+        $selection.Items | Should -Be @('Second')
+        $selection.Cancelled | Should -BeFalse
+        $script:capturedMultiSelectionPrompt.GetType().Name | Should -BeLike 'MultiSelectionPrompt*'
+        $script:capturedMultiSelectionPrompt.Choices | Should -Be @('First', 'Second')
+        $script:capturedMultiSelectionPrompt.SelectedChoices | Should -Be @('First')
+        $script:capturedMultiSelectionPrompt.InstructionsText | Should -Match 'space.*toggle'
+        $script:capturedMultiSelectionPrompt.Required | Should -BeFalse
+    }
+
+    It 'keeps the existing multi-selection on Escape and rejects ambiguous choices' {
+        Mock Show-SetupPromptWithInterruptHandling { $null }
+        $selection = Select-MultipleFromMenu `
+            -Title 'Choose environments' `
+            -Items @('First', 'Second') `
+            -SelectedItems @('First')
+        $selection.Items | Should -Be @('First')
+        $selection.Cancelled | Should -BeTrue
+        { Resolve-SetupMultiSelectionChoice -Items @('Same', 'Same') } | Should -Throw '*labels must be unique*'
+        { Resolve-SetupMultiSelectionChoice -Items @('First') -SelectedItems @('Unknown') } | Should -Throw '*not present*'
+    }
+
+    It 'renders multiple ordered menu sections and preserves item indexes' {
+        $script:sectionPromptChoices = @()
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:sectionPromptChoices = @($Prompt.Choices)
+            return 'Configured record'
+        }
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @('Add record', 'Configured record', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{ Title = 'Configured records'; StartIndex = 1; ItemCount = 1; IsAction = $false }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 2; ItemCount = 1; IsAction = $true }
+            ) |
+            Should -Be 1
+
+        $script:sectionPromptChoices | Should -Be @(
+            '[bold]Add[/]'
+            '[bold springgreen2]Add record[/]'
+            '[bold]Configured records[/]'
+            '[white]Configured record[/]'
+            '[bold]More options[/]'
+            '[bold springgreen2]Done[/]'
+        )
+    }
+
+    It 'renders selectable menu rows as a table between actions' {
+        $script:sectionPromptChoices = @()
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:sectionPromptChoices = @($Prompt.Choices)
+            $Prompt.Choices | Where-Object { $_ -like '*Categories*' } | Select-Object -First 1
+        }
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @('Add record', 'categories (contoso_category) -> data/categories | removal: Delete | depends on: Independent', 'Done') `
+            -MenuSections @(
+                [pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true }
+                [pscustomobject]@{
+                    Title = 'Configured data'
+                    StartIndex = 1
+                    ItemCount = 1
+                    IsAction = $false
+                    Columns = @('Job', 'Table', 'Folder')
+                    Rows = @([pscustomobject]@{ Cells = @('categories', 'contoso_category', 'data/categories') })
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = 2; ItemCount = 1; IsAction = $true }
+            ) |
+            Should -Be 1
+
+        ($script:sectionPromptChoices -join "`n") | Should -Match '\[bold\]Configured data\[/\][\s\S]*Job\s+\|\s+Table\s+\|\s+Folder'
+        ($script:sectionPromptChoices -join "`n") | Should -Match '\[white\]categories\s+\|\s+contoso_category\s+\|\s+data/categories\[/\]'
+    }
+
+    It 'renders read-only form fields with direct edit choices' {
+        $script:sectionPromptChoices = @()
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:sectionPromptChoices = @($Prompt.Choices)
+            $Prompt.Choices | Where-Object { $_ -like '*Enabled*' } | Select-Object -First 1
+        }
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @('Enabled: $true') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Settings'
+                    StartIndex = 0
+                    ItemCount = 1
+                    Layout = 'Form'
+                    Columns = @('Field', 'Value')
+                    Rows = @([pscustomobject]@{ Cells = @('Enabled', '$true') })
+                }
+            ) |
+            Should -Be 0
+
+        ($script:sectionPromptChoices -join "`n") | Should -Match '\[white\]Enabled\s+\|\s+\$true\s+\|\s+Edit\s+\[/\]'
+    }
+
+    It 'renders tree choices with nested console markers and preserves their indexes' {
+        $script:sectionPromptChoices = @()
+        Mock Show-SetupPromptWithInterruptHandling {
+            $script:sectionPromptChoices = @($Prompt.Choices)
+            $Prompt.Choices | Where-Object { $_ -like '*DEV: Dev-main*' } | Select-Object -First 1
+        }
+
+        Select-FromMenu `
+            -Title Test `
+            -Items @('main', 'DEV: Dev-main - Long configuration summary') `
+            -ItemStyles @{ main = 'magenta' } `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Branches and environments'
+                    StartIndex = 0
+                    ItemCount = 2
+                    Layout = 'Tree'
+                    Rows = @(
+                        [pscustomobject]@{ Depth = 1; Icon = 'branch'; Marker = '├'; Actions = @() }
+                        [pscustomobject]@{
+                            Depth = 2
+                            Icon = 'environment'
+                            Marker = '>'
+                            ConsoleLabel = 'DEV: Dev-main'
+                            Actions = @()
+                        }
+                    )
+                }
+            ) |
+            Should -Be 1
+
+        ($script:sectionPromptChoices -join "`n") | Should -Match '\[magenta\]\s{2}├ main\[/\]'
+        ($script:sectionPromptChoices -join "`n") | Should -Match '\s+> DEV: Dev-main'
+        ($script:sectionPromptChoices -join "`n") | Should -Not -Match 'Long configuration summary'
+    }
+
+    It 'rejects menu sections that do not cover every item' {
+        {
+            Select-FromMenu `
+                -Title Test `
+                -Items @('One', 'Two') `
+                -MenuSections @([pscustomobject]@{ Title = 'Only one'; StartIndex = 0; ItemCount = 1 })
+        } | Should -Throw '*cover every item*'
+    }
+
+    It 'rejects table sections whose rows do not match their columns and choices' {
+        {
+            Resolve-SetupMenuSection `
+                -Items @('One', 'Two') `
+                -MenuSections @(
+                    [pscustomobject]@{
+                        Title = 'Table'
+                        StartIndex = 0
+                        ItemCount = 2
+                        Columns = @('Name', 'Type')
+                        Rows = @([pscustomobject]@{ Cells = @('One') })
+                    }
+                )
+        } | Should -Throw '*one cell for each column*'
+    }
+
+    It 'rejects form sections that do not define a field and value column' {
+        {
+            Resolve-SetupMenuSection `
+                -Items @('One') `
+                -MenuSections @(
+                    [pscustomobject]@{
+                        Title = 'Form'
+                        StartIndex = 0
+                        ItemCount = 1
+                        Layout = 'Form'
+                        Columns = @('Field')
+                        Rows = @([pscustomobject]@{ Cells = @('One') })
+                    }
+                )
+        } | Should -Throw '*exactly two columns*'
+    }
+
+    It 'validates nested tree sections and their row actions' {
+        $section = Resolve-SetupMenuSection `
+            -Items @('main', 'DEV: Dev-main') `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Branches'
+                    StartIndex = 0
+                    ItemCount = 2
+                    Layout = 'Tree'
+                    Rows = @(
+                        [pscustomobject]@{
+                            Depth = 1
+                            Icon = 'branch'
+                            Actions = @([pscustomobject]@{ Name = 'Remove' })
+                        }
+                        [pscustomobject]@{ Depth = 2; Icon = 'environment' }
+                    )
+                }
+            )
+
+        $section[0].Layout | Should -Be 'Tree'
+        $section[0].Rows[0].Depth | Should -Be 1
+        $section[0].Rows[0].Icon | Should -Be 'branch'
+        $section[0].Rows[0].Actions.Name | Should -Contain 'Remove'
+        $section[0].Rows[1].Depth | Should -Be 2
+    }
+
+    It 'rejects tree sections that skip a hierarchy depth' {
+        {
+            Resolve-SetupMenuSection `
+                -Items @('main', 'Dataverse values') `
+                -MenuSections @(
+                    [pscustomobject]@{
+                        Title = 'Branches'
+                        StartIndex = 0
+                        ItemCount = 2
+                        Layout = 'Tree'
+                        Rows = @(
+                            [pscustomobject]@{ Depth = 1 }
+                            [pscustomobject]@{ Depth = 3 }
+                        )
+                    }
+                )
+        } | Should -Throw '*contiguous hierarchy depths*'
     }
 
     It 'highlights the selected choice with bold white text on a blue background' {
@@ -6488,11 +6809,21 @@ Describe 'Setup entrypoint call signatures' {
 Describe 'Setup data configuration' {
     BeforeEach {
         $script:dataPrompts = [System.Collections.Generic.List[string]]::new()
-        $script:dataMenuSelections = [System.Collections.Generic.Queue[int]]::new()
+        $script:dataMenuSelections = [System.Collections.Generic.Queue[object]]::new()
         $script:dataTableCalls = 0
+        $script:dataMainMenuItems = @()
         Mock Write-Section {}
         Mock Show-SetupDataEntriesTable { $script:dataTableCalls++ }
-        Mock Select-FromMenu { $script:dataMenuSelections.Dequeue() }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Configure configuration data') {
+                $script:dataMainMenuItems = @($Items)
+            }
+            $selection = $script:dataMenuSelections.Dequeue()
+            if ($selection -is [System.Collections.IDictionary] -and $selection.Contains('Kind')) {
+                return [pscustomobject]$selection
+            }
+            $selection
+        }
         Mock Read-TextWithDefault {
             $script:dataPrompts.Add([string]$Prompt)
             switch -Wildcard ([string]$Prompt) {
@@ -6638,14 +6969,14 @@ Describe 'Setup data configuration' {
             Should -Throw '*not found*'
     }
 
-    It 'adds a data entry through the basic editor options' {
+    It 'adds a data entry through the collection menu' {
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(4) # Columns
         $script:dataMenuSelections.Enqueue(5) # Natural key
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(7) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -6656,7 +6987,12 @@ Describe 'Setup data configuration' {
         $result.Entries[0].idProperties | Should -Be @('emailaddress1')
         $result.Entries[0].ContainsKey('onDelete') | Should -BeFalse
         $result.Entries[0].ContainsKey('dependsOn') | Should -BeFalse
-        $script:dataTableCalls | Should -BeGreaterThan 0
+        $script:dataTableCalls | Should -Be 0
+        $script:dataMainMenuItems[0] | Should -Be 'Add a data entry'
+        $script:dataMainMenuItems[1] | Should -Match 'contact'
+        $script:dataMainMenuItems[1] | Should -Match 'removal: Delete'
+        $script:dataMainMenuItems[1] | Should -Match 'depends on: Previous entries'
+        $script:dataMainMenuItems[-1] | Should -Be 'Done'
     }
 
     It 'opens the add flow directly from a data subitem' {
@@ -6725,13 +7061,13 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry to the top and bottom' {
-        $script:dataMenuSelections.Enqueue(3) # Move a data entry
-        $script:dataMenuSelections.Enqueue(2) # Select the third entry
+        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(2) # To the top
-        $script:dataMenuSelections.Enqueue(3) # Move a data entry
-        $script:dataMenuSelections.Enqueue(0) # Select the first entry (now queue)
+        $script:dataMenuSelections.Enqueue(1) # Select queue, now first
+        $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(3) # To the bottom
-        $script:dataMenuSelections.Enqueue(7) # Done
+        $script:dataMenuSelections.Enqueue(5) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -6742,11 +7078,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry above another entry' {
-        $script:dataMenuSelections.Enqueue(3) # Move a data entry
-        $script:dataMenuSelections.Enqueue(2) # Select the third entry
+        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(0) # Above another entry
         $script:dataMenuSelections.Enqueue(0) # Above the first entry
-        $script:dataMenuSelections.Enqueue(7) # Done
+        $script:dataMenuSelections.Enqueue(5) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -6758,11 +7094,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry below another entry' {
-        $script:dataMenuSelections.Enqueue(3) # Move a data entry
-        $script:dataMenuSelections.Enqueue(0) # Select the first entry
+        $script:dataMenuSelections.Enqueue(1) # Select the first entry
+        $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(1) # Below another entry
         $script:dataMenuSelections.Enqueue(0) # Below the first remaining entry
-        $script:dataMenuSelections.Enqueue(7) # Done
+        $script:dataMenuSelections.Enqueue(5) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -6770,6 +7106,19 @@ Describe 'Setup data configuration' {
             -HelpRef 'stable'
 
         ($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('account', 'contact', 'queue')
+        $result.Changed | Should -BeTrue
+    }
+
+    It 'moves a data entry directly from its table row action' {
+        $script:dataMenuSelections.Enqueue(@{ Kind = 'RowAction'; Index = 2; Action = 'MoveUp' })
+        $script:dataMenuSelections.Enqueue(4) # Done after the order changes
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }) `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        ($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('account', 'contact')
         $result.Changed | Should -BeTrue
     }
 
@@ -6792,9 +7141,9 @@ Describe 'Setup data configuration' {
     It 'shows one data entry as text without changing it' {
         $script:showPreviewPath = ''
         Mock Show-SetupFilePreview { $script:showPreviewPath = $Path }
-        $script:dataMenuSelections.Enqueue(4) # Show the data entry as text
-        $script:dataMenuSelections.Enqueue(0) # select the first entry
-        $script:dataMenuSelections.Enqueue(7) # Done
+        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(3) # Show entry as text
+        $script:dataMenuSelections.Enqueue(3) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -6810,9 +7159,9 @@ Describe 'Setup data configuration' {
             }
             return $DefaultValue
         }
-        $script:dataMenuSelections.Enqueue(5) # Advanced editing
-        $script:dataMenuSelections.Enqueue(0) # select the first entry
-        $script:dataMenuSelections.Enqueue(7) # Done
+        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(4) # Advanced editing
+        $script:dataMenuSelections.Enqueue(3) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -6841,7 +7190,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(1) # Select Contact
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(7) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @() `
@@ -7391,13 +7740,34 @@ Describe 'Setup deployment assets and hooks' {
         (Get-FileHash -LiteralPath $path).Hash | Should -Be $before.Hash
     }
 
-    It 'shows configured assets and hook stages in the editor table' {
+    It 'shows configured assets and hook stages in the editor menu table' {
         $configuration = [pscustomobject]@{
             Assets = @('scripts')
             Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1'); notAStage = @('scripts/pre.ps1') }
         }
+        Mock Write-Section {}
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections)
+            if ($Title -eq 'Configure deployment assets and hooks') {
+                $script:assetEditorMenuSections = @($MenuSections)
+                return [array]::IndexOf($Items, 'Done')
+            }
+            return $null
+        }
 
-        { Show-SetupDeploymentAssetAndHookTable -Configuration $configuration } | Should -Not -Throw
+        $result = Invoke-SetupDeploymentAssetAndHookEditor `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeFalse
+        $script:assetEditorMenuSections[0].Columns | Should -Be @('Item', 'Configured value', 'Status')
+        $script:assetEditorMenuSections[0].Rows[0].Cells | Should -Be @('Assets', 'scripts', 'Ready')
+        @($script:assetEditorMenuSections[0].Rows | Where-Object { $_.Cells[0] -eq 'Hook: postDeploy' }).Count | Should -Be 1
+        $unsupported = @($script:assetEditorMenuSections[1].Rows)[0]
+        $unsupported.Cells[2] | Should -Be 'Unsupported'
+        $unsupported.Actions[0].Name | Should -Be 'Remove'
     }
 
     It 'summarizes assets and hook stages for the setup map' {
@@ -7532,8 +7902,8 @@ Describe 'Setup deployment assets and hooks' {
         $postIndex = 1 + $stages.IndexOf('postDeploy')
         $doneIndex = 1 + $stages.Count
         $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
-        # postDeploy > Move a script down > select the first script > Back > Done.
-        foreach ($choice in @($postIndex, 3, 0, 5, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
+        # postDeploy > select the first script > Move down > Back > Done.
+        foreach ($choice in @($postIndex, 1, 1, 4, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
         Mock Write-Section {}
         Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
         $configuration = [pscustomobject]@{
@@ -7556,8 +7926,9 @@ Describe 'Setup deployment assets and hooks' {
         $unsupportedIndex = 1 + $stages.Count
         $doneIndex = 1 + $stages.Count
         $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
-        # Remove unsupported stage > select it > Done (index shifts down after removal).
-        foreach ($choice in @($unsupportedIndex, 0, $doneIndex)) { $script:assetMenuQueue.Enqueue($choice) }
+        # Remove the unsupported stage directly from its table row, then choose Done.
+        $script:assetMenuQueue.Enqueue(@{ Kind = 'RowAction'; Index = $unsupportedIndex; Action = 'Remove' })
+        $script:assetMenuQueue.Enqueue($doneIndex)
         Mock Write-Section {}
         Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
         Mock Read-YesNo { $true }
@@ -7603,8 +7974,7 @@ Describe 'Setup deployment assets and hooks' {
 
     It 'removes and clears assets after confirmation' {
         $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
-        $script:assetMenuQueue.Enqueue(1) # Remove an asset
-        $script:assetMenuQueue.Enqueue(0) # Select scripts
+        $script:assetMenuQueue.Enqueue(@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' })
         $script:assetMenuQueue.Enqueue(3) # Back
         Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
         Mock Read-YesNo { $true }
@@ -7621,9 +7991,8 @@ Describe 'Setup deployment assets and hooks' {
 
     It 'removes and clears hook scripts after confirmation' {
         $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
-        $script:assetMenuQueue.Enqueue(1) # Remove a script
-        $script:assetMenuQueue.Enqueue(0) # Select the first script
-        $script:assetMenuQueue.Enqueue(3) # Back
+        $script:assetMenuQueue.Enqueue(@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' })
+        $script:assetMenuQueue.Enqueue(3) # Back with one script remaining
         Mock Select-FromMenu { $script:assetMenuQueue.Dequeue() }
         Mock Read-YesNo { $true }
         $configuration = [pscustomobject]@{
@@ -7701,6 +8070,9 @@ Describe 'Setup runtime dependencies' {
             $script:runtimeMenuItems = @($Items)
             $answer = $script:runtimeMenuAnswers.Dequeue()
             if ($answer -is [scriptblock]) { $answer = & $answer $Items }
+            if ($answer -is [System.Collections.IDictionary] -and $answer.Contains('Kind')) {
+                return [pscustomobject]$answer
+            }
             $index = [array]::IndexOf($Items, $answer)
             if ($index -lt 0) { throw "Unavailable answer '$answer' in '$Title': $($Items -join ', ')" }
             $index
@@ -8010,18 +8382,18 @@ Describe 'Setup runtime dependencies' {
         $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{
             scriptDependencies = [ordered]@{ 'A.Module' = '1.0.0' }
         }
-        $removeModule = { param($items) @($items | Where-Object { $_ -eq 'A.Module' })[0] }
+        $editModule = { param($items) @($items | Where-Object { $_ -like 'A.Module =*' })[0] }
         foreach ($answer in @(
                 'Add or update a module'
+                $editModule
+                'Edit version'
                 'Add or update a module'
-                'Add or update a module'
-                'Remove a module override'
-                $removeModule
+                @{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
                 'Back to advanced settings'
             )) { $script:runtimeMenuAnswers.Enqueue($answer) }
         # First add B, then update A above the shared defaults, then try an invalid
         # version for the shared module so the previous value is retained.
-        foreach ($answer in @('B.Module', '2.0.0', 'A.Module', '1.5.0', 'Rnwood.Dataverse.Data.PowerShell', '3.5.4')) {
+        foreach ($answer in @('B.Module', '2.0.0', '1.5.0', 'Rnwood.Dataverse.Data.PowerShell', '3.5.4')) {
             $script:runtimeTextAnswers.Enqueue($answer)
         }
 
@@ -8064,16 +8436,16 @@ Describe 'Setup runtime dependencies' {
 
     It 'adds, updates and removes NuGet overrides and rejects invalid versions' {
         $configuration = Get-SetupRuntimeDependencyConfiguration -Config @{}
-        $removePackage = { param($items) @($items | Where-Object { $_ -eq 'A.Package' })[0] }
+        $editPackage = { param($items) @($items | Where-Object { $_ -like 'A.Package =*' })[0] }
         foreach ($answer in @(
                 'Add or update a package'
+                $editPackage
+                'Edit version'
                 'Add or update a package'
-                'Add or update a package'
-                'Remove a package override'
-                $removePackage
+                @{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
                 'Back to advanced settings'
             )) { $script:runtimeMenuAnswers.Enqueue($answer) }
-        foreach ($answer in @('A.Package', '1.0.0', 'A.Package', '1.1.0', 'B.Package', 'not-a-version')) {
+        foreach ($answer in @('A.Package', '1.0.0', '1.1.0', 'B.Package', 'not-a-version')) {
             $script:runtimeTextAnswers.Enqueue($answer)
         }
 
@@ -8625,8 +8997,8 @@ Describe 'Setup build, export and deployment tuning' {
             -HelpRef 'test'
         $result['buildVersion.branches']['release/2.x'] | Should -Be '2.0'
 
-        # Version: branches > remove > select the entry > back > done.
-        foreach ($answer in @(1, 1, 0, 1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
+        # Version: branches > select the entry > remove it > back > done.
+        foreach ($answer in @(1, 1, 1, 1, 4)) { $script:tuningMenuAnswers.Enqueue($answer) }
         $result = Invoke-SetupBuildExportTuningEditor `
             -Settings $result `
             -Scope Version `
@@ -9076,6 +9448,75 @@ Describe 'SharePoint PnP setup configuration' {
         $result.Configuration.Sets[0].export | Should -BeTrue
     }
 
+    It 'renders template sets in a table and removes one directly from its row' {
+        Mock Write-Section {}
+        $script:sharePointPnpEditorSections = @()
+        $script:sharePointPnpEditorCall = 0
+        Mock Select-FromMenu {
+            param($Title, $Items, $MenuSections)
+            if ($Title -eq 'SharePoint PnP templates') {
+                $script:sharePointPnpEditorCall++
+                if ($script:sharePointPnpEditorCall -eq 1) {
+                    $script:sharePointPnpEditorSections = @($MenuSections)
+                    return [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
+                }
+                return [array]::IndexOf($Items, 'Done')
+            }
+            return $null
+        }
+        Mock Read-YesNo { $true }
+
+        $configuration = [pscustomobject]@{
+            SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+            Sets = @([ordered]@{
+                    name = 'core'
+                    path = 'sharepoint/core'
+                    siteUrlEnvironmentVariable = ''
+                    export = $true
+                })
+        }
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $script:sharePointPnpEditorSections[0].Layout | Should -Be 'Form'
+        $script:sharePointPnpEditorSections[1].Columns | Should -Be @('#', 'Set', 'Repository path', 'Site URL variable', 'Export')
+        $script:sharePointPnpEditorSections[1].Rows[0].Cells | Should -Be @('1', 'core', 'sharepoint/core', 'SHAREPOINT_SITE_URL', 'Yes')
+        $script:sharePointPnpEditorSections[1].Rows[0].Actions[0].Name | Should -Be 'Remove'
+        $result.Configuration.Sets | Should -BeNullOrEmpty
+        $result.Changed | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+    }
+
+    It 'removes a template set from its focused field form' {
+        Mock Write-Section {}
+        Mock Select-FromMenu {
+            param($Title, $Items)
+            if ($Title -like 'Edit template set*') { return [array]::IndexOf($Items, 'Remove template set') }
+            return [array]::IndexOf($Items, 'Done')
+        }
+        Mock Read-YesNo { $true }
+
+        $result = Invoke-SetupSharePointPnpEditor `
+            -Configuration ([pscustomobject]@{
+                SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'
+                Sets = @([ordered]@{
+                        name = 'core'
+                        path = 'sharepoint/core'
+                        siteUrlEnvironmentVariable = ''
+                        export = $true
+                    })
+            }) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'Set'; Index = 0 }) `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef 'main'
+
+        $result.Configuration.Sets | Should -BeNullOrEmpty
+        $result.Changed | Should -BeTrue
+        Should -Invoke Read-YesNo -Times 1 -Exactly
+    }
+
     It 'exits with Done and keeps editor changes' {
         Mock Write-Section {}
         Mock Read-TextWithDefault {
@@ -9108,7 +9549,7 @@ Describe 'SharePoint PnP setup configuration' {
         Should -Invoke Select-FromMenu -Times 1 -Exactly
     }
 
-    It 'renames invalid and duplicate sets by their menu index' {
+    It 'renames invalid and duplicate sets from their focused field form' {
         Mock Write-Section {}
         $script:requestedSharePointPnpSetName = 'safe-name'
         Mock Read-TextWithDefault {
@@ -9118,7 +9559,16 @@ Describe 'SharePoint PnP setup configuration' {
             return $DefaultValue
         }
         Mock Read-YesNo { $true }
-        Mock Select-FromMenu { $null }
+        $script:sharePointSetFormCall = 0
+        Mock Select-FromMenu {
+            param($Title, $Items)
+            if ($Title -like 'Edit template set*') {
+                $script:sharePointSetFormCall++
+                if ($script:sharePointSetFormCall % 2 -eq 1) { return 0 }
+                return [array]::IndexOf($Items, 'Done')
+            }
+            return $null
+        }
 
         $configuration = [pscustomobject]@{
             SiteUrlEnvironmentVariable = 'SHAREPOINT_SITE_URL'

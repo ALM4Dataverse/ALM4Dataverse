@@ -247,7 +247,10 @@ function Invoke-SetupSharePointPnpEditor {
             $setIndex = Get-OptionalObjectPropertyValue -InputObject $target -PropertyName 'Index'
             $target = $null
             if ($kind -eq 'DefaultVariable') {
-                $current.SiteUrlEnvironmentVariable = Read-TextWithDefault -Prompt 'Default SharePoint site URL environment variable' -DefaultValue $current.SiteUrlEnvironmentVariable -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $defaultVariable = Read-TextWithDefault -Prompt 'Default SharePoint site URL environment variable' -DefaultValue $current.SiteUrlEnvironmentVariable -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -ne $defaultVariable) {
+                    $current.SiteUrlEnvironmentVariable = $defaultVariable
+                }
                 continue
             }
             if ($kind -eq 'Add') {
@@ -269,52 +272,198 @@ function Invoke-SetupSharePointPnpEditor {
                     $null
                 }
                 if ($null -ne $set) {
-                    $requestedName = Read-TextWithDefault -Prompt 'Template set name' -DefaultValue ([string]$set.name) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                    $invalidName = [string]::IsNullOrWhiteSpace($requestedName) -or
-                        $requestedName -in @('.', '..') -or
-                        $requestedName -match '[\\/:*?"<>|]'
-                    if (-not $invalidName) {
-                        for ($candidateIndex = 0; $candidateIndex -lt $current.Sets.Count; $candidateIndex++) {
-                            if ($candidateIndex -ne [int]$setIndex -and [string]$current.Sets[$candidateIndex].name -ieq $requestedName) {
-                                $invalidName = $true
+                    while ($true) {
+                        $fieldLabels = @('Name', 'Repository path', 'Site URL variable override', 'Export during EXPORT')
+                        $effectiveVariable = if ([string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) {
+                            "Use default ($($current.SiteUrlEnvironmentVariable))"
+                        } else {
+                            [string]$set.siteUrlEnvironmentVariable
+                        }
+                        $fieldValues = @(
+                            [string]$set.name
+                            [string]$set.path
+                            $effectiveVariable
+                            [string]$(if ($set.export) { 'Yes' } else { 'No' })
+                        )
+                        $fieldItems = @(
+                            for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                "$($fieldLabels[$fieldIndex]): $($fieldValues[$fieldIndex])"
+                            }
+                        ) + @('Remove template set', 'Done')
+                        $fieldSelection = Select-FromMenu `
+                            -Title "Edit template set '$($set.name)'" `
+                            -Items $fieldItems `
+                            -MenuSections @(
+                                [pscustomobject]@{
+                                    Title = 'Template set fields'
+                                    StartIndex = 0
+                                    ItemCount = $fieldLabels.Count
+                                    Layout = 'Form'
+                                    Columns = @('Field', 'Value')
+                                    Rows = @(
+                                        for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                            [pscustomobject]@{ Cells = @($fieldLabels[$fieldIndex], $fieldValues[$fieldIndex]) }
+                                        }
+                                    )
+                                }
+                                [pscustomobject]@{
+                                    Title = 'More options'
+                                    StartIndex = $fieldLabels.Count
+                                    ItemCount = 2
+                                    IsAction = $true
+                                }
+                            ) `
+                            -PromptGuidanceLines @(
+                                'The site URL itself is supplied by the named environment variable and is never stored here.'
+                                'Clear the set-specific variable override to use the default variable.'
+                            ) `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                        if ($null -eq $fieldSelection -or $fieldSelection -eq 5) { break }
+                        if ($fieldSelection -eq 4) {
+                            if (Read-YesNo -Prompt "Remove template set '$($set.name)'?" -DefaultNo) {
+                                $current.Sets = @(
+                                    for ($candidateIndex = 0; $candidateIndex -lt $current.Sets.Count; $candidateIndex++) {
+                                        if ($candidateIndex -ne [int]$setIndex) { $current.Sets[$candidateIndex] }
+                                    }
+                                )
                                 break
                             }
+                            continue
                         }
-                    }
-                    if ($invalidName) {
-                        Write-Host "Template set name '$requestedName' is invalid or already used." -ForegroundColor Red
-                    } else {
-                        $set.name = $requestedName
-                        $name = $requestedName
-                    }
-                    $set.path = Read-TextWithDefault -Prompt "Repository path for '$name'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                    $variable = Read-TextWithDefault -Prompt "Site URL variable override for '$name' (Enter keeps current; type --clear-- to use default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                    $set.siteUrlEnvironmentVariable = if ($variable -eq '--clear--') { '' } else { $variable }
-                    $set.export = if ($set.export) {
-                        Read-YesNo -Prompt "Export '$name' during EXPORT?"
-                    } else {
-                        Read-YesNo -Prompt "Export '$name' during EXPORT?" -DefaultNo
+                        switch ($fieldSelection) {
+                            0 {
+                                $requestedName = Read-TextWithDefault -Prompt 'Template set name' -DefaultValue ([string]$set.name) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                                if ($null -eq $requestedName) { continue }
+                                $invalidName = [string]::IsNullOrWhiteSpace($requestedName) -or
+                                    $requestedName -in @('.', '..') -or
+                                    $requestedName -match '[\\/:*?"<>|]'
+                                if (-not $invalidName) {
+                                    for ($candidateIndex = 0; $candidateIndex -lt $current.Sets.Count; $candidateIndex++) {
+                                        if ($candidateIndex -ne [int]$setIndex -and [string]$current.Sets[$candidateIndex].name -ieq $requestedName) {
+                                            $invalidName = $true
+                                            break
+                                        }
+                                    }
+                                }
+                                if ($invalidName) {
+                                    Write-Host "Template set name '$requestedName' is invalid or already used." -ForegroundColor Red
+                                } else {
+                                    $set.name = $requestedName
+                                }
+                            }
+                            1 {
+                                $path = Read-TextWithDefault -Prompt "Repository path for '$($set.name)'" -DefaultValue ([string]$set.path) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                                if ($null -ne $path) { $set.path = $path }
+                            }
+                            2 {
+                                $variable = Read-TextWithDefault -Prompt "Site URL variable override for '$($set.name)' (Enter keeps current; type --clear-- to use default)" -DefaultValue ([string]$set.siteUrlEnvironmentVariable) -AllowEmpty -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                                if ($null -ne $variable) {
+                                    $set.siteUrlEnvironmentVariable = if ($variable -eq '--clear--') { '' } else { $variable }
+                                }
+                            }
+                            3 {
+                                $set.export = if ($set.export) {
+                                    Read-YesNo -Prompt "Export '$($set.name)' during EXPORT?"
+                                } else {
+                                    Read-YesNo -Prompt "Export '$($set.name)' during EXPORT?" -DefaultNo
+                                }
+                            }
+                        }
                     }
                 }
                 continue
             }
         }
 
-        $editorMenuItems = @(Get-SetupSharePointPnpMenuItems -Configuration $current) + @(
-            [pscustomobject]@{
-                Label = 'Done'
-                Depth = 1
-                Icon = 'check'
-                Target = [pscustomobject]@{ Kind = 'Done' }
+        $editorItems = [System.Collections.Generic.List[string]]::new()
+        $editorActions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $setRows = [System.Collections.Generic.List[object]]::new()
+        $editorItems.Add("Default site URL variable: $($current.SiteUrlEnvironmentVariable)")
+        $editorActions.Add([pscustomobject]@{ Kind = 'DefaultVariable' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'Default site setting'
+                StartIndex = 0
+                ItemCount = 1
+                Layout = 'Form'
+                Columns = @('Setting', 'Value')
+                Rows = @([pscustomobject]@{
+                        Cells = @('Default SharePoint site URL variable', $current.SiteUrlEnvironmentVariable)
+                    })
+            })
+        $setStartIndex = $editorItems.Count
+        for ($index = 0; $index -lt $current.Sets.Count; $index++) {
+            $set = $current.Sets[$index]
+            $effectiveVariable = if ([string]::IsNullOrWhiteSpace([string]$set.siteUrlEnvironmentVariable)) {
+                [string]$current.SiteUrlEnvironmentVariable
+            } else {
+                [string]$set.siteUrlEnvironmentVariable
             }
-        )
-        $selection = Select-FromMenu -Title 'SharePoint PnP templates' -Items ($editorMenuItems | ForEach-Object Label) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef -PreserveExistingContent
+            $editorItems.Add("Template set: $($set.name)")
+            $editorActions.Add([pscustomobject]@{ Kind = 'Set'; Index = $index })
+            $setRows.Add([pscustomobject]@{
+                    Cells = @(
+                        [string]($index + 1)
+                        [string]$set.name
+                        [string]$set.path
+                        $effectiveVariable
+                        [string]$(if ($set.export) { 'Yes' } else { 'No' })
+                    )
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
+        }
+        if ($setRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title = 'Configured template sets'
+                    StartIndex = $setStartIndex
+                    ItemCount = $setRows.Count
+                    Columns = @('#', 'Set', 'Repository path', 'Site URL variable', 'Export')
+                    Rows = $setRows.ToArray()
+                })
+        }
+        $moreOptionsStartIndex = $editorItems.Count
+        $editorItems.Add('Add template set')
+        $editorActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $editorItems.Add('Done')
+        $editorActions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount = 2
+                IsAction = $true
+            })
+
+        $selection = Select-FromMenu `
+            -Title 'SharePoint PnP templates' `
+            -Items $editorItems.ToArray() `
+            -MenuSections $menuSections.ToArray() `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef `
+            -PreserveExistingContent
         if ($null -eq $selection) { break }
-        $menu = $editorMenuItems[$selection]
-        if ($menu.Target.Kind -eq 'Done') { break }
-        if ($menu.Target.Kind -eq 'DefaultVariable') { $target = $menu.Target; continue }
-        if ($menu.Target.Kind -eq 'Add') { $target = $menu.Target; continue }
-        if ($menu.Target.Kind -eq 'Set') { $target = $menu.Target; continue }
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $selectedAction = $editorActions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Set' -or $rowAction.Action -ne 'Remove') {
+                throw 'A SharePoint PnP table action did not target a configured template set.'
+            }
+            $setName = [string]$current.Sets[$selectedAction.Index].name
+            if (Read-YesNo -Prompt "Remove template set '$setName'?" -DefaultNo) {
+                $current.Sets = @(
+                    for ($candidateIndex = 0; $candidateIndex -lt $current.Sets.Count; $candidateIndex++) {
+                        if ($candidateIndex -ne [int]$selectedAction.Index) { $current.Sets[$candidateIndex] }
+                    }
+                )
+            }
+            continue
+        }
+
+        $menu = $editorActions[$selection]
+        if ($menu.Kind -eq 'Done') { break }
+        if ($menu.Kind -eq 'DefaultVariable') { $target = [pscustomobject]@{ Kind = 'DefaultVariable' }; continue }
+        if ($menu.Kind -eq 'Add') { $target = [pscustomobject]@{ Kind = 'Add' }; continue }
+        if ($menu.Kind -eq 'Set') { $target = [pscustomobject]@{ Kind = 'Set'; Index = $menu.Index }; continue }
     }
 
     return [pscustomobject]@{

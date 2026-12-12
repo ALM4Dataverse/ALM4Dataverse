@@ -8,9 +8,9 @@ repository-wide [OIDC subject choice](../config/github-secrets.md) to the same s
 
 Every value is optional. A setting you do not override inherits
 [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1), including fork defaults.
-The editor shows the effective value and marks inherited rows with **default**. Clearing
-a value, or using the reset action, removes the application override so the shared
-default applies again.
+The editor shows effective values in read-only fields with a direct Edit action, and marks
+inherited values with **default**. Clearing a value, or using the reset action, removes
+the application override so the shared default applies again.
 
 ![Export concurrency editor](./screenshots/build-export-tuning-editor.png)
 
@@ -83,8 +83,8 @@ the timeout for large or complex environments, and check the environment after a
 import before retrying. See [import timeout](../config/alm-config.md#import-timeout).
 
 Concurrent configuration data jobs are limited by `dataJobs.maxParallel`. Edit that value
-from **Configure data** > **Advanced settings** so it stays with the data entries it
-affects; see [configuration data](../usage/versioning-configuration-data.md).
+from **Configure data** > **Advanced settings**; its read-only field stays with the data
+entries it affects. See [configuration data](../usage/versioning-configuration-data.md).
 
 ## Validate, preview and apply
 

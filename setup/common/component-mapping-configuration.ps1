@@ -1554,47 +1554,139 @@ function Invoke-SetupComponentMappingEditor {
         Write-Section -Message 'Configure plug-ins, Code Apps, Code Sites and web resources' -GuidanceLines @(
             'This optional step maps source-controlled files into the selected solutions.',
             'A warning remains on the main menu when a suitable discovered component is not mapped.',
+            'Select a configured component to edit or remove it.',
             'Use Refresh when files or solution components are added while setup is running.'
         ) -GuidanceDocRelativePath $HelpDocRelativePath -GuidanceRef $HelpRef
         $statuses = @(Get-SetupComponentMappingStatus -Candidates $currentCandidates -SolutionEntries $currentSolutions -RepositoryRoot $RepositoryRoot)
-        Show-SetupComponentMappingTable -Statuses $statuses
-        Write-Host ''
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        foreach ($status in @($statuses | Where-Object { -not $_.IsMapped })) {
-            $items.Add("Map $($status.Candidate.Kind): $($status.Candidate.DisplayName) ($($status.Candidate.SolutionName))")
-            $actions.Add([pscustomobject]@{ Kind = 'MapCandidate'; Candidate = $status.Candidate })
-        }
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $componentRows = [System.Collections.Generic.List[object]]::new()
         $items.Add('Add a custom plug-in or web resource mapping')
         $actions.Add([pscustomobject]@{ Kind = 'AddMapping' })
         $items.Add('Add a Code App')
         $actions.Add([pscustomobject]@{ Kind = 'AddCodeApp' })
         $items.Add('Add a Code Site')
         $actions.Add([pscustomobject]@{ Kind = 'AddCodeSite' })
-        $configuredItems = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions)
-        if ($configuredItems.Count -gt 0) {
-            $items.Add('Edit a configured mapping')
-            $actions.Add([pscustomobject]@{ Kind = 'Edit' })
-            $items.Add('Remove a configured mapping')
-            $actions.Add([pscustomobject]@{ Kind = 'Remove' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'Add'
+                StartIndex = 0
+                ItemCount  = 3
+                IsAction   = $true
+            })
+
+        foreach ($status in @($statuses | Where-Object { -not $_.IsMapped })) {
+            $items.Add("Map $($status.Candidate.Kind): $($status.Candidate.DisplayName) ($($status.Candidate.SolutionName))")
+            $actions.Add([pscustomobject]@{ Kind = 'MapCandidate'; Candidate = $status.Candidate })
+            $candidate = $status.Candidate
+            $componentRows.Add([pscustomobject]@{
+                    Cells = @(
+                        [string]$candidate.SolutionName
+                        [string]$candidate.DisplayName
+                        [string]$candidate.Kind
+                        'Unmapped'
+                        '<not mapped>'
+                        [string]$candidate.Destination
+                    )
+                })
         }
+
+        $configuredItems = @(Get-SetupComponentMappingItem -SolutionEntries $currentSolutions)
+        foreach ($item in $configuredItems) {
+            if ($item.Kind -in @('Code App', 'Code Site')) {
+                $configuredLabel = "$($item.Kind): $($item.Value) | Solution: $($item.SolutionName) | Status: Mapped"
+                $source = [string]$item.Value
+                $destination = '<not applicable>'
+                $componentName = [string]$item.Value
+            }
+            else {
+                $source = [string](Get-OptionalObjectPropertyValue -InputObject $item.Value -PropertyName 'source')
+                $destination = [string](Get-OptionalObjectPropertyValue -InputObject $item.Value -PropertyName 'destination')
+                $configuredLabel = "Mapping: $source -> $destination | Solution: $($item.SolutionName) | Status: Mapped"
+                $componentName = "$source -> $destination"
+            }
+            $items.Add($configuredLabel)
+            $actions.Add([pscustomobject]@{ Kind = 'Configured'; Item = $item; Label = $configuredLabel })
+            $componentRows.Add([pscustomobject]@{
+                    Cells = @(
+                        [string]$item.SolutionName
+                        $componentName
+                        [string]$item.Kind
+                        'Mapped'
+                        $source
+                        $destination
+                    )
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
+        }
+        $componentTableStartIndex = $items.Count - $componentRows.Count
+        if ($componentRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Available and configured components'
+                    StartIndex = $componentTableStartIndex
+                    ItemCount  = $componentRows.Count
+                    IsAction   = $false
+                    Columns    = @('Solution', 'Component', 'Kind', 'Status', 'Source', 'Destination')
+                    Rows       = $componentRows.ToArray()
+                })
+        }
+
+        $moreOptionsStartIndex = $items.Count
         $items.Add('Refresh repository and solution components')
         $actions.Add([pscustomobject]@{ Kind = 'Refresh' })
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = 2
+                IsAction   = $true
+            })
 
+        $rowAction = $null
         if ($null -ne $focusedAction) {
             $action = $focusedAction
         }
         else {
-            $selection = Select-FromMenu -Title 'Manage component mappings' -Items $items.ToArray() -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+            $selection = Select-FromMenu -Title 'Manage component mappings' -Items $items.ToArray() -MenuSections $menuSections.ToArray() -PreserveExistingContent -SkipPromptGuidance
             if ($null -eq $selection) {
                 # Back closes the optional step the same way Done does. Returning $null would
                 # discard every mapping added in this pass, which users read as data loss.
                 return [pscustomobject]@{ SolutionEntries = @($currentSolutions); Candidates = @($currentCandidates); Changed = $changed }
             }
-            $action = $actions[$selection]
+            $rowAction = Get-SetupMenuRowAction -Selection $selection
+            $action = if ($null -ne $rowAction) {
+                $selectedAction = $actions[$rowAction.Index]
+                if ($selectedAction.Kind -ne 'Configured' -or $rowAction.Action -ne 'Remove') {
+                    throw 'A component table action did not target a removable configured component.'
+                }
+                [pscustomobject]@{ Kind = 'Remove'; Item = $selectedAction.Item }
+            }
+            else {
+                $actions[$selection]
+            }
+        }
+        $actionItem = if ($null -ne $rowAction) { $action.Item } else { $null }
+        if ($action.Kind -eq 'Configured') {
+            $selectedItem = $action.Item
+            $itemAction = Select-FromMenu `
+                -Title "Manage $($action.Label)" `
+                -Items @('Edit component', 'Remove component') `
+                -PromptGuidanceLines @('Choose an action for this configured component.')
+            if ($null -eq $itemAction) { continue }
+            if ($itemAction -eq 0) {
+                $focusedEditItem = $selectedItem
+                $actionItem = $selectedItem
+                $action = [pscustomobject]@{ Kind = 'Edit' }
+            }
+            else {
+                $actionItem = $selectedItem
+                $action = [pscustomobject]@{ Kind = 'Remove'; Item = $selectedItem }
+            }
+        }
+        elseif ($null -ne $focusedEditItem) {
+            $actionItem = $focusedEditItem
         }
         switch ($action.Kind) {
             'MapCandidate' {
@@ -1654,7 +1746,10 @@ function Invoke-SetupComponentMappingEditor {
                 }
             }
             'Edit' {
-                if ($null -ne $focusedEditItem) {
+                if ($null -ne $actionItem) {
+                    $item = $actionItem
+                }
+                elseif ($null -ne $focusedEditItem) {
                     $item = $focusedEditItem
                 }
                 else {
@@ -1687,10 +1782,12 @@ function Invoke-SetupComponentMappingEditor {
                 }
             }
             'Remove' {
-                $labels = @($configuredItems | ForEach-Object { if ($_.Kind -in @('Code App', 'Code Site')) { "$($_.Kind): $($_.Value) ($($_.SolutionName))" } else { "Mapping: $($_.Value.source) -> $($_.Value.destination) ($($_.SolutionName))" } })
-                $removeIndex = Select-FromMenu -Title 'Select a configured component to remove' -Items $labels
-                if ($null -eq $removeIndex) { continue }
-                $item = $configuredItems[$removeIndex]
+                if ($null -ne $actionItem) {
+                    $item = $actionItem
+                }
+                else {
+                    throw 'A component removal action did not identify a configured component.'
+                }
                 $solution = $currentSolutions[$item.SolutionIndex]
                 $confirm = Read-YesNo -Prompt "Remove this $($item.Kind) from the setup configuration?" -DefaultNo
                 if (-not $confirm) { continue }

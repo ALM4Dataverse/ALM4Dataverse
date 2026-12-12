@@ -409,9 +409,9 @@ function Get-SetupWizardSubItemMarker {
     $targetKind = if ($null -ne $target -and $null -ne $target.PSObject.Properties['Kind']) { [string]$target.Kind } else { '' }
     switch ($targetKind) {
         'Branch' { return '├' }
-        'DevEnvironment' { return '▸' }
-        'BuildValidation' { return '▸' }
-        'DeploymentEnvironment' { return '▸' }
+        'DevEnvironment' { return '>' }
+        'BuildValidation' { return '>' }
+        'DeploymentEnvironment' { return '>' }
     }
 
     if ($null -ne $SubItem.PSObject.Properties['Icon'] -and [string]$SubItem.Icon -eq 'plus') {

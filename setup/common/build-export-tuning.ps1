@@ -811,16 +811,45 @@ function Invoke-SetupBuildExportTuningBranchesMenu {
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $branchRows = [System.Collections.Generic.List[object]]::new()
         $items.Add('Add or update a branch override'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+        $branchStartIndex = $items.Count
+        $branchNames = @($branches.Keys | ForEach-Object { [string]$_ })
+        foreach ($branchName in $branchNames) {
+            $items.Add("$branchName = $($branches[$branchName])")
+            $actions.Add([pscustomobject]@{ Kind = 'Branch'; Name = $branchName })
+            $branchRows.Add([pscustomobject]@{
+                    Cells   = @($branchName, [string]$branches[$branchName])
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
+        }
+        if ($branchRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Branch version overrides'
+                    StartIndex = $branchStartIndex
+                    ItemCount  = $branchRows.Count
+                    Columns    = @('Branch', 'Version base')
+                    Rows       = $branchRows.ToArray()
+                })
+        }
+        $moreOptionsStartIndex = $items.Count
         if ($branchCount -gt 0) {
-            $items.Add('Remove a branch override'); $actions.Add([pscustomobject]@{ Kind = 'Remove' })
             $items.Add('Clear all branch overrides'); $actions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
         $items.Add('Back to version settings'); $actions.Add([pscustomobject]@{ Kind = 'Back' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $items.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         $selection = Select-FromMenu `
             -Title "Branch version overrides ($branchCount configured)" `
             -Items $items.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PromptGuidanceLines @(
                 'Branch keys are full branch names, for example main or release/1.x. They must match the branch BUILD and EXPORT report.'
                 'Values are MAJOR.MINOR release bases without leading zeroes; BUILD uses the CI run number for PATCH.'
@@ -832,7 +861,38 @@ function Invoke-SetupBuildExportTuningBranchesMenu {
             return
         }
 
-        switch ($actions[$selection].Kind) {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        $branchToEdit = ''
+        if ($null -ne $rowAction) {
+            $selectedAction = $actions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Branch' -or $rowAction.Action -ne 'Remove') {
+                throw 'A branch version table action did not target a configured override.'
+            }
+            $branchToEdit = [string]$selectedAction.Name
+            $selectedAction = [pscustomobject]@{ Kind = 'Remove' }
+        }
+        else {
+            $selectedAction = $actions[$selection]
+            if ($selectedAction.Kind -eq 'Branch') {
+                $branchToEdit = [string]$selectedAction.Name
+                $branchMenuItems = @('Edit version base', 'Remove branch override', 'Done')
+                $branchMenuSelection = Select-FromMenu `
+                    -Title "Manage branch override '$branchToEdit'" `
+                    -Items $branchMenuItems `
+                    -ActionItems @('Done') `
+                    -PromptGuidanceLines @('Update this branch version base or remove the override to use the default.')
+                if ($null -eq $branchMenuSelection) { continue }
+                $selectedAction = [pscustomobject]@{
+                    Kind = switch ($branchMenuItems[$branchMenuSelection]) {
+                        'Edit version base' { 'Edit' }
+                        'Remove branch override' { 'Remove' }
+                        default { 'Done' }
+                    }
+                }
+            }
+        }
+
+        switch ($selectedAction.Kind) {
             'Add' {
                 $branchName = $null
                 while ($true) {
@@ -874,22 +934,20 @@ function Invoke-SetupBuildExportTuningBranchesMenu {
                 $branches[$branchName] = $version.Trim()
                 [void](Set-SetupBuildExportTuningSetting -Settings $Settings -Path 'buildVersion.branches' -Value $branches)
             }
-            'Remove' {
-                $branchNames = @($branches.Keys)
-                $removeSelection = Select-FromMenu `
-                    -Title 'Remove a branch version override' `
-                    -Items @($branchNames | ForEach-Object { "$_ = $($branches[$_])" }) `
-                    -PromptGuidanceLines @('The branch falls back to the default version base after removal.') `
+            'Edit' {
+                $version = Read-TextWithDefault `
+                    -Prompt "MAJOR.MINOR version base for '$branchToEdit'" `
+                    -DefaultValue ([string]$branches[$branchToEdit]) `
+                    -PromptGuidanceLines @('Use two non-negative integers without leading zeroes, for example 1.4.') `
                     -PromptGuidanceDocRelativePath $HelpDocRelativePath `
                     -PromptGuidanceRef $HelpRef
-                if ($null -eq $removeSelection) {
-                    continue
-                }
-                $branchToRemove = [string]$branchNames[$removeSelection]
-                if (-not (Read-YesNo -Prompt "Remove the version override for branch '$branchToRemove'?" -DefaultNo)) {
-                    continue
-                }
-                $branches.Remove($branchToRemove)
+                if ($null -eq $version) { continue }
+                $branches[$branchToEdit] = $version.Trim()
+                [void](Set-SetupBuildExportTuningSetting -Settings $Settings -Path 'buildVersion.branches' -Value $branches)
+            }
+            'Remove' {
+                if (-not (Read-YesNo -Prompt "Remove the version override for branch '$branchToEdit'?" -DefaultNo)) { continue }
+                $branches.Remove($branchToEdit)
                 if (@($branches.Keys).Count -eq 0) {
                     [void](Set-SetupBuildExportTuningSetting -Settings $Settings -Path 'buildVersion.branches' -Remove)
                 }
@@ -912,8 +970,8 @@ function Invoke-SetupBuildExportTuningEditor {
     .SYNOPSIS
         Edits one scope of build, export and deployment tuning settings.
     .DESCRIPTION
-        Every menu row shows the effective value and marks inherited keys, so the editor
-        needs no separate settings table. Selecting a numeric or version setting prompts
+        Every form field shows the effective value and marks inherited keys. Selecting a
+        numeric or version setting prompts
         for a value; empty input restores the shipped default. Booleans offer true,
         false and, when overridden, the shipped default. Branch overrides open a nested
         map editor. A reset action clears every override in the scope. Typed values are
@@ -999,20 +1057,33 @@ function Invoke-SetupBuildExportTuningEditor {
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
+        $formRows = [System.Collections.Generic.List[object]]::new()
         foreach ($definition in $definitions) {
             $display = Format-SetupBuildExportTuningValue -Definition $definition -Value $effective[$definition.Path]
             $suffix = if ($current.Contains($definition.Path)) { '' } else { ' (default)' }
             $items.Add("$($definition.Label): $display$suffix")
             $actions.Add([pscustomobject]@{ Kind = 'Setting'; Definition = $definition })
+            $formRows.Add([pscustomobject]@{ Cells = @($definition.Label, "$display$suffix") })
         }
+        $fieldCount = $items.Count
         $items.Add($resetLabel); $actions.Add([pscustomobject]@{ Kind = 'Reset' })
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
         $selection = Select-FromMenu `
             -Title $title `
             -Items $items.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Settings'
+                    StartIndex = 0
+                    ItemCount = $fieldCount
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Setting', 'Value')
+                    Rows = @($formRows.ToArray())
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldCount; ItemCount = 2; IsAction = $true }
+            ) `
             -PromptGuidanceLines $guidanceLines `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef

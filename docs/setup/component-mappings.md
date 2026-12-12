@@ -26,14 +26,17 @@ the rest of setup or address the missing mapping immediately.
 
 ### Component mapping menu
 
-The editor shows discovered components, their mapping status, source and destination,
-then offers map, add, edit, remove, and refresh actions.
+Available and configured components appear as selectable rows in one table. Its columns
+show the solution, component, kind, mapping status, source and destination. Select an
+unmapped row to map that component, or a configured row to open its actions. Configured
+rows also have a direct **Remove** action. Add actions are above the table; refresh and
+**Done** are below it.
 
-![Component mapping table and management menu](./screenshots/component-mapping-menu.png)
+![Available and configured component table between menu actions](./screenshots/component-mapping-menu.png)
 
-Code sites appear in the same table, with a **Map Code Site** action:
+Unmapped Code Sites appear in the table with their solution and mapping status:
 
-![Unmapped Code Site in the mapping table](./screenshots/component-mapping-code-site.png)
+![Unmapped Code Site as a selectable table row](./screenshots/component-mapping-code-site.png)
 
 ### Locating source files
 

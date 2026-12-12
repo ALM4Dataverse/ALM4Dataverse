@@ -69,8 +69,10 @@ without code apps keeps the value but does not install Node.js.
 ## PowerShell modules
 
 Select **PowerShell module dependencies** to add, update or remove application overrides.
-The table shows each repository override, the shared default for the same name, and the
-jobs that install it.
+The menu table shows each configured override and the shared default for the same module.
+Select a row to edit its version or remove the override, or use its **Remove** action to
+remove it directly. **Add or update a module** is above the table; reset and **Back** are
+below it.
 
 ![PowerShell module dependency editor](./screenshots/runtime-dependency-modules.png)
 
@@ -82,9 +84,11 @@ defaults** removes every override after confirmation.
 
 ## NuGet packages
 
-Select **NuGet dependencies** to add, update or remove package overrides. Package versions
-must be exact. The package must contain an assembly named after its identifier, and the
-downloaded assembly is loaded by deployment, so only add packages you trust.
+Select **NuGet dependencies** to add, update or remove package overrides. The menu table
+shows each configured package override and its shared default. Select a row to edit or
+remove it, or use its **Remove** action to remove it directly. Package versions must be
+exact. The package must contain an assembly named after its identifier, and the downloaded
+assembly is loaded by deployment, so only add packages you trust.
 
 ![NuGet dependency editor](./screenshots/runtime-dependency-nuget.png)
 

@@ -2099,6 +2099,7 @@ function Enable-SetupWebOverride {
 
     $overrides = [ordered]@{
         'Select-FromMenu'                 = 'Read-SetupWebMenu'
+        'Select-MultipleFromMenu'         = 'Read-SetupWebMultipleSelection'
         'Read-YesNo'                      = 'Read-SetupWebYesNo'
         'Read-SetupApplyConfirmation'     = 'Read-SetupWebApplyConfirmation'
         'Read-TextWithDefault'            = 'Read-SetupWebTextWithDefault'
@@ -2298,7 +2299,7 @@ function Write-SetupWebPromptFrame {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$PromptText,
-        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline')][string]$PromptKind,
+        [Parameter(Mandatory)][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'MultiSelect')][string]$PromptKind,
         [Parameter()][string[]]$PromptGuidanceLines,
         [Parameter()][string]$PromptGuidanceDocRelativePath,
         [Parameter()][string]$PromptGuidanceRef,
@@ -2380,12 +2381,17 @@ function Read-SetupWebMenu {
         [Parameter()][string]$ActionSectionTitle = '---',
         [Parameter()][switch]$ActionSectionFirst,
         [Parameter()][string[]]$DimItems = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$MenuSections = @(),
         [Parameter()][System.Collections.IDictionary]$ItemStyles,
         [Parameter()][System.Collections.IDictionary]$ItemHelp
     )
 
     if ($Items.Count -eq 0) {
         return $null
+    }
+    $resolvedMenuSections = @(Resolve-SetupMenuSection -Items $Items -MenuSections $MenuSections)
+    if ($resolvedMenuSections.Count -gt 0 -and ($ActionItems.Count -gt 0 -or $ActionSectionFirst)) {
+        throw 'MenuSections cannot be combined with ActionItems or ActionSectionFirst.'
     }
 
     $null = $ItemStyles
@@ -2400,14 +2406,56 @@ function Read-SetupWebMenu {
         -PreserveExistingContent:$PreserveExistingContent `
         -SkipPromptGuidance:$SkipPromptGuidance
 
+    $sectionActionByIndex = [bool[]]::new($Items.Count)
+    $tableCellsByIndex = @{}
+    $tableActionsByIndex = @{}
+    $treeRowsByIndex = @{}
+    if ($resolvedMenuSections.Count -gt 0) {
+        foreach ($section in $resolvedMenuSections) {
+            if ($section.IsAction) {
+                for ($sectionIndex = $section.StartIndex; $sectionIndex -lt ($section.StartIndex + $section.ItemCount); $sectionIndex++) {
+                    $sectionActionByIndex[$sectionIndex] = $true
+                }
+            }
+            if ($section.Layout -eq 'Tree') {
+                for ($rowIndex = 0; $rowIndex -lt $section.ItemCount; $rowIndex++) {
+                    $treeIndex = $section.StartIndex + $rowIndex
+                    $treeRowsByIndex[$treeIndex] = $section.Rows[$rowIndex]
+                    $tableActionsByIndex[$treeIndex] = @($section.Rows[$rowIndex].Actions)
+                }
+            }
+            elseif (@($section.Columns).Count -gt 0) {
+                for ($rowIndex = 0; $rowIndex -lt $section.ItemCount; $rowIndex++) {
+                    $tableCellsByIndex[$section.StartIndex + $rowIndex] = @($section.Rows[$rowIndex].Cells)
+                    $tableActionsByIndex[$section.StartIndex + $rowIndex] = @($section.Rows[$rowIndex].Actions)
+                }
+            }
+        }
+    }
     $displayItems = @(
-        foreach ($item in $Items) {
-            $isActionItem = $ActionItems -contains $item
+        for ($itemIndex = 0; $itemIndex -lt $Items.Count; $itemIndex++) {
+            $item = $Items[$itemIndex]
+            $isActionItem = if ($resolvedMenuSections.Count -gt 0) {
+                $sectionActionByIndex[$itemIndex]
+            }
+            else {
+                $ActionItems -contains $item
+            }
             [ordered]@{
-                label   = [string]$item
-                action  = $isActionItem
-                dimmed  = ($DimItems -contains $item)
-                hint    = if ($null -ne $ItemHelp -and $ItemHelp.Contains($item)) { [string]$ItemHelp[$item] } else { '' }
+                label      = [string]$item
+                action     = $isActionItem
+                actionRole = if ($isActionItem) { Get-SetupMenuActionRole -Label $item } else { '' }
+                dimmed     = ($DimItems -contains $item)
+                hint       = if ($null -ne $ItemHelp -and $ItemHelp.Contains($item)) { [string]$ItemHelp[$item] } else { '' }
+                depth      = if ($treeRowsByIndex.ContainsKey($itemIndex)) { [int]$treeRowsByIndex[$itemIndex].Depth } else { 0 }
+                icon       = if ($treeRowsByIndex.ContainsKey($itemIndex)) { [string]$treeRowsByIndex[$itemIndex].Icon } else { '' }
+                cells      = if ($tableCellsByIndex.ContainsKey($itemIndex)) { ,@($tableCellsByIndex[$itemIndex]) } else { ,@() }
+                rowActions = if ($tableActionsByIndex.ContainsKey($itemIndex)) {
+                    ,@($tableActionsByIndex[$itemIndex] | ForEach-Object {
+                            [ordered]@{ name = $_.Name; disabled = [bool]$_.Disabled }
+                        })
+                }
+                else { ,@() }
             }
         }
     )
@@ -2416,6 +2464,20 @@ function Read-SetupWebMenu {
     $prompt['items'] = @($displayItems)
     $prompt['actionFirst'] = [bool]$ActionSectionFirst
     $prompt['actionSectionTitle'] = $ActionSectionTitle
+    if ($resolvedMenuSections.Count -gt 0) {
+        $prompt['sections'] = @(
+            foreach ($section in $resolvedMenuSections) {
+                [ordered]@{
+                    title      = $section.Title
+                    startIndex = $section.StartIndex
+                    itemCount  = $section.ItemCount
+                    isAction   = $section.IsAction
+                    layout     = $section.Layout.ToLowerInvariant()
+                    columns    = @($section.Columns)
+                }
+            }
+        )
+    }
     $promptId = Publish-SetupWebPrompt -Prompt $prompt
 
     while ($true) {
@@ -2437,6 +2499,30 @@ function Read-SetupWebMenu {
 
                 Complete-SetupWebPrompt -Message "Opening $selectedLabel..."
                 return $selectedIndex
+            }
+            'rowAction' {
+                $rowIndex = -1
+                $rowActionName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'rowAction')
+                $actionValue = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'value'
+                if ($null -eq $actionValue -or
+                    -not [int]::TryParse([string]$actionValue, [ref]$rowIndex) -or
+                    $rowIndex -lt 0 -or $rowIndex -ge $Items.Count -or
+                    -not $tableActionsByIndex.ContainsKey($rowIndex)) {
+                    return $null
+                }
+                $rowAction = @($tableActionsByIndex[$rowIndex] | Where-Object { $_.Name -ceq $rowActionName -and -not $_.Disabled } | Select-Object -First 1)
+                if ($rowAction.Count -eq 0) {
+                    return $null
+                }
+
+                $selectedLabel = [string]$Items[$rowIndex]
+                Add-SetupWebActivity -Text "Selected $rowActionName for $selectedLabel" -Tone 'muted'
+                Complete-SetupWebPrompt -Message "Opening $selectedLabel..."
+                return [pscustomobject]@{
+                    Kind   = 'RowAction'
+                    Index  = $rowIndex
+                    Action = $rowActionName
+                }
             }
             'back' { Invoke-SetupWebBackNavigation }
             'cancel' { Invoke-SetupWebCancelNavigation }
@@ -2646,6 +2732,87 @@ function Read-SetupWebYesNo {
             'no' { Complete-SetupWebPrompt; return $false }
             'back' { Invoke-SetupWebBackNavigation }
             'cancel' { Invoke-SetupWebCancelNavigation }
+        }
+    }
+}
+
+function Read-SetupWebMultipleSelection {
+    <#
+    .SYNOPSIS
+        Browser replacement for Select-MultipleFromMenu.
+    .DESCRIPTION
+        Returns the selected labels in source order. Back follows wizard navigation;
+        Cancel returns the original selection without applying edits.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Items,
+        [Parameter()][AllowEmptyCollection()][string[]]$SelectedItems = @(),
+        [Parameter()][string[]]$PromptGuidanceLines,
+        [Parameter()][string]$PromptGuidanceDocRelativePath,
+        [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][switch]$PreserveExistingContent
+    )
+
+    $choices = Resolve-SetupMultiSelectionChoice -Items $Items -SelectedItems $SelectedItems
+    if ($choices.Items.Count -eq 0) {
+        return [pscustomobject]@{ Items = @(); Cancelled = $false }
+    }
+
+    Write-SetupWebPromptFrame `
+        -PromptText $Title `
+        -PromptKind 'MultiSelect' `
+        -PromptGuidanceLines $PromptGuidanceLines `
+        -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+        -PromptGuidanceRef $PromptGuidanceRef `
+        -PreserveExistingContent:$PreserveExistingContent
+
+    $navigation = Get-SetupWebPromptNavigation
+    $promptState = Get-SetupWebPromptBase -Kind 'multiselect' -Title $Title -AllowBack:$navigation.AllowBack -CancelLabel $navigation.CancelLabel
+    $promptState['items'] = @(
+        for ($itemIndex = 0; $itemIndex -lt $choices.Items.Count; $itemIndex++) {
+            [ordered]@{
+                label    = $choices.Items[$itemIndex]
+                selected = $choices.SelectedItems -ccontains $choices.Items[$itemIndex]
+            }
+        }
+    )
+    $promptId = Publish-SetupWebPrompt -Prompt $promptState
+
+    while ($true) {
+        $action = Read-SetupWebPromptAction -PromptId $promptId
+        switch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'action')) {
+            'submit' {
+                $requestedValues = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'values'
+                $selectedIndices = [System.Collections.Generic.HashSet[int]]::new()
+                foreach ($requestedValue in @($requestedValues)) {
+                    $selectedIndex = -1
+                    if (-not [int]::TryParse([string]$requestedValue, [ref]$selectedIndex) -or
+                        $selectedIndex -lt 0 -or $selectedIndex -ge $choices.Items.Count -or
+                        -not $selectedIndices.Add($selectedIndex)) {
+                        throw 'The browser submitted an invalid multi-selection choice.'
+                    }
+                }
+
+                Complete-SetupWebPrompt
+                return [pscustomobject]@{
+                    Items     = @(
+                        for ($itemIndex = 0; $itemIndex -lt $choices.Items.Count; $itemIndex++) {
+                            if ($selectedIndices.Contains($itemIndex)) {
+                                $choices.Items[$itemIndex]
+                            }
+                        }
+                    )
+                    Cancelled = $false
+                }
+            }
+            'back' { Invoke-SetupWebBackNavigation }
+            'cancel' {
+                Complete-SetupWebPrompt
+                return [pscustomobject]@{ Items = @($choices.SelectedItems); Cancelled = $true }
+            }
         }
     }
 }
@@ -2874,7 +3041,7 @@ function Show-SetupWebStatusBar {
     # Browser layout owns prompt hints, so the console status bar is a no-op.
     [CmdletBinding()]
     param(
-        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'Diff')][string]$PromptKind = 'Text',
+        [Parameter()][ValidateSet('Menu', 'Text', 'YesNo', 'Secret', 'Multiline', 'MultiSelect', 'Diff')][string]$PromptKind = 'Text',
         [Parameter()][switch]$SearchEnabled,
         [Parameter()][string]$StatusDetail
     )

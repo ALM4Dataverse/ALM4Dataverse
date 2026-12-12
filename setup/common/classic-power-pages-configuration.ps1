@@ -330,14 +330,9 @@ function Get-SetupClassicPowerPagesSiteCandidate {
     }
 }
 
-function Show-SetupClassicPowerPagesSiteTable {
-    <#
-    .SYNOPSIS
-        Displays the configured classic Power Pages sites above the editor menu.
-    .DESCRIPTION
-        The browser prompt receives the same rows as the console table.
-    #>
+function Get-SetupClassicPowerPagesSiteTable {
     [CmdletBinding()]
+    [OutputType([pscustomobject])]
     param(
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Site = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Issue = @()
@@ -354,28 +349,69 @@ function Show-SetupClassicPowerPagesSiteTable {
         $modelVersion = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'modelVersion'
         $model = if ([string]$modelVersion -eq '2') { 'Enhanced (2)' } else { 'Standard (1)' }
         $status = if (@($Issue | Where-Object { $_.Site -eq $name }).Count -gt 0) { 'Error' } else { 'Ready' }
-        $rows.Add(@($name, [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'path'), $model, $profileText, $status))
+        $rows.Add([pscustomobject]@{
+                Cells = @($name, [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'path'), $model, $profileText, $status)
+                Actions = @([pscustomobject]@{ Name = 'Remove' })
+            })
     }
 
-    $columns = @('Site', 'Folder', 'Data model', 'Deployment profiles', 'Status')
+    return [pscustomobject]@{
+        Columns = @('Site', 'Folder', 'Data model', 'Deployment profiles', 'Status')
+        Rows    = @($rows.ToArray())
+    }
+}
+
+function Show-SetupClassicPowerPagesSiteTable {
+    <#
+    .SYNOPSIS
+        Displays classic Power Pages site details in a table.
+    .DESCRIPTION
+        The browser prompt receives the same rows as the console table.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Site = @(),
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$Issue = @()
+    )
+
+    $siteTable = Get-SetupClassicPowerPagesSiteTable -Site $Site -Issue $Issue
     if ($null -ne (Get-SetupWebHost)) {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = 'Classic Power Pages sites'
-                columns = $columns
-                rows    = @($rows)
+                columns = @($siteTable.Columns)
+                rows    = @($siteTable.Rows | ForEach-Object { ,@($_.Cells) })
             })
         return
     }
 
     Initialize-SpectreConsole
-    if ($rows.Count -eq 0) {
+    if (@($siteTable.Rows).Count -eq 0) {
         [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No classic Power Pages sites configured yet.[/]')
         return
     }
-    $table = New-SpectreTable -Columns $columns
-    foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
+    $table = New-SpectreTable -Columns $siteTable.Columns
+    foreach ($row in $siteTable.Rows) { Add-SpectreTableRow -Table $table -Cells $row.Cells }
     [Spectre.Console.AnsiConsole]::Write($table)
+}
+
+function Get-SetupClassicPowerPagesSiteMenuLabel {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Site,
+        [Parameter()][AllowEmptyCollection()][object[]]$Issue = @()
+    )
+
+    $name = [string]$Site['name']
+    $profiles = $Site['deploymentProfiles']
+    $profileText = if ($profiles -is [System.Collections.IDictionary] -and $profiles.Count -gt 0) {
+        (@($profiles.Keys | ForEach-Object { "$_=$($profiles[$_])" })) -join ', '
+    }
+    else { 'PAC default' }
+    $model = if ([string]$Site['modelVersion'] -eq '2') { 'Enhanced (2)' } else { 'Standard (1)' }
+    $status = if (@($Issue | Where-Object { $_.Site -eq $name }).Count -gt 0) { 'Error' } else { 'Ready' }
+    return "$name | Folder: $($Site['path']) | Data model: $model | Profiles: $profileText | Status: $status"
 }
 
 function Read-SetupClassicPowerPagesDeploymentProfile {
@@ -550,10 +586,11 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         Edits the classicPowerPagesSites list in guided setup.
     .DESCRIPTION
         Shows the configured sites in a table with validation status, then offers add,
-        edit and remove actions. A new site is prompted for name, folder, website id
-        (optionally chosen from the DEV environment), data model and per-environment
-        deployment profiles. Returns the edited list with a Changed flag, or null when the
-        user cancels. The caller blocks apply while Error issues remain.
+        edit and remove actions. Editing a site shows its current fields in a read-only
+        form with a direct edit action for each value. A new site is prompted for name,
+        folder, website id (optionally chosen from the DEV environment), data model and
+        per-environment deployment profiles. Returns the edited list with a Changed flag,
+        or null when the user cancels. The caller blocks apply while Error issues remain.
     .PARAMETER Site
         Current entries from Get-SetupClassicPowerPagesSiteConfiguration. They are copied,
         so cancelling leaves the caller's values untouched.
@@ -613,16 +650,15 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
             -Message 'Configure classic Power Pages sites' `
             -GuidanceLines @(
                 'Classic sites are exported with pac pages download and deployed with pac pages upload.',
+                'Select a site to edit its fields or remove it.',
                 'Setup does not manage the delete-tracking manifest files; see the guide for how deletions are applied.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
-        Show-SetupClassicPowerPagesSiteTable -Site @($current) -Issue $issues
         foreach ($issue in $issues) { Write-Host "$($issue.Severity): $($issue.Message)" -ForegroundColor Red }
         if ($issues.Count -gt 0) {
             Write-Host 'Fix the errors above before applying; setup will not publish invalid sites.' -ForegroundColor Yellow
         }
-        Write-Host ''
 
         $action = $null
         if ($focusedKind -in @('Add', 'Site')) {
@@ -631,16 +667,74 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
         else {
             $items = [System.Collections.Generic.List[string]]::new()
             $actions = [System.Collections.Generic.List[object]]::new()
-            $items.Add('Add a classic Power Pages site'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
-            foreach ($entry in $current) {
-                $items.Add("Edit site: $($entry['name']) ($($entry['path']))"); $actions.Add([pscustomobject]@{ Kind = 'Site'; Name = [string]$entry['name'] })
+            $menuSections = [System.Collections.Generic.List[object]]::new()
+            $siteTable = Get-SetupClassicPowerPagesSiteTable -Site @($current) -Issue $issues
+            $items.Add('Add a classic Power Pages site')
+            $actions.Add([pscustomobject]@{ Kind = 'Add' })
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Add'
+                    StartIndex = 0
+                    ItemCount  = 1
+                    IsAction   = $true
+                })
+            $siteStartIndex = $items.Count
+            for ($siteIndex = 0; $siteIndex -lt $current.Count; $siteIndex++) {
+                $entry = $current[$siteIndex]
+                $siteLabel = Get-SetupClassicPowerPagesSiteMenuLabel -Site $entry -Issue $issues
+                $items.Add($siteLabel)
+                $actions.Add([pscustomobject]@{ Kind = 'SiteChoice'; Name = [string]$entry['name']; Index = $siteIndex; Label = $siteLabel })
             }
-            if ($current.Count -gt 0) { $items.Add('Remove a site'); $actions.Add([pscustomobject]@{ Kind = 'Remove' }) }
-            $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+            if ($current.Count -gt 0) {
+                $menuSections.Add([pscustomobject]@{
+                        Title      = 'Configured sites'
+                        StartIndex = $siteStartIndex
+                        ItemCount  = $current.Count
+                        IsAction   = $false
+                        Columns    = @($siteTable.Columns)
+                        Rows       = @($siteTable.Rows)
+                    })
+            }
+            $doneStartIndex = $items.Count
+            $items.Add('Done')
+            $actions.Add([pscustomobject]@{ Kind = 'Done' })
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'More options'
+                    StartIndex = $doneStartIndex
+                    ItemCount  = 1
+                    IsAction   = $true
+                })
             $selection = Select-FromMenu -Title 'Configure classic Power Pages sites' -Items $items.ToArray() `
-                -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+                -MenuSections $menuSections.ToArray() -PreserveExistingContent -SkipPromptGuidance
             if ($null -eq $selection) { return $null }
-            $action = $actions[$selection]
+            $rowAction = Get-SetupMenuRowAction -Selection $selection
+            if ($null -ne $rowAction) {
+                $selectedAction = $actions[$rowAction.Index]
+                if ($selectedAction.Kind -ne 'SiteChoice' -or $rowAction.Action -ne 'Remove') {
+                    throw 'A classic Power Pages table action did not target a configured site.'
+                }
+                $action = [pscustomobject]@{ Kind = 'Remove'; Name = $selectedAction.Name; Index = $selectedAction.Index }
+            }
+            else {
+                $action = $actions[$selection]
+            }
+        }
+
+        if ($action.Kind -eq 'SiteChoice') {
+            $siteAction = Select-FromMenu `
+                -Title "Manage site: $($action.Label)" `
+                -Items @('Edit site', 'Remove site') `
+                -PromptGuidanceLines @(
+                    'Removing a site stops exporting and deploying it. Its folder is left in the repository.'
+                ) `
+                -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                -PromptGuidanceRef $HelpRef
+            if ($null -eq $siteAction) { continue }
+            if ($siteAction -eq 0) {
+                $action = [pscustomobject]@{ Kind = 'Site'; Name = $action.Name; Index = $action.Index }
+            }
+            else {
+                $action = [pscustomobject]@{ Kind = 'Remove'; Name = $action.Name; Index = $action.Index }
+            }
         }
 
         switch ($action.Kind) {
@@ -670,31 +764,94 @@ function Invoke-SetupClassicPowerPagesSiteEditor {
                 }
             }
             'Site' {
-                $entry = @($current | Where-Object { [string]$_['name'] -ieq $action.Name } | Select-Object -First 1)
-                if ($entry.Count -eq 0) {
+                $entryIndex = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'Index'
+                if ($null -ne $entryIndex -and $entryIndex -ge 0 -and $entryIndex -lt $current.Count) {
+                    $entry = $current[[int]$entryIndex]
+                }
+                else {
+                    $entry = @($current | Where-Object { [string]$_['name'] -ieq $action.Name } | Select-Object -First 1)
+                    if ($entry.Count -gt 0) { $entry = $entry[0] }
+                }
+                if ($null -eq $entry -or $entry -is [array]) {
                     Write-Host "Site '$($action.Name)' is no longer configured." -ForegroundColor Yellow
                 }
                 else {
-                    $entry = $entry[0]
-                    $fieldItems = @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles', 'Done')
-                    $fieldMap = @('Name', 'Path', 'WebsiteId', 'ModelVersion', 'Profiles', 'Done')
+                    if ($null -eq $entryIndex -or $entryIndex -lt 0 -or $entryIndex -ge $current.Count) {
+                        for ($candidateIndex = 0; $candidateIndex -lt $current.Count; $candidateIndex++) {
+                            if ([object]::ReferenceEquals($current[$candidateIndex], $entry)) {
+                                $entryIndex = $candidateIndex
+                                break
+                            }
+                        }
+                    }
+                    $siteRow = (Get-SetupClassicPowerPagesSiteTable -Site @($entry)).Rows[0]
+                    $websiteId = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'websiteId')
+                    if ([string]::IsNullOrWhiteSpace($websiteId)) { $websiteId = 'not set' }
+                    $fieldLabels = @('Name', 'Folder', 'Website id', 'Data model', 'Deployment profiles')
+                    $fieldValues = @($siteRow.Cells[0], $siteRow.Cells[1], $websiteId, $siteRow.Cells[2], $siteRow.Cells[3])
+                    $fieldItems = @(
+                        for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                            "$($fieldLabels[$fieldIndex]): $($fieldValues[$fieldIndex])"
+                        }
+                    ) + @('Remove site', 'Done')
+                    $fieldMap = @('Name', 'Path', 'WebsiteId', 'ModelVersion', 'Profiles', 'Remove', 'Done')
                     while ($true) {
                         $fieldSelection = Select-FromMenu -Title "Edit site: $($entry['name'])" -Items $fieldItems `
-                            -ActionItems @('Done') -ActionSectionTitle '---' -PreserveExistingContent -SkipPromptGuidance
+                            -MenuSections @(
+                                [pscustomobject]@{
+                                    Title = 'Site fields'
+                                    StartIndex = 0
+                                    ItemCount = $fieldLabels.Count
+                                    IsAction = $false
+                                    Layout = 'Form'
+                                    Columns = @('Field', 'Value')
+                                    Rows = @(
+                                        for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                            [pscustomobject]@{ Cells = @($fieldLabels[$fieldIndex], $fieldValues[$fieldIndex]) }
+                                        }
+                                    )
+                                }
+                                [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldLabels.Count; ItemCount = 2; IsAction = $true }
+                            ) -PreserveExistingContent -SkipPromptGuidance
                         if ($null -eq $fieldSelection -or $fieldMap[$fieldSelection] -eq 'Done') { break }
+                        if ($fieldMap[$fieldSelection] -eq 'Remove') {
+                            if (Read-YesNo -Prompt "Remove '$($entry['name'])' from classic Power Pages deployments?" -DefaultNo) {
+                                if ($null -eq $entryIndex -or $entryIndex -lt 0 -or $entryIndex -ge $current.Count) {
+                                    throw "Could not locate classic Power Pages site '$($entry['name'])' to remove it."
+                                }
+                                $current.RemoveAt([int]$entryIndex)
+                            }
+                            break
+                        }
                         $arguments = & $fieldArguments $entry
                         [void](Read-SetupClassicPowerPagesSiteField -Field $fieldMap[$fieldSelection] @arguments)
+                        $siteRow = (Get-SetupClassicPowerPagesSiteTable -Site @($entry)).Rows[0]
+                        $websiteId = [string](Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'websiteId')
+                        if ([string]::IsNullOrWhiteSpace($websiteId)) { $websiteId = 'not set' }
+                        $fieldValues = @($siteRow.Cells[0], $siteRow.Cells[1], $websiteId, $siteRow.Cells[2], $siteRow.Cells[3])
+                        $fieldItems = @(
+                            for ($fieldIndex = 0; $fieldIndex -lt $fieldLabels.Count; $fieldIndex++) {
+                                "$($fieldLabels[$fieldIndex]): $($fieldValues[$fieldIndex])"
+                            }
+                        ) + @('Remove site', 'Done')
                         if ($focusedKind -eq 'Site') { break }
                     }
                 }
             }
             'Remove' {
-                $removeSelection = Select-FromMenu -Title 'Remove a classic Power Pages site' `
-                    -Items @($current | ForEach-Object { "$($_['name']) ($($_['path']))" }) `
-                    -PromptGuidanceLines @('Removing a site stops exporting and deploying it. Its folder is left in the repository.') `
-                    -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                if ($null -ne $removeSelection -and (Read-YesNo -Prompt "Remove site '$($current[$removeSelection]['name'])'?" -DefaultNo)) {
-                    $current.RemoveAt($removeSelection)
+                $removeIndex = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'Index'
+                if ($null -eq $removeIndex) {
+                    $siteName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'Name')
+                    for ($siteIndex = 0; $siteIndex -lt $current.Count; $siteIndex++) {
+                        if ([string]$current[$siteIndex]['name'] -ieq $siteName) {
+                            $removeIndex = $siteIndex
+                            break
+                        }
+                    }
+                }
+                if ($null -ne $removeIndex -and $removeIndex -ge 0 -and $removeIndex -lt $current.Count -and
+                    (Read-YesNo -Prompt "Remove site '$($current[$removeIndex]['name'])'?" -DefaultNo)) {
+                    $current.RemoveAt([int]$removeIndex)
                 }
             }
             'Done' { return (& $result) }

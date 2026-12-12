@@ -21,20 +21,21 @@ context and retry behavior, see [Writing hooks](../usage/writing-hooks.md).
 
 ## Review the current configuration
 
-The current assets and configured hook stages are shown above the editor menu with their
-paths and a status. Unknown stages are preserved but marked **Unsupported** because the
-runtime never invokes them.
+The editor menu includes a selectable table of assets and hook stages with their configured
+paths and status. Select **Assets** or a supported hook stage to open its focused editor.
+Unknown stages are preserved but marked **Unsupported** because the runtime never invokes
+them; remove one directly from its row or from its action menu.
 
 ![Guided setup map with the assets and hooks step](./screenshots/assets-and-hooks-menu.png)
 
-![Current assets and hook stages above the editor menu](./screenshots/assets-and-hooks-editor.png)
+![Assets and hook stages in the editor menu](./screenshots/assets-and-hooks-editor.png)
 
-Choose **Edit assets** to change the copied files, or an **Edit hook stage** entry to
-change the scripts for one lifecycle stage. **Remove unsupported hook stage(s)** deletes a
-stage name that a newer runtime may no longer recognize; correct a misspelled stage instead
-when it was meant to run. Choose **Done** to return to the setup map. Nested asset and stage
-menus return with **Back to assets and hooks**; nothing is written until setup applies the
-repository change.
+Select the **Assets** row to change copied files, or a supported hook-stage row to change
+its scripts. Asset and script tables let you select a row to edit or open its actions; use
+the row's **Remove**, **Move up** or **Move down** control for direct changes. Correct a
+misspelled unsupported stage when it was meant to run. Choose **Done** to return to the
+setup map. Nested asset and stage menus return with **Back to assets and hooks**; nothing
+is written until setup applies the repository change.
 
 ## Configure assets
 

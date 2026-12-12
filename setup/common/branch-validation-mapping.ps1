@@ -111,6 +111,8 @@ function Select-BranchEnvironmentMapping {
     .PARAMETER EditDataverseRuntimeValuesScriptBlock
         Receives the mapping array, current mapping, environment kind, and environment
         name when a main-menu Dataverse-values subitem is selected.
+    .PARAMETER DataverseRuntimeValueRequirements
+        Selected-solution values shown in the nested branch and environment menu.
     .PARAMETER InitialEditTarget
         Opens a branch editor or one of its environment editors directly before returning
         the updated mappings.
@@ -150,6 +152,7 @@ function Select-BranchEnvironmentMapping {
         [Parameter()][scriptblock]$EditDeploymentEnvironmentsScriptBlock,
         [Parameter()][scriptblock]$EditBuildValidationScriptBlock,
         [Parameter()][scriptblock]$EditDataverseRuntimeValuesScriptBlock,
+        [Parameter()][AllowEmptyCollection()][object[]]$DataverseRuntimeValueRequirements = @(),
         [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
@@ -305,37 +308,137 @@ function Select-BranchEnvironmentMapping {
     while ($true) {
         if ($null -eq $InitialEditTarget) {
             Write-Section `
-                -Message 'Configure deployment branch mappings' `
+                -Message 'Configure branches and environments' `
                 -GuidanceLines @(
-                    'Define which branches setup manages, and map each branch to DEV and deployment targets.',
-                    'Use a branch edit menu to configure DEV, ordered deployment targets, and BUILD validation.',
+                    'Select a branch or environment to edit its settings, or add a branch or deployment environment.',
+                    'Use a branch edit menu for additional settings such as pull-request workflows and environment assignments.',
                     'Each deployment target should belong to only one branch to avoid ambiguous promotion paths.'
                 ) `
                 -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
                 -GuidanceRef $Ref
 
-            Show-BranchEnvironmentMappingTable -BranchMappings $branchMappings
-            Write-Host ''
+            $branchSubItems = @(Get-SetupBranchMenuItem `
+                    -BranchStates $branchMappings `
+                    -DataverseRuntimeValueRequirements $DataverseRuntimeValueRequirements)
+            $addBranchItem = @($branchSubItems | Where-Object { $_.Target.Kind -eq 'AddBranch' } | Select-Object -First 1)
+            $treeSubItems = @($branchSubItems | Where-Object { $_.Target.Kind -ne 'AddBranch' })
+            $menuItems = [System.Collections.Generic.List[string]]::new()
+            $menuActions = [System.Collections.Generic.List[object]]::new()
+            $menuSections = [System.Collections.Generic.List[object]]::new()
+            $itemStyles = @{}
 
-            $menuItems = @('Add a branch mapping')
-            if ($branchMappings.Count -gt 0) {
-                $menuItems += 'Edit a branch mapping'
-                $menuItems += 'Remove a branch mapping'
+            $menuItems.Add([string]$addBranchItem[0].Label)
+            $menuActions.Add([pscustomobject]@{ Kind = 'Target'; Target = $addBranchItem[0].Target })
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Add'
+                    StartIndex = 0
+                    ItemCount  = 1
+                    IsAction   = $true
+                })
+
+            $branchTreeStartIndex = $menuItems.Count
+            $branchTreeRows = [System.Collections.Generic.List[object]]::new()
+            foreach ($subItem in $treeSubItems) {
+                $target = $subItem.Target
+                $menuItems.Add([string]$subItem.Label)
+                $menuActions.Add([pscustomobject]@{ Kind = 'Target'; Target = $target })
+                $consoleLabel = [string]$subItem.Label
+                if ([string]$target.Kind -in @('DevEnvironment', 'BuildValidation', 'DeploymentEnvironment') -and
+                    $consoleLabel -match '^(.*?)\s+-\s+.*$') {
+                    $consoleLabel = $Matches[1]
+                }
+                $branchTreeRows.Add([pscustomobject]@{
+                        Depth        = [int]$subItem.Depth
+                        Icon         = [string](Get-OptionalObjectPropertyValue -InputObject $subItem -PropertyName 'Icon')
+                        Marker       = Get-SetupWizardSubItemMarker -SubItem $subItem
+                        ConsoleLabel = $consoleLabel
+                        Actions = if ([string]$target.Kind -eq 'Branch') {
+                            @([pscustomobject]@{ Name = 'Remove' })
+                        }
+                        else { @() }
+                    })
+                if ([int]$subItem.Depth -eq 1) {
+                    $itemStyles[[string]$subItem.Label] = 'magenta'
+                }
             }
-            $menuItems += 'Done'
+            if ($branchTreeRows.Count -gt 0) {
+                $menuSections.Add([pscustomobject]@{
+                        Title      = 'Branches and environments'
+                        StartIndex = $branchTreeStartIndex
+                        ItemCount  = $branchTreeRows.Count
+                        IsAction   = $false
+                        Layout     = 'Tree'
+                        Rows       = $branchTreeRows.ToArray()
+                    })
+            }
+
+            $moreOptionsStartIndex = $menuItems.Count
+            $menuItems.Add('Done')
+            $menuActions.Add([pscustomobject]@{ Kind = 'Done' })
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'More options'
+                    StartIndex = $moreOptionsStartIndex
+                    ItemCount  = $menuItems.Count - $moreOptionsStartIndex
+                    IsAction   = $true
+                })
 
             $selection = Select-FromMenu `
                 -Title $Title `
-                -Items $menuItems `
-                -ActionItems @('Done') `
-                -ActionSectionTitle '---' `
+                -Items $menuItems.ToArray() `
+                -MenuSections $menuSections.ToArray() `
+                -ItemStyles $itemStyles `
                 -PreserveExistingContent `
                 -SkipPromptGuidance
             if ($null -eq $selection) {
                 return @($branchMappings)
             }
 
-            $selectedMenuItem = $menuItems[$selection]
+            $rowAction = Get-SetupMenuRowAction -Selection $selection
+            if ($null -ne $rowAction) {
+                $selectedAction = $menuActions[$rowAction.Index]
+                if ($selectedAction.Kind -ne 'Target' -or
+                    $selectedAction.Target.Kind -ne 'Branch' -or
+                    $rowAction.Action -ne 'Remove') {
+                    throw 'A branch menu row action did not target a removable branch mapping.'
+                }
+                $selectedAction = [pscustomobject]@{
+                    Kind       = 'RemoveBranch'
+                    BranchName = [string]$selectedAction.Target.BranchName
+                }
+            }
+            else {
+                $selectedAction = $menuActions[$selection]
+            }
+            if ($selectedAction.Kind -eq 'Target') {
+                $focusedArguments = @{
+                    EnvironmentConfigurations          = $allEnvironments
+                    InitialBranchMappings              = @($branchMappings)
+                    Title                              = $Title
+                    DocRelativePath                    = $DocRelativePath
+                    Ref                                = $Ref
+                    BranchOnly                         = [bool]$BranchOnly
+                    IsNewRepository                    = [bool]$IsNewRepository
+                    PullRequestsRequired                = $PullRequestsRequired
+                    DefaultBranch                       = $DefaultBranch
+                    EditDevEnvironmentScriptBlock       = $EditDevEnvironmentScriptBlock
+                    EditDeploymentEnvironmentsScriptBlock = $EditDeploymentEnvironmentsScriptBlock
+                    EditBuildValidationScriptBlock      = $EditBuildValidationScriptBlock
+                    EditDataverseRuntimeValuesScriptBlock = $EditDataverseRuntimeValuesScriptBlock
+                    DataverseRuntimeValueRequirements  = $DataverseRuntimeValueRequirements
+                    InitialEditTarget                  = $selectedAction.Target
+                }
+                $branchMappings = @(Select-BranchEnvironmentMapping @focusedArguments)
+                continue
+            }
+
+            if ($selectedAction.Kind -eq 'RemoveBranch') {
+                if (Read-YesNo -Prompt "Remove branch mapping '$($selectedAction.BranchName)'?" -DefaultNo) {
+                    $branchMappings = @($branchMappings | Where-Object { [string]$_.BranchName -ine $selectedAction.BranchName })
+                }
+                continue
+            }
+
+            $selectedMenuItem = 'Done'
         }
         else {
             $selectedMenuItem = if ($targetKind -eq 'AddBranch') { 'Add a branch mapping' } else { 'Edit a branch mapping' }
@@ -393,21 +496,6 @@ function Select-BranchEnvironmentMapping {
                     return @($branchMappings)
                 }
             }
-            'Remove a branch mapping' {
-                $branchMenu = @($branchMappings | ForEach-Object { [string]$_.BranchName })
-                $removeIndex = Select-FromMenu -Title 'Select branch mapping to remove' -Items $branchMenu
-                if ($null -eq $removeIndex) {
-                    continue
-                }
-
-                $branchMappings = @(
-                    for ($i = 0; $i -lt $branchMappings.Count; $i++) {
-                        if ($i -ne $removeIndex) {
-                            $branchMappings[$i]
-                        }
-                    }
-                )
-            }
             'Edit a branch mapping' {
                 $branchMenu = @($branchMappings | ForEach-Object { [string]$_.BranchName })
                 $editIndex = if ($null -ne $InitialEditTarget) {
@@ -446,6 +534,9 @@ function Select-BranchEnvironmentMapping {
                     $mappingMenuItems += 'Assign environments'
                     $mappingMenuItems += 'Clear all assigned environments'
                 }
+                if ($targetKind -eq 'Branch') {
+                    $mappingMenuItems += 'Remove branch mapping'
+                }
                 $mappingMenuItems += 'Done'
 
                 while ($true) {
@@ -457,8 +548,14 @@ function Select-BranchEnvironmentMapping {
                         }
                     }
                     else {
-                        Show-BranchEnvironmentMappingTable -BranchMappings @($currentMapping)
-                        Write-Host ''
+                        Write-Section `
+                            -Message "Edit branch '$($currentMapping.BranchName)'" `
+                            -GuidanceLines @(
+                                'Select a setting to change this branch, its DEV environment, deployment targets or BUILD validation.',
+                                'The nested branch and environment list remains available in the branch menu.'
+                            ) `
+                            -GuidanceDocRelativePath $DocRelativePath `
+                            -GuidanceRef $Ref
                         $mappingAction = Select-FromMenu `
                             -Title "Edit branch '$($currentMapping.BranchName)'" `
                             -Items $mappingMenuItems `
@@ -471,6 +568,17 @@ function Select-BranchEnvironmentMapping {
                     }
 
                     switch ($mappingMenuItems[$mappingAction]) {
+                        'Remove branch mapping' {
+                            if (Read-YesNo -Prompt "Remove branch mapping '$($currentMapping.BranchName)'?" -DefaultNo) {
+                                return @(
+                                    for ($branchIndex = 0; $branchIndex -lt $branchMappings.Count; $branchIndex++) {
+                                        if ($branchIndex -ne $editIndex) {
+                                            $branchMappings[$branchIndex]
+                                        }
+                                    }
+                                )
+                            }
+                        }
                         'Rename branch' {
                             $newBranchName = Read-TextWithDefault -Prompt 'Branch name' -DefaultValue $currentMapping.BranchName
                             $newBranchName = $newBranchName.Trim()
@@ -607,44 +715,45 @@ function Select-BranchEnvironmentMapping {
                                 }
                             }
 
-                            while ($true) {
-                                $candidateItems = @()
-                                $candidateMap = @()
-                                foreach ($entry in $availableMap.GetEnumerator() | Sort-Object { $_.Value.Environment.ShortName }) {
-                                    $environment = $entry.Value.Environment
-                                    $shortName = [string]$environment.ShortName
-                                    $friendlyName = if ($environment.PSObject.Properties.Name -contains 'FriendlyName' -and -not [string]::IsNullOrWhiteSpace($environment.FriendlyName)) { [string]$environment.FriendlyName } else { $shortName }
+                            $candidateItems = [System.Collections.Generic.List[string]]::new()
+                            $candidateMap = [System.Collections.Generic.List[string]]::new()
+                            $selectedItems = [System.Collections.Generic.List[string]]::new()
+                            foreach ($entry in $availableMap.GetEnumerator() | Sort-Object { $_.Value.Environment.ShortName }) {
+                                $environment = $entry.Value.Environment
+                                $shortName = [string]$environment.ShortName
+                                $friendlyName = if ($environment.PSObject.Properties.Name -contains 'FriendlyName' -and -not [string]::IsNullOrWhiteSpace($environment.FriendlyName)) { [string]$environment.FriendlyName } else { $shortName }
 
-                                    if (-not [string]::IsNullOrWhiteSpace($entry.Value.AssignedTo)) {
-                                        continue
-                                    }
-
-                                    $selectedLabel = if ($entry.Value.IsSelected) { '[selected]' } else { '[not selected]' }
-                                    $candidateItems += "$shortName - $friendlyName $selectedLabel"
-                                    $candidateMap += $entry.Key
+                                if (-not [string]::IsNullOrWhiteSpace($entry.Value.AssignedTo)) {
+                                    continue
                                 }
 
-                                if ($candidateItems.Count -eq 0) {
-                                    Write-Host 'No selectable environments available for this branch.' -ForegroundColor Yellow
-                                    break
+                                $candidateLabel = "$shortName - $friendlyName"
+                                $candidateItems.Add($candidateLabel)
+                                $candidateMap.Add([string]$entry.Key)
+                                if ($entry.Value.IsSelected) {
+                                    $selectedItems.Add($candidateLabel)
                                 }
+                            }
 
-                                $toggleSelection = Select-FromMenu `
-                                    -Title "Select environments for branch '$($currentMapping.BranchName)' (toggle one at a time)" `
-                                    -Items @($candidateItems + @('Done')) `
-                                    -ActionItems @('Done') `
-                                    -ActionSectionTitle '---' `
-                                    -PromptGuidanceLines @(
-                                        'Choose which configured environments should run in this branch-specific deploy pipeline/workflow.',
-                                        'Environment assignments are exclusive across branches in this setup flow.'
-                                    ) `
-                                    -PreserveExistingContent
-                                if ($null -eq $toggleSelection -or $toggleSelection -eq $candidateItems.Count) {
-                                    break
+                            if ($candidateItems.Count -eq 0) {
+                                Write-Host 'No selectable environments available for this branch.' -ForegroundColor Yellow
+                                break
+                            }
+
+                            $environmentSelection = Select-MultipleFromMenu `
+                                -Title "Assign deployment environments to '$($currentMapping.BranchName)'" `
+                                -Items $candidateItems.ToArray() `
+                                -SelectedItems $selectedItems.ToArray() `
+                                -PromptGuidanceLines @(
+                                    'Choose which configured environments should run in this branch-specific deploy pipeline/workflow.',
+                                    'Environment assignments are exclusive across branches in this setup flow.'
+                                ) `
+                                -PreserveExistingContent
+                            if (-not $environmentSelection.Cancelled) {
+                                for ($candidateIndex = 0; $candidateIndex -lt $candidateMap.Count; $candidateIndex++) {
+                                    $availableMap[$candidateMap[$candidateIndex]].IsSelected =
+                                        $environmentSelection.Items -ccontains $candidateItems[$candidateIndex]
                                 }
-
-                                $selectedKey = $candidateMap[$toggleSelection]
-                                $availableMap[$selectedKey].IsSelected = -not $availableMap[$selectedKey].IsSelected
                             }
 
                             $updatedBranchEnvironments = @()

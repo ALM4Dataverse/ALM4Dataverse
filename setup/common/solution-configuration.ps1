@@ -180,8 +180,8 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     .SYNOPSIS
         Formats the advanced settings menu with the current value of every setting.
     .DESCRIPTION
-        Each label carries the current value so the menu is self-describing without a
-        separate settings table. The caller maps the returned positions to actions.
+        Each label carries the current value for its read-only form row. The caller maps
+        the returned positions to actions.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns menu item labels for the advanced solution settings collection.')]
     [CmdletBinding()]
@@ -279,71 +279,52 @@ function Select-OrderedSolution {
             ) `
             -GuidanceDocRelativePath 'docs/config/alm-config.md'
 
-        # The browser has no Spectre renderer, so project the same summary as text.
-        $browserSetup = $null -ne (Get-SetupWebHost)
-        if ($selectedSolutions.Count -eq 0) {
-            if ($browserSetup) {
-                Write-Host 'No solutions selected yet.'
-            }
-            else {
-                [Spectre.Console.AnsiConsole]::MarkupLine('[grey]No solutions selected yet.[/]')
-            }
-        }
-        elseif ($browserSetup) {
-            $solutionRows = @(
-                for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
-                    $solution = $selectedSolutions[$solutionIndex]
-                    $solutionName = Get-SetupSolutionIdentity -Solution $solution
-                    , @(
-                        [string]($solutionIndex + 1)
-                        (Get-SetupSolutionLabel -Solution $solution)
-                        (Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName)
+        $menuItems = [System.Collections.Generic.List[string]]::new()
+        $menuActions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $solutionRows = [System.Collections.Generic.List[object]]::new()
+        $menuItems.Add('Add a solution')
+        $menuActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+        $solutionStartIndex = $menuItems.Count
+        for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
+            $solution = $selectedSolutions[$solutionIndex]
+            $solutionName = Get-SetupSolutionIdentity -Solution $solution
+            $solutionLabel = Get-SetupSolutionLabel -Solution $solution
+            $summaryText = Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName
+            $menuItems.Add("$($solutionIndex + 1). $solutionLabel - $summaryText")
+            $menuActions.Add([pscustomobject]@{ Kind = 'Solution'; Index = $solutionIndex })
+            $solutionRows.Add([pscustomobject]@{
+                    Cells   = @([string]($solutionIndex + 1), $solutionLabel, $summaryText)
+                    Actions = @(
+                        [pscustomobject]@{ Name = 'Remove' }
+                        [pscustomobject]@{ Name = 'MoveUp'; Disabled = ($solutionIndex -eq 0) }
+                        [pscustomobject]@{ Name = 'MoveDown'; Disabled = ($solutionIndex -eq ($selectedSolutions.Count - 1)) }
                     )
-                }
-            )
-            Add-SetupWebContentBlock -Block ([ordered]@{
-                    type    = 'table'
-                    heading = 'Selected solutions (dependency order)'
-                    columns = @('#', 'Solution', 'Advanced settings')
-                    rows    = $solutionRows
                 })
-            Write-Host 'Selected solutions (dependency order)' -ForegroundColor Green
-            for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
-                $solution = $selectedSolutions[$solutionIndex]
-                $solutionName = Get-SetupSolutionIdentity -Solution $solution
-                $summaryText = Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName
-                Write-Host ("  {0}. {1} - {2}" -f ($solutionIndex + 1), (Get-SetupSolutionLabel -Solution $solution), $summaryText)
-            }
         }
-        else {
-            [Spectre.Console.AnsiConsole]::MarkupLine('[bold green]Selected solutions (dependency order)[/]')
-            $table = New-SpectreTable -Columns @('#', 'Solution', 'Advanced settings')
-            for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
-                $solution = $selectedSolutions[$solutionIndex]
-                $solutionName = Get-SetupSolutionIdentity -Solution $solution
-                Add-SpectreTableRow -Table $table -Cells @(
-                    [string]($solutionIndex + 1),
-                    (Get-SetupSolutionLabel -Solution $solution),
-                    (Get-SetupSolutionAdvancedSettingsSummaryForSolution -SolutionSettings $SolutionSettings -SolutionName $solutionName)
-                )
-            }
-
-            [Spectre.Console.AnsiConsole]::Write($table)
+        if ($solutionRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Selected solutions (dependency order)'
+                    StartIndex = $solutionStartIndex
+                    ItemCount  = $solutionRows.Count
+                    Columns    = @('#', 'Solution', 'Advanced settings')
+                    Rows       = $solutionRows.ToArray()
+                })
         }
-
-        if ($browserSetup) {
-            Write-Host ''
-        }
-        else {
-            [Spectre.Console.AnsiConsole]::WriteLine()
-        }
-
-        $menuItems = @('Add a solution')
-        $menuItems += @($selectedSolutions | ForEach-Object { Get-SetupSolutionLabel -Solution $_ })
+        $moreOptionsStartIndex = $menuItems.Count
         if ($selectedSolutions.Count -gt 0) {
-            $menuItems += 'Clear list'
+            $menuItems.Add('Clear list')
+            $menuActions.Add([pscustomobject]@{ Kind = 'Clear' })
         }
-        $menuItems += 'Done'
+        $menuItems.Add('Done')
+        $menuActions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $menuItems.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         if ($pendingAction -eq 'Add') {
             $selection = 0
@@ -352,9 +333,8 @@ function Select-OrderedSolution {
         else {
             $selection = Select-FromMenu `
                 -Title 'Manage solutions' `
-                -Items $menuItems `
-                -ActionItems @('Done') `
-                -ActionSectionTitle '---' `
+                -Items $menuItems.ToArray() `
+                -MenuSections $menuSections.ToArray() `
                 -PromptGuidanceLines @(
                     'Select a solution to move it, remove it or open its advanced settings.'
                 ) `
@@ -367,8 +347,36 @@ function Select-OrderedSolution {
             return @($selectedSolutions)
         }
 
-        $selectedSolutionIndex = $selection - 1
-        if ($selectedSolutionIndex -ge 0 -and $selectedSolutionIndex -lt $selectedSolutions.Count) {
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $selectedAction = $menuActions[$rowAction.Index]
+            if ($selectedAction.Kind -ne 'Solution') {
+                throw 'A solution table action did not target a selected solution.'
+            }
+            $selectedSolutionIndex = [int]$selectedAction.Index
+            if ($rowAction.Action -eq 'Remove') {
+                if (Read-YesNo -Prompt "Remove solution '$(Get-SetupSolutionLabel -Solution $selectedSolutions[$selectedSolutionIndex])'?" -DefaultNo) {
+                    $selectedSolutions = @(
+                        for ($solutionIndex = 0; $solutionIndex -lt $selectedSolutions.Count; $solutionIndex++) {
+                            if ($solutionIndex -ne $selectedSolutionIndex) { $selectedSolutions[$solutionIndex] }
+                        }
+                    )
+                }
+            }
+            else {
+                $targetIndex = if ($rowAction.Action -eq 'MoveUp') { $selectedSolutionIndex - 1 } else { $selectedSolutionIndex + 1 }
+                if ($targetIndex -ge 0 -and $targetIndex -lt $selectedSolutions.Count) {
+                    $movingSolution = $selectedSolutions[$selectedSolutionIndex]
+                    $selectedSolutions[$selectedSolutionIndex] = $selectedSolutions[$targetIndex]
+                    $selectedSolutions[$targetIndex] = $movingSolution
+                }
+            }
+            continue
+        }
+
+        $selectedAction = $menuActions[$selection]
+        if ($selectedAction.Kind -eq 'Solution') {
+            $selectedSolutionIndex = [int]$selectedAction.Index
             $actionResult = Invoke-SetupSolutionActions `
                 -Solutions $selectedSolutions `
                 -SolutionIndex $selectedSolutionIndex `
@@ -380,8 +388,8 @@ function Select-OrderedSolution {
             continue
         }
 
-        switch ($menuItems[$selection]) {
-            'Add a solution' {
+        switch ($selectedAction.Kind) {
+            'Add' {
                 $available = @($AvailableSolutions | Where-Object {
                     $uniqueName = Get-SetupSolutionIdentity -Solution $_
                     -not ($selectedSolutions | Where-Object { (Get-SetupSolutionIdentity -Solution $_) -ieq $uniqueName })
@@ -401,7 +409,7 @@ function Select-OrderedSolution {
                     $selectedSolutions += $available[$solIndex]
                 }
             }
-            'Clear list' {
+            'Clear' {
                 $selectedSolutions = @()
                 Write-Host 'Solution list cleared.' -ForegroundColor Yellow
             }
@@ -481,6 +489,9 @@ function Invoke-SetupSolutionActions {
                 $index++
             }
             'Remove solution' {
+                if (-not (Read-YesNo -Prompt "Remove solution '$solutionLabel'?" -DefaultNo)) {
+                    continue
+                }
                 $remaining = @(
                     for ($solutionIndex = 0; $solutionIndex -lt $Solutions.Count; $solutionIndex++) {
                         if ($solutionIndex -ne $index) {
@@ -649,14 +660,42 @@ function Invoke-SetupSolutionAdvancedSettings {
         }
         $checkValue = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck'
 
-        # Current values belong on the menu items so each choice is self-describing.
-        $advancedMenuItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry) + @('Done')
+        $advancedSettingLabels = @(
+            'Deploy unmanaged package'
+            'Service account config key'
+            'Code app paths'
+            'Code app publish method'
+            'Code site paths'
+            'Solution check override'
+        )
+        $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry)
+        $advancedMenuItems = @($advancedSettingItems) + @('Done')
+        $advancedMenuRows = @(
+            for ($rowIndex = 0; $rowIndex -lt $advancedSettingItems.Count; $rowIndex++) {
+                [pscustomobject]@{
+                    Cells = @(
+                        $advancedSettingLabels[$rowIndex]
+                        $advancedSettingItems[$rowIndex].Substring($advancedSettingLabels[$rowIndex].Length + 1).Trim()
+                    )
+                }
+            }
+        )
         $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'CodeSites', 'Check', 'Done')
         $selection = Select-FromMenu `
             -Title "Advanced settings for '$solutionLabel'" `
             -Items $advancedMenuItems `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Solution settings'
+                    StartIndex = 0
+                    ItemCount = $advancedSettingItems.Count
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Setting', 'Value')
+                    Rows = $advancedMenuRows
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = $advancedSettingItems.Count; ItemCount = 1; IsAction = $true }
+            ) `
             -PromptGuidanceLines @(
                 'Each value is written to alm-config.psd1 when setup applies the repository change.'
                 'Mappings and unrelated solution properties are preserved; maxParallel stays global.'
@@ -1526,8 +1565,8 @@ function Invoke-SetupSolutionCheckerSettingsEditor {
     .SYNOPSIS
         Edits global or per-solution Solution Checker settings.
     .DESCRIPTION
-        Every menu row shows the effective value and marks inherited keys, so the
-        editor needs no separate settings table. Global scope includes maxParallel;
+        Every form field shows the effective value and marks inherited keys. Global
+        scope includes maxParallel;
         solution scope omits it because BUILD reads it only from the global block.
         Selecting a setting writes it to the returned map, and the reset action clears
         the map so shipped defaults or global inheritance apply again. The input map
@@ -1585,6 +1624,18 @@ function Invoke-SetupSolutionCheckerSettingsEditor {
             $menuItems += "Max parallel: $(Format-SolutionCheckerSettingValue -Name maxParallel -Value $effective.maxParallel)$(if (-not $settings.Contains('maxParallel')) { $inheritedSuffix })"
             $menuActions += 'MaxParallel'
         }
+        $fieldCount = $menuItems.Count
+        $formRows = @(
+            for ($rowIndex = 0; $rowIndex -lt $fieldCount; $rowIndex++) {
+                $separator = $menuItems[$rowIndex].IndexOf(':')
+                [pscustomobject]@{
+                    Cells = @(
+                        $menuItems[$rowIndex].Substring(0, $separator)
+                        $menuItems[$rowIndex].Substring($separator + 1).Trim()
+                    )
+                }
+            }
+        )
         $menuItems += $resetLabel
         $menuItems += 'Done'
         $menuActions += @('Reset', 'Done')
@@ -1598,8 +1649,18 @@ function Invoke-SetupSolutionCheckerSettingsEditor {
         $selection = Select-FromMenu `
             -Title $title `
             -Items $menuItems `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Solution Checker settings'
+                    StartIndex = 0
+                    ItemCount = $fieldCount
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Setting', 'Value')
+                    Rows = $formRows
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldCount; ItemCount = 2; IsAction = $true }
+            ) `
             -PromptGuidanceLines $guidanceLines `
             -PromptGuidanceDocRelativePath $HelpDocRelativePath `
             -PromptGuidanceRef $HelpRef

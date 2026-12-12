@@ -170,6 +170,13 @@ Describe 'Classic Power Pages site setup prompts' {
         $script:block.rows[1] | Should -Be @('Broken', 'x', 'Standard (1)', 'PAC default', 'Error')
     }
 
+    It 'includes site details and validation status in its selectable menu row' {
+        Get-SetupClassicPowerPagesSiteMenuLabel `
+            -Site @{ name = 'Portal'; path = 'pages/portal'; modelVersion = 2; deploymentProfiles = @{ Test = 'test' } } `
+            -Issue @([pscustomobject]@{ Site = 'Portal' }) |
+            Should -Be 'Portal | Folder: pages/portal | Data model: Enhanced (2) | Profiles: Test=test | Status: Error'
+    }
+
     It 'maps deployment profiles per environment and lets a dash remove one' {
         Mock Read-TextWithDefault {
             switch -Wildcard ($Prompt) {
@@ -295,9 +302,12 @@ Describe 'Classic Power Pages site setup prompts' {
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
         $site = @{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString() }
         Mock Show-SetupClassicPowerPagesSiteTable {}
-        # Edit Portal, change its data model, finish editing, remove it, confirm, then Done.
-        foreach ($answer in 1, 3, 1, 5, 2, 0, 1) { $script:menuAnswers.Enqueue($answer) }
-        Mock Select-FromMenu { $script:menuAnswers.Dequeue() }
+        # Select Portal, choose Edit, change its data model, finish editing, then choose Remove and Done.
+        foreach ($answer in 1, 0, 3, 1, 6, 1, 1, 1) { $script:menuAnswers.Enqueue($answer) }
+        Mock Select-FromMenu {
+            if ($script:menuAnswers.Count -eq 0) { throw "No selection was queued for '$Title'." }
+            $script:menuAnswers.Dequeue()
+        }
         Mock Read-YesNo { $true }
 
         $result = Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main'
@@ -311,15 +321,27 @@ Describe 'Classic Power Pages site setup prompts' {
         $root = Join-Path $TestDrive 'repo-done'
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
         $site = @(Get-SetupClassicPowerPagesSiteConfiguration -Config @{ classicPowerPagesSites = @(@{ name = 'Portal'; path = 'pages/portal'; websiteId = [guid]::NewGuid().ToString() }) })[0]
-        Mock Show-SetupClassicPowerPagesSiteTable {}
-        # With one site the menu is Add, Edit, Remove, Done.
-        Mock Select-FromMenu { 3 }
+        $script:classicTableCalls = 0
+        $script:classicMainMenuItems = @()
+        $script:classicMenuAnswers = [System.Collections.Generic.Queue[object]]::new()
+        $script:classicMenuAnswers.Enqueue(2)
+        $script:classicMenuAnswers.Enqueue($null)
+        Mock Show-SetupClassicPowerPagesSiteTable { $script:classicTableCalls++ }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Configure classic Power Pages sites') {
+                $script:classicMainMenuItems = @($Items)
+            }
+            $script:classicMenuAnswers.Dequeue()
+        }
 
         $result = Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main'
         $result.Changed | Should -BeFalse
         @($result.Site).Count | Should -Be 1
+        $script:classicMainMenuItems[1] | Should -Match 'Portal'
+        $script:classicMainMenuItems[1] | Should -Match 'Folder: pages/portal'
+        $script:classicMainMenuItems[1] | Should -Match 'Data model: Standard \(1\)'
+        $script:classicTableCalls | Should -Be 0
 
-        Mock Select-FromMenu { $null }
         Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main' | Should -BeNullOrEmpty
     }
 
@@ -328,7 +350,7 @@ Describe 'Classic Power Pages site setup prompts' {
         New-Item -ItemType Directory -Path (Join-Path $root 'pages/portal') -Force | Out-Null
         $site = [ordered]@{ websiteId = [guid]::NewGuid().ToString(); path = 'pages/portal'; name = 'Portal'; deploymentProfiles = [ordered]@{ Test = 'x'; Prod = 'y' } }
         Mock Show-SetupClassicPowerPagesSiteTable {}
-        Mock Select-FromMenu { 3 }
+        Mock Select-FromMenu { 2 }
 
         (Invoke-SetupClassicPowerPagesSiteEditor -RepositoryRoot $root -Site @($site) -HelpDocRelativePath 'docs/x.md' -HelpRef 'main').Changed | Should -BeFalse
     }

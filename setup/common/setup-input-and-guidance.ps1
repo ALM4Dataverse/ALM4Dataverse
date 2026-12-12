@@ -122,6 +122,210 @@ function Add-SetupItemHelpGuidance {
     return $lines
 }
 
+function Resolve-SetupMenuSection {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string[]]$Items,
+        [Parameter()][AllowEmptyCollection()][object[]]$MenuSections = @()
+    )
+
+    if ($MenuSections.Count -eq 0) { return @() }
+
+    $resolvedSections = [System.Collections.Generic.List[object]]::new()
+    $nextStartIndex = 0
+    foreach ($section in $MenuSections) {
+        $title = [string](Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'Title')
+        $startText = [string](Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'StartIndex')
+        $countText = [string](Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'ItemCount')
+        $startIndex = 0
+        $itemCount = 0
+        if ([string]::IsNullOrWhiteSpace($title) -or
+            -not [int]::TryParse($startText, [ref]$startIndex) -or
+            -not [int]::TryParse($countText, [ref]$itemCount) -or
+            $itemCount -lt 1 -or
+            $startIndex -ne $nextStartIndex -or
+            ($startIndex + $itemCount) -gt $Items.Count) {
+            throw 'Menu sections must have a title and describe contiguous, non-empty ranges that cover Items in order.'
+        }
+
+        $columns = @()
+        $rows = @()
+        $columnsValue = Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'Columns'
+        $layout = [string](Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'Layout')
+        if ([string]::IsNullOrWhiteSpace($layout)) {
+            $layout = if ($null -ne $columnsValue) { 'Table' } else { 'List' }
+        }
+        if ($layout -notin @('List', 'Table', 'Form', 'Tree')) {
+            throw "Menu section '$title' has an unsupported layout '$layout'."
+        }
+        if (($layout -in @('List', 'Tree') -and $null -ne $columnsValue) -or
+            ($layout -in @('Table', 'Form') -and $null -eq $columnsValue)) {
+            throw "Menu section '$title' must define Columns only for a table or form layout."
+        }
+        if ($layout -in @('Table', 'Form')) {
+            $columns = @($columnsValue | ForEach-Object { [string]$_ })
+            if ($columns.Count -eq 0 -or $columns.Where({ [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+                throw "Menu table section '$title' must have non-empty column names."
+            }
+            if ($layout -eq 'Form' -and $columns.Count -ne 2) {
+                throw "Menu form section '$title' must have exactly two columns."
+            }
+
+            $rowsValue = Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'Rows'
+            $rowList = [System.Collections.Generic.List[object]]::new()
+            foreach ($row in @($rowsValue)) {
+                $cellsValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Cells'
+                $cells = @($cellsValue | ForEach-Object { if ($null -eq $_) { '' } else { [string]$_ } })
+                if ($cells.Count -ne $columns.Count) {
+                    throw "Every row in menu table section '$title' must have one cell for each column."
+                }
+                $rowActions = [System.Collections.Generic.List[object]]::new()
+                $rowActionsValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Actions'
+                foreach ($rowAction in @($rowActionsValue | Where-Object { $null -ne $_ })) {
+                    $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Name')
+                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown')) {
+                        throw "Menu table section '$title' contains an unsupported row action '$actionName'."
+                    }
+                    $rowActions.Add([pscustomobject]@{
+                            Name     = $actionName
+                            Disabled = [bool](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Disabled')
+                        })
+                }
+                $rowList.Add([pscustomobject]@{ Cells = $cells; Actions = @($rowActions.ToArray()) })
+            }
+            $rows = @($rowList.ToArray())
+            if ($rows.Count -ne $itemCount) {
+                throw "Menu table section '$title' must have one row for each choice."
+            }
+        }
+        elseif ($layout -eq 'Tree') {
+            $rowsValue = Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'Rows'
+            $rowList = [System.Collections.Generic.List[object]]::new()
+            $previousDepth = 0
+            foreach ($row in @($rowsValue)) {
+                if ($null -eq $row) {
+                    throw "Menu tree section '$title' cannot contain a null row."
+                }
+
+                $depthText = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Depth')
+                $depth = 0
+                if (-not [int]::TryParse($depthText, [ref]$depth) -or
+                    $depth -lt 1 -or
+                    ($rowList.Count -eq 0 -and $depth -ne 1) -or
+                    ($rowList.Count -gt 0 -and $depth -gt ($previousDepth + 1))) {
+                    throw "Menu tree section '$title' must have valid, contiguous hierarchy depths starting at 1."
+                }
+
+                $rowActions = [System.Collections.Generic.List[object]]::new()
+                $rowActionsValue = Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Actions'
+                foreach ($rowAction in @($rowActionsValue | Where-Object { $null -ne $_ })) {
+                    $actionName = [string](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Name')
+                    if ($actionName -notin @('Remove', 'MoveUp', 'MoveDown')) {
+                        throw "Menu tree section '$title' contains an unsupported row action '$actionName'."
+                    }
+                    $rowActions.Add([pscustomobject]@{
+                            Name     = $actionName
+                            Disabled = [bool](Get-OptionalObjectPropertyValue -InputObject $rowAction -PropertyName 'Disabled')
+                        })
+                }
+
+                $rowList.Add([pscustomobject]@{
+                        Depth        = $depth
+                        Icon         = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Icon')
+                        Marker       = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'Marker')
+                        ConsoleLabel = [string](Get-OptionalObjectPropertyValue -InputObject $row -PropertyName 'ConsoleLabel')
+                        Actions      = @($rowActions.ToArray())
+                    })
+                $previousDepth = $depth
+            }
+            $rows = @($rowList.ToArray())
+            if ($rows.Count -ne $itemCount) {
+                throw "Menu tree section '$title' must have one row for each choice."
+            }
+        }
+
+        $resolvedSections.Add([pscustomobject]@{
+            Title      = $title
+            StartIndex = $startIndex
+            ItemCount  = $itemCount
+            IsAction   = [bool](Get-OptionalObjectPropertyValue -InputObject $section -PropertyName 'IsAction')
+            Layout     = $layout
+            Columns    = $columns
+            Rows       = $rows
+        })
+        $nextStartIndex += $itemCount
+    }
+
+    if ($nextStartIndex -ne $Items.Count) {
+        throw 'Menu sections must cover every item in Items exactly once.'
+    }
+
+    return @($resolvedSections.ToArray())
+}
+
+function Get-SetupMenuActionRole {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Label)
+
+    switch -Regex ($Label.Trim()) {
+        '^(?:<\s*)?Back(?:\b|$)' { return 'navigation' }
+        '^(?:Cancel|Exit)(?:\b|$)' { return 'navigation' }
+        '^(?:Add|New|Create|Done|Finish|Next|Continue|Apply|Save|Yes)(?:\b|$)' { return 'primary' }
+        '^(?:Remove|Delete)(?:\b|$)' { return 'destructive' }
+        '^No(?:\b|$)' { return 'secondary' }
+        default { return 'secondary' }
+    }
+}
+
+function Get-SetupMenuRowAction {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter()][AllowNull()][object]$Selection)
+
+    if ($null -eq $Selection -or
+        [string](Get-OptionalObjectPropertyValue -InputObject $Selection -PropertyName 'Kind') -cne 'RowAction') {
+        return $null
+    }
+
+    $index = -1
+    $indexValue = Get-OptionalObjectPropertyValue -InputObject $Selection -PropertyName 'Index'
+    $action = [string](Get-OptionalObjectPropertyValue -InputObject $Selection -PropertyName 'Action')
+    if ($null -eq $indexValue -or -not [int]::TryParse([string]$indexValue, [ref]$index) -or $index -lt 0 -or
+        $action -notin @('Remove', 'MoveUp', 'MoveDown')) {
+        throw 'A table row action result must include a valid index and supported action.'
+    }
+
+    return [pscustomobject]@{ Index = $index; Action = $action }
+}
+
+function Resolve-SetupMultiSelectionChoice {
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Items,
+        [Parameter()][AllowEmptyCollection()][string[]]$SelectedItems = @()
+    )
+
+    $uniqueItems = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($item in $Items) {
+        if (-not $uniqueItems.Add($item)) {
+            throw 'Multi-selection menu item labels must be unique.'
+        }
+    }
+    foreach ($selectedItem in $SelectedItems) {
+        if (-not $uniqueItems.Contains($selectedItem)) {
+            throw "Selected item '$selectedItem' is not present in the multi-selection menu."
+        }
+    }
+
+    return [pscustomobject]@{
+        Items         = @($Items)
+        SelectedItems = @($SelectedItems)
+    }
+}
+
 function Select-FromMenu {
     <#
     .SYNOPSIS
@@ -131,8 +335,9 @@ function Select-FromMenu {
         Arrow keys move, Enter selects, and search is enabled automatically for long lists.
         Returns a zero-based index into Items, or null for no items or an
         unrecognized prompt result. A single item is still presented as a menu.
-        Explicit Back choices throw the wizard navigation marker rather than
-        returning an index. Escape returns to the previous setup menu or step, or
+        Returns a zero-based index into Items, or a row-action result when a table
+        action is invoked. Explicit Back choices throw the wizard navigation marker
+        rather than returning an index. Escape returns to the previous setup menu or step, or
         cancels when there is no parent. Literal labels are escaped for display;
         duplicate labels resolve to
         their first match. A single guidance panel is always visible; nested menus
@@ -150,11 +355,22 @@ function Select-FromMenu {
         panel is present, concise default menu guidance is still shown.
     .PARAMETER ActionItems
         Places matching choices in a separate action group after a grey separator.
-        The choices remain selectable and results still map to their original Items
-        indexes. Like other top-level choices they render in bright white.
+        Actions use a shared semantic role for styling; results still map to their
+        original Items indexes. Browser setup renders them as buttons.
     .PARAMETER DimItems
         Displays matching choices in grey. Callers remain responsible for preventing
         unavailable choices from running.
+    .PARAMETER MenuSections
+        Optional ordered sections that describe contiguous ranges of Items. Each
+        section has Title, StartIndex, ItemCount and optional IsAction properties.
+        Sections must cover every item exactly once; their order is the display order.
+        Action sections render as controls in the browser and as a separate Spectre
+        selection group in the console. This can place actions before and after records.
+        Set Layout to Tree and provide Rows with Depth and optional Icon, Marker,
+        ConsoleLabel and Actions properties to render nested choices. ConsoleLabel can
+        shorten long console rows while browser labels keep their full detail. Tree and
+        table rows may define Remove, MoveUp or MoveDown actions; the browser renders
+        these beside the primary row edit action. Set Layout to Form for read-only fields.
     .PARAMETER ItemStyles
         Optional map from original item text to a Spectre style applied after escaping.
         Use it to distinguish nested menu levels. Top-level choices render in bright
@@ -172,7 +388,7 @@ function Select-FromMenu {
     #>
 
     [CmdletBinding()]
-    [OutputType([int])]
+    [OutputType([object])]
     param(
         [Parameter(Mandatory)][string]$Title,
         [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Items,
@@ -186,11 +402,16 @@ function Select-FromMenu {
         [Parameter()][string]$ActionSectionTitle = '---',
         [Parameter()][switch]$ActionSectionFirst,
         [Parameter()][string[]]$DimItems = @(),
+        [Parameter()][AllowEmptyCollection()][object[]]$MenuSections = @(),
         [Parameter()][System.Collections.IDictionary]$ItemStyles,
         [Parameter()][System.Collections.IDictionary]$ItemHelp
     )
 
     if ($Items.Count -eq 0) { return $null }
+    $resolvedMenuSections = @(Resolve-SetupMenuSection -Items $Items -MenuSections $MenuSections)
+    if ($resolvedMenuSections.Count -gt 0 -and ($ActionItems.Count -gt 0 -or $ActionSectionFirst)) {
+        throw 'MenuSections cannot be combined with ActionItems or ActionSectionFirst.'
+    }
 
     Initialize-SpectreConsole
 
@@ -229,15 +450,39 @@ function Select-FromMenu {
     $prompt.HighlightStyle = [Spectre.Console.Style]::Parse('bold white on blue')
     $prompt.MoreChoicesText = ''
     $prompt.WrapAround = ($effectiveItems.Count -gt 1)
-    $hasActionSection = @($effectiveItems | Where-Object { $ActionItems -contains $_ }).Count -gt 0
-    $hasSetupSection = $hasActionSection -and @($effectiveItems | Where-Object { $ActionItems -notcontains $_ }).Count -gt 0
-    $sectionCount = if ($hasActionSection) {
+    $sectionActionByIndex = [bool[]]::new($effectiveItems.Count)
+    if ($resolvedMenuSections.Count -gt 0) {
+        foreach ($section in $resolvedMenuSections) {
+            if ($section.IsAction) {
+                for ($sectionIndex = $section.StartIndex; $sectionIndex -lt ($section.StartIndex + $section.ItemCount); $sectionIndex++) {
+                    $sectionActionByIndex[$sectionIndex] = $true
+                }
+            }
+        }
+    }
+    $hasActionSection = if ($resolvedMenuSections.Count -gt 0) {
+        @($resolvedMenuSections | Where-Object IsAction).Count -gt 0
+    }
+    else {
+        @($effectiveItems | Where-Object { $ActionItems -contains $_ }).Count -gt 0
+    }
+    $hasSetupSection = if ($resolvedMenuSections.Count -gt 0) {
+        @($resolvedMenuSections | Where-Object { -not $_.IsAction }).Count -gt 0
+    }
+    else {
+        $hasActionSection -and @($effectiveItems | Where-Object { $ActionItems -notcontains $_ }).Count -gt 0
+    }
+    $sectionCount = if ($resolvedMenuSections.Count -gt 0) {
+        $resolvedMenuSections.Count
+    }
+    elseif ($hasActionSection) {
         1 + [int]$hasSetupSection
     }
     else {
         0
     }
-    $displayItemCount = $effectiveItems.Count + $sectionCount
+    $tableSectionCount = @($resolvedMenuSections | Where-Object { @($_.Columns).Count -gt 0 }).Count
+    $displayItemCount = $effectiveItems.Count + $sectionCount + $tableSectionCount
 
     $availableMenuRows = 10
     try {
@@ -263,8 +508,106 @@ function Select-FromMenu {
     $effectiveDisplayItems = @()
     $setupDisplayItems = @()
     $actionDisplayItems = @()
-    foreach ($item in $effectiveItems) {
-        $displayItem = [string](ConvertTo-SpectreMarkupLiteral -Text $item)
+    $tableRowsByIndex = @{}
+    $treeRowsByIndex = @{}
+    $formattedTableHeadersBySection = @{}
+    foreach ($sectionIndex in 0..($resolvedMenuSections.Count - 1)) {
+        if ($resolvedMenuSections.Count -eq 0) { break }
+        $section = $resolvedMenuSections[$sectionIndex]
+        if ($section.Layout -eq 'Tree') {
+            for ($treeRowIndex = 0; $treeRowIndex -lt $section.ItemCount; $treeRowIndex++) {
+                $treeRowsByIndex[$section.StartIndex + $treeRowIndex] = $section.Rows[$treeRowIndex]
+            }
+            continue
+        }
+        if (@($section.Columns).Count -eq 0) { continue }
+
+        $displayColumns = @($section.Columns)
+        if ($section.Layout -eq 'Form') {
+            $displayColumns += 'Edit'
+        }
+        $widths = [int[]]::new($displayColumns.Count)
+        for ($columnIndex = 0; $columnIndex -lt $displayColumns.Count; $columnIndex++) {
+            $widths[$columnIndex] = [Math]::Min(([string]$displayColumns[$columnIndex]).Length, 32)
+            foreach ($row in $section.Rows) {
+                if ($columnIndex -lt $section.Columns.Count) {
+                    $widths[$columnIndex] = [Math]::Max(
+                        $widths[$columnIndex],
+                        [Math]::Min(([string]$row.Cells[$columnIndex]).Length, 32)
+                    )
+                }
+            }
+            $widths[$columnIndex] = [Math]::Max($widths[$columnIndex], 8)
+        }
+
+        $availableWidth = 116
+        try {
+            $availableWidth = [Math]::Max([Console]::WindowWidth - 8, 48)
+        }
+        catch {
+            $availableWidth = 108
+        }
+        $separatorWidth = 3 * [Math]::Max($displayColumns.Count - 1, 0)
+        while (($widths | Measure-Object -Sum).Sum + $separatorWidth -gt $availableWidth) {
+            $largestColumn = -1
+            for ($columnIndex = 0; $columnIndex -lt $widths.Count; $columnIndex++) {
+                if ($widths[$columnIndex] -gt 8 -and
+                    ($largestColumn -lt 0 -or $widths[$columnIndex] -gt $widths[$largestColumn])) {
+                    $largestColumn = $columnIndex
+                }
+            }
+            if ($largestColumn -lt 0) { break }
+            $widths[$largestColumn]--
+        }
+
+        $formatCells = {
+            param([string[]]$Cells)
+            $formattedCells = [System.Collections.Generic.List[string]]::new()
+            for ($columnIndex = 0; $columnIndex -lt $widths.Count; $columnIndex++) {
+                $cell = ([string]$Cells[$columnIndex] -replace '\s+', ' ').Trim()
+                if ($cell.Length -gt $widths[$columnIndex]) {
+                    $cell = if ($widths[$columnIndex] -gt 3) {
+                        $cell.Substring(0, $widths[$columnIndex] - 3) + '...'
+                    }
+                    else {
+                        $cell.Substring(0, $widths[$columnIndex])
+                    }
+                }
+                $formattedCells.Add($cell.PadRight($widths[$columnIndex]))
+            }
+            return $formattedCells -join ' | '
+        }.GetNewClosure()
+        $formattedTableHeadersBySection[$sectionIndex] = & $formatCells $displayColumns
+        for ($tableRowIndex = 0; $tableRowIndex -lt $section.ItemCount; $tableRowIndex++) {
+            $displayCells = @($section.Rows[$tableRowIndex].Cells)
+            if ($section.Layout -eq 'Form') {
+                $displayCells += 'Edit'
+            }
+            $tableRowsByIndex[$section.StartIndex + $tableRowIndex] = & $formatCells $displayCells
+        }
+    }
+
+    for ($effectiveIndex = 0; $effectiveIndex -lt $effectiveItems.Count; $effectiveIndex++) {
+        $item = $effectiveItems[$effectiveIndex]
+        $isActionItem = if ($resolvedMenuSections.Count -gt 0) {
+            $sectionActionByIndex[$effectiveIndex]
+        }
+        else {
+            $ActionItems -contains $item
+        }
+        $displayText = if ($treeRowsByIndex.ContainsKey($effectiveIndex)) {
+            $treeRow = $treeRowsByIndex[$effectiveIndex]
+            $marker = if ([string]::IsNullOrWhiteSpace([string]$treeRow.Marker)) { '-' } else { [string]$treeRow.Marker }
+            $treeLabel = if ([string]::IsNullOrWhiteSpace([string]$treeRow.ConsoleLabel)) { $item } else { [string]$treeRow.ConsoleLabel }
+            ('  ' * [int]$treeRow.Depth) + "$marker $treeLabel"
+        }
+        elseif ($tableRowsByIndex.ContainsKey($effectiveIndex)) {
+            [string]$tableRowsByIndex[$effectiveIndex]
+        }
+        else {
+            [string]$item
+        }
+        $displayItem = [string](ConvertTo-SpectreMarkupLiteral -Text $displayText)
         if ($searchEnabled) {
             # Spectre's search highlight rebuilds choice markup without restoring
             # escaped brackets, turning them into style tags that abort the prompt.
@@ -280,10 +623,20 @@ function Select-FromMenu {
                 $displayItem = "[$itemStyle]$displayItem[/]"
             }
         }
-        elseif ($null -eq $ItemStyles -or ($hasActionSection -and $ActionItems -contains $item)) {
+        elseif ($hasActionSection -and $isActionItem) {
+            $actionRole = Get-SetupMenuActionRole -Label $item
+            $actionStyle = switch ($actionRole) {
+                'primary' { 'bold springgreen2' }
+                'destructive' { 'bold red' }
+                'navigation' { 'grey' }
+                default { 'white' }
+            }
+            $displayItem = "[$actionStyle]$displayItem[/]"
+        }
+        elseif ($null -eq $ItemStyles) {
             $displayItem = "[white]$displayItem[/]"
         }
-        if ($hasActionSection -and $ActionItems -contains $item) {
+        if ($hasActionSection -and $isActionItem) {
             $actionDisplayItems += $displayItem
         }
         else {
@@ -292,7 +645,26 @@ function Select-FromMenu {
         $effectiveDisplayItems += $displayItem
     }
 
-    if ($hasActionSection -and $effectiveItems.Count -gt 1) {
+    if ($resolvedMenuSections.Count -gt 1) {
+        foreach ($section in $resolvedMenuSections) {
+            $sectionTitle = "[bold]$(ConvertTo-SpectreMarkupLiteral -Text $section.Title)[/]"
+            if ($formattedTableHeadersBySection.ContainsKey([array]::IndexOf($resolvedMenuSections, $section))) {
+                $sectionIndex = [array]::IndexOf($resolvedMenuSections, $section)
+                $header = ConvertTo-SpectreMarkupLiteral -Text $formattedTableHeadersBySection[$sectionIndex]
+                $sectionTitle += [Environment]::NewLine + "[grey]$header[/]"
+            }
+            $sectionGroup = $prompt.AddChoice($sectionTitle)
+            for ($sectionIndex = $section.StartIndex; $sectionIndex -lt ($section.StartIndex + $section.ItemCount); $sectionIndex++) {
+                [void]$sectionGroup.AddChild($effectiveDisplayItems[$sectionIndex])
+            }
+        }
+    }
+    elseif ($resolvedMenuSections.Count -eq 1) {
+        foreach ($displayItem in $effectiveDisplayItems) {
+            [void]$prompt.AddChoice($displayItem)
+        }
+    }
+    elseif ($hasActionSection -and $effectiveItems.Count -gt 1) {
         $actionGroupTitle = "[grey]$(ConvertTo-SpectreMarkupLiteral -Text $ActionSectionTitle)[/]"
         $setupGroupTitle = '[bold]Setup steps[/]'
         if ($ActionSectionFirst) {
@@ -457,6 +829,78 @@ function Read-MultilineText {
             continue
         }
         return $value
+    }
+}
+
+function Select-MultipleFromMenu {
+    <#
+    .SYNOPSIS
+        Selects multiple choices with Spectre.Console or the browser checkbox prompt.
+    .DESCRIPTION
+        Returns an object with the selected item labels and a cancellation flag.
+        Enter accepts the current selection; Escape navigates back or cancels according
+        to the active setup context. Item labels must be unique.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Items,
+        [Parameter()][AllowEmptyCollection()][string[]]$SelectedItems = @(),
+        [Parameter()][string[]]$PromptGuidanceLines,
+        [Parameter()][string]$PromptGuidanceDocRelativePath,
+        [Parameter()][string]$PromptGuidanceRef,
+        [Parameter()][switch]$PreserveExistingContent
+    )
+
+    $choices = Resolve-SetupMultiSelectionChoice -Items $Items -SelectedItems $SelectedItems
+
+    if ($choices.Items.Count -eq 0) {
+        return [pscustomobject]@{ Items = @(); Cancelled = $false }
+    }
+
+    Initialize-SpectreConsole
+    Write-SetupPromptFrame `
+        -PromptText $Title `
+        -PromptKind 'MultiSelect' `
+        -PromptGuidanceLines $PromptGuidanceLines `
+        -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+        -PromptGuidanceRef $PromptGuidanceRef `
+        -PreserveExistingContent:$PreserveExistingContent
+
+    try {
+        $prompt = [Spectre.Console.MultiSelectionPrompt[string]]::new()
+        $prompt.HighlightStyle = [Spectre.Console.Style]::Parse('bold white on blue')
+        $prompt.InstructionsText = '[grey](Press <space> to toggle a choice and <enter> to accept)[/]'
+        $prompt.MoreChoicesText = ''
+        $prompt.Required = $false
+        $prompt.PageSize = [Math]::Min([Math]::Max($choices.Items.Count, 1), 10)
+        Show-SetupStatusBarAtBottom -PromptKind 'MultiSelect'
+        $selectedItemSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+        foreach ($selectedItem in $choices.SelectedItems) {
+            [void]$selectedItemSet.Add($selectedItem)
+        }
+        foreach ($item in $choices.Items) {
+            $choice = $prompt.AddChoice($item)
+            if ($selectedItemSet.Contains($item)) {
+                [void]$choice.Select()
+            }
+        }
+
+        $selection = Show-SetupPromptWithInterruptHandling `
+            -Prompt $prompt `
+            -ReturnNullAtNavigationMenuOnEscape
+        if ($null -eq $selection) {
+            return [pscustomobject]@{ Items = @($choices.SelectedItems); Cancelled = $true }
+        }
+
+        return [pscustomobject]@{
+            Items     = @($selection | ForEach-Object { [string]$_ })
+            Cancelled = $false
+        }
+    }
+    finally {
+        Clear-SetupStatusBarAtBottom
     }
 }
 

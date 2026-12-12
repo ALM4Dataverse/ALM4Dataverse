@@ -17,23 +17,26 @@ For the task guide and the complete property rules, see
 `data` setting cannot express, see
 [Advanced data import and export with hooks](../config/example-hooks/data-import-export.md).
 
-## Review The Current Jobs
+## Review And Manage The Current Jobs
 
-The current jobs, tables, JSON folders, removal behavior and dependencies are shown above
-the editor menu. Review this table before adding another entry; it is the same plan EXPORT,
-BUILD and DEPLOY use.
+Configured jobs appear as selectable rows in a table in the menu. Its columns show the
+job, Dataverse table, JSON folder, removal behavior and dependencies, so you can review
+the same plan EXPORT, BUILD and DEPLOY use.
 
-![Current configuration data jobs above the editor menu](./screenshots/data-configuration.png)
+![Configuration data table between the add and more-options menu sections](./screenshots/data-configuration.png)
 
-Choose **Add a data entry**, **Edit a data entry**, **Remove a data entry**, or
-**Move a data entry** to change the plan. The list is updated after every action. Moving
-asks whether the entry goes above or below another entry, or to the top or bottom.
+Choose **Add a data entry** above the table to add a job. Select a table row to open its
+actions, or use the row's **Remove**, **Move up** and **Move down** controls for direct
+changes. The row actions include editing, removal, moving to a chosen position, viewing
+PowerShell data and advanced text editing. Advanced scheduling settings and **Done** are
+below the table.
 
 ## Configure Data Scheduling
 
 Select **Advanced settings** to edit `dataJobs.maxParallel`, the limit shared by every
-configuration data job. The menu shows whether the limit is the shipped default or an
-explicit override, and the data step summary and preview report the same value.
+configuration data job. A read-only field shows whether the limit is the shipped default
+or an explicit override, with an Edit action beside it. The data step summary and preview
+report the same value.
 
 ![Data scheduling settings](./screenshots/data-advanced-settings.png)
 
@@ -62,12 +65,13 @@ table list is unavailable and the step asks for a typed logical name instead.
 
 ## Configure One Entry
 
-Adding or editing an entry opens a field menu. Each item shows the current value,
-including the table, query style, dependency name, folder, columns, natural key, removal
-behavior and dependencies. Choose a field to change it and return to the menu to review
-the result.
+Adding or editing an entry opens a form of read-only fields. Each field shows its current
+value—including the table, query style, dependency name, folder, columns, natural key,
+removal behavior and dependencies—with an Edit action beside it. Choose Edit for one
+value, then return to review the updated form. Advanced editing and Done remain separate
+actions below the fields.
 
-![Data entry field menu with current values](./screenshots/data-entry-menu.png)
+![Data entry form with current values and direct edit actions](./screenshots/data-entry-menu.png)
 
 Each entry lets you set:
 
@@ -118,9 +122,10 @@ remaining documented entry properties:
 - `exportParameters`, `deployParameters` and `deleteParameters` overrides.
 
 Export rows are hidden when the entry uses FetchXML because FetchXML owns its query.
-Every row shows the current value; enter `--remove--` to remove an override. Scriptblocks and nested
-maps are entered as PowerShell data text, parsed without execution, and validated by the
-same entry checks used before apply.
+Each read-only field shows its current value with a direct Edit action. Enter
+`--remove--` in a field editor to remove an override. Scriptblocks and nested maps are
+entered as PowerShell data text, parsed without execution, and validated by the same
+entry checks used before apply.
 
 ## Advanced Editing
 

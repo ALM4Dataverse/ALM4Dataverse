@@ -329,6 +329,11 @@ function Invoke-GitHubBranchAwareSetup {
                             PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                         }
                     })
+                    $runtimeValueRequirements = @(
+                        Get-OptionalObjectPropertyValue `
+                            -InputObject $wizardState.SolutionResult `
+                            -PropertyName 'RuntimeValueRequirements'
+                    )
 
                     Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                     $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
@@ -338,6 +343,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -DocRelativePath 'docs/setup/automated-setup.md' `
                             -Ref $ALM4DataverseRef `
                             -InitialEditTarget $initialEditTarget `
+                            -DataverseRuntimeValueRequirements $runtimeValueRequirements `
                             -IsNewRepository:$IsNewRepository `
                             -PullRequestsRequired $pullRequestsRequired `
                             -DefaultBranch $DefaultBranch `

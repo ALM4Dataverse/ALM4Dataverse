@@ -511,6 +511,7 @@ Describe 'Component mapping status and configuration persistence' {
 Describe 'Component mapping prompt flows' {
     BeforeEach {
         $script:componentMenuChoices = [System.Collections.Generic.Queue[object]]::new()
+        $script:componentMappingTableCalls = 0
         Mock Select-FromMenu {
             if ($script:componentMenuChoices.Count -eq 0) { throw "Unexpected component menu: $Title" }
             $choice = $script:componentMenuChoices.Dequeue()
@@ -730,7 +731,7 @@ Describe 'Component mapping editor actions' {
             return $matchingIndices[0]
         }
         Mock Write-Section {}
-        Mock Show-SetupComponentMappingTable {}
+        Mock Show-SetupComponentMappingTable { $script:componentMappingTableCalls++ }
         Mock Write-Host {}
         Mock Read-YesNo { $true }
     }
@@ -777,23 +778,29 @@ Describe 'Component mapping editor actions' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         $solution = @{ name='Contoso'; mappings=@(@{type='Folder';source='old';destination='WebResources/old'}); codeApps=@('code-apps/old') }
-        $script:componentMenuChoices.Enqueue('Edit a configured mapping')
-        $script:componentMenuChoices.Enqueue('Mapping: old -> WebResources/old (Contoso)')
+        $script:componentMenuChoices.Enqueue('Mapping: old -> WebResources/old |')
+        $script:componentMenuChoices.Enqueue('Edit component')
         $script:componentMenuChoices.Enqueue('Done')
         Mock Read-SetupComponentMapping { @{type='Folder';source='new';destination='WebResources/new'} }
         $edited = Invoke-SetupComponentMappingEditor -SolutionEntries @($solution) -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $edited.SolutionEntries[0].mappings[0].source | Should -Be 'new'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -eq 'Manage component mappings' -and
+            $Items -contains 'Mapping: old -> WebResources/old | Solution: Contoso | Status: Mapped' -and
+            $MenuSections.Count -gt 1
+        }
+        $script:componentMappingTableCalls | Should -Be 0
 
-        $script:componentMenuChoices.Enqueue('Remove a configured mapping')
-        $script:componentMenuChoices.Enqueue('Code App: code-apps/old (Contoso)')
+        $script:componentMenuChoices.Enqueue('Code App: code-apps/old |')
+        $script:componentMenuChoices.Enqueue('Remove component')
         $script:componentMenuChoices.Enqueue('Done')
         Mock Read-YesNo { $true }
         $removed = Invoke-SetupComponentMappingEditor -SolutionEntries @($solution) -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $removed.SolutionEntries[0].mappings.Count | Should -Be 1
         $removed.SolutionEntries[0].codeApps.Count | Should -Be 0
 
-        $script:componentMenuChoices.Enqueue('Remove a configured mapping')
-        $script:componentMenuChoices.Enqueue('Mapping: old -> WebResources/old (Contoso)')
+        $script:componentMenuChoices.Enqueue('Mapping: old -> WebResources/old |')
+        $script:componentMenuChoices.Enqueue('Remove component')
         $script:componentMenuChoices.Enqueue('Done')
         $removedMapping = Invoke-SetupComponentMappingEditor -SolutionEntries $removed.SolutionEntries -RepositoryRoot $root -HelpDocRelativePath 'docs/config/alm-config.md' -HelpRef stable
         $removedMapping.SolutionEntries[0].mappings.Count | Should -Be 0
@@ -803,8 +810,8 @@ Describe 'Component mapping editor actions' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null
         $solution = @{ name = 'Contoso'; mappings = @(); codeApps = @('code-apps/old'); codeAppPublishMethod = 'solution' }
-        $script:componentMenuChoices.Enqueue('Edit a configured mapping')
-        $script:componentMenuChoices.Enqueue('Code App: code-apps/old (Contoso)')
+        $script:componentMenuChoices.Enqueue('Code App: code-apps/old |')
+        $script:componentMenuChoices.Enqueue('Edit component')
         $script:componentMenuChoices.Enqueue('Use PAC code push after import')
         $script:componentMenuChoices.Enqueue('Done')
         Mock Read-SetupCodeAppPath { 'code-apps/old' }

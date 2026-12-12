@@ -20,6 +20,10 @@ value before saving. Existing settings can be edited, removed, or moved between
 the pre-deployment and post-deployment phases. Power Platform entries are
 available to add only when DEV metadata exposes them.
 
+Selecting a configured setting opens a read-only form showing its name and current
+value, with a direct Edit action. Remove, typed-value editing and moving the setting
+between deployment phases remain available below the field.
+
 Power Platform settings are applied through the Power Platform API. The deployment
 identity needs a tenant-scoped Power Platform RBAC role; see
 [Assign roles to service principals](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
@@ -78,6 +82,6 @@ secrets facility.
 
 ![Organization and Power Platform settings menu](./screenshots/configuration-settings-menu.png)
 
-![Existing setting actions](./screenshots/configuration-settings-item-menu.png)
+![Existing setting form and actions](./screenshots/configuration-settings-item-menu.png)
 
 ![Searchable organization and Power Platform setting catalog](./screenshots/configuration-settings-catalog.png)

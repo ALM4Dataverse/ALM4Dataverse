@@ -1054,11 +1054,10 @@ function Get-SetupDataDependencyLabel {
 function Show-SetupDataEntriesTable {
     <#
     .SYNOPSIS
-        Displays the configured data jobs above the editor menu.
+        Displays configured data jobs in a standalone summary table.
     .DESCRIPTION
-        Mirrors the branch configuration table: job name, table, folder, removal
-        behavior and dependencies. Beginning from the committed or edited list
-        makes the current configuration visible before each add, edit or remove.
+        Renders job name, table, folder, removal behavior and dependencies for callers
+        that need a separate summary. The interactive editor uses a selectable menu table.
     #>
     [CmdletBinding()]
     param([Parameter()][AllowEmptyCollection()][object[]]$Entries = @())
@@ -1650,8 +1649,9 @@ function Invoke-SetupDataAdvancedFieldEditor {
     .SYNOPSIS
         Edits advanced query, matching, deletion and cmdlet parameter fields.
     .DESCRIPTION
-        Each row shows the current value. Typed fields validate before replacing the
-        value, and --remove-- removes an override. Nested arrays and hashtables use
+        Read-only form fields show each current value with a direct edit action. Typed
+        fields validate before replacing the value, and --remove-- removes an override.
+        Nested arrays and hashtables use
         PowerShell data text so a fallback match set or grouped filter remains possible
         without the raw whole-entry editor. Scriptblock values are parsed as data and
         are never executed. Returns the edited entry when the user chooses Done or
@@ -1693,13 +1693,34 @@ function Invoke-SetupDataAdvancedFieldEditor {
         $items.Add("Export parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'exportParameters'))"); $actions.Add('exportParameters')
         $items.Add("Deploy parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'deployParameters'))"); $actions.Add('deployParameters')
         $items.Add("Delete parameter overrides: $(Format-SetupDataFieldValue -Value (Get-SetupDataValue -Entry $result -Name 'deleteParameters'))"); $actions.Add('deleteParameters')
+        $fieldCount = $items.Count
         $items.Add('Done'); $actions.Add('Done')
 
         $selection = Select-FromMenu `
             -Title 'Advanced data entry fields' `
             -Items $items.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Fields'
+                    StartIndex = 0
+                    ItemCount = $fieldCount
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Field', 'Value')
+                    Rows = @(
+                        foreach ($fieldIndex in 0..($fieldCount - 1)) {
+                            $separator = $items[$fieldIndex].IndexOf(':')
+                            [pscustomobject]@{
+                                Cells = @(
+                                    $items[$fieldIndex].Substring(0, $separator)
+                                    $items[$fieldIndex].Substring($separator + 1).Trim()
+                                )
+                            }
+                        }
+                    )
+                }
+                [pscustomobject]@{ Title = 'More options'; StartIndex = $fieldCount; ItemCount = 1; IsAction = $true }
+            ) `
             -PromptGuidanceLines @(
                 'Export fields apply only to column-and-filter queries; FetchXML controls its own query.'
                 'Match and lookup settings determine how existing target records are found.'
@@ -1963,7 +1984,7 @@ function Read-SetupDataEntry {
         Write-Section `
             -Message 'Configure data entry' `
             -GuidanceLines @(
-                'Each item shows the current value. Choose a field to change it.',
+                'Current values appear in read-only fields; choose Edit beside a value to change it.',
                 'Use Advanced query, matching and deletion fields for typed filters and deployment options.'
                 'Use Advanced editing for FetchXML or the whole entry as PowerShell text.'
             ) `
@@ -1974,16 +1995,18 @@ function Read-SetupDataEntry {
         $summaryValues = Get-SetupDataEntrySummaryValue -Entry $entry
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        $items.Add("Table: $($summaryValues['Table'])"); $actions.Add([pscustomobject]@{ Kind = 'Table' })
-        $items.Add("Query: $($summaryValues['Query'])"); $actions.Add([pscustomobject]@{ Kind = 'Query' })
-        $items.Add("Dependency name: $($summaryValues['Dependency name'])"); $actions.Add([pscustomobject]@{ Kind = 'Name' })
-        $items.Add("Folder: $($summaryValues['Folder'])"); $actions.Add([pscustomobject]@{ Kind = 'Folder' })
+        $formRows = [System.Collections.Generic.List[object]]::new()
+        $items.Add("Table: $($summaryValues['Table'])"); $actions.Add([pscustomobject]@{ Kind = 'Table' }); $formRows.Add([pscustomobject]@{ Cells = @('Table', $summaryValues['Table']) })
+        $items.Add("Query: $($summaryValues['Query'])"); $actions.Add([pscustomobject]@{ Kind = 'Query' }); $formRows.Add([pscustomobject]@{ Cells = @('Query', $summaryValues['Query']) })
+        $items.Add("Dependency name: $($summaryValues['Dependency name'])"); $actions.Add([pscustomobject]@{ Kind = 'Name' }); $formRows.Add([pscustomobject]@{ Cells = @('Dependency name', $summaryValues['Dependency name']) })
+        $items.Add("Folder: $($summaryValues['Folder'])"); $actions.Add([pscustomobject]@{ Kind = 'Folder' }); $formRows.Add([pscustomobject]@{ Cells = @('Folder', $summaryValues['Folder']) })
         if (-not $hasFetchXml) {
-            $items.Add("Columns: $($summaryValues['Columns'])"); $actions.Add([pscustomobject]@{ Kind = 'Columns' })
+            $items.Add("Columns: $($summaryValues['Columns'])"); $actions.Add([pscustomobject]@{ Kind = 'Columns' }); $formRows.Add([pscustomobject]@{ Cells = @('Columns', $summaryValues['Columns']) })
         }
-        $items.Add("Natural key: $($summaryValues['Natural key'])"); $actions.Add([pscustomobject]@{ Kind = 'NaturalKey' })
-        $items.Add("Removed records: $($summaryValues['Removed records'])"); $actions.Add([pscustomobject]@{ Kind = 'Removal' })
-        $items.Add("Dependencies: $($summaryValues['Depends on'])"); $actions.Add([pscustomobject]@{ Kind = 'Dependencies' })
+        $items.Add("Natural key: $($summaryValues['Natural key'])"); $actions.Add([pscustomobject]@{ Kind = 'NaturalKey' }); $formRows.Add([pscustomobject]@{ Cells = @('Natural key', $summaryValues['Natural key']) })
+        $items.Add("Removed records: $($summaryValues['Removed records'])"); $actions.Add([pscustomobject]@{ Kind = 'Removal' }); $formRows.Add([pscustomobject]@{ Cells = @('Removed records', $summaryValues['Removed records']) })
+        $items.Add("Dependencies: $($summaryValues['Depends on'])"); $actions.Add([pscustomobject]@{ Kind = 'Dependencies' }); $formRows.Add([pscustomobject]@{ Cells = @('Dependencies', $summaryValues['Depends on']) })
+        $fieldCount = $items.Count
         $advancedFieldNames = @('excludeColumns', 'filterValues', 'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top',
             'matchOn', 'lookupColumns', 'ignoreProperties', 'noUpdateColumns', 'noCreate', 'noUpdate', 'createOnly', 'upsert',
             'deleteState', 'exportParameters', 'deployParameters', 'deleteParameters')
@@ -1993,12 +2016,28 @@ function Read-SetupDataEntry {
         $actions.Add([pscustomobject]@{ Kind = 'AdvancedFields' })
         $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'Advanced' })
         $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections = @(
+            [pscustomobject]@{
+                Title = 'Entry fields'
+                StartIndex = 0
+                ItemCount = $fieldCount
+                IsAction = $false
+                Layout = 'Form'
+                Columns = @('Field', 'Value')
+                Rows = @($formRows.ToArray())
+            }
+            [pscustomobject]@{
+                Title = 'More options'
+                StartIndex = $fieldCount
+                ItemCount = 3
+                IsAction = $true
+            }
+        )
 
         $selection = Select-FromMenu `
             -Title 'What do you want to change?' `
             -Items $items.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections $menuSections `
             -PreserveExistingContent `
             -SkipPromptGuidance
         if ($null -eq $selection) {
@@ -2236,7 +2275,7 @@ function Invoke-SetupDataAdvancedSettingsEditor {
     .SYNOPSIS
         Edits the scheduling settings shared by every configuration data job.
     .DESCRIPTION
-        Edits dataJobs.maxParallel with the current value on the menu. Removing an
+        Edits dataJobs.maxParallel with the current value in a read-only form. Removing an
         explicit override restores the shipped default. The result stays in memory;
         the caller writes it with the rest of setup. Returns the edited settings and
         whether they differ from the values the editor opened, or null when cancelled.
@@ -2267,18 +2306,37 @@ function Invoke-SetupDataAdvancedSettingsEditor {
         $actions = [System.Collections.Generic.List[object]]::new()
         $items.Add("Max parallel data jobs: $(Get-SetupDataJobSettingsValueLabel -Settings $current)")
         $actions.Add([pscustomobject]@{ Kind = 'MaxParallel' })
+        $fieldCount = $items.Count
         if ($null -ne (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'MaxParallel')) {
             $items.Add("Use the shared default ($($script:SetupDataJobDefaultMaxParallel) concurrent jobs)")
             $actions.Add([pscustomobject]@{ Kind = 'Reset' })
         }
+        $actionStartIndex = $items.Count
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
         $selection = Select-FromMenu `
             -Title 'Data scheduling settings' `
             -Items $items.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title = 'Scheduling'
+                    StartIndex = 0
+                    ItemCount = $fieldCount
+                    IsAction = $false
+                    Layout = 'Form'
+                    Columns = @('Setting', 'Value')
+                    Rows = @([pscustomobject]@{
+                            Cells = @('Max parallel data jobs', (Get-SetupDataJobSettingsValueLabel -Settings $current))
+                        })
+                }
+                [pscustomobject]@{
+                    Title = 'More options'
+                    StartIndex = $actionStartIndex
+                    ItemCount = $items.Count - $actionStartIndex
+                    IsAction = $true
+                }
+            ) `
             -PromptGuidanceLines @(
                 'maxParallel limits concurrent jobs only when dependsOn lets independent jobs overlap.'
             ) `
@@ -2389,29 +2447,70 @@ function Invoke-SetupDataConfigurationEditor {
             -Message 'Configure configuration data' `
             -GuidanceLines @(
                 'Configuration records are exported to JSON folders and deployed with your solutions.',
+                'Select an entry to edit, remove, move, view or edit as PowerShell text.',
                 'Use the per-entry text actions for FetchXML, filters, custom parameters or deletion scriptblocks.',
                 'Advanced settings control dataJobs.maxParallel, the concurrency limit shared by every job.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
             -GuidanceRef $HelpRef
-        Show-SetupDataEntriesTable -Entries @($current)
-        Write-Host ''
 
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
-        $items.Add('Add a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
-        if ($current.Count -gt 0) {
-            $items.Add('Edit a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Edit' })
-            $items.Add('Remove a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Remove' })
-            $items.Add('Move a data entry'); $actions.Add([pscustomobject]@{ Kind = 'Move' })
-            $items.Add('Show the data entry as text'); $actions.Add([pscustomobject]@{ Kind = 'ShowEntry' })
-            $items.Add('Advanced editing (PowerShell text)'); $actions.Add([pscustomobject]@{ Kind = 'EditEntry' })
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $entryRows = [System.Collections.Generic.List[object]]::new()
+        $items.Add('Add a data entry')
+        $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'Add'
+                StartIndex = 0
+                ItemCount  = 1
+                IsAction   = $true
+            })
+        $entryStartIndex = $items.Count
+        for ($entryIndex = 0; $entryIndex -lt $current.Count; $entryIndex++) {
+            $entry = $current[$entryIndex]
+            $entryLabel = Get-SetupDataEntryLabel -Entry $entry
+            $items.Add("$entryLabel | removal: $(Get-SetupDataRemovalLabel -Entry $entry) | depends on: $(Get-SetupDataDependencyLabel -Entry $entry)")
+            $actions.Add([pscustomobject]@{ Kind = 'Entry'; Index = $entryIndex; Label = $entryLabel })
+            $entryRows.Add([pscustomobject]@{
+                    Cells = @(
+                        (Get-SetupDataJobName -Entry $entry)
+                        (Get-SetupDataTableName -Entry $entry)
+                        (Get-SetupDataEntryPath -Entry $entry)
+                        (Get-SetupDataRemovalLabel -Entry $entry)
+                        (Get-SetupDataDependencyLabel -Entry $entry)
+                    )
+                    Actions = @(
+                        [pscustomobject]@{ Name = 'Remove' }
+                        [pscustomobject]@{ Name = 'MoveUp'; Disabled = ($entryIndex -eq 0) }
+                        [pscustomobject]@{ Name = 'MoveDown'; Disabled = ($entryIndex -eq ($current.Count - 1)) }
+                    )
+                })
         }
+        if ($current.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Configured data entries'
+                    StartIndex = $entryStartIndex
+                    ItemCount  = $current.Count
+                    IsAction   = $false
+                    Columns    = @('Job', 'Table', 'Folder', 'Removal', 'Depends on')
+                    Rows       = $entryRows.ToArray()
+                })
+        }
+        $moreOptionsStartIndex = $items.Count
         $items.Add("Advanced settings - $(Get-SetupDataJobSettingsSummary -Settings $currentJobSettings)")
         $actions.Add([pscustomobject]@{ Kind = 'Advanced' })
-        $items.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $items.Add('Done')
+        $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = 2
+                IsAction   = $true
+            })
 
         $selection = $null
+        $selectedEntryIndex = $focusedEntryIndex
         if (-not [string]::IsNullOrWhiteSpace($focusedAction)) {
             $action = $focusedAction
         }
@@ -2419,15 +2518,51 @@ function Invoke-SetupDataConfigurationEditor {
             $selection = Select-FromMenu `
                 -Title 'Configure configuration data' `
                 -Items $items.ToArray() `
-                -ActionItems @('Done') `
-                -ActionSectionTitle '---' `
+                -MenuSections $menuSections.ToArray() `
                 -PreserveExistingContent `
                 -SkipPromptGuidance
             if ($null -eq $selection) {
                 return $null
             }
 
-            $action = $actions[$selection].Kind
+            $rowAction = Get-SetupMenuRowAction -Selection $selection
+            if ($null -ne $rowAction) {
+                $selectedMenuAction = $actions[$rowAction.Index]
+                if ($selectedMenuAction.Kind -ne 'Entry') {
+                    throw 'A configuration data table action did not target a configured entry.'
+                }
+                $selectedEntryIndex = [int]$selectedMenuAction.Index
+                $action = $rowAction.Action
+            }
+            else {
+                $selectedMenuAction = $actions[$selection]
+                $action = $selectedMenuAction.Kind
+                if ($action -eq 'Entry') {
+                    $selectedEntryIndex = [int]$selectedMenuAction.Index
+                    $entryActionItems = @('Edit entry', 'Remove entry')
+                    $entryActionNames = @('Edit', 'Remove')
+                    if ($selectedEntryIndex -gt 0) {
+                        $entryActionItems += 'Move entry up'
+                        $entryActionNames += 'MoveUp'
+                    }
+                    if ($selectedEntryIndex -lt ($current.Count - 1)) {
+                        $entryActionItems += 'Move entry down'
+                        $entryActionNames += 'MoveDown'
+                    }
+                    $entryActionItems += @(
+                        'Move entry'
+                        'Show entry as text'
+                        'Advanced editing (PowerShell text)'
+                    )
+                    $entryActionNames += @('Move', 'ShowEntry', 'EditEntry')
+                    $entryAction = Select-FromMenu `
+                        -Title "Manage data entry '$($selectedMenuAction.Label)'" `
+                        -Items $entryActionItems `
+                        -PromptGuidanceLines @('Choose an action for this configured data entry.')
+                    if ($null -eq $entryAction) { continue }
+                    $action = $entryActionNames[$entryAction]
+                }
+            }
         }
         switch ($action) {
             'Add' {
@@ -2451,7 +2586,7 @@ function Invoke-SetupDataConfigurationEditor {
                 }
             }
             'Edit' {
-                $entryIndex = $focusedEntryIndex
+                $entryIndex = $selectedEntryIndex
                 if ($entryIndex -lt 0) {
                     $entryIndex = Select-SetupDataEntryIndex `
                         -Entries @($current) `
@@ -2482,11 +2617,10 @@ function Invoke-SetupDataConfigurationEditor {
                 }
             }
             'Remove' {
-                $entryIndex = Select-SetupDataEntryIndex `
-                    -Entries @($current) `
-                    -Title 'Select the data entry to remove' `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
+                $entryIndex = $selectedEntryIndex
+                if ($entryIndex -lt 0) {
+                    throw 'A data removal action did not identify a configured entry.'
+                }
                 if ($null -eq $entryIndex) { continue }
                 if (Read-YesNo -Prompt "Remove data entry '$(Get-SetupDataEntryLabel -Entry $current[$entryIndex])'?" -DefaultNo) {
                     $current = @($current | Where-Object { $_ -ne $current[$entryIndex] })
@@ -2494,11 +2628,14 @@ function Invoke-SetupDataConfigurationEditor {
                 }
             }
             'Move' {
-                $entryIndex = Select-SetupDataEntryIndex `
-                    -Entries @($current) `
-                    -Title 'Select the data entry to move' `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
+                $entryIndex = $selectedEntryIndex
+                if ($entryIndex -lt 0) {
+                    $entryIndex = Select-SetupDataEntryIndex `
+                        -Entries @($current) `
+                        -Title 'Select the data entry to move' `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                }
                 if ($null -eq $entryIndex) { continue }
                 $placement = Select-FromMenu `
                     -Title "Move data entry '$(Get-SetupDataEntryLabel -Entry $current[$entryIndex])'" `
@@ -2545,20 +2682,26 @@ function Invoke-SetupDataConfigurationEditor {
                 $entriesChanged = $true
             }
             'ShowEntry' {
-                $entryIndex = Select-SetupDataEntryIndex `
-                    -Entries @($current) `
-                    -Title 'Select the data entry to show as text' `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
+                $entryIndex = $selectedEntryIndex
+                if ($entryIndex -lt 0) {
+                    $entryIndex = Select-SetupDataEntryIndex `
+                        -Entries @($current) `
+                        -Title 'Select the data entry to show as text' `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                }
                 if ($null -eq $entryIndex) { continue }
                 Show-SetupDataEntryText -Entry $current[$entryIndex]
             }
             'EditEntry' {
-                $entryIndex = Select-SetupDataEntryIndex `
-                    -Entries @($current) `
-                    -Title 'Select the data entry to edit as text' `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
+                $entryIndex = $selectedEntryIndex
+                if ($entryIndex -lt 0) {
+                    $entryIndex = Select-SetupDataEntryIndex `
+                        -Entries @($current) `
+                        -Title 'Select the data entry to edit as text' `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                }
                 if ($null -eq $entryIndex) { continue }
                 while ($true) {
                     try {
@@ -2583,6 +2726,22 @@ function Invoke-SetupDataConfigurationEditor {
                     catch {
                         Write-Host "The entry was not accepted: $($_.Exception.Message)" -ForegroundColor Red
                     }
+                }
+            }
+            'MoveUp' {
+                if ($selectedEntryIndex -gt 0) {
+                    $movedEntry = $current[$selectedEntryIndex]
+                    $current[$selectedEntryIndex] = $current[$selectedEntryIndex - 1]
+                    $current[$selectedEntryIndex - 1] = $movedEntry
+                    $entriesChanged = $true
+                }
+            }
+            'MoveDown' {
+                if ($selectedEntryIndex -lt ($current.Count - 1)) {
+                    $movedEntry = $current[$selectedEntryIndex]
+                    $current[$selectedEntryIndex] = $current[$selectedEntryIndex + 1]
+                    $current[$selectedEntryIndex + 1] = $movedEntry
+                    $entriesChanged = $true
                 }
             }
             'Advanced' {

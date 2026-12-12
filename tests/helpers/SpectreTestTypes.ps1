@@ -102,6 +102,41 @@ namespace Spectre.Console {
             return System.Threading.Tasks.Task.FromResult((T)AnsiConsole.Answers.Dequeue());
         }
     }
+    public class MultiSelectionItem<T> {
+        private readonly T _value;
+        private readonly System.Collections.Generic.List<T> _selectedChoices;
+        public MultiSelectionItem(T value, System.Collections.Generic.List<T> selectedChoices) {
+            _value = value;
+            _selectedChoices = selectedChoices;
+        }
+        public bool IsSelected { get { return _selectedChoices.Contains(_value); } }
+        public MultiSelectionItem<T> Select() {
+            if (!IsSelected) { _selectedChoices.Add(_value); }
+            return this;
+        }
+    }
+    public class MultiSelectionPrompt<T> {
+        public string MoreChoicesText, SearchPlaceholderText, InstructionsText;
+        public bool Required;
+        public int PageSize;
+        public Style HighlightStyle;
+        public System.Collections.Generic.List<T> Choices = new System.Collections.Generic.List<T>();
+        public System.Collections.Generic.List<T> SelectedChoices = new System.Collections.Generic.List<T>();
+        public MultiSelectionItem<T> AddChoice(T value) {
+            Choices.Add(value);
+            return new MultiSelectionItem<T>(value, SelectedChoices);
+        }
+        public System.Threading.Tasks.Task<T[]> ShowAsync(object console, System.Threading.CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            ((IAnsiConsole)console).Input.ReadKeyAsync(true, token).GetAwaiter().GetResult();
+            object answer = AnsiConsole.Answers.Dequeue();
+            if (answer is System.Collections.Generic.IEnumerable<T>) {
+                var selected = new System.Collections.Generic.List<T>((System.Collections.Generic.IEnumerable<T>)answer);
+                return System.Threading.Tasks.Task.FromResult(selected.ToArray());
+            }
+            return System.Threading.Tasks.Task.FromResult(new T[] { (T)answer });
+        }
+    }
     public class ConfirmationPrompt {
         public string Message;
         public bool DefaultValue;
