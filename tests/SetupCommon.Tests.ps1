@@ -2325,6 +2325,36 @@ Describe 'Setup selector state transitions' {
         $script:menuAnswers.Count | Should -Be 0
     }
 
+    It 'marks deployment table rows non-editable when no edit callback is available' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            FriendlyName = 'Test'
+            Url = 'https://test.example.com'
+        }
+        $script:deploymentMenuSections = @()
+        $script:deploymentMenuCount = 0
+        Mock Select-FromMenu {
+            param($Items, $MenuSections)
+            if (@($MenuSections).Count -gt 0) {
+                $script:deploymentMenuSections = @($MenuSections)
+                $script:deploymentMenuCount++
+                if ($script:deploymentMenuCount -eq 1) {
+                    return 1
+                }
+            }
+            [array]::IndexOf($Items, 'Done')
+        }
+        Mock Show-EnvironmentConfigurationTable {}
+
+        $result = @(Select-ConfiguredDeploymentEnvironment `
+            -InitialEnvironments @($environment) `
+            -AddEnvironmentScriptBlock { throw 'The existing environment must not be added.' })
+
+        $deploymentSection = @($script:deploymentMenuSections | Where-Object { $_.Title -eq 'Deployment environments' })[0]
+        $deploymentSection.Rows[0].CanEdit | Should -BeFalse
+        $result[0].ShortName | Should -Be 'TEST'
+    }
+
     It 'jumps directly to editing a selected deployment environment' {
         Mock Read-YesNo { $false }
         Mock Show-EnvironmentConfigurationTable {}

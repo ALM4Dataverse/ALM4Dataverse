@@ -365,6 +365,7 @@ function Select-ConfiguredDeploymentEnvironment {
             $serviceAccount = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
             $credentials = Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Credentials'
             $environmentRows.Add([pscustomobject]@{
+                    CanEdit = $null -ne $EditEnvironmentScriptBlock
                     Cells = @(
                         [string]$environment.ShortName
                         [string]$environment.FriendlyName
