@@ -2569,6 +2569,24 @@ Describe 'Provider setup artifact preview scopes' {
         $sharedRepositoryChange = $sharedRepositoryChanges | Where-Object { $_.Resource -eq 'Shared repository history' }
         $sharedRepositoryChange | Should -BeNullOrEmpty
 
+        $seededSharedRepositoryChanges = @(Get-AzDoSetupResourceChange `
+                -BranchStates $branchStates `
+                -OrganizationName example-organization `
+                -SelectedProject $selectedProject `
+                -MainRepo $mainRepository `
+                -SharedRepositoryName ALM4Dataverse `
+                -SharedRepositoryState ([ordered]@{
+                    Name = 'ALM4Dataverse'
+                    Id = '20'
+                    VersionUpdatedDuringSetup = $true
+                    UpdateStatus = "Seeded from 'stable'."
+                    UpdateStrategy = 'Seed'
+                }))
+        $seededSharedRepositoryChange = $seededSharedRepositoryChanges |
+            Where-Object { $_.Resource -eq 'Shared repository history' }
+        $seededSharedRepositoryChange.Action | Should -Be 'Already applied'
+        $seededSharedRepositoryChange.Details | Should -Match "strategy 'Seed' \(Seeded from 'stable'\.\)"
+
         $unchangedEnvironment = [pscustomobject]@{
             ShortName = 'Dev-main'
             Url = 'https://example.invalid'

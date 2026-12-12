@@ -2738,6 +2738,7 @@ Describe 'Setup wizard navigation menu' {
 
         $result = Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction { $script:applied++; 'done' }
 
+        $script:wizardMenuItems[0] | Should -Contain '⚠ Configure - Something is not ideal. A second issue also needs review. - Not configured'
         $result | Should -Be 'done'
         $script:applied | Should -Be 1
         $script:applyWarningCalls | Should -Be 2

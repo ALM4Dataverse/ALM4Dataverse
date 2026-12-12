@@ -853,8 +853,8 @@ function Initialize-AzDoProjectAndRepository {
     Selects project/repositories, prepares the main clone and optionally reconciles shared template history.
     .OUTPUTS
     System.Management.Automation.PSCustomObject. SelectedProject, MainRepo, MainRepoWorkingTree,
-    MainRepoWorkingRoot, AzDevOpsAccessToken, SharedRepo, SharedRepoName and
-    SharedRepositorySelectionError; null on project cancellation.
+    MainRepoWorkingRoot, AzDevOpsAccessToken, SharedRepo, SharedRepoName,
+    SharedRepositorySelectionError and SharedRepositorySeedState; null on project cancellation.
     .PARAMETER DashboardOnly
     Selects an existing project and application repository without provisioning extensions
     or selecting/updating the shared workflow repository.
@@ -864,6 +864,11 @@ function Initialize-AzDoProjectAndRepository {
     .PARAMETER SkipSharedRepositoryVersionUpdate
     Skips version checks and reconciliation for existing shared repositories. A new
     shared repository created during this invocation is still seeded automatically.
+    .PARAMETER SharedTemplateGitSource
+    Git source selected for seeding a newly created shared repository. Defaults to the
+    upstream ALM4Dataverse repository.
+    .PARAMETER SharedTemplateRef
+    Ref selected for seeding a newly created shared repository. Defaults to the setup ref.
     .PARAMETER DeferSharedRepositorySelection
     Checks the configured shared repository without prompting and returns an unavailable
     reason for the guided menu when it cannot be selected. Requires ExistingSetupMode and
@@ -892,6 +897,8 @@ function Initialize-AzDoProjectAndRepository {
         [Parameter()][switch]$SkipSharedRepositoryVersionUpdate,
         [Parameter()][switch]$DeferSharedRepositorySelection,
         [Parameter()][switch]$UsePreferredSharedRepository,
+        [Parameter()][string]$SharedTemplateGitSource = $upstreamRepo,
+        [Parameter()][string]$SharedTemplateRef = $ALM4DataverseRef,
         [Parameter()][object]$SelectedProjectForSharedRepository,
         [Parameter()][object]$MainRepoForSharedRepository,
         [Parameter()][object]$MainRepoWorkingTreeForSharedRepository,
@@ -1326,6 +1333,7 @@ function Initialize-AzDoProjectAndRepository {
     }
 
     $newSharedRepository = [bool](Get-OptionalObjectPropertyValue -InputObject $repo -PropertyName 'CreatedDuringSetup')
+    $sharedRepositorySeedState = $null
     if (-not $ApplyConfig -and (-not $SkipSharedRepositoryVersionUpdate -or $newSharedRepository)) {
         Write-Section `
             -Message "Creating/updating shared repository '$sharedRepoName'"
@@ -1340,8 +1348,8 @@ function Initialize-AzDoProjectAndRepository {
             RepositoryId = [string]$repo.Id
             RepositoryName = $sharedRepoName
             RepositoryRemoteUrl = $repositoryRemoteUrl
-            UpstreamGitSource = $upstreamRepo
-            Reference = $ALM4DataverseRef
+            UpstreamGitSource = $SharedTemplateGitSource
+            Reference = $SharedTemplateRef
             AccessToken = $azDevOpsAccessToken
         }
         if ($newSharedRepository) {
@@ -1350,7 +1358,10 @@ function Initialize-AzDoProjectAndRepository {
         else {
             $syncParameters.PromptForStrategy = $true
         }
-        [void](Invoke-AzDoSharedRepositorySync @syncParameters)
+        $syncState = Invoke-AzDoSharedRepositorySync @syncParameters
+        if ($newSharedRepository) {
+            $sharedRepositorySeedState = $syncState
+        }
     }
 
     return [pscustomobject]@{
@@ -1363,6 +1374,7 @@ function Initialize-AzDoProjectAndRepository {
         SharedRepo           = $repo
         SharedRepoName       = $sharedRepoName
         SharedRepositoryRef  = $sharedRepositoryRef
+        SharedRepositorySeedState = $sharedRepositorySeedState
         InstalledExtensionsDuringSetup = @($installedExtensionsDuringSetup)
         SharedRepositorySelectionError = $sharedRepositorySelectionError
     }

@@ -371,6 +371,54 @@ Describe 'Azure DevOps repository selection and working trees' {
         Should -Invoke git -Times 0 -Exactly
     }
 
+    It 'preserves an automatic seed result in shared repository state' {
+        $copyRoot = Join-Path $TestDrive 'seeded-copy-to-your-repo'
+        New-Item -ItemType Directory -Path $copyRoot -Force | Out-Null
+        $state = [ordered]@{
+            Repository = [pscustomobject]@{ Id = 'shared-id'; Name = 'shared' }
+            Name = 'shared'
+            Id = 'shared-id'
+            Ref = 'main'
+            CopyRoot = $copyRoot
+            ClonePath = $null
+            UsesLocalCopyRoot = $true
+            CreatedDuringSetup = $true
+            UpdateKind = 'Unknown'
+            PendingUpdate = $false
+            UpdateStatus = ''
+            UpdateStrategy = ''
+            VersionUpdatedDuringSetup = $false
+        }
+        $initialization = [pscustomobject]@{
+            SharedRepo = [pscustomobject]@{
+                Id = 'shared-id'
+                Name = 'shared'
+                CreatedDuringSetup = $true
+            }
+            SharedRepoName = 'shared'
+            SharedRepositoryRef = 'main'
+            SharedRepositorySeedState = [pscustomobject]@{
+                UpdateKind = 'Seed'
+                UpdateStatus = "Seeded from 'feature/templates'."
+                PendingUpdate = $false
+                CanFastForward = $false
+                IsAhead = $false
+                Changed = $true
+            }
+        }
+
+        $result = Set-AzDoSharedRepositoryState `
+            -RepositoryState $state `
+            -Initialization $initialization `
+            -AccessToken fake-token `
+            -UpstreamGitSource https://example.invalid/upstream
+
+        $result.VersionUpdatedDuringSetup | Should -BeTrue
+        $result.UpdateKind | Should -Be 'Seed'
+        $result.UpdateStrategy | Should -Be 'Seed'
+        $result.UpdateStatus | Should -Be "Seeded from 'feature/templates'."
+    }
+
     It 'does not prepare shared repository state when WhatIf is requested' {
         $state = [ordered]@{
             Repository = $null
@@ -1334,6 +1382,42 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         }
     }
 
+    It 'checks a new GitHub repository access policy without comparing or changing its history' -Skip:($Provider -ne 'GitHub') {
+        $state = [ordered]@{
+            Repository = 'owner/new-shared'
+            Reference = 'main'
+            UpdateKind = 'UpToDate'
+            UpdateStatus = "Created and aligned to 'stable'."
+            PendingUpdate = $false
+            UpdateStrategy = 'None'
+        }
+        Mock Get-GitHubSharedWorkflowAccessPolicyState {
+            [pscustomobject]@{
+                ChangeRequired = $true
+                DesiredAccessLevel = 'organization'
+            }
+        }
+        Mock Initialize-GitHubSharedWorkflowFork { throw 'History comparison must not run.' }
+
+        $result = Update-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $state `
+            -UpstreamFullName upstream/shared `
+            -DefaultOwner owner `
+            -UpstreamGitSource $repoRoot `
+            -Reference stable `
+            -AccessPolicyCheckOnly
+
+        $result.ActionsAccessPolicyCheckedDuringSetup | Should -BeTrue
+        $result.ActionsAccessPolicyChangedDuringSetup | Should -BeFalse
+        $result.ActionsAccessPolicyChangeRequired | Should -BeTrue
+        $result.ActionsAccessLevel | Should -Be 'organization'
+        $result.UpdateStatus | Should -Be "Created and aligned to 'stable'."
+        Should -Invoke Get-GitHubSharedWorkflowAccessPolicyState -Times 1 -Exactly -ParameterFilter {
+            $Owner -eq 'owner' -and $Repo -eq 'new-shared'
+        }
+        Should -Invoke Initialize-GitHubSharedWorkflowFork -Times 0 -Exactly
+    }
+
     It 'does not update the selected GitHub repository when WhatIf is requested' -Skip:($Provider -ne 'GitHub') {
         $script:sharedWorkflowRepositoryStateForTest = [ordered]@{
             Repository = 'owner/current'
@@ -2237,6 +2321,39 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
             }
             Should -Invoke git -Times 1 -Exactly -ParameterFilter { $args -contains 'push' }
             Should -Invoke Read-YesNo -Times 0 -Exactly -ParameterFilter { $Prompt -like 'Seed Azure DevOps shared repository*' }
+        }
+    }
+
+    It 'seeds a new Azure shared repository from the selected template source and ref' -Skip:($Provider -ne 'Azure DevOps') {
+        $script:seedSyncResult = [pscustomobject]@{
+            UpdateKind = 'Seed'
+            UpdateStatus = "Seeded from 'release/templates'."
+            PendingUpdate = $false
+            CanFastForward = $false
+            IsAhead = $false
+            Changed = $true
+        }
+        Mock Test-AzDoGitRepositoryCommit { $false }
+        Mock Select-AzDoSharedRepository {
+            [pscustomobject]@{
+                Id = 'shared-id'
+                Name = 'shared'
+                remoteUrl = 'https://example.invalid/shared'
+                CreatedDuringSetup = $true
+            }
+        }
+        Mock Invoke-AzDoSharedRepositorySync { $script:seedSyncResult }
+
+        $result = Initialize-AzDoProjectAndRepository `
+            -SkipSharedRepositoryVersionUpdate `
+            -SharedTemplateGitSource https://github.com/example/shared.git `
+            -SharedTemplateRef release/templates
+
+        $result.SharedRepositorySeedState.UpdateStatus | Should -Be "Seeded from 'release/templates'."
+        Should -Invoke Invoke-AzDoSharedRepositorySync -Times 1 -Exactly -ParameterFilter {
+            $UpstreamGitSource -eq 'https://github.com/example/shared.git' -and
+            $Reference -eq 'release/templates' -and
+            $UpdateStrategy -eq 'Seed'
         }
     }
 

@@ -1058,8 +1058,13 @@ $refreshSharedWorkflowRepositoryUpdateState = {
     }
 
     if ([bool]$script:sharedWorkflowRepositoryState.NewlyCreated) {
-        # Selection already created and aligned the repository, so a fresh comparison
-        # would only add a redundant strategy prompt (and could race the first push).
+        [void](Update-GitHubSharedWorkflowRepositoryState `
+            -RepositoryState $script:sharedWorkflowRepositoryState `
+            -UpstreamFullName $upstreamWorkflowRepoFullName `
+            -DefaultOwner $repoOwner `
+            -UpstreamGitSource $upstreamGitSource `
+            -Reference $ALM4DataverseRef `
+            -AccessPolicyCheckOnly)
         $script:sharedWorkflowRepositoryState.UpdateKind = 'UpToDate'
         $script:sharedWorkflowRepositoryState.PendingUpdate = $false
         $script:sharedWorkflowRepositoryState.UpdateStatus = "Created and aligned to '$ALM4DataverseRef'."
@@ -1210,7 +1215,15 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     }
-    IsLocked = { [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedWorkflowRepositoryState.NewlyCreated) }
+    IsLocked = {
+        [bool](
+            $ApplyConfig -or $useConfiguredSource -or (
+                $script:sharedWorkflowRepositoryState.NewlyCreated -and
+                $script:sharedWorkflowRepositoryState.UpdateKind -eq 'UpToDate' -and
+                -not $script:sharedWorkflowRepositoryState.PendingUpdate
+            )
+        )
+    }
 }
 
 $existingConfiguration = Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingConfiguration'

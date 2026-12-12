@@ -749,6 +749,8 @@ $startupSteps = @(
                 -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
                 -NewRepository:$NewRepository `
                 -DashboardOnly:$Dashboard `
+                -SharedTemplateGitSource $sharedTemplateGitSource `
+                -SharedTemplateRef $sharedTemplateRef `
                 -DeferSharedRepositorySelection:($existingSetupMode -and -not $ApplyConfig -and -not $usePreferredSharedSource -and -not $Dashboard) `
                 -PreferredSharedRepositoryName $SharedRepository `
                 -PreferredSharedRepositoryRef $SharedRepositoryRef `
@@ -781,6 +783,8 @@ try {
             -ExistingSetupMode:($existingSetupMode -or $Dashboard) `
             -NewRepository:$NewRepository `
             -DashboardOnly:$Dashboard `
+            -SharedTemplateGitSource $sharedTemplateGitSource `
+            -SharedTemplateRef $sharedTemplateRef `
             -SkipSharedRepositoryVersionUpdate `
             -PreferredSharedRepositoryName $SharedRepository `
             -PreferredSharedRepositoryRef $SharedRepositoryRef `
@@ -1022,6 +1026,13 @@ $refreshSharedRepositoryUpdateState = {
         return
     }
 
+    if (
+        [bool]$script:sharedRepositoryState.CreatedDuringSetup -and
+        [bool]$script:sharedRepositoryState.VersionUpdatedDuringSetup
+    ) {
+        return
+    }
+
     $repositoryRemoteUrl = [string](Get-OptionalObjectPropertyValue -InputObject $repository -PropertyName 'remoteUrl')
     if ([string]::IsNullOrWhiteSpace($repositoryRemoteUrl)) {
         $script:sharedRepositoryState.UpdateKind = 'Error'
@@ -1076,6 +1087,8 @@ $initialSetupSteps += [pscustomobject]@{
             -AccessTokenForSharedRepository $azDevOpsAccessToken `
             -PreferredSharedRepositoryName ([string]$script:sharedRepositoryState.Name) `
             -PreferredSharedRepositoryRef ([string]$script:sharedRepositoryState.Ref) `
+            -SharedTemplateGitSource $sharedTemplateGitSource `
+            -SharedTemplateRef $sharedTemplateRef `
             -SkipSharedRepositoryVersionUpdate
         [void](Set-AzDoSharedRepositoryState `
             -RepositoryState $script:sharedRepositoryState `
@@ -1205,6 +1218,8 @@ $initialSetupSteps += [pscustomobject]@{
                 -AccessTokenForSharedRepository $azDevOpsAccessToken `
                 -PreferredSharedRepositoryName ([string]$script:sharedRepositoryState.Name) `
                 -PreferredSharedRepositoryRef ([string]$script:sharedRepositoryState.Ref) `
+                -SharedTemplateGitSource $sharedTemplateGitSource `
+                -SharedTemplateRef $sharedTemplateRef `
                 -SkipSharedRepositoryVersionUpdate
             [void](Set-AzDoSharedRepositoryState `
                 -RepositoryState $script:sharedRepositoryState `
@@ -1227,7 +1242,15 @@ $initialSetupSteps += [pscustomobject]@{
             )
         )
     }
-    IsLocked = { [bool]($ApplyConfig -or $useConfiguredSource -or $script:sharedRepositoryState.CreatedDuringSetup) }
+    IsLocked = {
+        [bool](
+            $ApplyConfig -or $useConfiguredSource -or (
+                $script:sharedRepositoryState.CreatedDuringSetup -and
+                $script:sharedRepositoryState.UpdateKind -notin @('Error', 'Unavailable', 'Unknown') -and
+                -not $script:sharedRepositoryState.PendingUpdate
+            )
+        )
+    }
 }
 
 try {

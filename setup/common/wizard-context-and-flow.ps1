@@ -776,7 +776,7 @@ function Invoke-SetupWizard {
                         "$statusPrefix$stepMenuTitle"
                     }
                     else {
-                        "$statusPrefix$($stepNames[$stepIndex]) - $summaryText"
+                        "$statusPrefix$stepMenuTitle - $summaryText"
                     }
                     $stepMenuItems += $stepMenuItem
                     if (-not [string]::IsNullOrWhiteSpace($warningText)) {

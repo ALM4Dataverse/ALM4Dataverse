@@ -1180,7 +1180,7 @@ function Set-AzDoSharedRepositoryState {
     Reuses the local scaffold when available; otherwise clones the selected repository
     and checks out its selected ref before reading templates. An unavailable configured
     repository also uses the upstream scaffold so setup can reach the menu and let the
-    user select a replacement. An empty newly selected repository uses the upstream
+    user select a replacement.     An empty newly selected repository uses the selected template
     scaffold until it is seeded; repositories created during setup default to this seed
     without asking for an update strategy. The CreatedDuringSetup marker survives
     refreshes of the same repository and is cleared when the selection changes.
@@ -1393,6 +1393,16 @@ function Set-AzDoSharedRepositoryState {
     $previousClonePath = [string]$RepositoryState.ClonePath
     $previousRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Id')
     $selectedRepositoryId = [string](Get-OptionalObjectPropertyValue -InputObject $selectedSharedRepository -PropertyName 'Id')
+    $previousRepositoryName = [string](Get-OptionalObjectPropertyValue -InputObject $RepositoryState -PropertyName 'Name')
+    $sameRepository = if (
+        -not [string]::IsNullOrWhiteSpace($previousRepositoryId) -and
+        -not [string]::IsNullOrWhiteSpace($selectedRepositoryId)
+    ) {
+        $selectedRepositoryId -eq $previousRepositoryId
+    }
+    else {
+        $selectedSharedRepositoryName -ieq $previousRepositoryName
+    }
     $selectedRepositoryProperties = if ($selectedSharedRepository) {
         @($selectedSharedRepository.PSObject.Properties.Name)
     }
@@ -1424,6 +1434,25 @@ function Set-AzDoSharedRepositoryState {
     }
     else {
         $RepositoryState.ValidationError = $selectionError
+    }
+    $seedState = Get-OptionalObjectPropertyValue -InputObject $Initialization -PropertyName 'SharedRepositorySeedState'
+    if ($seedState) {
+        $RepositoryState.UpdateKind = [string](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'UpdateKind')
+        $RepositoryState.PendingUpdate = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'PendingUpdate')
+        $RepositoryState.UpdateStatus = [string](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'UpdateStatus')
+        $RepositoryState.CanFastForward = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'CanFastForward')
+        $RepositoryState.IsAhead = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'IsAhead')
+        $RepositoryState.UpdateStrategy = 'Seed'
+        $RepositoryState.VersionUpdatedDuringSetup = [bool](Get-OptionalObjectPropertyValue -InputObject $seedState -PropertyName 'Changed')
+    }
+    elseif (-not $sameRepository) {
+        $RepositoryState.UpdateKind = 'Unknown'
+        $RepositoryState.PendingUpdate = $false
+        $RepositoryState.UpdateStatus = ''
+        $RepositoryState.CanFastForward = $false
+        $RepositoryState.IsAhead = $false
+        $RepositoryState.UpdateStrategy = ''
+        $RepositoryState.VersionUpdatedDuringSetup = $false
     }
     $script:repo = $selectedSharedRepository
     $script:sharedRepoName = $selectedSharedRepositoryName
