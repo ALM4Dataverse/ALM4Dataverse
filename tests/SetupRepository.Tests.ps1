@@ -189,7 +189,11 @@ Describe 'Azure DevOps repository selection and working trees' {
         $result = Select-AzDoSharedRepository -ProjectName project -PreferredRepositoryName shared -ExcludeRepositoryName main
         $result.Id | Should -Be shared-id
         Should -Invoke Add-VSTeamGitRepository -Times 0 -Exactly
-        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 2 -and $Items[0] -like 'Use current*' }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($Items).Count -eq 2 -and
+            $Items[0] -like 'Use current*' -and
+            @($ActionItems) -contains 'Create a new repository'
+        }
     }
 
     It 'automatically uses an accessible preferred shared repository' {
@@ -584,6 +588,10 @@ Describe 'Azure DevOps repository selection and working trees' {
     It 'creates and selects the main repository or respects a cancelled choice' {
         $result = Select-AzDoMainRepository -ProjectName project -SharedRepositoryName shared
         $result.Id | Should -Be new-id
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -eq 'Select the main repository' -and
+            @($ActionItems) -contains 'Create a new repository'
+        }
         $script:repoMenuIndex = 1
         $result = Select-AzDoMainRepository -ProjectName project -SharedRepositoryName shared
         $result.Id | Should -Be main-id
@@ -904,7 +912,8 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         $result.nameWithOwner | Should -Be 'upstream/shared'
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
             $Items[0] -eq 'Use the shared ALM4Dataverse repository directly: upstream/shared' -and
-            @($PromptGuidanceLines) -contains 'Enterprise teams should use a fork they control for change control and release management.'
+            @($PromptGuidanceLines) -contains 'Enterprise teams should use a fork they control for change control and release management.' -and
+            @($ActionItems) -contains 'Create a new repository'
         }
         Should -Invoke Get-GitHubRepo -Times 1 -Exactly -ParameterFilter {
             $Owner -eq 'upstream' -and $Repo -eq 'shared'
@@ -2058,6 +2067,10 @@ Describe 'Shared repository lifecycle in <Provider>' -ForEach @(
         Mock Add-VSTeamExtension { $script:extensionsInstalled = $true }
         $result = Initialize-AzDoProjectAndRepository
         $result.SelectedProject.Name | Should -Be shared
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -eq 'Select the target Azure DevOps project' -and
+            @($ActionItems) -contains 'Create a new project'
+        }
         Should -Invoke New-AzDoProject -Times 1 -Exactly -ParameterFilter { $ProjectName -eq 'shared' -and $Visibility -eq 'private' }
         Should -Invoke Add-VSTeamExtension -Times 1 -Exactly -ParameterFilter {
             $PublisherId -eq 'microsoft-IsvExpTools' -and $ExtensionId -eq 'PowerPlatform-BuildTools'

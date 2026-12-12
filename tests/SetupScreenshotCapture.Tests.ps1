@@ -38,6 +38,7 @@ Describe 'Setup browser screenshot capture' {
         $harness = Get-CaptureHarness -RepositoryRoot '/repo' -Provider 'azdo' -SceneName 'azdo-authentication'
 
         $harness | Should -Match '\$captureMode -eq ''Web'''
+        $harness | Should -Match '\$captureMode -eq ''Console'''
         $harness | Should -Match '\$captureMode = ''Console'''
     }
 
@@ -127,6 +128,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'data-configuration'
         $scenes.Name | Should -Contain 'data-advanced-settings'
         $scenes.Name | Should -Contain 'data-advanced-max-parallel'
+        $scenes.Name | Should -Contain 'assets-and-hooks-step'
         $scenes.Name | Should -Contain 'assets-and-hooks-menu'
         $scenes.Name | Should -Contain 'assets-and-hooks-editor'
         $scenes.Name | Should -Contain 'assets-and-hooks-asset-source'
@@ -200,24 +202,68 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be 'Configure an existing repository'
         ($scenes | Where-Object Name -eq 'azdo-project-selection').ExpectedText |
             Should -Be 'Example project'
+        ($scenes | Where-Object Name -eq 'assets-and-hooks-step').ExpectedText |
+            Should -Be 'Configure assets and hooks'
+        ($scenes | Where-Object Name -eq 'assets-and-hooks-menu').ExpectedText |
+            Should -Be 'Configure deployment assets and hooks'
+        ($scenes | Where-Object Name -eq 'assets-and-hooks-editor').ExpectedText |
+            Should -Be 'Configured assets'
         ($scenes | Where-Object Name -eq 'deployment-short-name').ExpectedText |
             Should -Be 'Enter a short name for this environment >'
         ($scenes | Where-Object Name -eq 'azdo-deployment-short-name').ExpectedText |
             Should -Be 'Enter a short name for this environment >'
+        ($scenes | Where-Object Name -eq 'github-setup-change-review').ExpectedText |
+            Should -Be 'Create variable AZURE_CLIENT_ID'
         ($scenes | Where-Object Name -eq 'azdo-setup-change-review').ExpectedText |
-            Should -Be 'Review setup changes'
+            Should -Be 'Update variable DATAVERSEENVVAR_contoso_apiurl'
         ($scenes | Where-Object Name -eq 'github-setup-change-action-detail').WebActions[0].clickText |
             Should -Be 'Create variable AZURE_CLIENT_ID'
+        ($scenes | Where-Object Name -eq 'github-setup-change-action-detail').Interactions[0].WaitForText |
+            Should -Be 'Create variable AZURE_CLIENT_ID'
+        ($scenes | Where-Object Name -eq 'github-setup-change-action-detail').ExpectedText |
+            Should -Be 'Target: example-org/sample-app/PROD'
+        ($scenes | Where-Object Name -eq 'azdo-setup-change-action-detail').Interactions[0].WaitForText |
+            Should -Be 'Update variable DATAVERSEENVVAR_contoso_apiurl'
+        ($scenes | Where-Object Name -eq 'azdo-setup-change-action-detail').ExpectedText |
+            Should -Be 'Target: Example project/Environment-PROD'
+        ($scenes | Where-Object Name -eq 'azdo-variable-group-seed-action-detail').Interactions[0].WaitForText |
+            Should -Be 'Create variable group'
+        ($scenes | Where-Object Name -eq 'azdo-variable-group-seed-action-detail').ExpectedText |
+            Should -Be 'Target: Example project/Environment-PROD'
+        ($scenes | Where-Object Name -eq 'github-build-validation').WebActions[0].clickText |
+            Should -Be 'main'
+        ($scenes | Where-Object Name -eq 'azdo-build-validation').WebActions[0].clickText |
+            Should -Be 'main'
+        ($scenes | Where-Object Name -eq 'github-dev-menu').WebActions[0].clickText |
+            Should -Be 'main'
+        ($scenes | Where-Object Name -eq 'github-dev-environment-selection').WebActions[0].clickText |
+            Should -Be 'main'
+        ($scenes | Where-Object Name -eq 'azdo-dev-menu').WebActions[0].clickText |
+            Should -Be 'main'
+        ($scenes | Where-Object Name -eq 'azdo-dev-environment-selection').WebActions[0].clickText |
+            Should -Be 'main'
         ($scenes | Where-Object Name -eq 'azdo-setup-change-action-detail').WebActions[0].clickText |
             Should -Be 'Update variable DATAVERSEENVVAR_contoso_apiurl'
         ($scenes | Where-Object Name -eq 'azdo-variable-group-seed-action-detail').WebActions[0].clickText |
             Should -Be 'Create variable group'
         ($scenes | Where-Object Name -eq 'github-setup-action-results').WebWaitText |
             Should -Be 'Setup action results'
+        ($scenes | Where-Object Name -eq 'github-setup-action-results').HasPromptHelp |
+            Should -BeFalse
+        ($scenes | Where-Object Name -eq 'github-setup-action-results').Rows |
+            Should -Be 60
         ($scenes | Where-Object Name -eq 'azdo-setup-action-results').WebWaitText |
             Should -Be 'Setup action results'
+        ($scenes | Where-Object Name -eq 'azdo-setup-action-results').HasPromptHelp |
+            Should -BeFalse
+        ($scenes | Where-Object Name -eq 'azdo-setup-action-results').Rows |
+            Should -Be 60
         ($scenes | Where-Object Name -eq 'setup-action-results-stopped').ExpectedText |
             Should -Be 'Setup stopped'
+        ($scenes | Where-Object Name -eq 'setup-action-results-stopped').HasPromptHelp |
+            Should -BeFalse
+        ($scenes | Where-Object Name -eq 'setup-action-results-stopped').Rows |
+            Should -Be 44
         ($scenes | Where-Object Name -eq 'github-apply-changes').ExpectedText |
             Should -Be 'Apply changes (preview changes first) - Not ready'
         ($scenes | Where-Object Name -eq 'azdo-apply-changes').ExpectedText |
@@ -555,7 +601,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $script:fakeCaptureWindow = [pscustomobject]@{ Terminal = $terminal; Window = $window }
         Mock Open-CaptureTerminalWindow { $script:fakeCaptureWindow }
         Mock Connect-CaptureTerminal {}
-        Mock Wait-ForTerminalText { "ALM4Dataverse $ExpectedText`nvisible terminal screen" }
+        Mock Wait-ForTerminalText { "$ExpectedText`nvisible terminal screen" }
         Mock Invoke-CaptureDispatcherQueue {}
         Mock Invoke-CaptureRenderTick {}
         Mock Save-CaptureFrame {}
@@ -573,7 +619,10 @@ Describe 'Setup screenshot capture infrastructure' {
         Should -Invoke Save-CaptureFrame -Times 1
         Should -Invoke Connect-CaptureTerminal -Times 1
         Should -Invoke Wait-ForTerminalText -Times 1 -Exactly -ParameterFilter {
-            $ExpectedText -eq 'ALM4Dataverse'
+            $ExpectedText -eq 'Branch name'
+        }
+        Should -Invoke Wait-ForTerminalText -Times 1 -Exactly -ParameterFilter {
+            $ExpectedText -eq 'F1 for help'
         }
     }
 
@@ -639,10 +688,9 @@ Describe 'Setup screenshot capture infrastructure' {
     }
 
     It 'captures Azure DevOps deployment selection and target-name prompts' {
-        $selectionInteractions = @((Get-CaptureScene | Where-Object Name -eq 'azdo-deployment-environment-selection').Interactions)
-        $selectionInteractions.Count | Should -Be 2
-        $selectionInteractions[0].WaitForText | Should -Be 'Add an environment'
-        $selectionInteractions[1].WaitForText | Should -Be 'Dataverse environment'
+        $selectionScene = Get-CaptureScene | Where-Object Name -eq 'azdo-deployment-environment-selection'
+        @($selectionScene.Interactions).Count | Should -Be 0
+        $selectionScene.ExpectedText | Should -Be 'Contoso Test'
 
         $shortNameScene = Get-CaptureScene | Where-Object Name -eq 'azdo-deployment-short-name'
         $shortNameScene.ExpectedText | Should -Be 'Enter a short name for this environment >'
@@ -655,9 +703,69 @@ Describe 'Setup screenshot capture infrastructure' {
         $advancedScene = Get-CaptureScene | Where-Object Name -eq 'solution-advanced-settings'
         @($advancedScene.Interactions).Count | Should -Be 2
         @($advancedScene.WebActions).Count | Should -Be 2
-        $advancedScene.ExpectedText | Should -Be 'Deploy unmanaged package:'
+        $advancedScene.ExpectedText | Should -Be 'Deploy unmanaged package'
         $advancedScene.WebWaitText | Should -Be "Advanced settings for 'Contoso Sales (contoso_sales)'"
         ($advancedScene.WebActions[1])['clickText'] | Should -Be 'Advanced settings'
+    }
+
+    It 'captures the shipped Solution Checker reset value from the rendered form' {
+        $resetScene = Get-CaptureScene | Where-Object Name -eq 'solution-checker-reset'
+        ($resetScene.WebActions[0])['clickText'] | Should -Be 'Reset to shipped defaults'
+        $resetScene.WebWaitText | Should -Be 'Critical (default)'
+    }
+
+    It 'captures the SharePoint settings table and template-set form' {
+        $editorScene = Get-CaptureScene | Where-Object Name -eq 'sharepoint-pnp-editor'
+        $editorScene.ExpectedText | Should -Be 'Default site setting'
+        $editorScene.WebWaitText | Should -Be 'Default site setting'
+
+        $setNameScene = Get-CaptureScene | Where-Object Name -eq 'sharepoint-pnp-set-name'
+        $setNameScene.ExpectedText | Should -Be 'Template set name'
+        $setNameScene.Interactions[0].WaitForText | Should -Be "Edit template set 'core-site'"
+        $setNameScene.WebActions[2].clickText | Should -Be 'Name'
+        $setNameScene.WebWaitText | Should -Be 'Template set name'
+
+        $setScene = Get-CaptureScene | Where-Object Name -eq 'sharepoint-pnp-set'
+        $setScene.Interactions[0].WaitForText | Should -Be "Edit template set 'core-site'"
+        $setScene.WebActions[2].clickText | Should -Be 'Repository path'
+        $setScene.WebWaitText | Should -Be "Repository path for 'core-site'"
+    }
+
+    It 'opens the component mapping editor from the integrated component table' {
+        $scene = Get-CaptureScene | Where-Object Name -eq 'component-mapping-edit'
+
+        $scene.Interactions[0].WaitForText | Should -Be 'Available and configured components'
+        $scene.Interactions[0].Input | Should -Be "$([char]27)[B$([char]27)[B$([char]27)[B`r"
+    }
+
+    It 'opens data scheduling from the integrated data-entry menu' {
+        $arrowDown = "$([char]27)[B"
+        $scenes = @(Get-CaptureScene | Where-Object Name -in @('data-advanced-settings', 'data-advanced-max-parallel'))
+
+        foreach ($scene in $scenes) {
+            $scene.Interactions[0].WaitForText | Should -Be 'Add a data entry'
+            $scene.Interactions[0].Input | Should -Be "$arrowDown$arrowDown$arrowDown`r"
+        }
+        $scenes[1].Interactions[1].WaitForText | Should -Be 'Data scheduling settings'
+        $scenes[1].Interactions[1].Input | Should -Be "`r"
+    }
+
+    It 'opens BUILD validation directly from the selected tree row in console scenes' {
+        $scenes = @(Get-CaptureScene | Where-Object Name -in @('github-build-validation', 'azdo-build-validation'))
+        $arrowDown = "$([char]27)[B"
+        foreach ($scene in $scenes) {
+            $scene.Interactions[0].WaitForText | Should -Be 'Add a branch mapping'
+            $scene.Interactions[0].Input | Should -Be "$arrowDown$arrowDown`r"
+            $scene.Interactions[1].WaitForText | Should -Be "Enable Dataverse deployment validation during BUILD for branch 'main'"
+        }
+    }
+
+    It 'opens the data-entry editor by selecting its configured table row' {
+        $scene = Get-CaptureScene | Where-Object Name -eq 'data-entry-edit'
+        $scene.WebActions[1].waitText | Should -Be 'Configure configuration data'
+        $scene.WebActions[2].clickText | Should -Be 'categories'
+        $scene.WebActions[4].clickText | Should -Be 'Edit entry'
+        $scene.WebWaitText | Should -Be 'Configure data entry'
     }
 
     It 'runs scene listing without installing or loading the capture runtime' {
@@ -667,6 +775,7 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'dataverse-runtime-values-menu'
         $listedScenes | Should -Contain 'dataverse-runtime-values-editor'
         $listedScenes | Should -Contain 'environment-detail-menu'
+        $listedScenes | Should -Contain 'assets-and-hooks-step'
         $listedScenes | Should -Contain 'assets-and-hooks-menu'
         $listedScenes | Should -Contain 'setup-mode-choice'
         $listedScenes | Should -Contain 'github-dashboard'

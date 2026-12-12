@@ -203,8 +203,14 @@ function Select-AzDoMainRepository {
         throw 'Existing-repository setup requires an existing application repository.'
     }
     $menu = @($repoNames)
+    $actionItems = @()
     if (-not $ExistingOnly) {
-        $menu = @('Create a new repository') + $menu
+        $createRepositoryLabel = 'Create a new repository'
+        while ($repoNames -contains $createRepositoryLabel) {
+            $createRepositoryLabel += ' (new)'
+        }
+        $menu = @($createRepositoryLabel) + $menu
+        $actionItems = @($createRepositoryLabel)
     }
 
     Write-Host "Select the repository where you want to set up pipelines:" -ForegroundColor Green
@@ -226,6 +232,7 @@ function Select-AzDoMainRepository {
         $selectedIndex = Select-FromMenu `
             -Title "Select the main repository" `
             -Items $menu `
+            -ActionItems $actionItems `
             -PromptGuidanceLines @(
                 'Choose the primary application repository where your solutions and other assets will be stored.'
             ) `
@@ -486,6 +493,7 @@ function Select-AzDoSharedRepository {
     $selection = Select-FromMenu `
         -Title 'Select the shared repository that will host the ALM4Dataverse templates' `
         -Items $menuItems `
+        -ActionItems @('Create a new repository') `
         -PromptGuidanceLines @(
             'Choose the shared repository that will store reusable ALM4Dataverse templates for this project.',
             'Use the existing shared repository when one is already referenced by your main repo to keep template source consistent.'

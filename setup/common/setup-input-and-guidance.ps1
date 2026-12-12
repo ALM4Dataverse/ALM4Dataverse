@@ -146,7 +146,7 @@ function Resolve-SetupMenuSection {
             $itemCount -lt 1 -or
             $startIndex -ne $nextStartIndex -or
             ($startIndex + $itemCount) -gt $Items.Count) {
-            throw 'Menu sections must have a title and describe contiguous, non-empty ranges that cover Items in order.'
+            throw "Menu section $($resolvedSections.Count) must have a title and describe a contiguous, non-empty range in Items order (start '$startText', count '$countText', expected start $nextStartIndex, item count $($Items.Count))."
         }
 
         $columns = @()
@@ -688,14 +688,7 @@ function Select-FromMenu {
             $promptChoiceIndexByValue[$choiceValue] = $effectiveIndex
             $promptChoiceDisplayByValue[$choiceValue] = $effectiveDisplayItems[$effectiveIndex]
         }
-        $promptConverter = {
-            param([string]$choiceValue)
-            if ($promptChoiceDisplayByValue.ContainsKey($choiceValue)) {
-                return [string]$promptChoiceDisplayByValue[$choiceValue]
-            }
-            return $choiceValue
-        }.GetNewClosure()
-        $prompt.Converter = [Func[string, string]]$promptConverter
+        $prompt.Converter = ConvertTo-SetupMenuChoiceConverter -DisplayByValue $promptChoiceDisplayByValue
     }
 
     if ($resolvedMenuSections.Count -gt 1) {

@@ -963,7 +963,17 @@ function Initialize-AzDoProjectAndRepository {
         throw 'Existing-repository setup requires an existing Azure DevOps project containing the application repository.'
     }
 
-    $menuItems = if ($existingResourcesOnly) { $projectNames } else { $projectNames + @('Create a new project') }
+    $createProjectLabel = 'Create a new project'
+    while ($projectNames -contains $createProjectLabel) {
+        $createProjectLabel += ' (new)'
+    }
+    $menuItems = if ($existingResourcesOnly) { $projectNames } else { $projectNames + @($createProjectLabel) }
+    $actionItems = if ($existingResourcesOnly) {
+        @()
+    }
+    else {
+        @($createProjectLabel)
+    }
     $index = $null
     if (-not [string]::IsNullOrWhiteSpace($ProjectName)) {
         # Headless project selection: the caller supplies the project so the guided
@@ -978,6 +988,7 @@ function Initialize-AzDoProjectAndRepository {
         $index = Select-FromMenu `
             -Title "Select the target Azure DevOps project" `
             -Items $menuItems `
+            -ActionItems $actionItems `
             -PromptGuidanceLines @(
                 'Choose the long-lived project that will host repositories, pipelines, service connections, and approvals.',
                 'Avoid phase-specific project names so the setup can grow with the team.',

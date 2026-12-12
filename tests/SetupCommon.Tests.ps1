@@ -5051,6 +5051,9 @@ Describe 'Setup repository change review' {
     It 'lists config with other changed files and separates the done action' {
         Mock Show-SetupSideBySideDiff {}
         $script:reviewedActionItems = @()
+        $script:lastReviewDetailMenuItems = @()
+        $script:lastReviewDetailActionItems = @()
+        $script:lastReviewDetailPreservesContent = $false
         Mock Show-SetupReviewActionDetails {
             $script:reviewedActionItems += $ActionItem
         }
@@ -5069,6 +5072,12 @@ Describe 'Setup repository change review' {
         $script:reviewSelections.Enqueue(1)
         $script:reviewSelections.Enqueue(3)
         Mock Select-FromMenu {
+            if ($Title -eq 'Action details') {
+                $script:lastReviewDetailMenuItems = @($Items)
+                $script:lastReviewDetailActionItems = @($ActionItems)
+                $script:lastReviewDetailPreservesContent = $PreserveExistingContent
+                return 0
+            }
             $script:lastReviewMenuItems = @($Items)
             $script:lastReviewActionItems = @($ActionItems)
             $script:lastReviewActionSectionTitle = $ActionSectionTitle
@@ -5088,6 +5097,9 @@ Describe 'Setup repository change review' {
         $script:lastReviewMenuItems[-1] | Should -Be 'Done reviewing'
         $script:lastReviewActionItems | Should -Be @('Done reviewing')
         $script:lastReviewActionSectionTitle | Should -Be '---'
+        $script:lastReviewDetailMenuItems | Should -Be @('Back to setup changes')
+        $script:lastReviewDetailActionItems | Should -Be @('Back to setup changes')
+        $script:lastReviewDetailPreservesContent | Should -BeTrue
         ($script:reviewedActionItems | Where-Object Kind -eq 'Resource').Resource |
             Should -Be 'GitHub environment'
         Should -Invoke Show-SetupSideBySideDiff -Times 1 -Exactly -ParameterFilter {
@@ -6978,11 +6990,17 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections = [System.Collections.Generic.Queue[object]]::new()
         $script:dataTableCalls = 0
         $script:dataMainMenuItems = @()
+        $script:dataAdvancedMenuItems = @()
+        $script:dataAdvancedMenuSections = @()
         Mock Write-Section {}
         Mock Show-SetupDataEntriesTable { $script:dataTableCalls++ }
         Mock Select-FromMenu {
             if ($Title -eq 'Configure configuration data') {
                 $script:dataMainMenuItems = @($Items)
+            }
+            if ($Title -eq 'Data scheduling settings') {
+                $script:dataAdvancedMenuItems = @($Items)
+                $script:dataAdvancedMenuSections = @($MenuSections)
             }
             $selection = $script:dataMenuSelections.Dequeue()
             if ($selection -is [System.Collections.IDictionary] -and $selection.Contains('Kind')) {
@@ -7700,6 +7718,22 @@ public class AlmSetupDataTestConnection : System.IDisposable
         $result.Changed | Should -BeTrue
         $result.Settings.MaxParallel | Should -BeNullOrEmpty
         Get-SetupDataJobSettingsSummary -Settings $result.Settings | Should -Be 'max parallel data jobs: 2 (default)'
+    }
+
+    It 'places the optional scheduler reset action inside the More options section' {
+        $settings = Get-SetupDataJobSettings -Config @{ dataJobs = @{ maxParallel = 4 } }
+        $script:dataMenuSelections.Enqueue(2) # Done
+
+        Invoke-SetupDataAdvancedSettingsEditor `
+            -Settings $settings `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' | Out-Null
+
+        {
+            Resolve-SetupMenuSection `
+                -Items $script:dataAdvancedMenuItems `
+                -MenuSections $script:dataAdvancedMenuSections | Out-Null
+        } | Should -Not -Throw
     }
 
     It 'returns null when the advanced settings editor is cancelled' {

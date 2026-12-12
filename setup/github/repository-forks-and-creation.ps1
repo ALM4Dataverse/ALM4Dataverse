@@ -1014,6 +1014,7 @@ function Initialize-GitHubSharedWorkflowFork {
         $selection = Select-FromMenu `
             -Title "Select shared workflow repository" `
             -Items $menuItems `
+            -ActionItems @('Create a new repository') `
             -PromptGuidanceLines @(
                 'Use the shared ALM4Dataverse repository directly to avoid maintaining a separate copy.',
                 'Enterprise teams should use a fork they control for change control and release management.'

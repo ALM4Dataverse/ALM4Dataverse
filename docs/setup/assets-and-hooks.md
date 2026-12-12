@@ -26,9 +26,11 @@ paths and status. Select **Assets** or a supported hook stage to open its focuse
 Unknown stages are preserved but marked **Unsupported** because the runtime never invokes
 them; remove one directly from its row or from its action menu.
 
-![Guided setup map with the assets and hooks step](./screenshots/assets-and-hooks-menu.png)
+![Guided setup map with the assets and hooks step](./screenshots/assets-and-hooks-step.png)
 
-![Assets and hook stages in the editor menu](./screenshots/assets-and-hooks-editor.png)
+![Assets and hook stages in the editor menu](./screenshots/assets-and-hooks-menu.png)
+
+![Configured deployment assets](./screenshots/assets-and-hooks-editor.png)
 
 Select the **Assets** row to change copied files, or a supported hook-stage row to change
 its scripts. Asset and script tables let you select a row to edit or open its actions; use

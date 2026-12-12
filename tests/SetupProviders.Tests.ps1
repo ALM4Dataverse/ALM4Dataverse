@@ -1542,6 +1542,41 @@ Describe 'GitHub setup authentication and application repository context' {
         }
     }
 
+    It 'presents new repository creation as an action in the repository selection menu' {
+        $script:selectedRepository = [pscustomobject]@{
+            name             = 'application'
+            nameWithOwner    = 'example-owner/application'
+            owner            = [pscustomobject]@{ login = 'example-owner' }
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        $script:createdRepository = [pscustomobject]@{
+            name             = 'new-application'
+            nameWithOwner    = 'example-owner/new-application'
+            owner            = [pscustomobject]@{ login = 'example-owner' }
+            defaultBranchRef = [pscustomobject]@{ name = 'main' }
+        }
+        $script:existingRepositoryState = [pscustomobject]@{ IsConfigured = $false }
+
+        Mock Get-GitHubRepoList { @($script:selectedRepository) }
+        Mock Select-FromMenu { 0 }
+        Mock New-GitHubRepositoryInteractive { $script:createdRepository }
+        Mock Get-GitHubRepositoryIdentity {
+            [pscustomobject]@{ OwnerId = 11; RepositoryId = 33; UseImmutableSubject = $true }
+        }
+        Mock Get-GitHubRepositoryExistingSetupState { $script:existingRepositoryState }
+        Mock Invoke-GitHubCloneBaseBranchCheckout {}
+        Mock gh { $global:LASTEXITCODE = 0 }
+        Mock git { $global:LASTEXITCODE = 0 }
+
+        $result = Initialize-GitHubApplicationRepositoryContext
+
+        $result.RepoFullName | Should -Be 'example-owner/new-application'
+        $result.IsNewRepository | Should -BeTrue
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            @($ActionItems) -contains 'Create a new repository'
+        }
+    }
+
     It 'allows unavailable OIDC settings when loading a dashboard repository' {
         $script:selectedRepository = [pscustomobject]@{
             name             = 'application'

@@ -2307,11 +2307,11 @@ function Invoke-SetupDataAdvancedSettingsEditor {
         $items.Add("Max parallel data jobs: $(Get-SetupDataJobSettingsValueLabel -Settings $current)")
         $actions.Add([pscustomobject]@{ Kind = 'MaxParallel' })
         $fieldCount = $items.Count
+        $actionStartIndex = $items.Count
         if ($null -ne (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'MaxParallel')) {
             $items.Add("Use the shared default ($($script:SetupDataJobDefaultMaxParallel) concurrent jobs)")
             $actions.Add([pscustomobject]@{ Kind = 'Reset' })
         }
-        $actionStartIndex = $items.Count
         $items.Add('Done')
         $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
