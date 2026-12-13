@@ -78,6 +78,153 @@ Describe 'Setup security assignments' {
         (Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings $setting) | Should -BeFalse
     }
 
+    It 'drives the editor through add, options, exclusions, review and done' {
+        $script:menuStep = 0
+        $script:exclusionStep = 0
+        Mock Get-SetupSecurityAssignmentCatalog { return $null }
+        Mock Write-Section { }
+        Mock Show-SetupSecurityAssignmentReview { }
+        Mock Read-YesNo { return $true }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            switch -Regex ($Prompt) {
+                'Maximum parallel' { return '2' }
+                'Exclusion pattern' { return 'BUILD-*' }
+                'Team name' { return 'Team A' }
+                'Team business unit' { return 'BU1' }
+                'Role names' { return 'Role A, Role B' }
+                'User principal UPN' { return 'user@example.com' }
+                'Column security profile name' { return 'Profile A' }
+                default { return $DefaultValue }
+            }
+        }
+        Mock Select-MultipleFromMenu { return [pscustomobject]@{ Items = @('Role A'); Cancelled = $false } }
+        Mock Select-FromMenu {
+            param($Title, $Items)
+            switch -Regex ($Title) {
+                'Role rule mode' { return 0 }
+                'Principal type' { return 1 }
+                'Configure security assignments' {
+                    $labels = @('Add security role rule', 'Add column security profile rule', 'Add team membership rule', 'Max parallel', 'Excluded environments', 'Review configuration and warnings', 'Done')
+                    $label = $labels[[Math]::Min($script:menuStep, $labels.Count - 1)]
+                    $script:menuStep++
+                    return [Array]::IndexOf($Items, $label)
+                }
+                'Excluded environments' {
+                    if ($script:exclusionStep -eq 0) {
+                        $script:exclusionStep++
+                        return [Array]::IndexOf($Items, 'Add an exclusion pattern')
+                    }
+                    return [Array]::IndexOf($Items, 'Done')
+                }
+                default { return 0 }
+            }
+        }
+
+        $result = Invoke-SetupSecurityAssignmentEditor `
+            -Configuration ([ordered]@{}) `
+            -EnvironmentUrl '' `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        @($result.Configuration.securityRoles).Count | Should -Be 1
+        @($result.Configuration.columnSecurityProfiles).Count | Should -Be 1
+        @($result.Configuration.teamMemberships).Count | Should -Be 1
+        $result.Configuration.maxParallel | Should -Be 2
+        $result.Configuration.excludeEnvironments | Should -Be @('BUILD-*')
+    }
+
+    It 'edits, reorders and removes collection rows' {
+        $script:menuStep = 0
+        Mock Get-SetupSecurityAssignmentCatalog { return $null }
+        Mock Write-Section { }
+        Mock Show-SetupSecurityAssignmentReview { }
+        Mock Read-YesNo { return $true }
+        Mock Read-TextWithDefault {
+            param($Prompt, $DefaultValue, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, [switch]$AllowEmpty)
+            $null = @($PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef, $AllowEmpty)
+            switch -Regex ($Prompt) {
+                'Team name' { return 'Team A' }
+                'Team business unit' { return 'BU1' }
+                'Role names' { return 'Role A' }
+                default { return $DefaultValue }
+            }
+        }
+        Mock Select-MultipleFromMenu { return [pscustomobject]@{ Items = @('Role A'); Cancelled = $false } }
+        Mock Select-FromMenu {
+            param($Title, $Items)
+            if ($Title -match 'Role rule mode') { return 0 }
+            if ($Title -eq 'Principal type') { return 1 }
+            if ($Title -match 'Configure security assignments') {
+                switch ($script:menuStep) {
+                    0 { $script:menuStep++; return 0 }
+                    1 { $script:menuStep++; return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'MoveDown' } }
+                    2 { $script:menuStep++; return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Remove' } }
+                    3 { $script:menuStep++; return [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' } }
+                    4 { $script:menuStep++; return [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' } }
+                    default { return [Array]::IndexOf($Items, 'Done') }
+                }
+            }
+            return 0
+        }
+
+        $configuration = [ordered]@{
+            securityRoles = @(
+                [ordered]@{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role A'); principal = [ordered]@{ type = 'Team'; name = 'Team A'; businessUnit = 'BU1' } }
+                [ordered]@{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role B'); principal = [ordered]@{ type = 'Team'; name = 'Team B'; businessUnit = 'BU1' } }
+            )
+            columnSecurityProfiles = @([ordered]@{ name = 'Profile A'; principal = [ordered]@{ type = 'Team'; name = 'Team A'; businessUnit = 'BU1' } })
+            teamMemberships = @([ordered]@{ team = [ordered]@{ name = 'Team A'; businessUnit = 'BU1' }; principal = [ordered]@{ type = 'User'; name = 'user@example.com' } })
+            excludeEnvironments = @()
+            maxParallel = 1
+        }
+
+        $result = Invoke-SetupSecurityAssignmentEditor `
+            -Configuration $configuration `
+            -EnvironmentUrl '' `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpRef 'stable'
+
+        $result.Changed | Should -BeTrue
+        @($result.Configuration.securityRoles).Count | Should -Be 1
+        @($result.Configuration.columnSecurityProfiles).Count | Should -Be 0
+        @($result.Configuration.teamMemberships).Count | Should -Be 0
+    }
+
+    It 'drives catalog-backed pickers and assignment helpers' {
+        Mock Select-FromMenu {
+            param($Title)
+            if ($Title -eq 'Select the team') { return 1 }
+            return 0
+        }
+        Mock Select-MultipleFromMenu { return [pscustomobject]@{ Items = @('Role A'); Cancelled = $false } }
+        Mock Read-YesNo { return $true }
+
+        $catalog = [pscustomobject]@{
+            BusinessUnits = @([pscustomobject]@{ businessunitid = 'bu-1'; name = 'BU1'; parentbusinessunitid = $null })
+            Teams         = @(
+                [pscustomobject]@{ teamid = 'team-1'; name = 'Team A'; businessunitid = 'bu-1'; teamtype = 0; isdefault = $false; systemmanaged = $false; SetupBusinessUnitName = 'BU1' }
+                [pscustomobject]@{ teamid = 'team-default'; name = 'BU1'; businessunitid = 'bu-1'; teamtype = 0; isdefault = $true; systemmanaged = $true; SetupBusinessUnitName = 'BU1' }
+            )
+            Users         = @([pscustomobject]@{ systemuserid = 'user-1'; domainname = 'user@example.com'; fullname = 'User'; isdisabled = $false; businessunitid = 'bu-1' })
+            Profiles      = @([pscustomobject]@{ fieldsecurityprofileid = 'profile-1'; name = 'Profile A' })
+            Roles         = @([pscustomobject]@{ roleid = 'role-a'; name = 'Role A'; businessunitid = 'bu-1'; isautoassigned = $false })
+        }
+        $catalog.Teams.Count | Should -Be 2
+        (Select-SetupSecurityUser -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable') | Should -Be 'user@example.com'
+        $team = Select-SetupSecurityTeam -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $team.Name | Should -Be 'Team A'
+        $profileName = Select-SetupSecurityProfile -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $profileName | Should -Be 'Profile A'
+        (Select-SetupSecurityBusinessUnit -Catalog $catalog -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable') | Should -Be 'BU1'
+        $roles = Select-SetupSecurityRoleSet -Catalog $catalog -BusinessUnit 'BU1' -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $roles | Should -Be @('Role A')
+        $principal = Select-SetupSecurityPrincipal -Catalog $catalog -AllowSystemManaged -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $principal.type | Should -Be 'User'
+    }
+
     It 'classifies the new root key as managed and preserves unknown nested properties' {
         $ownership = @(Get-SetupConfigurationOwnership -Configuration @{
                 securityAssignments = @{
