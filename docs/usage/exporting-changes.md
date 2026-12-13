@@ -18,6 +18,7 @@ from the development environment into your repository.
 - Save and publish the intended maker changes, and confirm the configured solutions contain all required components.
 - Check the selected branch and its development Dataverse URL. EXPORT writes to that branch directly; it does not open a pull request.
 - Coordinate with other makers using the same development environment. All configured solution changes are exported, not just yours.
+- If [Playwright UI tests](../config/alm-config.md#playwright-ui-tests) are enabled for this environment, they run after the `preExport` hook and before solutions are captured. A failure stops the export when `failOperation` is `$true`.
 
 > [!IMPORTANT]
 > Ensure the automation identity can export solutions, update solution versions,

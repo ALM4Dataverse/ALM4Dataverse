@@ -45,6 +45,12 @@ The COMPARE run fails when confirmed drift is found, but it does not change the
 environment or gate separate DEPLOY runs. See the
 [environment analysis reference](../config/pipelines.md#environment-analysis).
 
+If [Playwright UI tests](../config/alm-config.md#playwright-ui-tests) are enabled for
+this environment, `preDeploy` tests run after the `preDeploy` hook and before any
+solution import. `postDeploy` tests run after post-deploy settings. A failure stops the
+deployment when `failOperation` is `$true`. The report lists the test configuration as
+configured items that are not run by Environment Analysis.
+
 ### Review the Environment Analysis Report
 
 Open the `COMPARE` run in GitHub Actions or Azure Pipelines. To check a

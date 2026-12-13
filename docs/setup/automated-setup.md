@@ -271,6 +271,7 @@ the relevant guide:
 | Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |
 | Configuration data | [Data](data-configuration.md) |
 | Deployment assets and hooks | [Assets and hooks](assets-and-hooks.md) |
+| Playwright UI tests and per-environment test accounts | [Playwright UI tests](playwright-tests.md) |
 | Bicep or Terraform modules | [Infrastructure modules](infrastructure-modules.md) |
 | Runtime versions, dependencies and tuning | [Advanced settings](advanced-settings.md) |
 

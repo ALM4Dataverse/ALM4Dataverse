@@ -79,19 +79,24 @@ function Get-SetupConfigurationWriteSetting {
         configuration separate there. A non-empty list is always written so an
         unrelated setup change cannot drop configured app requirements, and the
         switch additionally writes an empty list after the user clears it.
+        Playwright settings are added only when the caller supplies them, so an
+        unchanged UI test block is left exactly as committed.
     .PARAMETER Settings
         Existing setup settings to copy.
     .PARAMETER D365Apps
         Selected app package entries.
     .PARAMETER PersistD365Apps
         Writes d365Apps even when the selected list is empty.
+    .PARAMETER Playwright
+        Serialized UI test settings to write, or null to leave the section alone.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][System.Collections.IDictionary]$Settings = [ordered]@{},
         [Parameter()][AllowEmptyCollection()][object[]]$D365Apps = @(),
-        [Parameter()][switch]$PersistD365Apps
+        [Parameter()][switch]$PersistD365Apps,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright
     )
 
     $result = [ordered]@{}
@@ -100,6 +105,9 @@ function Get-SetupConfigurationWriteSetting {
     }
     if ($PersistD365Apps -or @($D365Apps).Count -gt 0) {
         $result['d365Apps'] = @($D365Apps)
+    }
+    if ($null -ne $Playwright) {
+        $result['playwright'] = $Playwright
     }
     return $result
 }

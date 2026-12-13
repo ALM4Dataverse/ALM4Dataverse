@@ -573,7 +573,6 @@ function Invoke-AzDoSetupArtifactGeneration {
     Shared by publication and preview so both paths use the same generators. This
     function only writes files below RepoRoot; it does not contact Azure DevOps.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'MainRepo', Justification = 'The caller identity is part of the generation contract even though the current generators read it only through CopyRoot.')]
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$RepoRoot,
@@ -601,6 +600,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -677,6 +677,13 @@ function Invoke-AzDoSetupArtifactGeneration {
         -SharedRepositoryRef $SharedRepositoryRef `
         -UseAlm4DataverseExtension $UseAlm4DataverseExtension `
         -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
+
+    Update-AzDoTestPipelineInWorkingTree `
+        -RepoRoot $RepoRoot `
+        -SharedRepositoryName $SharedRepositoryName `
+        -SharedRepositoryRef $SharedRepositoryRef `
+        -Playwright $Playwright `
+        -DefaultBranch $DefaultBranch | Out-Null
 
     foreach ($deployDefinition in $deployBranchDefinitions) {
         Update-DeployPipelineInWorkingTree `
@@ -756,6 +763,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -898,6 +906,7 @@ function Publish-AzDoBranchSetupChange {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -Playwright $Playwright `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

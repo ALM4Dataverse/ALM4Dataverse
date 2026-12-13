@@ -55,6 +55,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'buildVersion'                     = 'Managed'
         'export'                           = 'Managed'
         'build'                            = 'Managed'
+        'playwright'                       = 'Managed'
         'sharepointpnp'                    = 'Managed'
         'importTimeoutSeconds'             = 'Managed'
         'buildValidation'                  = 'Managed'
@@ -95,6 +96,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'runner'                       = @('GitHub', 'azDO')
+        'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
         'hooks'                       = @()
     }
 }

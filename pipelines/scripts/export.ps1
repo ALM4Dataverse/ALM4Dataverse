@@ -90,6 +90,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
 . (Join-Path $PSScriptRoot 'parallel-export.ps1')
+. (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
 $exportClock = [System.Diagnostics.Stopwatch]::StartNew()
 Write-Host "##[section]Exporting Solutions from $EnvironmentName"
@@ -147,6 +148,14 @@ $hasPostExportSolutionHooks = $solutionsConfig.ContainsKey('hooks') -and
     $solutionsConfig['hooks'].ContainsKey('postExportSolution') -and
     $solutionsConfig['hooks']['postExportSolution']
 Invoke-Hook -HookType "preExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext $exportHookContext
+# UI tests run after pre-export hooks so they can validate seeded data, and before
+# solutions are captured so a failing gate never versions a broken environment.
+$null = Invoke-AlmPlaywrightTestRun `
+    -BaseDirectory $SourceDirectory `
+    -Stage preExport `
+    -EnvironmentName $EnvironmentName `
+    -BaseUrl ([string]$env:DATAVERSE_URL) `
+    -Config $solutionsConfig
 if ($exportableSharePointPnpSets.Count -gt 0) {
     Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
 }

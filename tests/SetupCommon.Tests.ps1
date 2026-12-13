@@ -9924,3 +9924,39 @@ Describe 'SharePoint PnP setup configuration' {
         $secondEdit.Issues | Should -HaveCount 0
     }
 }
+
+Describe 'Playwright UI test setup values' {
+    It 'adds selected account values and the environment URL to the provider write set' {
+        $environment = [pscustomobject]@{
+            ShortName             = 'TEST'
+            Url                   = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{
+                ALM_TEST_MAKER_USERNAME    = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
+                ALM_TEST_MAKER_PASSWORD    = [pscustomobject]@{ Value = 'password-value'; IsConfigured = $true; IsSensitive = $true }
+                ALM_TEST_MAKER_TOTP_SECRET = [pscustomobject]@{ Value = 'JBSWY3DPEHPK3PXP'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker')
+
+        $writeSet.Variables['ALM_TEST_MAKER_USERNAME'] | Should -Be 'maker@contoso.com'
+        $writeSet.Variables['DATAVERSE_URL'] | Should -Be 'https://contoso-test.crm.dynamics.com'
+        $writeSet.SecretVariables['ALM_TEST_MAKER_PASSWORD'] | Should -Be 'password-value'
+        $writeSet.SecretVariables['ALM_TEST_MAKER_TOTP_SECRET'] | Should -Be 'JBSWY3DPEHPK3PXP'
+        $writeSet.VariablesToDelete | Should -Not -Contain 'ALM_TEST_MAKER_USERNAME'
+        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_PASSWORD'
+    }
+
+    It 'does not erase missing test account secrets during an unrelated apply' {
+        $environment = [pscustomobject]@{
+            ShortName              = 'TEST'
+            Url                    = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{}
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker')
+
+        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_PASSWORD'
+        $writeSet.VariablesToDelete | Should -Not -Contain 'ALM_TEST_MAKER_USERNAME'
+    }
+}

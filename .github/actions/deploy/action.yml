@@ -223,7 +223,7 @@ runs:
           }
         }
 
-        & "./alm/pipelines/scripts/installdependencies.ps1"
+        & "./alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
         & "./alm/pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         & "./alm/pipelines/scripts/deploy.ps1" -ArtifactsPath "."
 

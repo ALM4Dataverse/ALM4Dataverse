@@ -190,6 +190,22 @@ SharePoint PnP template sets are listed by file, but are not compared with a liv
 SharePoint site. They appear as not compared in the report and in the unsupported
 configured-items list. Analysis does not sign in to SharePoint or apply templates.
 
+### Run UI Tests
+
+Source: [run-tests action](../../.github/actions/run-tests/action.yml). Used only by
+the generated `TEST.yml` workflow. It runs Playwright against the selected development
+environment without exporting or changing solutions. The caller must check out the
+application at `self` and ALM4Dataverse at `alm`.
+
+| Input | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `environment-name` | Yes | None | GitHub environment whose `DATAVERSE_URL`, usernames and test-account secrets are used. The generated workflow sets `Dev-<branch>`. |
+| `test-filter` | No | `''` | Optional Playwright `--grep` expression. |
+| `shared-template-version`, `vars-json`, `secrets-json` | No | See [common inputs](#common-inputs) | The generated workflow maps only `ALM_TEST_<SLOT>_PASSWORD` and `ALM_TEST_<SLOT>_TOTP_SECRET` values for configured account slots. |
+
+No action outputs. The action fails the workflow when tests ran and failed, even when
+`playwright.failOperation` is `false`, because a manual test run is itself the operation.
+
 ### Workflow Settings And Permissions
 
 Each generated workflow starts with a notice that it comes from
@@ -253,6 +269,11 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | analysis stage | `sharedTemplateVersion` | String | `''` | Shared template version this stage was generated for; a missing or stale value fails the stage's first step with a regeneration instruction. |
 | analysis stage | `secretVariables` | List of names | `[]` | Secret values from `Environment-<environmentName>` to expose to analysis, including sensitive `DataverseEnvVar_<name>` values. |
 | analysis stage | `timeoutInMinutes` | Number | `360` | Analysis job timeout in minutes. |
+| [test](../../pipelines/templates/test.yml) | `branch` | String | `main` | Application branch whose `Environment-Dev-<branch>` variable group supplies the target URL, usernames and test-account secrets. |
+| test | `testFilter` | String | `''` | Optional Playwright `--grep` expression. |
+| test | `runner` | Object | Windows hosted agent | Job runner configuration. |
+| test | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
+| test | `testSecretVariables` | List of names | `[]` | Test-account password and TOTP secret names to map from the development variable group. The generated `TEST.yml` lists only the configured slots. |
 | [apply config](../../pipelines/templates/apply-config.yml) | `organizationUri` | String | `''` | Azure DevOps collection URI; the template derives the organization from it. The static APPLY-CONFIG pipeline passes `$(System.CollectionUri)`. |
 | apply config | `projectName` | String | `''` | Azure DevOps project name. The static APPLY-CONFIG pipeline passes `$(System.TeamProject)`. |
 | apply config | `preview` | Boolean | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |
@@ -280,6 +301,12 @@ With `useAlm4DataverseExtension: false`, the Microsoft Power Platform Build Tool
 EXPORT and IMPORT resolve their development service connection from `Dev-$(Build.SourceBranchName)`. Azure DevOps's `Build.SourceBranchName` is the final branch path component: `feature/customer-import` resolves to `Dev-customer-import`, unlike GitHub's full branch name. Avoid branch-leaf collisions or customize the naming logic consistently.
 
 DEPLOY expects a pipeline resource alias `build`, whose source names the application's repository-qualified BUILD pipeline, for example `app-BUILD`. Setup qualifies BUILD, EXPORT, IMPORT and DEPLOY names with the application repository name so several repositories can share one project without ambiguous pipeline resources. The deployment job downloads that resource's `artifacts` and runs its packaged scripts. It updates the annotated `deployed/<environmentName>` tag after success. Grant repository tag creation and force-update permissions only to the trusted build identity and required scope.
+
+`pipelines/TEST.yml` is generated only when Playwright UI tests are enabled and the
+DEV workflow is selected. It runs manually with a branch and optional Playwright grep
+filter, attaches `Environment-Dev-<branch>`, and maps only the configured test-account
+secrets. It does not export, build or change Dataverse solutions. Setup creates its
+pipeline definition with the other generated definitions.
 
 `pipelines/COMPARE.yml` runs daily at 03:17 UTC on the repository's default
 branch and analyzes every configured branch/environment pair. A manual run offers a

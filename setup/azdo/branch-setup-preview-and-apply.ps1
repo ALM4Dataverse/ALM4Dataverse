@@ -24,7 +24,8 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][object]$ExportPipeline,
         [Parameter()][object]$DeployPipeline,
         [Parameter()][object]$AnalysisPipeline,
-        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
@@ -195,6 +196,9 @@ function Set-AzDoEnvironmentConfiguration {
     if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
     }
+    if (@($PlaywrightAccounts).Count -gt 0) {
+        $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+    }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
     if (
         $runtimeValueWriteSet.Variables.Count -gt 0 -or
@@ -250,6 +254,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][switch]$ApplyConfig
     )
 
@@ -262,9 +267,9 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
-        ))
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
+                Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts)) | Select-Object -Unique)
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -309,6 +314,7 @@ function Get-AzDoSetupArtifactsPreview {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -Playwright $Playwright `
             -PreserveDeployBuildPipelineSource:$ApplyConfig
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
@@ -446,9 +452,10 @@ function Invoke-AzDoBranchAwareSetupApply {
             DeploymentEnvironments = @($_.DeploymentEnvironments)
         }
     })
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
-        ))
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
+                Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts)) | Select-Object -Unique)
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -483,6 +490,7 @@ function Invoke-AzDoBranchAwareSetupApply {
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -BuildExportTuning $buildExportTuning `
                 -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
+                -Playwright $playwrightConfiguration `
                 -PreserveDeployBuildPipelineSource:$ApplyConfig
         }
 
@@ -505,6 +513,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         BuildValidationBaselineRelease            = $(if ($enabledBuildBranches.Count -eq 1) { [string]$enabledBuildBranches[0].BuildValidationBaselineRelease } else { '' })
         BuildValidationEnvironmentConfiguration   = $(if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null })
         BuildValidationEnvironmentConfigurations   = @($enabledBuildBranches | ForEach-Object { $_.BuildValidationEnvironmentConfiguration })
+        Playwright                                = $playwrightConfiguration
         PublishResults                            = @($publishResults)
     }
 }
@@ -866,6 +875,7 @@ function Get-AzDoSetupResourceChange {
         [Parameter()][System.Collections.IDictionary]$SharedRepositoryState,
         [Parameter()][AllowEmptyCollection()][string[]]$InstalledExtensionsDuringSetup = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][bool]$IsNewRepository = $false
     )
 
@@ -1179,6 +1189,9 @@ function Get-AzDoSetupResourceChange {
         if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
             $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
         }
+        if (@($PlaywrightAccounts).Count -gt 0) {
+            $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+        }
         $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
         $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $runtimeSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
@@ -1332,12 +1345,19 @@ function Invoke-AzDoSetupPostApply {
     $branchStates = @($SetupResult.BranchStates)
     $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Playwright'
+    $playwrightAccounts = @(Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'accounts')
     $buildValidationEnabled = @($branchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0
     $script:yamlFiles = @(
         'pipelines/BUILD.yml',
         'pipelines/EXPORT.yml',
         'pipelines/IMPORT.yml'
     )
+    if ($null -ne $playwrightConfiguration -and [bool](Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'enabled') -and
+        [bool](Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'devWorkflow') -and
+        $playwrightAccounts.Count -gt 0) {
+        $script:yamlFiles += 'pipelines/TEST.yml'
+    }
     $analysisConfigured = @($branchStates | Where-Object { @($_.DeploymentEnvironments).Count -gt 0 }).Count -gt 0
     if ($analysisConfigured) {
         $script:yamlFiles += 'pipelines/COMPARE.yml'
@@ -1439,7 +1459,8 @@ function Invoke-AzDoSetupPostApply {
                         -ExportPipeline $exportPipeline `
                         -DeployPipeline $deployPipeline `
                         -AnalysisPipeline $analysisPipeline `
-                        -RuntimeValueRequirements $runtimeValueRequirements
+                        -RuntimeValueRequirements $runtimeValueRequirements `
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $branchState.DevEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() })
                 } | Out-Null
         }
     }
@@ -1479,7 +1500,8 @@ function Invoke-AzDoSetupPostApply {
                         -ProjectName $SelectedProject.Name `
                         -ExportPipeline $null `
                         -DeployPipeline $buildPipeline `
-                        -RuntimeValueRequirements $runtimeValueRequirements
+                        -RuntimeValueRequirements $runtimeValueRequirements `
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() })
                 } | Out-Null
         }
     }
@@ -1507,7 +1529,8 @@ function Invoke-AzDoSetupPostApply {
                             -ExportPipeline $exportPipeline `
                             -DeployPipeline $deployPipeline `
                             -AnalysisPipeline $analysisPipeline `
-                            -RuntimeValueRequirements $runtimeValueRequirements
+                            -RuntimeValueRequirements $runtimeValueRequirements `
+                            -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $deploymentEnvironment.ShortName) { $playwrightAccounts } else { @() })
                     } | Out-Null
             }
         }

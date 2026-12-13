@@ -180,6 +180,8 @@ function Invoke-AzDoBranchAwareSetup {
         DataJobSettingsChanged = $false
         AssetsAndHooks = Get-SetupDeploymentAssetAndHookConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         AssetsAndHooksChanged = $false
+        Playwright = Get-SetupPlaywrightTestConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        PlaywrightChanged = $false
         SharePointPnp = Get-SetupSharePointPnpConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         SharePointPnpChanged = $false
         ClassicPowerPagesSites = @(Get-SetupClassicPowerPagesSiteConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')))
@@ -1146,6 +1148,31 @@ function Invoke-AzDoBranchAwareSetup {
             }
         },
         [pscustomobject]@{
+            Name = 'Configure UI tests'
+            Help = Get-SetupStepHelpText -Name 'Configure UI tests'
+            HelpDocRelativePath = 'docs/setup/playwright-tests.md'
+            IsOptional = $true
+            InputSignature = {
+                ConvertTo-SetupPowerShellDataLiteral -Value (ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright)
+            }
+            Summary = {
+                Get-SetupPlaywrightTestSummary -Configuration $wizardState.Playwright
+            }
+            Warning = {
+                $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $wizardState.Playwright -RepositoryRoot $MainRepoWorkingRoot -BranchStates @($wizardState.BranchStates))
+                if ($warnings.Count -gt 0) { "Fix $($warnings.Count) UI test warning(s): $($warnings[0])" }
+            }
+            Action = {
+                $result = Invoke-SetupPlaywrightTestEditor `
+                    -Configuration $wizardState.Playwright `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -BranchStates @($wizardState.BranchStates) `
+                    -HelpRef $ALM4DataverseRef
+                $wizardState.Playwright = $result.Configuration
+                $wizardState.PlaywrightChanged = [bool]$wizardState.PlaywrightChanged -or [bool]$result.Changed
+            }
+        },
+        [pscustomobject]@{
             Name = 'Configure SharePoint PnP templates'
             Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
             HelpDocRelativePath = 'docs/config/alm-config.md'
@@ -1319,7 +1346,9 @@ function Invoke-AzDoBranchAwareSetup {
                     -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                         -Settings $wizardState.ConfigurationSettings `
                         -D365Apps @($wizardState.D365Apps) `
-                        -PersistD365Apps:$wizardState.D365AppsChanged) `
+                        -PersistD365Apps:$wizardState.D365AppsChanged `
+                        -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
+                    -Playwright $wizardState.Playwright `
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1346,6 +1375,7 @@ function Invoke-AzDoBranchAwareSetup {
                             -SharedRepositoryState $SharedRepositoryState `
                             -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
                             -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'RuntimeValueRequirements') `
+                            -PlaywrightAccounts @($wizardState.Playwright.accounts) `
                             -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
                     'The list shows only changes that remain to be made.'
                 }
@@ -1533,7 +1563,8 @@ function Invoke-AzDoBranchAwareSetup {
             -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
-                -PersistD365Apps:$wizardState.D365AppsChanged) `
+                -PersistD365Apps:$wizardState.D365AppsChanged `
+                -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult
@@ -1577,7 +1608,8 @@ function Invoke-AzDoBranchAwareSetup {
             -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
-                -PersistD365Apps:$wizardState.D365AppsChanged) `
+                -PersistD365Apps:$wizardState.D365AppsChanged `
+                -Playwright $(if ($wizardState.PlaywrightChanged) { ConvertTo-SetupPlaywrightConfigurationData -Configuration $wizardState.Playwright } else { $null })) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult

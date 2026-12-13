@@ -40,6 +40,13 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | Custom key named by `solutions[].serviceAccountUpnConfigKey` | A solution that overrides its process owner | UPN of that solution's owner. The runner reads the uppercased key. |
 | `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. |
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
+| `ALM_TEST_<SLOT>_USERNAME` | Playwright UI tests for that account slot | Test-account UPN. |
+| `ALM_TEST_<SLOT>_PASSWORD` | Playwright UI tests for that account slot | Test-account password, marked secret. |
+| `ALM_TEST_<SLOT>_TOTP_SECRET` | Playwright UI tests when the account uses TOTP MFA | Base32 authenticator-app seed, marked secret. |
+
+When Playwright tests are enabled, setup also writes `DATAVERSE_URL` and lists the
+configured password/TOTP names in the generated `TEST.yml` pipeline. Values remain in
+the variable group. See [Playwright UI tests](alm-config.md#playwright-ui-tests).
 
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse environment values](../setup/dataverse-runtime-values.md).

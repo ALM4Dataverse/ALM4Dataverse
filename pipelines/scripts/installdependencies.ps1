@@ -6,7 +6,8 @@
     NuGet libraries and PAC CLI version are needed for the scripts to run. Use -ForBuild
     when the operation may build configured Power Apps code apps or Power Pages code
     sites; Node.js is installed only when that operation has at least one configured
-    code app or code site. Configured CMR apps install their pinned cmrNodeVersion for
+    code app or code site. Use -ForPlaywrightTests to install the configured nodeVersion
+    before a UI test stage. Configured CMR apps install their pinned cmrNodeVersion for
     every pipeline phase.
     Use -InfrastructureOnly to install only the configured infrastructure CLIs,
     including when no infrastructure modules are configured in the current directory.
@@ -43,6 +44,9 @@
 param(
     [Parameter()]
     [switch]$ForBuild,
+
+    [Parameter()]
+    [switch]$ForPlaywrightTests,
 
     [Parameter()]
     [switch]$InfrastructureOnly
@@ -502,6 +506,19 @@ if ($ForBuild) {
     }
     else {
         Write-Host 'No Power Apps code apps or Power Pages code sites are configured; skipping Node.js installation.'
+    }
+}
+
+if ($ForPlaywrightTests) {
+    $playwrightSettings = Get-AlmPlaywrightTestConfiguration -Config $config
+    if ($playwrightSettings.Enabled) {
+        if (-not $config.ContainsKey('nodeVersion') -or [string]::IsNullOrWhiteSpace([string]$config.nodeVersion)) {
+            throw 'nodeVersion must be configured when Playwright UI tests are enabled.'
+        }
+        Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.nodeVersion)
+    }
+    else {
+        Write-Host 'Playwright UI tests are disabled; skipping Node.js installation for tests.'
     }
 }
 

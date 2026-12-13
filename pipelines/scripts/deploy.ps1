@@ -73,6 +73,7 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'playwright-tests.ps1')
 
 Write-Host "##[section]Deploying "
 
@@ -142,6 +143,16 @@ Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutio
     ArtifactsPath = $ArtifactsPath
     UseUnmanagedSolutions = $UseUnmanagedSolutions
 }
+
+# Pre-deploy UI tests gate the target before any solution import. The test project
+# and its lock file are packaged with the artifact, so the tested code matches the
+# build being promoted rather than the deployment job's checkout.
+$null = Invoke-AlmPlaywrightTestRun `
+    -BaseDirectory $ArtifactsPath `
+    -Stage preDeploy `
+    -EnvironmentName $deployEnvironmentName `
+    -BaseUrl ([string]$env:DATAVERSE_URL) `
+    -Config $solutionsConfig
 
 if (@($solutionsConfig.modules).Count -gt 0) {
     Write-Host "##[section]Deploying infrastructure modules"
@@ -417,5 +428,13 @@ $organizationSettingsContext.HookType = 'postDeploy'
 Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
 Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
 Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+
+# Optional post-deploy UI tests validate the newly imported application version.
+$null = Invoke-AlmPlaywrightTestRun `
+    -BaseDirectory $ArtifactsPath `
+    -Stage postDeploy `
+    -EnvironmentName $deployEnvironmentName `
+    -BaseUrl ([string]$env:DATAVERSE_URL) `
+    -Config $solutionsConfig
 
 Write-Host "##[section]Deployment  completed successfully!"

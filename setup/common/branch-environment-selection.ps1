@@ -1696,7 +1696,8 @@ function Get-SetupDataverseRuntimeValueWriteSet {
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)][object]$EnvironmentConfiguration,
-        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @()
     )
 
     $variables = @{}
@@ -1704,6 +1705,20 @@ function Get-SetupDataverseRuntimeValueWriteSet {
     $variablesToDelete = @()
     $secretsToDelete = @()
     $sensitiveVariableNames = @()
+    $playwrightRuntimeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($account in @($PlaywrightAccounts)) {
+        foreach ($kind in @('username', 'password', 'totpSecret')) {
+            [void]$playwrightRuntimeNames.Add((Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $kind))
+        }
+    }
+    if ($playwrightRuntimeNames.Count -gt 0) {
+        # The DEV test workflow resolves the application URL from the same provider
+        # storage as the account values, including Azure DevOps variable groups.
+        $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'Url')
+        if (-not [string]::IsNullOrWhiteSpace($environmentUrl)) {
+            $variables['DATAVERSE_URL'] = $environmentUrl
+        }
+    }
     $filterToRequirements = $PSBoundParameters.ContainsKey('RuntimeValueRequirements')
     $requiredRuntimeNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if ($filterToRequirements) {
@@ -1725,7 +1740,8 @@ function Get-SetupDataverseRuntimeValueWriteSet {
             if ($isSensitive) {
                 $sensitiveVariableNames += $runtimeNameString
             }
-            if ($filterToRequirements -and -not $requiredRuntimeNames.Contains($runtimeNameString)) {
+            $isPlaywrightValue = $playwrightRuntimeNames.Contains($runtimeNameString)
+            if ($filterToRequirements -and -not $requiredRuntimeNames.Contains($runtimeNameString) -and -not $isPlaywrightValue) {
                 $variablesToDelete += $runtimeNameString
                 if ($isSensitive) {
                     $secretsToDelete += $runtimeNameString
@@ -1733,7 +1749,11 @@ function Get-SetupDataverseRuntimeValueWriteSet {
                 continue
             }
             if (-not $isConfigured) {
-                $variablesToDelete += $runtimeNameString
+                # Missing test-account values must not erase provider secrets that
+                # were configured outside this run. The runner reports them instead.
+                if (-not $isPlaywrightValue) {
+                    $variablesToDelete += $runtimeNameString
+                }
                 continue
             }
             $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'

@@ -71,7 +71,7 @@ stages:
         # null. Reject unexpanded $(...) macros left by the other task provider.
         - pwsh: |
             $ErrorActionPreference = 'Stop'
-            & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild
+            & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
             $environmentUrl = '$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)'
             if ([string]::IsNullOrWhiteSpace($environmentUrl) -or $environmentUrl -match '^\$\(.+\)$') {
               $environmentUrl = '$(BuildTools.EnvironmentUrl)'

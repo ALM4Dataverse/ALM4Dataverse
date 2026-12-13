@@ -1,0 +1,131 @@
+# Adding Playwright UI Tests
+
+ALM4Dataverse can run Playwright tests against the deployed application before EXPORT
+and before DEPLOY, and from a manual DEV test workflow or pipeline. This guide covers
+the test project and how tests use account slots.
+
+## Project layout
+
+Guided setup can scaffold this layout under `tests/playwright`:
+
+```text
+tests/playwright/
+  package.json
+  package-lock.json
+  playwright.config.ts
+  alm/
+    auth.setup.ts
+    accounts.ts
+  tests/
+    example.spec.ts
+```
+
+`auth.setup.ts` signs in every configured account and saves its browser state.
+`accounts.ts` exposes a fixture so one test can use several accounts:
+
+```ts
+import { test, expect } from '../alm/accounts';
+
+test('maker submits and approver approves', async ({ accounts }) => {
+  const maker = await accounts.page('maker');
+  const approver = await accounts.page('approver');
+
+  await maker.goto('/');
+  // Submit a request as the maker.
+  await approver.goto('/');
+  // Approve it as the approver.
+  expect(accounts.ids).toContain('maker');
+});
+```
+
+The runner sets `ALM_TEST_ACCOUNTS` from the configured slots. It contains slot ids,
+usernames and the names of the password/TOTP environment variables, never their
+values. Each account uses `.auth/<slot>.json` in the test folder; setup's scaffolded
+`.gitignore` excludes it.
+
+## Libraries and page objects
+
+The scaffold uses [`playwright-m365-helpers`](https://www.npmjs.com/package/playwright-m365-helpers)
+for Microsoft 365 sign-in. Its `login()` helper handles the Entra ID username,
+password, optional TOTP and common post-sign-in prompts, and it includes helpers for
+Canvas App frames, controls, galleries, inputs and connector requests.
+
+For broader Power Platform page objects, Microsoft publishes
+[`power-platform-playwright-samples`](https://github.com/microsoft/power-platform-playwright-samples)
+with a `ModelDrivenAppPage`, `CanvasAppPage`, `GenUxPage`, form/grid/commanding
+components, waiters and Canvas flakiness helpers. It is a **Rush monorepo toolkit that
+Microsoft says to clone and reference locally**, not a normal npm package. Do not install
+the npm package named `power-platform-playwright-toolkit`: the registry currently serves
+a `0.0.1-security` placeholder after malicious content was removed. Clone the Microsoft
+repository, build the toolkit, and reference the built local package if you want it.
+
+For certificate-based Entra authentication, [`playwright-ms-auth`](https://www.npmjs.com/package/playwright-ms-auth)
+supports password and certificate credentials, Azure Key Vault and cached storage state,
+but it does not generate TOTP codes. Certificate-based authentication can satisfy MFA
+without a TOTP seed and is a good future option for hosted CI; it needs each test account's
+certificate in provider secret storage.
+
+## Account slots
+
+A slot is a name such as `maker`, `approver` or `reader`. Every environment fills the
+same slots with its own users. The runner requires a username and password for each
+slot. A TOTP secret is optional; leave it out for an account without MFA.
+
+The scaffolded sign-in helper handles the standard Entra ID username, password, TOTP
+and "Stay signed in?" prompts. Tenant branding or a custom sign-in policy can change
+the fields; update the selectors in `alm/auth.setup.ts` if needed. Push notifications
+and number matching cannot be completed unattended.
+
+## Test sign-in from setup
+
+Guided setup's **Test account sign-in** action runs the local auth project for one
+slot or all slots. It uses the values entered in the current setup run, so existing
+secrets that were not re-entered cannot be tested. Missing Node.js, dependencies,
+browsers or project files, and failed sign-ins, are warnings only; they never block
+setup.
+
+![Choosing the environment for an account sign-in test](../setup/screenshots/playwright-tests-account-test.png)
+
+## Reports and failure behavior
+
+The runner writes an HTML report to `playwright-report` and JUnit results to
+`playwright-results/results.xml` beside the project by default. CI uploads both.
+`playwright.failOperation = $true` stops EXPORT or DEPLOY; `$false` reports and
+continues. A manual DEV run always fails the workflow or pipeline when tests fail.
+
+## Local run
+
+Set the same values the pipeline uses:
+
+```powershell
+cd tests/playwright
+npm ci
+npx playwright install chromium
+$env:ALM_TEST_BASE_URL = 'https://contoso-dev.crm.dynamics.com'
+$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
+$env:ALM_TEST_MAKER_PASSWORD = '<password>'
+$env:ALM_TEST_MAKER_TOTP_SECRET = '<base32 seed>'
+npm run test:ui
+```
+
+Or use the shared entry point:
+
+```powershell
+pwsh ./pipelines/scripts/run-playwright-tests.ps1 `
+  -BaseDirectory . `
+  -Stage standalone `
+  -EnvironmentName Dev-main `
+  -BaseUrl 'https://contoso-dev.crm.dynamics.com'
+```
+
+## Security
+
+- Use dedicated test accounts with the least privilege your tests need.
+- Store passwords and TOTP seeds only in provider secret storage.
+- Never log, screenshot or commit `.auth` files, credentials or TOTP seeds.
+- Exclude production unless the team explicitly accepts the risk; opt-in is the
+  default.
+- Rotate TOTP seeds and passwords like any other automation secret.
+
+See the [configuration reference](../config/alm-config.md#playwright-ui-tests) and
+[setup guide](../setup/playwright-tests.md).

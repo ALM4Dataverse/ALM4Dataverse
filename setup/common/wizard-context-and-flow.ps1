@@ -1490,6 +1490,7 @@ function Get-SetupStepHelpText {
         'Configure data'                                   = 'Optional. Choose Dataverse table rows, such as lookup values, to keep in the repository and load into each environment.'
         'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'
         'Configure classic Power Pages sites'              = 'Optional. Choose classic Power Pages sites to export from development and upload to each environment, with a deployment profile per environment.'
+        'Configure UI tests'                               = 'Optional. Run Playwright tests against the deployed application with named account slots. Environments are opt-in by default, and passwords plus TOTP seeds stay in provider secrets.'
         'Advanced'                                         = 'Tool versions, speed and timeouts. The defaults suit most teams, so change these only if you need to.'
         'Preview changes'                                  = 'Review the files and provider changes setup plans before anything is applied. Preview changes nothing.'
     }

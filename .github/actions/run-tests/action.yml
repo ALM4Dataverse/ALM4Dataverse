@@ -1,0 +1,74 @@
+# Runs configured Playwright UI tests without exporting or changing Dataverse
+# solutions. The caller checks out the application at ./self and ALM4Dataverse at
+# ./alm, attaches the selected GitHub environment and passes test-account secrets.
+name: Run UI tests
+description: Run Playwright UI tests against a deployed application.
+
+inputs:
+  shared-template-version:
+    description: Shared template version the caller workflow was generated for; a missing or stale value stops the workflow with a regeneration instruction.
+    required: false
+    default: ''
+  environment-name:
+    description: GitHub environment whose provider values are used for the tests.
+    required: true
+  test-filter:
+    description: Optional Playwright --grep expression.
+    required: false
+    default: ''
+  vars-json:
+    description: JSON representation of the caller repository variables.
+    required: false
+    default: '{}'
+  secrets-json:
+    description: JSON object containing only explicitly selected test-account secrets.
+    required: false
+    default: |-
+      {
+      }
+
+runs:
+  using: composite
+  steps:
+    - name: Validate shared template version
+      shell: pwsh
+      env:
+        ALM_SHARED_TEMPLATE_VERSION: ${{ inputs.shared-template-version }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/validate-caller-version.ps1" -ActualVersion $env:ALM_SHARED_TEMPLATE_VERSION
+
+    - name: Resolve prefixed variables and test secrets
+      shell: pwsh
+      env:
+        VARS_JSON: ${{ inputs.vars-json }}
+        SELECTED_SECRETS_JSON: ${{ inputs.secrets-json }}
+        RESOLVED_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-prefixed-env.ps1"
+
+    - name: Install Node.js for Playwright
+      shell: pwsh
+      working-directory: ${{ github.workspace }}/self
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & "$env:GITHUB_WORKSPACE/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
+
+    - name: Run Playwright UI tests
+      shell: pwsh
+      working-directory: ${{ github.workspace }}/self
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_TEST_FILTER: ${{ inputs.test-filter }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $baseUrl = $env:DATAVERSE_URL
+        if ([string]::IsNullOrWhiteSpace($baseUrl)) {
+          throw "DATAVERSE_URL is missing from the '$env:ALM_ENVIRONMENT_NAME' environment."
+        }
+        & "$env:GITHUB_WORKSPACE/alm/pipelines/scripts/run-playwright-tests.ps1" `
+          -BaseDirectory "$env:GITHUB_WORKSPACE/self" `
+          -Stage standalone `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -BaseUrl $baseUrl `
+          -TestFilter $env:ALM_TEST_FILTER `
+          -ResultPath "$env:GITHUB_WORKSPACE/self/playwright-results/result.json"

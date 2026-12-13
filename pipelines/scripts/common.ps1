@@ -343,6 +343,277 @@ function Get-AlmConfig {
     return $config
 }
 
+function Get-AlmPlaywrightTestConfiguration {
+    <#
+    .SYNOPSIS
+        Validates and normalizes the playwright UI test configuration.
+    .DESCRIPTION
+        Reads the root playwright hashtable from merged configuration. An absent
+        setting keeps the feature disabled. Enabled settings must name a
+        repository-relative path, a known run stage, unique account slots and a
+        valid environment selection mode. Empty runOn uses preExport and preDeploy.
+        Environments are opt-in by default; environmentMode All runs everywhere
+        except excludedEnvironments. Account slot names lower-case to provider
+        variable names, so values are unique case-insensitively.
+    .PARAMETER Config
+        Merged configuration returned by Get-AlmConfig.
+    .OUTPUTS
+        PSCustomObject with Enabled, Path, RunOn, FailOperation, TimeoutMinutes,
+        Accounts, EnvironmentMode, Environments, ExcludedEnvironments and DevWorkflow.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config
+    )
+
+    $raw = @{}
+    if ($Config.Contains('playwright') -and $null -ne $Config['playwright']) {
+        if ($Config['playwright'] -isnot [System.Collections.IDictionary]) {
+            throw 'playwright must be a hashtable.'
+        }
+        $raw = $Config['playwright']
+    }
+
+    $enabled = if ($raw.Contains('enabled')) { $raw['enabled'] } else { $false }
+    if ($enabled -isnot [bool]) {
+        throw 'playwright.enabled must be a Boolean.'
+    }
+
+    $path = if ($raw.Contains('path') -and -not [string]::IsNullOrWhiteSpace([string]$raw['path'])) {
+        ([string]$raw['path']).Trim().Replace('\', '/').TrimEnd('/')
+    }
+    else {
+        'tests/playwright'
+    }
+    if ([System.IO.Path]::IsPathRooted($path) -or
+        @($path.Split('/') | Where-Object { $_ -in @('.', '..') }).Count -gt 0) {
+        throw "playwright.path must be a repository-relative path without '.' or '..' segments: '$path'."
+    }
+
+    $runOn = @()
+    $rawRunOn = if ($raw.Contains('runOn')) { @($raw['runOn']) } else { @() }
+    foreach ($stageValue in $rawRunOn) {
+        $stage = [string]$stageValue
+        if ($stage -notin @('preExport', 'preDeploy', 'postDeploy')) {
+            throw "playwright.runOn contains unsupported stage '$stage'. Use preExport, preDeploy or postDeploy."
+        }
+        $canonical = @('preExport', 'preDeploy', 'postDeploy') | Where-Object { $_ -eq $stage } | Select-Object -First 1
+        if (-not ($runOn -contains $canonical)) {
+            $runOn += $canonical
+        }
+    }
+    if ($runOn.Count -eq 0) {
+        $runOn = @('preExport', 'preDeploy')
+    }
+
+    $failOperation = if ($raw.Contains('failOperation')) { $raw['failOperation'] } else { $true }
+    if ($failOperation -isnot [bool]) {
+        throw 'playwright.failOperation must be a Boolean.'
+    }
+
+    $timeoutMinutes = if ($raw.Contains('timeoutMinutes') -and $null -ne $raw['timeoutMinutes']) {
+        [int]$raw['timeoutMinutes']
+    }
+    else {
+        30
+    }
+    if ($timeoutMinutes -lt 1 -or $timeoutMinutes -gt 240) {
+        throw 'playwright.timeoutMinutes must be between 1 and 240.'
+    }
+
+    $accounts = [System.Collections.Generic.List[string]]::new()
+    $seenAccounts = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($accountValue in @(if ($raw.Contains('accounts')) { @($raw['accounts']) } else { @() })) {
+        $account = ([string]$accountValue).Trim().ToLowerInvariant()
+        if ($account -notmatch '^[a-z][a-z0-9_]{0,31}$') {
+            throw "playwright.accounts contains invalid slot '$accountValue'. Use a lower-case letter followed by up to 31 lower-case letters, digits or underscores."
+        }
+        if (-not $seenAccounts.Add($account)) {
+            throw "playwright.accounts contains duplicate slot '$account'."
+        }
+        $accounts.Add($account)
+    }
+
+    $environmentMode = if ($raw.Contains('environmentMode') -and -not [string]::IsNullOrWhiteSpace([string]$raw['environmentMode'])) {
+        [string]$raw['environmentMode']
+    }
+    else {
+        'OptIn'
+    }
+    if ($environmentMode -notin @('OptIn', 'All')) {
+        throw "playwright.environmentMode must be 'OptIn' or 'All'."
+    }
+
+    $environments = [System.Collections.Generic.List[string]]::new()
+    foreach ($environmentValue in @(if ($raw.Contains('environments')) { @($raw['environments']) } else { @() })) {
+        $environmentName = ([string]$environmentValue).Trim()
+        if ([string]::IsNullOrWhiteSpace($environmentName)) {
+            throw 'playwright.environments cannot contain an empty name.'
+        }
+        if (-not ($environments | Where-Object { $_ -ieq $environmentName })) {
+            $environments.Add($environmentName)
+        }
+    }
+    $excludedEnvironments = [System.Collections.Generic.List[string]]::new()
+    foreach ($environmentValue in @(if ($raw.Contains('excludedEnvironments')) { @($raw['excludedEnvironments']) } else { @() })) {
+        $environmentName = ([string]$environmentValue).Trim()
+        if ([string]::IsNullOrWhiteSpace($environmentName)) {
+            throw 'playwright.excludedEnvironments cannot contain an empty name.'
+        }
+        if (-not ($excludedEnvironments | Where-Object { $_ -ieq $environmentName })) {
+            $excludedEnvironments.Add($environmentName)
+        }
+    }
+
+    $devWorkflow = if ($raw.Contains('devWorkflow')) { $raw['devWorkflow'] } else { $true }
+    if ($devWorkflow -isnot [bool]) {
+        throw 'playwright.devWorkflow must be a Boolean.'
+    }
+
+    return [pscustomobject]@{
+        Enabled              = [bool]$enabled
+        Path                 = $path
+        RunOn                = [string[]]$runOn
+        FailOperation        = [bool]$failOperation
+        TimeoutMinutes       = [int]$timeoutMinutes
+        Accounts             = [string[]]$accounts.ToArray()
+        EnvironmentMode      = [string]$environmentMode
+        Environments         = [string[]]$environments.ToArray()
+        ExcludedEnvironments = [string[]]$excludedEnvironments.ToArray()
+        DevWorkflow          = [bool]$devWorkflow
+    }
+}
+
+function Test-AlmPlaywrightEnvironmentSelected {
+    <#
+    .SYNOPSIS
+        Reports whether UI tests should run for one provider environment.
+    .DESCRIPTION
+        OptIn selects only listed environments. All selects every non-excluded
+        environment. Matching is case-insensitive. A blank environment name is
+        never selected.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][object]$Settings,
+        [Parameter()][AllowEmptyString()][string]$EnvironmentName
+    )
+
+    if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
+        return $false
+    }
+    if ([string]$Settings.EnvironmentMode -eq 'All') {
+        return -not ($Settings.ExcludedEnvironments | Where-Object { $_ -ieq $EnvironmentName })
+    }
+
+    return [bool]($Settings.Environments | Where-Object { $_ -ieq $EnvironmentName })
+}
+
+function Get-AlmPlaywrightAccountVariableName {
+    <#
+    .SYNOPSIS
+        Returns the provider variable or secret name for one account slot field.
+    .DESCRIPTION
+        Slot names are already validated and lower-case. Kind is username,
+        password or totpSecret. The ALM_TEST_ prefix separates UI test accounts
+        from target configuration values.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Account,
+        [Parameter(Mandatory)][ValidateSet('username', 'password', 'totpSecret')][string]$Kind
+    )
+
+    $suffix = switch ($Kind) {
+        'username' { 'USERNAME' }
+        'password' { 'PASSWORD' }
+        'totpSecret' { 'TOTP_SECRET' }
+    }
+    return "ALM_TEST_$($Account.ToUpperInvariant())_$suffix"
+}
+
+function Get-AlmPlaywrightAccountManifest {
+    <#
+    .SYNOPSIS
+        Resolves account slots from process variables and returns a secret-free manifest.
+    .DESCRIPTION
+        Requires a username and password for every configured slot. A TOTP seed is
+        optional so accounts without MFA remain usable. Missing values produce one
+        error naming the environment and every provider setting required, without
+        reading or printing any secret value. Storage states are relative to the
+        test project and must not be committed.
+    .PARAMETER Settings
+        Normalized playwright settings.
+    .PARAMETER EnvironmentName
+        Provider environment being tested.
+    .PARAMETER Stage
+        Stage name used only in diagnostics.
+    .OUTPUTS
+        PSCustomObject with Id, Username, PasswordEnvironmentVariable,
+        TotpEnvironmentVariable and StorageState.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][object]$Settings,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$Stage
+    )
+
+    $manifest = [System.Collections.Generic.List[object]]::new()
+    $missing = [System.Collections.Generic.List[string]]::new()
+    foreach ($account in @($Settings.Accounts)) {
+        $usernameVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind username
+        $passwordVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind password
+        $totpVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind totpSecret
+        $username = [Environment]::GetEnvironmentVariable($usernameVariable)
+        $password = [Environment]::GetEnvironmentVariable($passwordVariable)
+        $totp = [Environment]::GetEnvironmentVariable($totpVariable)
+        if ([string]::IsNullOrWhiteSpace($username)) { $missing.Add($usernameVariable) }
+        if ([string]::IsNullOrWhiteSpace($password)) { $missing.Add($passwordVariable) }
+
+        $manifest.Add([pscustomobject]@{
+                Id                          = [string]$account
+                Username                    = [string]$username
+                PasswordEnvironmentVariable = $passwordVariable
+                TotpEnvironmentVariable     = if ([string]::IsNullOrWhiteSpace($totp)) { '' } else { $totpVariable }
+                StorageState                = ".auth/$account.json"
+            })
+    }
+
+    if ($missing.Count -gt 0) {
+        throw "Playwright UI tests for environment '$EnvironmentName' at stage '$Stage' need these provider values: $($missing -join ', '). Set them in the target environment's variables and secrets."
+    }
+
+    return @($manifest)
+}
+
+function Get-AlmPlaywrightSecretVariableNames {
+    <#
+    .SYNOPSIS
+        Returns the password and TOTP secret names for configured account slots.
+    .DESCRIPTION
+        Used by setup and pipeline generators to map only the secrets that the
+        configured slots need. Names are deterministic and contain no values.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the collection of secret names consumed by provider generators.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @()
+    )
+
+    return [string[]]@(
+        foreach ($account in @($Accounts)) {
+            Get-AlmPlaywrightAccountVariableName -Account $account -Kind password
+            Get-AlmPlaywrightAccountVariableName -Account $account -Kind totpSecret
+        }
+    )
+}
+
 function Get-AlmSharePointPnpConfiguration {
     <#
     .SYNOPSIS

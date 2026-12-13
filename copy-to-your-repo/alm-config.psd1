@@ -579,6 +579,24 @@
     # credentials or environment-specific secrets.
     assets = @()
 
+    # Optional Playwright UI tests against the deployed application. Tests are off
+    # by default and run only in the environments selected here. Account slots become
+    # ALM_TEST_<SLOT>_USERNAME, _PASSWORD and _TOTP_SECRET in provider storage; setup
+    # fills their values per environment and never writes secrets to this file.
+    #
+    # playwright = @{
+    #     enabled              = $true
+    #     path                 = 'tests/playwright'
+    #     runOn                = @('preExport', 'preDeploy')
+    #     failOperation        = $true
+    #     timeoutMinutes       = 30
+    #     accounts             = @('maker', 'approver')
+    #     environmentMode      = 'OptIn'
+    #     environments         = @('Dev-main', 'TEST')
+    #     excludedEnvironments = @()
+    #     devWorkflow          = $true
+    # }
+
     # Hook scripts executed by the pipeline scripts.
     #
     # Each hook accepts a script path string or an array of script paths.

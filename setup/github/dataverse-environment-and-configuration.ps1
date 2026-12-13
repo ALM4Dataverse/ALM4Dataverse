@@ -825,7 +825,8 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][bool]$UseRepositoryVariablePrefix = $true,
         [Parameter()][bool]$EnableApprovals = $false,
         [Parameter()][array]$RequiredReviewerIds = @(),
-        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @()
     )
 
     if (-not $PSCmdlet.ShouldProcess("$RepoOwner/$RepoName", 'Configure GitHub deployment environment')) { return }
@@ -835,6 +836,9 @@ function Set-GitHubEnvironmentConfiguration {
     $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $EnvironmentConfiguration }
     if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+    }
+    if (@($PlaywrightAccounts).Count -gt 0) {
+        $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
     $hasRuntimeValueSecrets = (

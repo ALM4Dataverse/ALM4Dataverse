@@ -74,7 +74,7 @@ stages:
         # Resolve-ConnectionVariable returns the first nonempty, expanded candidate
         # or null. Unknown task-output macros must not be passed as credentials.
         - pwsh: |
-              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1"
+              & "$(Pipeline.Workspace)/alm/pipelines/scripts/installdependencies.ps1" -ForPlaywrightTests
               $environmentUrl = '$(ALM4DataverseSetConnectionVariables.EnvironmentUrl)'
               if ([string]::IsNullOrWhiteSpace($environmentUrl) -or $environmentUrl -match '^\$\(.+\)$') {
                 $environmentUrl = '$(BuildTools.EnvironmentUrl)'

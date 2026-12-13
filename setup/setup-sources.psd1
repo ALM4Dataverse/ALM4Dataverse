@@ -21,6 +21,7 @@
         'common/runtime-dependencies.ps1'
         'common/module-configuration.ps1'
         'common/build-export-tuning.ps1'
+        'common/playwright-test-configuration.ps1'
         'common/configuration-ownership.ps1'
         'common/branch-environment-selection.ps1'
         'common/branch-validation-mapping.ps1'

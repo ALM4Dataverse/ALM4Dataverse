@@ -6,7 +6,7 @@ BeforeAll {
     $errors = $null
     $script:buildAst = [System.Management.Automation.Language.Parser]::ParseFile($script:buildFile, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw $errors[0] }
-    foreach ($name in @('Copy-AlmBuildTree', 'Copy-AlmBuildAsset', 'Invoke-AlmInfrastructureValidation')) {
+    foreach ($name in @('Copy-AlmBuildTree', 'Copy-AlmPlaywrightTestProject', 'Copy-AlmBuildAsset', 'Invoke-AlmInfrastructureValidation')) {
         $definition = $script:buildAst.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -83,6 +83,26 @@ Describe 'Infrastructure packaging' {
         Test-Path -LiteralPath (Join-Path $script:stage 'infra/shared/main.tf') | Should -BeTrue
         Test-Path -LiteralPath (Join-Path $script:stage 'infra/shared/shared') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stage 'infra/app/main.tf') | Should -BeTrue
+    }
+
+    It 'packages the Playwright project without runner-local files' {
+        $project = Join-Path $script:source 'tests/playwright'
+        New-Item -ItemType Directory -Path (Join-Path $project 'tests'), (Join-Path $project 'node_modules/pkg'), (Join-Path $project '.auth'), (Join-Path $project 'playwright-report') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $project 'package-lock.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $project 'tests/example.spec.ts') -Value 'test'
+        Set-Content -LiteralPath (Join-Path $project 'node_modules/pkg/index.js') -Value 'dependency'
+        Set-Content -LiteralPath (Join-Path $project '.auth/user.json') -Value 'token'
+        Set-Content -LiteralPath (Join-Path $project 'playwright-report/index.html') -Value 'report'
+
+        Copy-AlmBuildAsset -Config @{ playwright = @{ enabled = $true; path = 'tests/playwright' } } -SourceRoot $script:source -DestinationRoot $script:stage
+
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/package.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/package-lock.json') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/tests/example.spec.ts') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/node_modules') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/.auth') | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/playwright-report') | Should -BeFalse
     }
 
     It 'filters state from assets and other sensitive filenames from module and validation copies' {

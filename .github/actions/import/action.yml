@@ -147,7 +147,7 @@ runs:
           }
         }
 
-        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild
+        & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/installdependencies.ps1" -ForBuild -ForPlaywrightTests
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/connect.ps1" -Url $env:DATAVERSE_URL
         & "$env:GITHUB_ACTION_PATH/../../../pipelines/scripts/import.ps1" `
           -SourceDirectory "$env:GITHUB_WORKSPACE/self" `

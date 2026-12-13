@@ -1,0 +1,253 @@
+BeforeAll {
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $repoRoot 'setup/setup-common.ps1')
+
+    $script:menuAnswers = [System.Collections.Generic.Queue[int]]::new()
+    $script:textAnswers = [System.Collections.Generic.Queue[string]]::new()
+    $script:secretAnswers = [System.Collections.Generic.Queue[string]]::new()
+    $script:yesNoAnswers = [System.Collections.Generic.Queue[bool]]::new()
+
+    function Select-FromMenu {
+        [CmdletBinding()]
+        param(
+            [string]$Title,
+            [string[]]$Items,
+            [string[]]$ActionItems = @(),
+            [string]$ActionSectionTitle,
+            [object[]]$MenuSections = @(),
+            [switch]$PreserveExistingContent,
+            [string[]]$PromptGuidanceLines,
+            [string]$PromptGuidanceDocRelativePath,
+            [string]$PromptGuidanceRef
+        )
+        $null = @($Title, $Items, $ActionItems, $ActionSectionTitle, $MenuSections, $PreserveExistingContent, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+        return $script:menuAnswers.Dequeue()
+    }
+    function Read-TextWithDefault {
+        [CmdletBinding()]
+        param(
+            [string]$Prompt,
+            [string]$DefaultValue,
+            [switch]$AllowEmpty,
+            [string[]]$PromptGuidanceLines,
+            [string]$PromptGuidanceDocRelativePath,
+            [string]$PromptGuidanceRef
+        )
+        $null = @($Prompt, $DefaultValue, $AllowEmpty, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+        return $script:textAnswers.Dequeue()
+    }
+    function Read-SecretText {
+        [CmdletBinding()]
+        param(
+            [string]$Prompt,
+            [switch]$AllowEmpty,
+            [string[]]$PromptGuidanceLines,
+            [string]$PromptGuidanceDocRelativePath,
+            [string]$PromptGuidanceRef
+        )
+        $null = @($Prompt, $AllowEmpty, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+        return $script:secretAnswers.Dequeue()
+    }
+    function Read-YesNo {
+        [CmdletBinding()]
+        param(
+            [string]$Prompt,
+            [switch]$DefaultNo,
+            [string[]]$PromptGuidanceLines,
+            [string]$PromptGuidanceDocRelativePath,
+            [string]$PromptGuidanceRef
+        )
+        $null = @($Prompt, $DefaultNo, $PromptGuidanceLines, $PromptGuidanceDocRelativePath, $PromptGuidanceRef)
+        return $script:yesNoAnswers.Dequeue()
+    }
+    function Request-SetupWizardBack {
+        param()
+    }
+}
+
+Describe 'Playwright setup editor' {
+    BeforeEach {
+        $script:menuAnswers.Clear()
+        $script:textAnswers.Clear()
+        $script:secretAnswers.Clear()
+        $script:yesNoAnswers.Clear()
+        $script:configuration = Get-SetupPlaywrightTestConfiguration -Config @{}
+    }
+
+    It 'enables tests and selects default stages' {
+        $script:menuAnswers.Enqueue(0)
+        $script:menuAnswers.Enqueue(12)
+        $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+        $result.Changed | Should -BeTrue
+        $result.Configuration.enabled | Should -BeTrue
+        $result.Configuration.runOn | Should -Be @('preExport', 'preDeploy')
+    }
+
+    It 'edits the test path, stages, failure policy and DEV workflow' {
+        $script:textAnswers.Enqueue('tests/ui')
+        foreach ($answer in @(1, 2, 3, 4, 5, 6, 12)) { $script:menuAnswers.Enqueue($answer) }
+        $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+        $result.Configuration.path | Should -Be 'tests/ui'
+        $result.Configuration.runOn | Should -Contain 'preExport'
+        $result.Configuration.runOn | Should -Contain 'preDeploy'
+        $result.Configuration.runOn | Should -Contain 'postDeploy'
+        $result.Configuration.failOperation | Should -BeFalse
+        $result.Configuration.devWorkflow | Should -BeFalse
+    }
+
+    It 'adds account slots from the table and edits opt-in environments' {
+        $script:textAnswers.Enqueue('Maker')
+        $script:textAnswers.Enqueue('approver')
+        $script:textAnswers.Enqueue('Dev-main, TEST')
+        # Add maker, add approver, edit environments, choose opt-in, then Done.
+        foreach ($answer in @(8, 9, 7, 0, 14)) { $script:menuAnswers.Enqueue($answer) }
+
+        $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+        $result.Configuration.accounts | Should -Be @('maker', 'approver')
+        $result.Configuration.environmentMode | Should -Be 'OptIn'
+        $result.Configuration.environments | Should -Be @('Dev-main', 'TEST')
+    }
+
+    It 'fills account values for a selected environment' {
+        Mock Get-SetupPlaywrightTargetEnvironments {
+            [pscustomobject]@{
+                Name          = 'TEST'
+                Url           = 'https://contoso-test.crm.dynamics.com'
+                Configuration = $environment
+            }
+        }
+        $environment = [pscustomobject]@{
+            ShortName              = 'TEST'
+            Url                    = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{}
+        }
+        Mock Invoke-SetupPlaywrightAccountValuesEditor {}
+        $script:configuration.accounts = @('maker')
+        $script:menuAnswers.Enqueue(10)
+        $script:menuAnswers.Enqueue(0)
+        $script:menuAnswers.Enqueue(13)
+
+        $null = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive -BranchStates @()
+        Should -Invoke Invoke-SetupPlaywrightAccountValuesEditor -Times 1 -ParameterFilter {
+            $EnvironmentConfiguration.ShortName -eq 'TEST' -and $Accounts -contains 'maker'
+        }
+    }
+
+    It 'warns when a selected environment has no account values' {
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+        Mock Get-SetupPlaywrightTargetEnvironments { [pscustomobject]@{ Name = 'TEST'; Url = $environment.Url; Configuration = $environment } }
+        $configuration = Get-SetupPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST') }
+        }
+        $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $configuration -BranchStates @([pscustomobject]@{ BranchName = 'main' }))
+        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no username for account slot 'maker'"
+        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no password for account slot 'maker'"
+    }
+
+    It 'runs the account sign-in test action without changing configuration' {
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+        Mock Get-SetupPlaywrightTargetEnvironments { [pscustomobject]@{ Name = 'TEST'; Url = $environment.Url; Configuration = $environment } }
+        Mock Select-SetupPlaywrightTestTargetEnvironment { [pscustomobject]@{ Name = 'TEST'; Url = $environment.Url; Configuration = $environment } }
+        Mock Select-SetupPlaywrightTestAccountSlot { 'maker' }
+        Mock Invoke-SetupPlaywrightAccountSignInTest { [pscustomobject]@{ Tested = 1; Passed = 0; Failed = 1; Skipped = 0 } }
+        $script:configuration.accounts = @('maker')
+        $script:menuAnswers.Enqueue(11)
+        $script:menuAnswers.Enqueue(13)
+
+        $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+
+        $result.Changed | Should -BeFalse
+        Should -Invoke Invoke-SetupPlaywrightAccountSignInTest -Times 1 -ParameterFilter { $Account -eq 'maker' }
+    }
+
+    It 'selects an account slot, all slots, or back' {
+        $script:menuAnswers.Enqueue(0)
+        Select-SetupPlaywrightTestAccountSlot -Accounts @('maker', 'approver') | Should -Be 'maker'
+        $script:menuAnswers.Enqueue(2)
+        Select-SetupPlaywrightTestAccountSlot -Accounts @('maker', 'approver') | Should -Be 'all'
+        $script:menuAnswers.Enqueue(3)
+        Select-SetupPlaywrightTestAccountSlot -Accounts @('maker', 'approver') | Should -BeNullOrEmpty
+    }
+
+    It 'skips account sign-in testing without a project and does not block' {
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+        $configuration = Get-SetupPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST') }
+        }
+        $result = Invoke-SetupPlaywrightAccountSignInTest `
+            -EnvironmentConfiguration $environment `
+            -Configuration $configuration `
+            -RepositoryRoot $TestDrive `
+            -Account 'maker'
+        $result.Skipped | Should -Be 1
+        $result.Failed | Should -Be 0
+    }
+
+    It 'skips account sign-in testing when the current run has no secret values' {
+        $project = Join-Path $TestDrive 'tests/playwright'
+        New-Item -ItemType Directory -Path (Join-Path $project 'node_modules/.bin'), (Join-Path $project 'alm') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $project 'package.json') -Value '{}'
+        Set-Content -LiteralPath (Join-Path $project 'alm/auth.setup.ts') -Value 'setup'
+        $playwrightCommand = if ($IsWindows) { 'playwright.cmd' } else { 'playwright' }
+        Set-Content -LiteralPath (Join-Path $project "node_modules/.bin/$playwrightCommand") -Value ''
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+        $configuration = Get-SetupPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST') }
+        }
+        $result = Invoke-SetupPlaywrightAccountSignInTest `
+            -EnvironmentConfiguration $environment `
+            -Configuration $configuration `
+            -RepositoryRoot $TestDrive `
+            -Account 'maker'
+        $result.Skipped | Should -Be 1
+        $result.Tested | Should -Be 0
+    }
+
+    It 'scaffolds the project from the editor' {
+        Mock New-SetupPlaywrightScaffold {
+            [pscustomobject]@{ TestRoot = 'root'; Created = @('package.json'); Skipped = @() }
+        }
+        $script:menuAnswers.Enqueue(11)
+        $script:menuAnswers.Enqueue(12)
+        $null = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+        Should -Invoke New-SetupPlaywrightScaffold -Times 1
+    }
+}
+
+Describe 'Playwright account value editor' {
+    BeforeEach {
+        $script:textAnswers.Clear()
+        $script:secretAnswers.Clear()
+        $script:yesNoAnswers.Clear()
+        $script:environment = [pscustomobject]@{
+            ShortName              = 'TEST'
+            Url                    = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{}
+        }
+    }
+
+    It 'stores username, password and TOTP values on the environment' {
+        $script:textAnswers.Enqueue('maker@contoso.com')
+        $script:yesNoAnswers.Enqueue($true) # TOTP MFA
+        $script:secretAnswers.Enqueue('password-value')
+        $script:secretAnswers.Enqueue('JBSWY3DPEHPK3PXP')
+
+        Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $script:environment -Accounts @('maker')
+
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_USERNAME').Value | Should -Be 'maker@contoso.com'
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_PASSWORD').Value | Should -Be 'password-value'
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_TOTP_SECRET').Value | Should -Be 'JBSWY3DPEHPK3PXP'
+    }
+
+    It 'keeps existing secrets and skips TOTP for an account without MFA' {
+        Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_PASSWORD' -Value 'existing' -IsConfigured:$true -IsSensitive:$true
+        $script:textAnswers.Enqueue('maker@contoso.com')
+        $script:yesNoAnswers.Enqueue($false) # keep existing password
+        $script:yesNoAnswers.Enqueue($false) # no TOTP
+
+        Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $script:environment -Accounts @('maker')
+
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_PASSWORD').Value | Should -Be 'existing'
+        Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_TOTP_SECRET' | Should -BeNullOrEmpty
+    }
+}

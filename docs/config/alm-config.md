@@ -129,7 +129,8 @@ modules = @(
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
 | `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
-| `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. |
+| `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. The configured Playwright test folder is packaged automatically too. |
+| `playwright` | Hashtable | Disabled by default; opt-in Playwright UI tests with per-environment account slots. See [Playwright UI tests](#playwright-ui-tests). |
 | `hooks` | Hashtable of script-path arrays | Empty in the template. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
@@ -1457,6 +1458,60 @@ install the same version.
 
 Guided setup can edit these settings with the
 [SharePoint PnP templates step](../setup/sharepoint-pnp.md).
+
+### Playwright UI tests
+
+Playwright tests can validate the deployed application as part of EXPORT and DEPLOY,
+or run manually against a development environment. Tests are disabled by default.
+Environments are **opt-in**: only names listed in `environments` run unless
+`environmentMode = 'All'` is selected.
+
+```powershell
+playwright = @{
+    enabled              = $true
+    path                 = 'tests/playwright'
+    runOn                = @('preExport', 'preDeploy')
+    failOperation        = $true
+    timeoutMinutes       = 30
+    accounts             = @('maker', 'approver')
+    environmentMode      = 'OptIn'
+    environments         = @('Dev-main', 'TEST')
+    excludedEnvironments = @()
+    devWorkflow          = $true
+}
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | Boolean | `$false` | Turns UI tests on. |
+| `path` | String | `'tests/playwright'` | Repository-relative Playwright project containing `package.json`. BUILD packages source and lock files into the artifact for pre-deploy tests; `node_modules`, `.auth`, reports and test results are excluded. |
+| `runOn` | Array | `@('preExport', 'preDeploy')` | Stages: `preExport`, `preDeploy`, `postDeploy`. `preExport` runs after the pre-export hook and before solutions are captured. `preDeploy` runs after the pre-deploy hook and before imports. `postDeploy` runs after post-deploy hooks and settings, so it validates the newly imported version. |
+| `failOperation` | Boolean | `$true` | Stops EXPORT or DEPLOY when tests fail. When `$false`, reports are still produced and the operation continues with a warning. |
+| `timeoutMinutes` | Number | `30` | Passed to Playwright as `globalTimeout`. Pipeline job limits still apply. |
+| `accounts` | Array of slot names | `@()` | Named test accounts. Each slot becomes `ALM_TEST_<SLOT>_USERNAME`, `ALM_TEST_<SLOT>_PASSWORD` and `ALM_TEST_<SLOT>_TOTP_SECRET` in provider storage. |
+| `environmentMode` | String | `'OptIn'` | `OptIn` runs only `environments`. `All` runs every environment except `excludedEnvironments`. |
+| `environments` | Array | `@()` | Provider environment names included in `OptIn` mode. Matching is case-insensitive. DEV names are `Dev-<branch>`. |
+| `excludedEnvironments` | Array | `@()` | Provider environment names skipped in `All` mode. |
+| `devWorkflow` | Boolean | `$true` | Generates the manual DEV test workflow or pipeline. Requires at least one account slot. |
+
+Setup fills the account values per environment. Usernames are provider variables;
+passwords and TOTP seeds are provider secrets and are never written to
+`alm-config.psd1` or logs. The scaffolded `alm/auth.setup.ts` signs in each slot,
+saves token state under `.auth/<slot>.json`, and reuses it for the test projects.
+A slot without `ALM_TEST_<SLOT>_TOTP_SECRET` is supported for accounts without MFA;
+if the tenant prompts for a code, that slot fails with a clear sign-in error.
+
+> [!WARNING]
+> Automated sign-in supports an authenticator app TOTP seed. Push notifications,
+> number matching, FIDO keys and other interactive MFA methods cannot run unattended.
+> Use dedicated non-production test accounts, keep their secrets in provider secret
+> storage, and exclude production with `environmentMode = 'OptIn'` or
+> `excludedEnvironments` unless you deliberately accept the risk.
+
+Guided setup adds **Configure UI tests** to the setup map. It edits these settings,
+prompts for each environment's slot values, writes provider variables and secrets,
+and can scaffold a working Playwright project. See
+[Playwright UI tests](../setup/playwright-tests.md).
 
 ### Hooks
 

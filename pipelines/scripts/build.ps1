@@ -858,9 +858,36 @@ function Copy-AlmBuildTree {
     }
 }
 
+function Copy-AlmPlaywrightTestProject {
+    # Playwright dependencies, auth state and reports are runner-local. Copy only
+    # source, lock files and config so a BUILD artifact stays reproducible.
+    param([string]$SourceRoot, [string]$DestinationRoot, [string]$RelativePath)
+    $source = Join-Path $SourceRoot $RelativePath
+    $destination = Join-Path $DestinationRoot $RelativePath
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    $excluded = @('node_modules', '.auth', 'playwright-report', 'playwright-results', 'test-results', '.git')
+    foreach ($item in @(Get-ChildItem -LiteralPath $source -Force)) {
+        if ($item.Name -in $excluded) { continue }
+        Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+    }
+}
+
 function Copy-AlmBuildAsset {
     param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [switch]$AllowMissing)
+    $assetPaths = @()
     if ($Config.ContainsKey('assets') -and $Config.assets) {
+        $assetPaths = @($Config.assets)
+    }
+    # Pre-deploy UI tests run from the artifact, so the Playwright project and its
+    # lock file must match the BUILD being promoted even when the team did not also
+    # list the folder in assets.
+    if ($Config.ContainsKey('playwright')) {
+        $playwrightSettings = Get-AlmPlaywrightTestConfiguration -Config $Config
+        if ($playwrightSettings.Enabled -and -not ($assetPaths | Where-Object { $_ -ieq $playwrightSettings.Path })) {
+            $assetPaths += $playwrightSettings.Path
+        }
+    }
+    if ($assetPaths.Count -gt 0) {
         $hasModules = $Config.ContainsKey('modules') -and $null -ne $Config.modules -and @($Config.modules).Count -gt 0
         $terraformPaths = [System.Collections.Generic.List[string]]::new()
         if ($hasModules) {
@@ -868,8 +895,12 @@ function Copy-AlmBuildAsset {
                 $terraformPaths.Add([string]$module.Source)
             }
         }
-        foreach ($asset in $Config.assets) {
+        foreach ($asset in $assetPaths) {
             if ($AllowMissing -and -not (Test-Path -LiteralPath (Join-Path $SourceRoot $asset))) { continue }
+            if ($null -ne $playwrightSettings -and $asset -ieq $playwrightSettings.Path) {
+                Copy-AlmPlaywrightTestProject -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $asset
+                continue
+            }
             if ($hasModules) {
                 Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath ([string]$asset) -ExcludeTerraformState:($terraformPaths.Count -gt 0) -TerraformModulePaths $terraformPaths
             }

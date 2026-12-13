@@ -312,6 +312,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -404,6 +405,13 @@ function Invoke-GitHubSetupArtifactGeneration {
             -SharedWorkflowRef $SharedWorkflowReference `
             -DataverseRuntimeSecretNames $DataverseRuntimeSecretNames | Out-Null
     }
+
+    Update-TestWorkflowInRepoClone `
+        -RepoRoot $RepoRoot `
+        -SharedWorkflowRepository $SharedWorkflowRepository `
+        -SharedWorkflowRef $SharedWorkflowReference `
+        -Playwright $Playwright `
+        -DefaultBranch $ConfiguredBranch | Out-Null
 }
 
 function Publish-GitHubBranchSetupChange {
@@ -445,6 +453,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright,
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -563,6 +572,7 @@ function Publish-GitHubBranchSetupChange {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -Playwright $Playwright `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -685,7 +695,8 @@ function Get-GitHubSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
-        [Parameter()][AllowNull()][pscustomobject]$Modules
+        [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Playwright
     )
 
     $settings = Get-AlmSetupConfiguration `
@@ -735,7 +746,8 @@ function Get-GitHubSetupArtifactsPreview {
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
-            -Modules $Modules
+            -Modules $Modules `
+            -Playwright $Playwright
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -809,9 +821,10 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
-        ))
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
+    $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
+                Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts)) | Select-Object -Unique)
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
@@ -907,7 +920,8 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -RuntimeDependencies $runtimeDependencies `
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -BuildExportTuning $buildExportTuning `
-                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null })
+                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
+        -Playwright $playwrightConfiguration
         }
 
     $publishResults += [pscustomobject]@{
@@ -930,6 +944,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         BuildValidationEnvironmentConfiguration   = $(if ($enabledBuildBranches.Count -eq 1) { $enabledBuildBranches[0].BuildValidationEnvironmentConfiguration } else { $null })
         BuildValidationEnvironmentConfigurations   = @($enabledBuildBranches | ForEach-Object { $_.BuildValidationEnvironmentConfiguration })
         UseImmutableWifSubject                    = $useImmutableWifSubject
+        Playwright                                = $playwrightConfiguration
         PublishResults                            = @($publishResults)
     }
 }
@@ -956,6 +971,8 @@ function Get-GitHubSetupResourceChange {
         [Parameter()][bool]$PullRequestCreationPolicyUpdatedDuringSetup = $false,
         [Parameter()][int[]]$RequiredReviewerIds = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$PlaywrightConfiguration,
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
         [Parameter()][bool]$IsNewRepository = $false,
         [Parameter()][System.Collections.IDictionary]$SharedWorkflowRepositoryState
     )
@@ -1207,6 +1224,10 @@ function Get-GitHubSetupResourceChange {
         $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
         if ($PSBoundParameters.ContainsKey('RuntimeValueRequirements')) {
             $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
+        }
+        if (@($PlaywrightAccounts).Count -gt 0 -and
+            (Test-SetupPlaywrightEnvironmentSelected -Configuration $PlaywrightConfiguration -EnvironmentName $environmentName)) {
+            $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
         }
         $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
         $existingCredentials = Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials'
@@ -1466,6 +1487,8 @@ function Invoke-GitHubSetupPostApply {
     $branchStates = @($SetupResult.BranchStates)
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
+    $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'Playwright'
+    $playwrightAccounts = @(Get-OptionalObjectPropertyValue -InputObject $playwrightConfiguration -PropertyName 'accounts')
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     # A null value means the token could not read the admin-only setting, so it must
@@ -1519,6 +1542,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
                         -RuntimeValueRequirements $runtimeValueRequirements `
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $devEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1562,6 +1586,7 @@ function Invoke-GitHubSetupPostApply {
                         -RepoId $RepoId `
                         -UseImmutableWifSubject $useImmutableWifSubject `
                         -RuntimeValueRequirements $runtimeValueRequirements `
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1604,6 +1629,7 @@ function Invoke-GitHubSetupPostApply {
                             -RepoId $RepoId `
                             -UseImmutableWifSubject $useImmutableWifSubject `
                             -RuntimeValueRequirements $runtimeValueRequirements `
+                            -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environment.ShortName) { $playwrightAccounts } else { @() }) `
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `
