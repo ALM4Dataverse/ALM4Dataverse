@@ -32,8 +32,9 @@ function Invoke-AlmPlaywrightNativeCommand {
 
     Push-Location -LiteralPath $WorkingDirectory
     try {
-        & $resolved.Source @Arguments
-        return [int]$LASTEXITCODE
+        & $resolved.Source @Arguments 2>&1 | ForEach-Object { Write-Host ([string]$_) }
+        $exitCode = $LASTEXITCODE
+        return [int]$exitCode
     }
     finally {
         Pop-Location

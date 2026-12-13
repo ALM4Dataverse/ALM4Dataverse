@@ -1390,7 +1390,7 @@ function Get-SetupReviewOutcomeReport {
     $actionPlan = Get-Variable -Name 'SetupReviewOutcomePlan' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($null -eq $actionPlan) {
         $fallbackVariable = Get-Variable -Name 'SetupReviewOutcomeFallback' -Scope Script -ErrorAction SilentlyContinue
-        $fallbackItems = @($fallbackVariable.Value)
+        $fallbackItems = if ($null -ne $fallbackVariable) { @($fallbackVariable.Value) } else { @() }
         if ($fallbackItems.Count -gt 0) {
             return [pscustomobject]@{
                 Items   = $fallbackItems
