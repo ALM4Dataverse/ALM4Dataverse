@@ -67,18 +67,24 @@ Describe 'Dynamics 365 app setup configuration' {
         } | Should -Throw '*two to four numeric parts*'
     }
 
-    It 'writes app settings only after an edit and supports clearing the list' {
+    It 'persists loaded app settings without an edit and supports clearing the list' {
         $existing = [ordered]@{ solutions = @(@{ name = 'contoso_core' }) }
 
-        $unchanged = Get-SetupConfigurationWriteSetting -Settings $existing
-        $unchanged.Contains('d365Apps') | Should -BeFalse
+        $empty = Get-SetupConfigurationWriteSetting -Settings $existing
+        $empty.Contains('d365Apps') | Should -BeFalse
+
+        $loaded = Get-SetupConfigurationWriteSetting `
+            -Settings $existing `
+            -D365Apps @([ordered]@{ uniqueName = 'msdyn_SalesApp' })
+        $loaded.Contains('d365Apps') | Should -BeTrue
+        $loaded.d365Apps[0].uniqueName | Should -Be 'msdyn_SalesApp'
 
         $changed = Get-SetupConfigurationWriteSetting `
             -Settings $existing `
-            -D365Apps @([ordered]@{ uniqueName = 'msdyn_SalesApp' }) `
+            -D365Apps @([ordered]@{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.2.3.4' }) `
             -PersistD365Apps
         $changed.solutions.Count | Should -Be 1
-        $changed.d365Apps[0].uniqueName | Should -Be 'msdyn_SalesApp'
+        $changed.d365Apps[0].minimumVersion | Should -Be '1.2.3.4'
 
         $cleared = Get-SetupConfigurationWriteSetting -Settings $existing -PersistD365Apps
         @($cleared.d365Apps).Count | Should -Be 0

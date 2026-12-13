@@ -406,11 +406,15 @@ function Invoke-AlmD365AppPackageInstall {
         else {
             $installed = @(Get-AlmD365AppPackageList -EnvironmentId $EnvironmentId -State Installed -AccessToken $AccessToken)
             $package = $installed | Where-Object { $_.UniqueName -ieq $UniqueName } | Select-Object -First 1
-            if ($null -ne $package -and -not [string]::IsNullOrWhiteSpace([string]$package.Version)) {
-                $versionComparison = Compare-AlmD365AppVersion -Left ([string]$package.Version) -Right $MinimumVersion
-                if ($versionComparison -ge 0) { return $package }
+            if ($null -ne $package) {
+                # Surface a terminal failure even when the package reports no version;
+                # otherwise an unreadable failed install waits for the full timeout.
                 if ([string]$package.State -match 'Failed$') {
                     throw "Installing Dynamics 365 app '$UniqueName' failed in state '$($package.State)': $($package.Error)"
+                }
+                if (-not [string]::IsNullOrWhiteSpace([string]$package.Version)) {
+                    $versionComparison = Compare-AlmD365AppVersion -Left ([string]$package.Version) -Right $MinimumVersion
+                    if ($versionComparison -ge 0) { return $package }
                 }
             }
         }

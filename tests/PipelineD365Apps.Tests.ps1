@@ -194,6 +194,29 @@ Describe 'Dynamics 365 app deployment' {
             Should -Throw '*package setup failed*'
     }
 
+    It 'surfaces a failed install without an operation ID even when no version is reported' {
+        Mock Invoke-RestMethod {
+            if ($Method -eq 'Post') { return @{} }
+            return @{
+                value = @(@{
+                        uniqueName = 'SalesApp'
+                        state = 'InstallFailed'
+                        errorDetails = @{ message = 'package state failed' }
+                    })
+            }
+        }
+        Mock Start-Sleep {}
+
+        { Invoke-AlmD365AppPackageInstall `
+                -EnvironmentId 'environment-id' `
+                -UniqueName 'SalesApp' `
+                -MinimumVersion '2.0.0.0' `
+                -AccessToken 'token' `
+                -TimeoutSeconds 1 `
+                -PollIntervalSeconds 0 } |
+            Should -Throw '*InstallFailed*package state failed*'
+    }
+
     It 'preflights all packages before installing and applies ready upgrades' {
         Mock Get-AlmD365AppPackageInventory {
             [pscustomobject]@{

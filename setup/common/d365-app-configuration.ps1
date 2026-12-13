@@ -76,7 +76,9 @@ function Get-SetupConfigurationWriteSetting {
         Adds changed Dynamics 365 app configuration to setup's root settings.
     .DESCRIPTION
         The environment-settings editor owns a fixed set of maps. Keep app
-        configuration separate there, and include it only after the user edits it.
+        configuration separate there. A non-empty list is always written so an
+        unrelated setup change cannot drop configured app requirements, and the
+        switch additionally writes an empty list after the user clears it.
     .PARAMETER Settings
         Existing setup settings to copy.
     .PARAMETER D365Apps
@@ -96,7 +98,7 @@ function Get-SetupConfigurationWriteSetting {
     foreach ($setting in $Settings.GetEnumerator()) {
         $result[[string]$setting.Key] = $setting.Value
     }
-    if ($PersistD365Apps) {
+    if ($PersistD365Apps -or @($D365Apps).Count -gt 0) {
         $result['d365Apps'] = @($D365Apps)
     }
     return $result
