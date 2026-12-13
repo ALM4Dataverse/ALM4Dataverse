@@ -1508,7 +1508,7 @@ Describe 'Setup selector state transitions' {
         $solutionTable.Rows[0].Cells | Should -Be @(
             '1'
             'One (one)'
-            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; check: default'
+            'managed; service account: default; code apps: 0; code sites: 0; publish: solution; managed identities: 0; check: default'
         )
         $solutionTable.Rows[0].Actions.Name | Should -Contain 'Remove'
         @(Get-SetupWebContentQueue).Count | Should -Be 0
@@ -3618,6 +3618,12 @@ Describe 'Setup menu branch items' {
             codeAppPublishMethod       = 'pac'
             solutionCheck              = @{ enabled = $false }
         } -Compact | Should -Be 'service account: CoreUpn; code apps: 1; publish: pac; check: disabled'
+    }
+
+    It 'includes managed identity counts in compact solution summaries' {
+        Get-SetupSolutionAdvancedSettingsSummary -Entry @{
+            managedIdentities = @(@{ name = 'contoso-keyvault' })
+        } -Compact | Should -Be 'managed identities: 1'
     }
 
     It 'creates solution subitems with typed icons, advanced summaries and a direct add action' {
@@ -5814,6 +5820,149 @@ Describe 'Setup configuration and validation helpers' {
                 @{ name = 'Example'; codeAppPublishMethod = 'invalid' }
             )
         } | Should -Throw '*codeAppPublishMethod*invalid*'
+    }
+
+    It 'writes managed identity entries and preserves an explicit empty assertion' {
+        $configPath = Join-Path $TestDrive 'managed-identities-solutions.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    solutions = @(
+        @{
+            name = 'Example'
+            customSolution = 'keep'
+            managedIdentities = @(
+                @{
+                    name = 'old'
+                    applicationId = '$(OLD_APP_ID)'
+                }
+            )
+        }
+    )
+}
+'@
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{
+                name = 'Example'
+                managedIdentities = @(
+                    @{
+                        name = 'contoso-keyvault'
+                        applicationId = '$(CONTOSO_KEYVAULT_APP_ID)'
+                        certificatePath = 'certs/signing.cer'
+                        component = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins' }
+                    }
+                )
+            }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.customSolution | Should -Be keep
+        $solution.managedIdentities.Count | Should -Be 1
+        $solution.managedIdentities[0].name | Should -Be contoso-keyvault
+        $solution.managedIdentities[0].applicationId | Should -Be '$(CONTOSO_KEYVAULT_APP_ID)'
+        $solution.managedIdentities[0].certificatePath | Should -Be certs/signing.cer
+        $solution.managedIdentities[0].component.type | Should -Be PluginPackage
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; managedIdentities = @() }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.ContainsKey('managedIdentities') | Should -BeTrue
+        $solution.managedIdentities.Count | Should -Be 0
+
+        Set-AlmConfigSolutionsInFile -ConfigPath $configPath -Solutions @(
+            @{ name = 'Example'; managedIdentities = $null }
+        ) | Should -BeTrue
+
+        $solution = (Import-PowerShellDataFile -LiteralPath $configPath).solutions[0]
+        $solution.ContainsKey('managedIdentities') | Should -BeFalse
+    }
+
+    It 'adds a managed identity through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example' } }
+        $script:managedIdentityMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityMenuCalls++
+            if ($script:managedIdentityMenuCalls -eq 1) {
+                return [array]::IndexOf(@($Items), 'Add a managed identity')
+            }
+            if ($script:managedIdentityMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Save and return')
+            }
+            if ($script:managedIdentityMenuCalls -eq 3) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+        Mock Read-TextWithDefault { 'contoso-keyvault' }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].managedIdentities.Count | Should -Be 1
+        $settings['Example'].managedIdentities[0].name | Should -Be contoso-keyvault
+        $settings['Example'].managedIdentities[0].applicationId | Should -Be '$(CONTOSO_KEYVAULT_APP_ID)'
+    }
+
+    It 'edits a managed identity name and application ID through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{
+                        name = 'old'
+                        applicationId = '$(OLD_APP_ID)'
+                        customIdentity = 'keep'
+                        component = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins'; customComponent = 'keep' }
+                    }) } }
+        $script:managedIdentityEditMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityEditMenuCalls++
+            switch ($script:managedIdentityEditMenuCalls) {
+                1 { return [array]::IndexOf(@($Items), 'Managed identity: old') }
+                2 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Name:*' } | Select-Object -First 1)) }
+                3 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Application ID:*' } | Select-Object -First 1)) }
+                4 { return [array]::IndexOf(@($Items), 'Save and return') }
+                5 { return [array]::IndexOf(@($Items), 'Done') }
+                default { throw 'Unexpected managed identity editor menu call.' }
+            }
+        }
+        $script:managedIdentityEditAnswers = [System.Collections.Queue]::new()
+        $script:managedIdentityEditAnswers.Enqueue('renamed')
+        $script:managedIdentityEditAnswers.Enqueue('$(NEW_APP_ID)')
+        Mock Read-TextWithDefault { $script:managedIdentityEditAnswers.Dequeue() }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].managedIdentities[0].name | Should -Be renamed
+        $settings['Example'].managedIdentities[0].applicationId | Should -Be '$(NEW_APP_ID)'
+        $settings['Example'].managedIdentities[0].customIdentity | Should -Be keep
+        $settings['Example'].managedIdentities[0].component.customComponent | Should -Be keep
+    }
+
+    It 'asserts that a solution has no managed identities through the setup editor' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{ name = 'old'; applicationId = '$(OLD)' }) } }
+        $script:managedIdentityAssertMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityAssertMenuCalls++
+            if ($script:managedIdentityAssertMenuCalls -eq 1) {
+                return [array]::IndexOf(@($Items), 'Assert this solution has no managed identities')
+            }
+            if ($script:managedIdentityAssertMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $settings['Example'].Contains('managedIdentities') | Should -BeTrue
+        @($settings['Example'].managedIdentities).Count | Should -Be 0
     }
 
     It 'creates configuration from a template and toggles checker configuration idempotently' {
@@ -9409,6 +9558,14 @@ Describe 'Configuration ownership reporting' {
                     mappings      = @(
                         @{ type = 'Folder'; source = 'web'; destination = 'WebResources'; customMapping = 'keep' }
                     )
+                    managedIdentities = @(
+                        @{
+                            name          = 'contoso-keyvault'
+                            applicationId = '$(KEYVAULT_APP_ID)'
+                            customIdentity = 'keep'
+                            component     = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins'; customComponent = 'keep' }
+                        }
+                    )
                 }
             )
             d365Apps            = @(@{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0'; futureProperty = 'keep' })
@@ -9442,6 +9599,10 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].mappings[1].customMapping').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].customIdentity').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.customComponent').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].name').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'solutions[Core].managedIdentities[contoso-keyvault].component.type').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'data[contact].unknownDataKey').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'sharepointpnp.customPnpOption').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'sharepointpnp.sets[Core#1].customSetOption').Status | Should -Be 'Preserved'

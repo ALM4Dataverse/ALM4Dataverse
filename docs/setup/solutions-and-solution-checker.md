@@ -7,11 +7,20 @@ table. Select a row to open **Advanced settings** and other actions, or use the 
 console, select a row and choose the matching action from its menu. The editor supports
 managed or unmanaged deployment, a
 service-account configuration key, Code App paths and publish method, Power Pages Code
-Site paths, and per-solution
+Site paths, managed identity records, and per-solution
 Solution Checker overrides. The advanced editor shows each current value in a read-only
 form with its own Edit action; Done remains below the fields. Existing mappings and
 unrelated checker settings are retained. Code App and Code Site paths are validated;
 [component mappings](component-mappings.md) can also discover and edit them.
+
+The **Managed identities** editor lists the identities configured for the solution. Each
+entry must match a `managedidentity` record that is already a component of the exported
+solution. Use `$(VARIABLE_NAME)` for the application and tenant IDs so deployment can
+replace the development identity. Setup warns about missing per-environment variables,
+literal shared identities, an `error` check without a public certificate, records that are
+not in the solution source, and components that are not bound to the identity. The optional
+public certificate is validated against the repository; private-key containers are rejected.
+See [Deploy plug-in managed identities](../usage/managed-identities.md).
 
 The optional **Configure Solution Checker** step edits global checker settings: whether
 checking runs, geography, failure threshold, rule set, excluded files, rule overrides and

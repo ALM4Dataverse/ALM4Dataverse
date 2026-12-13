@@ -113,6 +113,8 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         $publishMethod = 'solution'
     }
     $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
+    $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
+            Where-Object { $null -ne $_ }).Count
 
     if ($Compact) {
         $parts = @()
@@ -131,6 +133,9 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         if ($publishMethod -ne 'solution') {
             $parts += "publish: $publishMethod"
         }
+        if ($managedIdentityCount -gt 0) {
+            $parts += "managed identities: $managedIdentityCount"
+        }
         if ($checkText -ne 'default') {
             $parts += "check: $checkText"
         }
@@ -143,6 +148,7 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         "code apps: $($codeApps.Count)"
         "code sites: $($codeSites.Count)"
         "publish: $publishMethod"
+        "managed identities: $managedIdentityCount"
         "check: $checkText"
     ) -join '; '
 }
@@ -199,6 +205,8 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
         $publishMethod = 'solution'
     }
     $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
+    $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
+            Where-Object { $null -ne $_ }).Count
 
     return @(
         "Deploy unmanaged package: $(if ($deployUnmanaged) { 'true' } else { 'false' })"
@@ -206,6 +214,7 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
         "Code app paths: $(if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' })"
         "Code app publish method: $publishMethod"
         "Code site paths: $(if ($codeSites.Count -eq 0) { 'none' } else { $codeSites -join ', ' })"
+        "Managed identities: $managedIdentityCount"
         "Solution check override: $checkText"
     )
 }
@@ -601,6 +610,397 @@ function Assert-SetupSolutionCodeSite {
     return $relativePath
 }
 
+function Test-SetupManagedIdentityIdentifierShape {
+    <#
+    .SYNOPSIS
+        Returns whether a managed identity ID is a GUID or one environment placeholder.
+    .DESCRIPTION
+        Setup writes the same contract the runtime accepts. A placeholder is a single
+        $(NAME) token so the deployment value remains a plain GUID after expansion.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return $false
+    }
+    $parsedGuid = [guid]::Empty
+    if ([guid]::TryParse($Value, [ref]$parsedGuid)) {
+        return $true
+    }
+    return $Value -match '^\$\([A-Za-z_][A-Za-z0-9_]*\)$'
+}
+
+function Read-SetupManagedIdentityEntry {
+    <#
+    .SYNOPSIS
+        Edits one managed identity entry for a solution.
+    .DESCRIPTION
+        Prompts for the record name, per-environment application and tenant IDs, the
+        optional public signing certificate, the bound component and the FIC check
+        mode. Returns a new hashtable, or null when the caller should remove the entry.
+    .PARAMETER Identity
+        Existing editable entry, or a new entry with suggested defaults.
+    .PARAMETER RepositoryRoot
+        Repository root used to validate certificate paths.
+    .PARAMETER SolutionName
+        Solution unique name used in prompts and guidance.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Identity,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $name = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'name')
+    $knownIdentityKeys = @(
+        'name', 'applicationId', 'tenantId', 'certificatePath', 'certificateType',
+        'version', 'component', 'federatedCredentialCheck'
+    )
+    $knownComponentKeys = @('type', 'name')
+    $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'applicationId')
+    $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'tenantId')
+    if ([string]::IsNullOrWhiteSpace($tenantId)) {
+        $tenantId = '$(AZURE_TENANT_ID)'
+    }
+    $certificatePath = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'certificatePath')
+    $certificateType = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'certificateType')
+    if ([string]::IsNullOrWhiteSpace($certificateType)) {
+        $certificateType = 'TrustedIssuer'
+    }
+    $version = Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'version'
+    $component = Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'component'
+    $componentType = if ($null -ne $component) { [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'type') } else { '' }
+    $componentName = if ($null -ne $component) { [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'name') } else { '' }
+    $checkMode = [string](Get-OptionalObjectPropertyValue -InputObject $Identity -PropertyName 'federatedCredentialCheck')
+    if ([string]::IsNullOrWhiteSpace($checkMode)) {
+        $checkMode = 'warn'
+    }
+
+    while ($true) {
+        $menuItems = @(
+            "Name: $(if ([string]::IsNullOrWhiteSpace($name)) { 'not set' } else { $name })"
+            "Application ID: $(if ([string]::IsNullOrWhiteSpace($applicationId)) { 'not set' } else { $applicationId })"
+            "Tenant ID: $tenantId"
+            "Signing certificate: $(if ([string]::IsNullOrWhiteSpace($certificatePath)) { 'none' } else { $certificatePath })"
+            "Certificate type: $certificateType"
+            "Version: $(if ($null -eq $version) { 'keep solution value' } else { [string]$version })"
+            "Component: $(if ([string]::IsNullOrWhiteSpace($componentType)) { 'discover bound component' } else { "$componentType '$componentName'" })"
+            "FIC check: $checkMode"
+            'Save and return'
+            'Remove this managed identity entry'
+        )
+        $menuActions = @(
+            'Name', 'ApplicationId', 'TenantId', 'CertificatePath', 'CertificateType',
+            'Version', 'Component', 'CheckMode', 'Save', 'Remove'
+        )
+        $selection = Select-FromMenu `
+            -Title "Managed identity for solution '$SolutionName'" `
+            -Items $menuItems `
+            -ActionItems @('Save and return', 'Remove this managed identity entry') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                'The managed identity record must already be a component of this solution in DEV.'
+                'Use $(VARIABLE_NAME) for application and tenant IDs so each target environment supplies its own identity.'
+                'The certificate is a public .cer/.crt/.der file used only to compute federated credential values.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) {
+            return $Identity
+        }
+
+        switch ($menuActions[$selection]) {
+            'Save' {
+                if ([string]::IsNullOrWhiteSpace($name)) {
+                    Write-Host 'A managed identity name is required. It must match the managedidentity record name in the solution.' -ForegroundColor Yellow
+                    continue
+                }
+                if (-not (Test-SetupManagedIdentityIdentifierShape -Value $applicationId)) {
+                    Write-Host 'The application ID must be a GUID or a single $(ENV_VAR) placeholder.' -ForegroundColor Yellow
+                    continue
+                }
+                if (-not (Test-SetupManagedIdentityIdentifierShape -Value $tenantId)) {
+                    Write-Host 'The tenant ID must be a GUID or a single $(ENV_VAR) placeholder.' -ForegroundColor Yellow
+                    continue
+                }
+                if (-not [string]::IsNullOrWhiteSpace($certificatePath)) {
+                    try {
+                        $normalizedCertificatePath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $certificatePath
+                    }
+                    catch {
+                        Write-Host "The signing certificate path was not accepted: $($_.Exception.Message)" -ForegroundColor Yellow
+                        continue
+                    }
+                    if ([string]::IsNullOrWhiteSpace($normalizedCertificatePath)) {
+                        Write-Host 'The signing certificate must be a repository-relative file path.' -ForegroundColor Yellow
+                        continue
+                    }
+                    $fullCertificatePath = Join-Path $RepositoryRoot $normalizedCertificatePath
+                    if (-not (Test-Path -LiteralPath $fullCertificatePath -PathType Leaf)) {
+                        Write-Host "The signing certificate '$normalizedCertificatePath' does not exist in the repository." -ForegroundColor Yellow
+                        continue
+                    }
+                    if ([System.IO.Path]::GetExtension($fullCertificatePath) -in @('.pfx', '.p12')) {
+                        Write-Host 'Use a public certificate (.cer, .crt or .der), not a private-key container.' -ForegroundColor Yellow
+                        continue
+                    }
+                    $certificatePath = $normalizedCertificatePath
+                }
+                if (-not [string]::IsNullOrWhiteSpace($componentType) -and [string]::IsNullOrWhiteSpace($componentName)) {
+                    Write-Host 'Enter the package unique name or assembly name for the bound component.' -ForegroundColor Yellow
+                    continue
+                }
+
+                $entry = @{}
+                foreach ($key in $Identity.Keys) {
+                    if ([string]$key -notin $knownIdentityKeys) {
+                        $entry[$key] = $Identity[$key]
+                    }
+                }
+                $entry['name'] = $name.Trim()
+                $entry['applicationId'] = $applicationId.Trim()
+                if ($tenantId.Trim() -ne '$(AZURE_TENANT_ID)') {
+                    $entry['tenantId'] = $tenantId.Trim()
+                }
+                if (-not [string]::IsNullOrWhiteSpace($certificatePath)) {
+                    $entry['certificatePath'] = $certificatePath
+                }
+                if ($certificateType -ne 'TrustedIssuer') {
+                    $entry['certificateType'] = $certificateType
+                }
+                if ($null -ne $version) {
+                    $entry['version'] = [int]$version
+                }
+                if (-not [string]::IsNullOrWhiteSpace($componentType)) {
+                    $componentEntry = @{}
+                    if ($component -is [System.Collections.IDictionary]) {
+                        foreach ($key in $component.Keys) {
+                            if ([string]$key -notin $knownComponentKeys) {
+                                $componentEntry[$key] = $component[$key]
+                            }
+                        }
+                    }
+                    $componentEntry['type'] = $componentType
+                    $componentEntry['name'] = $componentName.Trim()
+                    $entry['component'] = $componentEntry
+                }
+                if ($checkMode -ne 'warn') {
+                    $entry['federatedCredentialCheck'] = $checkMode
+                }
+                return $entry
+            }
+            'Remove' { return $null }
+            'Name' {
+                $value = Read-TextWithDefault -Prompt "Managed identity record name for '$SolutionName'" -DefaultValue $name -PromptGuidanceLines @(
+                    'This must match the primary name of the managedidentity record in the solution.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if (-not [string]::IsNullOrWhiteSpace($value)) { $name = $value.Trim() }
+            }
+            'ApplicationId' {
+                $suggestedVariable = if ([string]::IsNullOrWhiteSpace($name)) {
+                    'CONTOSO_MANAGED_IDENTITY_APP_ID'
+                }
+                else {
+                    (($name -replace '[^A-Za-z0-9]', '_').ToUpperInvariant()) + '_APP_ID'
+                }
+                $defaultApplicationId = if ([string]::IsNullOrWhiteSpace($applicationId)) { "`$($suggestedVariable)" } else { $applicationId }
+                $value = Read-TextWithDefault -Prompt "Application (client) ID for '$SolutionName'" -DefaultValue $defaultApplicationId -PromptGuidanceLines @(
+                    'Use $(VARIABLE_NAME) and set that variable in each target environment, or enter the literal GUID for a shared identity.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $applicationId = $value.Trim()
+            }
+            'TenantId' {
+                $value = Read-TextWithDefault -Prompt "Tenant ID for '$SolutionName'" -DefaultValue $tenantId -PromptGuidanceLines @(
+                    '$(AZURE_TENANT_ID) is available in generated deployment jobs. Override it only for a different tenant.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $tenantId = $value.Trim()
+            }
+            'CertificatePath' {
+                $value = Read-TextWithDefault -Prompt "Public signing certificate path for '$SolutionName'" -DefaultValue $certificatePath -AllowEmpty -PromptGuidanceLines @(
+                    'Leave empty to skip FIC value reporting. Commit only the public certificate, never the .pfx.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                $certificatePath = $value.Trim()
+            }
+            'CertificateType' {
+                $typeSelection = Select-FromMenu -Title "Certificate type for '$SolutionName'" -Items @(
+                    'Trusted issuer certificate (recommended for production)'
+                    'Self-signed certificate (development only)'
+                ) -PromptGuidanceLines @(
+                    'Trusted issuer certificates hash the exact issuer and subject distinguished names.'
+                    'Self-signed certificates use the SHA-256 hash of the public certificate.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -ne $typeSelection) {
+                    $certificateType = @('TrustedIssuer', 'SelfSigned')[$typeSelection]
+                }
+            }
+            'Version' {
+                $versionSelection = Select-FromMenu -Title "Managed identity version for '$SolutionName'" -Items @(
+                    'Keep the value exported in the solution'
+                    'Version 2 (recommended)'
+                    'Version 1 (legacy)'
+                    'Version 0 (deprecated)'
+                ) -PromptGuidanceLines @(
+                    'Changing the version also changes the expected federated identity credential subject.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -ne $versionSelection) {
+                    $version = @($null, 2, 1, 0)[$versionSelection]
+                }
+            }
+            'Component' {
+                $componentSelection = Select-FromMenu -Title "Bound component for '$SolutionName'" -Items @(
+                    'Discover any bound plug-in package or assembly'
+                    'Plug-in package'
+                    'Plug-in assembly'
+                ) -PromptGuidanceLines @(
+                    'The component must be bound to the managed identity in the exported solution.'
+                    'Use the package unique name for packages, or the assembly simple name for assemblies.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -ne $componentSelection) {
+                    $componentType = @('', 'PluginPackage', 'PluginAssembly')[$componentSelection]
+                    if ([string]::IsNullOrWhiteSpace($componentType)) {
+                        $componentName = ''
+                    }
+                    else {
+                        $value = Read-TextWithDefault -Prompt "Component name for '$SolutionName'" -DefaultValue $componentName -PromptGuidanceLines @(
+                            'For a package, use uniquename from the pluginpackage component. For an assembly, use the assembly simple name.'
+                        ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                        $componentName = $value.Trim()
+                    }
+                }
+            }
+            'CheckMode' {
+                $checkSelection = Select-FromMenu -Title "Federated credential check for '$SolutionName'" -Items @(
+                    'warn: report values and warn when verification is unavailable (recommended)'
+                    'error: fail the deployment when the credential cannot be verified'
+                    'off: do not compute or verify the credential'
+                ) -PromptGuidanceLines @(
+                    'Verification uses the preview PAC managed-identity command and may be unavailable on Linux or for user-assigned managed identities.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ($null -ne $checkSelection) {
+                    $checkMode = @('warn', 'error', 'off')[$checkSelection]
+                }
+            }
+        }
+    }
+}
+
+function Invoke-SetupManagedIdentitySettingsEditor {
+    <#
+    .SYNOPSIS
+        Edits the managedIdentities list for one solution.
+    .DESCRIPTION
+        Lists configured entries, edits or removes one entry, adds an entry, asserts
+        that the solution has no managed identities, or disables validation for the
+        solution. Changes stay in the supplied settings map until setup applies them.
+    .PARAMETER Solution
+        Selected solution record or editable entry.
+    .PARAMETER SolutionSettings
+        Editable solution configuration map keyed by solution name.
+    .PARAMETER RepositoryRoot
+        Repository root used to validate certificate paths.
+    #>
+    [CmdletBinding()]
+    [OutputType([void])]
+    param(
+        [Parameter(Mandatory)]$Solution,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionSettings,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$HelpDocRelativePath = 'docs/config/alm-config.md',
+        [Parameter()][string]$HelpRef
+    )
+
+    $solutionName = Get-SetupSolutionIdentity -Solution $Solution
+    $entry = $null
+    foreach ($key in @($SolutionSettings.Keys)) {
+        if ([string]$key -ieq $solutionName) {
+            $entry = $SolutionSettings[$key]
+            break
+        }
+    }
+    if ($null -eq $entry) {
+        $entry = @{ name = $solutionName; deployUnmanaged = $false }
+        $SolutionSettings[$solutionName] = $entry
+    }
+    if ($entry -isnot [System.Collections.IDictionary]) {
+        throw "Solution settings for '$solutionName' must be an editable PowerShell data hashtable."
+    }
+
+    while ($true) {
+        $identities = @((Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'managedIdentities') |
+                Where-Object { $null -ne $_ -and $_ -is [System.Collections.IDictionary] })
+        $labels = [System.Collections.Generic.List[string]]::new()
+        $actions = [System.Collections.Generic.List[object]]::new()
+        foreach ($identity in $identities) {
+            $identityName = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')
+            if ([string]::IsNullOrWhiteSpace($identityName)) { $identityName = 'unnamed' }
+            $labels.Add("Managed identity: $identityName")
+            $actions.Add([pscustomobject]@{ Kind = 'Edit'; Identity = $identity })
+        }
+        $labels.Add('Add a managed identity'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $labels.Add('Assert this solution has no managed identities'); $actions.Add([pscustomobject]@{ Kind = 'AssertNone' })
+        if ($entry.Contains('managedIdentities') -and $null -ne $entry['managedIdentities']) {
+            $labels.Add('Disable managed identity validation'); $actions.Add([pscustomobject]@{ Kind = 'Disable' })
+        }
+        $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+
+        $selection = Select-FromMenu `
+            -Title "Managed identities for '$solutionName'" `
+            -Items $labels.ToArray() `
+            -ActionItems @('Done') `
+            -ActionSectionTitle '---' `
+            -PromptGuidanceLines @(
+                'Every managedidentity component in the solution must have one entry when validation is enabled.'
+                'Assert none writes an empty array and fails deployment if the solution unexpectedly contains a managed identity.'
+            ) `
+            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+            -PromptGuidanceRef $HelpRef
+        if ($null -eq $selection) {
+            return
+        }
+
+        $action = $actions[$selection]
+        switch ($action.Kind) {
+            'Edit' {
+                $updated = Read-SetupManagedIdentityEntry -Identity $action.Identity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -eq $updated) {
+                    $entry['managedIdentities'] = @($identities | Where-Object { $_ -ne $action.Identity })
+                }
+                else {
+                    $entry['managedIdentities'] = @($identities | ForEach-Object {
+                            if ($_ -eq $action.Identity) { $updated } else { $_ }
+                        })
+                }
+            }
+            'Add' {
+                $name = Read-TextWithDefault -Prompt "Managed identity record name for '$solutionName'" -DefaultValue '' -PromptGuidanceLines @(
+                    'Use the primary name of the managedidentity record that is already in the solution.'
+                ) -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
+                if ([string]::IsNullOrWhiteSpace($name)) { continue }
+                $suggestedVariable = (($name -replace '[^A-Za-z0-9]', '_').ToUpperInvariant()) + '_APP_ID'
+                $newIdentity = @{
+                    name          = $name.Trim()
+                    applicationId = "`$($suggestedVariable)"
+                }
+                $updated = Read-SetupManagedIdentityEntry -Identity $newIdentity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                if ($null -ne $updated) {
+                    $entry['managedIdentities'] = @($identities + $updated)
+                }
+            }
+            'AssertNone' { $entry['managedIdentities'] = @() }
+            'Disable' { $entry['managedIdentities'] = $null }
+            'Done' { return }
+        }
+    }
+}
+
 function Invoke-SetupSolutionAdvancedSettings {
     <#
     .SYNOPSIS
@@ -666,6 +1066,7 @@ function Invoke-SetupSolutionAdvancedSettings {
             'Code app paths'
             'Code app publish method'
             'Code site paths'
+            'Managed identities'
             'Solution check override'
         )
         $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry)
@@ -680,7 +1081,7 @@ function Invoke-SetupSolutionAdvancedSettings {
                 }
             }
         )
-        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'CodeSites', 'Check', 'Done')
+        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'CodeSites', 'ManagedIdentities', 'Check', 'Done')
         $selection = Select-FromMenu `
             -Title "Advanced settings for '$solutionLabel'" `
             -Items $advancedMenuItems `
@@ -865,6 +1266,14 @@ function Invoke-SetupSolutionAdvancedSettings {
                 if ($null -ne $methodSelection) {
                     $entry['codeAppPublishMethod'] = @('solution', 'pac')[$methodSelection]
                 }
+            }
+            'ManagedIdentities' {
+                Invoke-SetupManagedIdentitySettingsEditor `
+                    -Solution $Solution `
+                    -SolutionSettings $SolutionSettings `
+                    -RepositoryRoot $RepositoryRoot `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
             }
             'Check' {
                 # The returned map holds explicit keys only, so an emptied map removes
@@ -1057,7 +1466,7 @@ function Set-AlmConfigSolutionsInFile {
                     break
                 }
             }
-            $ownedPropertyNames = @('mappings', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck')
+            $ownedPropertyNames = @('mappings', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'serviceAccountUpnConfigKey', 'solutionCheck', 'managedIdentities')
             $incomingOwnedProperties = @($ownedPropertyNames | Where-Object {
                     $solution -is [System.Collections.IDictionary] -and $solution.Contains($_)
                 })
@@ -1072,6 +1481,15 @@ function Set-AlmConfigSolutionsInFile {
                     if ($propertyName -in @('name', 'deployUnmanaged', 'mappingFile', 'buildCommands')) { continue }
                     if ($incomingOwnedProperties -contains $propertyName) {
                         $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                        if ($propertyName -eq 'managedIdentities') {
+                            # An empty array is meaningful for this key (assert none), but a
+                            # function or if-expression return unrolls it to no output.
+                            $ownedValue = $null
+                            if ($solution -is [System.Collections.IDictionary] -and $solution.Contains($propertyName)) {
+                                $rawValue = $solution[$propertyName]
+                                if ($null -ne $rawValue) { $ownedValue = [object[]]@($rawValue) }
+                            }
+                        }
                         [void]$writtenOwnedProperties.Add($propertyName)
                         if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
                             throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
@@ -1080,6 +1498,9 @@ function Set-AlmConfigSolutionsInFile {
                         if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {
                             $ownedValue = @($ownedValue)
                             if ($ownedValue.Count -eq 0) { continue }
+                        }
+                        if ($propertyName -eq 'managedIdentities') {
+                            $ownedValue = @($ownedValue)
                         }
                         $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
                         $solutionsArray += "            $($property.Item1.Extent.Text) = $serializedValue`n"
@@ -1091,6 +1512,13 @@ function Set-AlmConfigSolutionsInFile {
             foreach ($propertyName in $incomingOwnedProperties) {
                 if ($writtenOwnedProperties.Contains($propertyName)) { continue }
                 $ownedValue = Get-OptionalObjectPropertyValue -InputObject $solution -PropertyName $propertyName
+                if ($propertyName -eq 'managedIdentities') {
+                    $ownedValue = $null
+                    if ($solution -is [System.Collections.IDictionary] -and $solution.Contains($propertyName)) {
+                        $rawValue = $solution[$propertyName]
+                        if ($null -ne $rawValue) { $ownedValue = [object[]]@($rawValue) }
+                    }
+                }
                 if ($propertyName -eq 'codeAppPublishMethod' -and $null -ne $ownedValue -and [string]$ownedValue -notin @('solution', 'pac')) {
                     throw "Solution '$solutionName' codeAppPublishMethod '$ownedValue' is invalid. Use 'solution' or 'pac'."
                 }
@@ -1098,6 +1526,9 @@ function Set-AlmConfigSolutionsInFile {
                 if ($propertyName -in @('mappings', 'codeApps', 'codeSites')) {
                     $ownedValue = @($ownedValue)
                     if ($ownedValue.Count -eq 0) { continue }
+                }
+                if ($propertyName -eq 'managedIdentities') {
+                    $ownedValue = @($ownedValue)
                 }
                 $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $ownedValue -Indent 12
                 $solutionsArray += "            $propertyName = $serializedValue`n"

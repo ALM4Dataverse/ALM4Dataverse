@@ -1,0 +1,304 @@
+# Deploy Plug-in Managed Identities
+
+Dataverse plug-ins can call Azure resources without stored credentials by using a
+[Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
+The platform combines five pieces:
+
+| Piece | Where it lives | Same in every environment? |
+| --- | --- | --- |
+| Authenticode-signed plug-in assembly or package | Build artifact | Yes |
+| App registration or user-assigned managed identity (UAMI) | Microsoft Entra ID | Often no, for least privilege |
+| Federated identity credential (FIC) | Microsoft Entra ID | No; the subject includes the environment ID and certificate hashes |
+| `managedidentity` record bound to the component | Dataverse | No; it holds the target application ID |
+| Azure RBAC on the target resource | Azure | No |
+
+ALM4Dataverse automates the Dataverse side and reports the exact Entra values each
+environment needs. It does not create Azure resources or role assignments.
+
+## Prerequisites
+
+- A plug-in package or assembly that is signed with a certificate. Microsoft recommends a
+  trusted issuer certificate for production.
+- An Entra app registration or user-assigned managed identity in the same tenant as
+  Dataverse.
+- Permission to add the `managedidentity` record to the solution in DEV and to export the
+  solution.
+- Permission to add a federated identity credential and Azure role assignment in each
+  target environment.
+- PowerShell 7.2 or newer for the pipeline. GitHub deployments run on Ubuntu; Azure DevOps
+  deployment stages run on Windows.
+
+## Step 1: Choose the identity model
+
+**Shared identity.** Use one application ID in every environment and add one FIC per
+environment. This is the simplest setup and works well when the same Azure permissions are
+acceptable everywhere.
+
+**Per-environment identity.** Use a different application ID in each environment. Add one
+`managedIdentities` entry per solution and set the application ID from a deployment
+variable. ALM4Dataverse patches the exported value before import. This follows least
+privilege and keeps production access out of non-production environments.
+
+Both models use the same configuration. `applicationId` is always required, so the target
+identity is explicit in every environment.
+
+## Step 2: Create the identity
+
+Create a user-assigned managed identity or an app registration following Microsoft's
+[setup guide](https://learn.microsoft.com/en-us/power-platform/admin/set-up-managed-identity#step-1-create-an-app-registration-or-user-assigned-managed-identity).
+Record the application (client) ID and tenant ID.
+
+Do not add the FIC yet. The subject depends on the Dataverse environment and the signing
+certificate, so it is created after the first deployment report.
+
+## Step 3: Sign the plug-in
+
+The plug-in package or assembly must have an Authenticode signature. Sign it after the
+build and before it is packed into the solution. Add the signing command to the mapping's
+`buildCommand`, or sign it in the project's MSBuild target.
+
+```powershell
+# Windows plug-in assembly
+signtool sign /f $env:PLUGIN_SIGNING_PFX /p $env:PLUGIN_SIGNING_PASSWORD `
+  /fd SHA256 /t http://timestamp.digicert.com plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll
+
+# NuGet plug-in package
+dotnet nuget sign plugins/Contoso.Plugins/bin/Release/Contoso.Plugins.1.0.0.nupkg `
+  --certificate-path $env:PLUGIN_SIGNING_PFX `
+  --certificate-password $env:PLUGIN_SIGNING_PASSWORD `
+  --timestamper http://timestamp.digicert.com
+```
+
+Keep the private key in the pipeline secret store. Commit only the public certificate
+(`.cer`, `.crt` or `.der`) that ALM4Dataverse uses to compute FIC values. The feature
+rejects `.pfx` and `.p12` paths.
+
+## Step 4: Create the Dataverse record in DEV
+
+Create the record and add it to the unmanaged solution in the same request by using the
+`MSCRM.SolutionUniqueName` optional header. This avoids creating the record in the default
+solution and forgetting to add it.
+
+```http
+POST https://<org>.crm.dynamics.com/api/data/v9.0/managedidentities
+MSCRM.SolutionUniqueName: ContosoPlugins
+Content-Type: application/json
+
+{
+  "name": "contoso-keyvault",
+  "applicationid": "<dev-application-client-id>",
+  "credentialsource": 2,
+  "subjectscope": 1,
+  "tenantid": "<tenant-id>",
+  "version": 2
+}
+```
+
+`credentialsource` must be `2` (IsManaged), `subjectscope` must be `1`
+(EnvironmentScope), and `identitytype` must be `0` (App Registration). The feature validates
+these values.
+
+Bind the record to the plug-in package. Use the `pluginpackages` endpoint for a package, or
+`pluginassemblies` for a traditional assembly:
+
+```http
+PATCH https://<org>.crm.dynamics.com/api/data/v9.0/pluginpackages(<package-id>)
+Content-Type: application/json
+
+{
+  "managedidentityid@odata.bind": "/managedidentities(<managed-identity-id>)"
+}
+```
+
+For a package, bind the package, not the underlying assembly. The link does not carry
+between the two component types.
+
+The PAC CLI can also create and link the record while you are developing:
+
+```powershell
+pac managed-identity create `
+  --component-id '00000000-0000-0000-0000-000000000000' `
+  --component-type PluginPackage `
+  --application-id '00000000-0000-0000-0000-000000000000' `
+  --tenant-id '00000000-0000-0000-0000-000000000000' `
+  --environment 'https://org.crm.dynamics.com'
+```
+
+Add the `managedidentity` record to the solution if you used the PAC command, then export
+the solution. The exported source contains the DEV application ID; ALM4Dataverse replaces
+it during deployment.
+
+## Step 5: Configure the solution
+
+Add `managedIdentities` to the solution entry in `alm-config.psd1`:
+
+```powershell
+solutions = @(
+    @{
+        name = 'ContosoPlugins'
+        managedIdentities = @(
+            @{
+                name             = 'contoso-keyvault'
+                applicationId    = '$(CONTOSO_KEYVAULT_APP_ID)'
+                tenantId         = '$(AZURE_TENANT_ID)'
+                certificatePath  = 'certs/contoso-plugin-signing.cer'
+                certificateType  = 'TrustedIssuer'
+                version          = 2
+                component        = @{
+                    type = 'PluginPackage'
+                    name = 'contoso_Contoso.Plugins'
+                }
+                federatedCredentialCheck = 'warn'
+            }
+        )
+    }
+)
+```
+
+Use guided setup's **Advanced settings** for the solution and select **Managed identities**
+to edit the same values. Setup preserves unrelated solution properties.
+
+Do not version `managedidentity` records through the declarative `data` setting. A data
+upsert writes through the Web API and creates an unmanaged layer; use `managedIdentities`
+so the record arrives as part of the solution.
+
+`component` is optional. When omitted, deployment verifies that the record is bound to at
+least one package or assembly. Supplying it gives a more precise error and a deterministic
+PAC verification target.
+
+`federatedCredentialCheck = 'error'` requires `certificatePath` and a resolvable
+environment ID; use `warn` when the deployment identity cannot call the Power Platform API
+or the preview PAC verification command.
+
+`version` is optional. Omit it to keep the value exported from DEV. Setting `version = 2`
+patches a legacy record; update the FIC in the same change because the expected subject
+changes.
+
+## Step 6: Set environment values
+
+Set the application ID variable in every deployment target.
+
+**GitHub Actions**
+
+- `CONTOSO_KEYVAULT_APP_ID`: the target environment's application (client) ID.
+- `AZURE_TENANT_ID`: usually already set by the deployment identity configuration.
+
+**Azure DevOps**
+
+- Add the variable to the environment variable group.
+- `AZURE_TENANT_ID` is usually supplied by the service connection or variable group.
+
+The values are not secrets. They are public identifiers, but keeping them in the target
+environment prevents a development identity from reaching production.
+
+## Step 7: Build and deploy
+
+BUILD validates the solution package, checks the record and binding, and writes
+`managed-identities.json` with certificate hashes. It fails when:
+
+- the solution has a `managedidentity` component without a matching entry;
+- an entry names a record that is not in the solution;
+- the record is not bound to the configured component;
+- `credentialsource` is not `2` or `subjectscope` is not `1`;
+- the public certificate is missing or is a private-key container.
+
+DEPLOY and IMPORT resolve the target values, patch the solution package, import it, and
+verify the result. The deployment log includes the patch:
+
+```text
+Managed identity 'contoso-keyvault' in 'ContosoPlugins': applicationid {dev-id} -> {test-id}
+```
+
+After import it prints:
+
+```text
+Managed identity 'contoso-keyvault' in solution 'ContosoPlugins' federated identity credential
+Issuer:   https://login.microsoftonline.com/<tenant-id>/v2.0
+Audience: api://AzureADTokenExchange
+Subject:  /eid1/c/pub/t/<encoded-tenant>/a/qzXoWDkuqUa3l6zM5mM0Rw/n/plugin/e/<environment-id>/i/<issuer-hash>/s/<subject-hash>
+Certificate thumbprint: <thumbprint>
+```
+
+Use those values to create the FIC.
+
+## Step 8: Create the federated identity credential
+
+In the Azure portal, open the app registration or user-assigned managed identity, choose
+**Certificates & secrets** > **Federated credentials** > **Add credential**, and select
+**Other issuer**. Enter the issuer, audience and subject from the deployment report.
+
+Or use Azure CLI. For a user-assigned managed identity:
+
+```powershell
+az identity federated-credential create `
+  --name contoso-keyvault-test `
+  --identity-name contoso-keyvault `
+  --resource-group contoso-rg `
+  --issuer 'https://login.microsoftonline.com/<tenant-id>/v2.0' `
+  --subject '<subject-from-deployment>' `
+  --audience 'api://AzureADTokenExchange'
+```
+
+For an app registration, use `az ad app federated-credential create` with the application
+object ID and a parameters file containing `issuer`, `subject`, `audiences` and `name`.
+
+The FIC name is arbitrary. Include the solution, identity and environment in the name so
+rotation and audit are easier.
+
+## Step 9: Grant Azure access
+
+Assign the identity the least role it needs on the target resource. For example, grant
+`Key Vault Secrets User` on the specific vault, not at subscription scope. Grant the role
+to the application or UAMI object, not to the deployment service principal.
+
+## Step 10: Validate
+
+1. Confirm the deployment job completed and printed the expected FIC values.
+2. Trigger the plug-in and confirm it acquires a token and reaches the Azure resource.
+3. Confirm the target environment's `managedidentity` record and plug-in component are
+   managed, not an unmanaged layer.
+4. Confirm the FIC exists and matches the deployment report.
+5. Repeat the target deployment with a new certificate before the old certificate expires,
+   then remove the old FIC.
+
+## Troubleshooting
+
+| Symptom | Cause | Action |
+| --- | --- | --- |
+| `AADSTS700213: No matching federated identity record found` | The subject or issuer does not match the certificate and environment. | Re-run the deployment and copy the printed values exactly. Confirm the FIC is on the same application ID and the record uses `version = 2`. |
+| `AADSTS70050: The Federated Managed Identity path is not properly formatted` | Version 1 subject with a non-ASCII or comma-containing certificate name. | Use version 2 and a FIC built from the version 2 subject. |
+| `Plugin assembly must be signed with valid certificate to associate to Managed Identity` | The assembly is unsigned, or an existing unsigned assembly is being replaced and bound in one deployment. | Sign the assembly. Deploy the signed assembly once without changing the binding, then deploy the binding in the next release. |
+| Plug-in fails with `ManagedIdentityServiceProviderAcquireToken` before `Execute` runs | The identity is bound to the assembly instead of the package, or the FIC is missing. | Bind `PluginPackage` for package deployments and create the FIC from the deployment report. |
+| Deployment says the record is not managed | An unmanaged layer or manually created record overrides the managed solution component. | Remove the unmanaged record/layer, then redeploy the managed solution. |
+| Deployment says the FIC values are unavailable | The manifest has no certificate metadata. | Add `certificatePath` for the public signing certificate and rebuild. |
+| Deployment cannot resolve the Power Platform environment ID | The deployment identity cannot call the Power Platform API. | Set `ALM_DATAVERSE_ENVIRONMENT_ID` to the target Power Platform environment GUID, or use `federatedCredentialCheck = 'warn'`. |
+| PAC verification is unavailable | PAC managed-identity commands are preview and may not work on Linux or for UAMI. | Keep `warn`, verify manually in the Azure portal, or use `ALM_DATAVERSE_ENVIRONMENT_ID` and the printed values. |
+
+## Security notes
+
+- Never commit a `.pfx`, `.p12`, certificate password or client secret. The feature rejects
+  private-key certificate paths in configuration.
+- `applicationid` and `tenantid` are public identifiers, but they are still environment
+  configuration. Do not commit production values to a shared branch.
+- Prefer a separate identity per environment, or at minimum separate production and
+  non-production identities.
+- Grant Azure roles on the narrowest resource scope.
+- Certificate rotation changes the FIC subject. Create the new FIC before removing the old
+  one.
+
+## Limitations
+
+- Public cloud is assumed. Sovereign cloud FIC values are not supported by this repository
+  today.
+- The supported identity type is App Registration (`identitytype = 0`), including a
+  user-assigned managed identity's app registration. Agent identities are not covered.
+- The supported component types are `PluginPackage` and `PluginAssembly`. Service endpoints
+  and other managed identity consumers are not covered. A solution that contains one of
+  those consumers should keep `managedIdentities` absent until the type is supported.
+- The feature does not create Azure resources, federated identity credentials or role
+  assignments. It reports the values and optionally verifies the credential.
+- Removing a managed identity is a source change. Remove it from the solution in DEV and
+  export again; deployment never deletes a record or binding.
+- Editing a packed solution file is necessary to substitute environment-specific values.
+  The change is limited to the existing `managedidentity` elements, but Microsoft's
+  supported-customizations guidance does not explicitly cover this deployment pattern.

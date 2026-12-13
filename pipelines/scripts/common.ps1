@@ -7,6 +7,7 @@
 #>
 
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
+. (Join-Path $PSScriptRoot 'managed-identity.ps1')
 
 function Get-SolutionPackagerMappingEntry {
     <#

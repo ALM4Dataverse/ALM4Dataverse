@@ -1336,6 +1336,10 @@ foreach ($solution in $config.solutions) {
     }
 }
 
+# Validate managed identity solution components before checking or claiming
+# package fingerprints. The manifest carries certificate hash material to deployment.
+$null = Assert-AlmManagedIdentityBuild -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+
 Invoke-SolutionCheck -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
 
 # A solution version may be reused only when every package with that solution

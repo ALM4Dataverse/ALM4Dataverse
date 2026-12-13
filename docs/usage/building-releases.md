@@ -78,6 +78,7 @@ artifacts/
   alm-config.psd1
   build-version.json
   scriptDependencies.lock.json
+  managed-identities.json
   solutions/
     ContosoCore.zip
     ContosoCore_managed.zip
@@ -89,7 +90,9 @@ artifacts/
 ```
 
 The `data` directory represents configured assets; it is not mandatory. `solution-check`
-exists only when checks generate reports.
+exists only when checks generate reports. `managed-identities.json` exists only when a
+solution configures `managedIdentities`; it contains public certificate hash material used
+to report federated identity credential values.
 
 > [!NOTE]
 > **Advanced: packaged tooling.** The `alm` directory snapshots the shared repository,

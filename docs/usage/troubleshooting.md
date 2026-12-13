@@ -91,6 +91,7 @@ patching them by hand.
 | Timeout or cancellation | The server-side import may still be running. Raising a timeout does not make concurrent retries safe. |
 | Process owner not found or activation fails | Verify `DataverseServiceAccountUpn` or the solution's custom owner key, enabled user, roles/licenses, and access to target connections. |
 | Connection reference or environment value is wrong | Check logical/schema names, actual target connection IDs, secret delivery, and whether import was skipped. Configuration does not create connections. |
+| Managed identity plug-in fails, or deployment cannot verify the FIC | Check the signed component type (package versus assembly), the managed layer, the record's application ID, and the printed issuer/audience/subject. See [managed identity troubleshooting](managed-identities.md#troubleshooting). |
 | Migration cannot find an old component | Single-solution `Auto` import can upgrade before `dataMigrations`. Plan a separate migration release when both old and new schema are needed. |
 
 > [!WARNING]

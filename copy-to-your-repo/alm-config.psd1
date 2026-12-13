@@ -225,6 +225,39 @@
     #   # powerpages.config.json with siteName and compiledPath. Code sites have no
     #   # deployment profiles, so keep environment values out of the compiled bundle.
     #   codeSites = @('code-sites/contoso-spa')
+    #   # (optional) Dataverse plug-in managed identity records transported by this
+    #   # solution. The solution must contain the managedidentity component and bind it
+    #   # to the plug-in package or assembly. A present array opts into validation:
+    #   # every managedidentity in the solution needs one entry, and every entry must
+    #   # match one. Use @() to assert the solution has none. The application and tenant
+    #   # IDs are replaced in the solution package before import, so put per-environment
+    #   # values in deployment variables. The certificate is a public .cer file; never
+    #   # commit the .pfx. The generated deployment report prints the federated identity
+    #   # credential issuer, audience and subject for each environment.
+    #   managedIdentities = @(
+    #     @{
+    #       # (required) Primary name of the managedidentity record in the solution.
+    #       name = 'contoso-keyvault'
+    #       # (required) Target application (client) ID, literal GUID or $(ENV_VAR).
+    #       applicationId = '$(CONTOSO_KEYVAULT_APP_ID)'
+    #       # (optional) Target tenant ID. Defaults to $(AZURE_TENANT_ID).
+    #       tenantId = '$(AZURE_TENANT_ID)'
+    #       # (optional) Public signing certificate used to compute FIC values.
+    #       certificatePath = 'certs/contoso-plugin-signing.cer'
+    #       # (optional) 'TrustedIssuer' (default) or 'SelfSigned' (development only).
+    #       certificateType = 'TrustedIssuer'
+    #       # (optional) Patch the record's FIC format version. 2 is recommended.
+    #       version = 2
+    #       # (optional) Bound component used for post-import verification. Omit to
+    #       # discover any bound package or assembly.
+    #       component = @{
+    #         type = 'PluginPackage'
+    #         name = 'contoso_Contoso.Plugins'
+    #       }
+    #       # (optional) 'warn' (default), 'error' or 'off'.
+    #       federatedCredentialCheck = 'warn'
+    #     }
+    #   )
     #   # (optional) Per-solution PAC checker settings merged with the global
     #   # solutionCheck settings below. Arrays concatenate; set enabled = $false to skip
     #   # checking this solution. maxParallel is global only.

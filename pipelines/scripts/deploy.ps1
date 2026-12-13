@@ -196,6 +196,10 @@ foreach ($solution in $solutions) {
     }
 }
 
+# Managed identities are solution components. Replace the development application
+# and tenant IDs in place before staging so the import keeps a managed layer.
+$managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
+
 $connectionReferences = @{}
 
 # Find all env vars prefixed with "DataverseConnRef_" to set as connection references
@@ -417,5 +421,9 @@ $organizationSettingsContext.HookType = 'postDeploy'
 Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrganizationSettings -SettingMapName 'postDeployOrganizationSettings' -Context $organizationSettingsContext
 Invoke-ConfiguredOrganizationSettingMap -Settings $solutionsConfig.postDeployOrgDbOrgSettings -SettingMapName 'postDeployOrgDbOrgSettings' -Context $organizationSettingsContext -OrgDbOrgSettings
 Invoke-PowerPlatformSettingMap -Settings $solutionsConfig.postDeployPowerPlatformSettings -SettingMapName 'postDeployPowerPlatformSettings' -Context $organizationSettingsContext -EnvironmentContext $powerPlatformEnvironmentContext
+
+# Verify after hooks and post-deployment settings so an unmanaged layer or a hook
+# change is visible before the deployment is reported as successful.
+Assert-AlmManagedIdentityDeployment -State $managedIdentityState -UseUnmanagedSolutions:$UseUnmanagedSolutions
 
 Write-Host "##[section]Deployment  completed successfully!"
