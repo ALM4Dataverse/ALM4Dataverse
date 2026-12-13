@@ -137,7 +137,7 @@ Describe 'Dynamics 365 app setup configuration' {
         Get-SetupD365AppVersionForEntry -Application $applications[1] | Should -Be 'Not installed in selected DEV'
     }
 
-    It 'reads and filters installed packages from the Power Platform API' {
+    It 'reads and filters installed packages through the admin API environment lookup' {
         Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
         Mock Invoke-WithSpectreStatus {
             param($Status, $ScriptBlock)
@@ -152,10 +152,23 @@ Describe 'Dynamics 365 app setup configuration' {
                 -not [string]::IsNullOrWhiteSpace($Body)) {
                 throw 'Unexpected Power Platform API request.'
             }
-            if ($Uri -like '*environmentmanagement*') {
+            if ($Uri -like '*api.bap.microsoft.com*') {
                 return [pscustomobject]@{
-                    value = @([pscustomobject]@{ id = 'example-env-id'; dataverseId = 'example-org-id' })
+                    value = @(
+                        [pscustomobject]@{
+                            name = 'example-env-id'
+                            properties = [pscustomobject]@{
+                                linkedEnvironmentMetadata = [pscustomobject]@{
+                                    resourceId = 'example-org-id'
+                                    instanceUrl = 'https://contoso.crm.dynamics.com/'
+                                }
+                            }
+                        }
+                    )
                 }
+            }
+            if ($Uri -like '*environmentmanagement*') {
+                throw 'The tenant environment list must not be used when the admin API resolves the environment.'
             }
             return [pscustomobject]@{
                 value = @(
@@ -174,6 +187,84 @@ Describe 'Dynamics 365 app setup configuration' {
         $inventory.Packages[0].UniqueName | Should -Be 'AlphaApp'
         $inventory.Packages[0].Version | Should -Be '1.0.0.0'
         Should -Invoke Invoke-RestMethod -Times 2
+    }
+
+    It 'falls back to the tenant environment list when the admin API is unavailable' {
+        Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
+        Mock Invoke-WithSpectreStatus {
+            param($Status, $ScriptBlock)
+            Write-Verbose $Status
+            & $ScriptBlock
+        }
+        Mock Get-DataverseConnection { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+        Mock Get-DataverseWhoAmI { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+        Mock Invoke-RestMethod {
+            param($Uri, $Method, $Headers, $Body)
+            if ($Method -ne 'Get' -or $Headers.Authorization -notlike 'Bearer example-token:*' -or
+                -not [string]::IsNullOrWhiteSpace($Body)) {
+                throw 'Unexpected Power Platform API request.'
+            }
+            if ($Uri -like '*api.bap.microsoft.com*') {
+                throw 'The admin API is unavailable.'
+            }
+            if ($Uri -like '*environmentmanagement*') {
+                return [pscustomobject]@{
+                    value = @([pscustomobject]@{ id = 'fallback-env-id'; dataverseId = 'example-org-id' })
+                }
+            }
+            return [pscustomobject]@{
+                value = @([pscustomobject]@{ uniqueName = 'FallbackApp'; version = '1.0.0.0' })
+            }
+        }
+
+        $inventory = Get-SetupD365AppInventory -EnvironmentUrl 'https://contoso.crm.dynamics.com'
+
+        $inventory.EnvironmentId | Should -Be 'fallback-env-id'
+        Should -Invoke Invoke-RestMethod -Times 3
+    }
+
+    It 'matches the admin API environment by instance URL when the organization ID is absent' {
+        Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
+        Mock Invoke-RestMethod {
+            param($Uri)
+            if ($Uri -like '*api.bap.microsoft.com*') {
+                return [pscustomobject]@{
+                    value = @(
+                        [pscustomobject]@{
+                            name = 'url-env-id'
+                            properties = [pscustomobject]@{
+                                linkedEnvironmentMetadata = [pscustomobject]@{
+                                    resourceId = ''
+                                    instanceUrl = 'https://contoso.crm.dynamics.com/'
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            throw 'Unexpected environment request.'
+        }
+
+        Resolve-SetupD365AppEnvironmentId `
+            -EnvironmentUrl 'https://contoso.crm.dynamics.com' `
+            -OrganizationId 'example-org-id' `
+            -PowerPlatformAccessToken 'unused-token' |
+            Should -Be 'url-env-id'
+    }
+
+    It 'reports both environment lookup failures' {
+        Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
+        Mock Invoke-WithSpectreStatus {
+            param($Status, $ScriptBlock)
+            Write-Verbose $Status
+            & $ScriptBlock
+        }
+        Mock Get-DataverseConnection { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+        Mock Get-DataverseWhoAmI { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+        Mock Invoke-RestMethod { throw 'The environment service is unavailable.' }
+
+        { Get-SetupD365AppInventory -EnvironmentUrl 'https://contoso.crm.dynamics.com' } |
+            Should -Throw '*Admin API: The environment service is unavailable.*Power Platform API: The environment service is unavailable.*'
     }
 
     It 'adds one installed app through the guided editor and keeps it unpinned' {

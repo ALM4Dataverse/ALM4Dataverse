@@ -102,13 +102,124 @@ function Get-SetupConfigurationWriteSetting {
     return $result
 }
 
+function Resolve-SetupD365AppEnvironmentId {
+    <#
+    .SYNOPSIS
+        Resolves the Power Platform environment ID for a setup DEV environment.
+    .DESCRIPTION
+        Queries the Power Platform admin API first because the delegated setup token
+        can read that environment list. The tenant-scoped Power Platform environment
+        list needs a delegated permission the setup client does not hold, so it is
+        only a fallback. The admin API match prefers the Dataverse organization ID and
+        then the environment host, because both are stable for the selected DEV URL.
+    .PARAMETER EnvironmentUrl
+        Selected DEV Dataverse URL.
+    .PARAMETER OrganizationId
+        Dataverse organization ID returned by WhoAmI.
+    .PARAMETER PowerPlatformAccessToken
+        Bearer token for the Power Platform API fallback.
+    .PARAMETER TenantId
+        Optional tenant used by setup authentication.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter(Mandatory)][string]$OrganizationId,
+        [Parameter(Mandatory)][string]$PowerPlatformAccessToken,
+        [Parameter()][string]$TenantId
+    )
+
+    $adminApiError = $null
+    try {
+        $adminAuthentication = @{ ResourceUrl = 'https://api.bap.microsoft.com' }
+        if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
+            $adminAuthentication.TenantId = $TenantId
+        }
+        $adminAccessTokenCallback = Get-SetupAccessTokenCallback @adminAuthentication
+        $adminAccessToken = & $adminAccessTokenCallback 'https://api.bap.microsoft.com'
+        $adminResponse = Invoke-RestMethod `
+            -Uri 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01' `
+            -Method Get `
+            -Headers @{ Authorization = "Bearer $adminAccessToken" } `
+            -ErrorAction Stop
+        $adminEnvironments = @(Get-OptionalObjectPropertyValue -InputObject $adminResponse -PropertyName 'value')
+        if ($adminEnvironments.Count -eq 0) {
+            throw 'The Power Platform admin API returned no environment list.'
+        }
+
+        $matchingEnvironments = @(
+            $adminEnvironments | Where-Object {
+                $linkedEnvironment = Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'properties') -PropertyName 'linkedEnvironmentMetadata'
+                [string](Get-OptionalObjectPropertyValue -InputObject $linkedEnvironment -PropertyName 'resourceId') -ieq $OrganizationId
+            }
+        )
+        if ($matchingEnvironments.Count -eq 0) {
+            $environmentHost = ([uri]$EnvironmentUrl).Host
+            $matchingEnvironments = @(
+                $adminEnvironments | Where-Object {
+                    $linkedEnvironment = Get-OptionalObjectPropertyValue -InputObject (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'properties') -PropertyName 'linkedEnvironmentMetadata'
+                    $instanceUrl = [string](Get-OptionalObjectPropertyValue -InputObject $linkedEnvironment -PropertyName 'instanceUrl')
+                    if ([string]::IsNullOrWhiteSpace($instanceUrl)) {
+                        return $false
+                    }
+                    try {
+                        return ([uri]$instanceUrl).Host -ieq $environmentHost
+                    }
+                    catch {
+                        return $false
+                    }
+                }
+            )
+        }
+        if ($matchingEnvironments.Count -ne 1) {
+            throw "Expected one Power Platform environment for Dataverse organization '$OrganizationId'; found $($matchingEnvironments.Count)."
+        }
+        $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $matchingEnvironments[0] -PropertyName 'name')
+        if ([string]::IsNullOrWhiteSpace($environmentId)) {
+            throw 'The Power Platform admin API returned no environment ID.'
+        }
+        return $environmentId
+    }
+    catch {
+        $adminApiError = $_.Exception.Message
+        Write-Verbose "Power Platform admin API environment lookup failed: $adminApiError. Trying the Power Platform environment list."
+    }
+
+    try {
+        $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
+        $environmentResponse = Invoke-RestMethod `
+            -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
+            -Method Get `
+            -Headers @{ Authorization = "Bearer $PowerPlatformAccessToken" } `
+            -ErrorAction Stop
+        $environment = @(
+            Get-OptionalObjectPropertyValue -InputObject $environmentResponse -PropertyName 'value' |
+                Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'dataverseId') -ieq $OrganizationId }
+        )
+        if ($environment.Count -ne 1) {
+            throw "Expected one Power Platform environment for Dataverse organization '$OrganizationId'; found $($environment.Count)."
+        }
+        $environmentId = [string](Get-OptionalObjectPropertyValue -InputObject $environment[0] -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($environmentId)) {
+            throw 'The Power Platform API returned no environment ID.'
+        }
+        return $environmentId
+    }
+    catch {
+        throw "Unable to resolve a Power Platform environment for '$EnvironmentUrl'. Admin API: $adminApiError. Power Platform API: $($_.Exception.Message)"
+    }
+}
+
 function Get-SetupD365AppInventory {
     <#
     .SYNOPSIS
         Reads installed Dynamics 365 app packages from a DEV environment.
     .DESCRIPTION
-        Resolves the environment through Dataverse WhoAmI, then reads installed
-        packages through the Power Platform app-management API.
+        Resolves the environment through Dataverse WhoAmI and the Power Platform
+        admin API, then reads installed packages through the Power Platform
+        app-management API. The admin API is used because delegated setup tokens
+        cannot list environments through the tenant-scoped Power Platform endpoint.
     .PARAMETER EnvironmentUrl
         Selected DEV Dataverse URL.
     .PARAMETER TenantId
@@ -148,26 +259,11 @@ function Get-SetupD365AppInventory {
         $powerPlatformAccessTokenCallback = Get-SetupAccessTokenCallback @powerPlatformAuthentication
         $powerPlatformAccessToken = & $powerPlatformAccessTokenCallback 'https://api.powerplatform.com'
 
-        $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$organizationId'")
-        $environmentResponse = Invoke-RestMethod `
-            -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
-            -Method Get `
-            -Headers @{ Authorization = "Bearer $powerPlatformAccessToken" } `
-            -ErrorAction Stop
-        $environment = @(
-            Get-OptionalObjectPropertyValue -InputObject $environmentResponse -PropertyName 'value' |
-                Where-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'dataverseId') -ieq $organizationId } |
-                Select-Object -First 1
-        )
-        $environmentId = if ($environment.Count -gt 0) {
-            [string](Get-OptionalObjectPropertyValue -InputObject $environment[0] -PropertyName 'id')
-        }
-        else {
-            ''
-        }
-        if ([string]::IsNullOrWhiteSpace($environmentId)) {
-            throw "The Power Platform API did not return an environment ID for '$normalizedUrl'."
-        }
+        $environmentId = Resolve-SetupD365AppEnvironmentId `
+            -EnvironmentUrl $normalizedUrl `
+            -OrganizationId $organizationId `
+            -PowerPlatformAccessToken $powerPlatformAccessToken `
+            -TenantId $TenantId
 
         $escapedEnvironmentId = [System.Uri]::EscapeDataString($environmentId)
         $packageResponse = Invoke-RestMethod `
