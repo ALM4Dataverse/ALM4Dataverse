@@ -567,14 +567,28 @@ function Get-AlmManagedIdentityNodes {
                 $versionValue = $parsedVersion
             }
         }
-        $credentialSource = 0
-        $null = [int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'credentialsource'), [ref]$credentialSource)
-        $subjectScope = 0
-        $null = [int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'subjectscope'), [ref]$subjectScope)
-        $identityType = 0
-        $null = [int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'identitytype'), [ref]$identityType)
-        $stateCode = 0
-        $null = [int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'statecode'), [ref]$stateCode)
+        # A missing or malformed option must not look like a valid zero. The checks
+        # below reject the sentinel so an incomplete exported record fails BUILD.
+        $credentialSource = -1
+        $parsedOption = 0
+        if ([int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'credentialsource'), [ref]$parsedOption)) {
+            $credentialSource = $parsedOption
+        }
+        $subjectScope = -1
+        $parsedOption = 0
+        if ([int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'subjectscope'), [ref]$parsedOption)) {
+            $subjectScope = $parsedOption
+        }
+        $identityType = -1
+        $parsedOption = 0
+        if ([int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'identitytype'), [ref]$parsedOption)) {
+            $identityType = $parsedOption
+        }
+        $stateCode = -1
+        $parsedOption = 0
+        if ([int]::TryParse((Get-AlmManagedIdentityElementValue -Element $node -LocalName 'statecode'), [ref]$parsedOption)) {
+            $stateCode = $parsedOption
+        }
 
         $results.Add([pscustomobject]@{
                 Name              = Get-AlmManagedIdentityElementValue -Element $node -LocalName 'name'
@@ -714,7 +728,7 @@ function Test-AlmManagedIdentityPackage {
             throw "Managed identity '$($entry.Name)' in solution '$SolutionName' uses identitytype $($identity.IdentityType). This feature supports App Registration (0); agent identities are not supported."
         }
         if ($identity.StateCode -ne 0) {
-            throw "Managed identity '$($entry.Name)' in solution '$SolutionName' is inactive. Activate the record in DEV and export again."
+            throw "Managed identity '$($entry.Name)' in solution '$SolutionName' is inactive or has no valid statecode. Activate the record in DEV and export again."
         }
         $clientSecret = Get-AlmManagedIdentityElementValue -Element $identity.Node -LocalName 'clientsecret'
         if (-not [string]::IsNullOrWhiteSpace($clientSecret)) {
@@ -1281,8 +1295,8 @@ function Get-AlmOptionSetNumber {
         [Parameter()][hashtable]$Labels = @{}
     )
 
-    if ($null -eq $Value) {
-        return 0
+    if ($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)) {
+        return -1
     }
     $number = 0
     if ([int]::TryParse([string]$Value, [ref]$number)) {
@@ -1291,7 +1305,7 @@ function Get-AlmOptionSetNumber {
     if ($Labels.ContainsKey([string]$Value)) {
         return [int]$Labels[[string]$Value]
     }
-    return 0
+    return -1
 }
 
 function Assert-AlmManagedIdentityDeployment {
@@ -1365,20 +1379,27 @@ function Assert-AlmManagedIdentityDeployment {
             if ($stateCode -ne 0) {
                 throw "$entryLabel is inactive after import."
             }
-            if ($null -ne $record.PSObject.Properties['identitytype']) {
-                $identityType = Get-AlmOptionSetNumber -Value $record.identitytype -Labels @{
-                    'App Registeration' = 0; AppRegistration = 0; AgentId = 1; AgentIdentityBlueprint = 2; AgentUser = 3
-                }
-                if ($identityType -ne 0) {
-                    throw "$entryLabel has identitytype $($record.identitytype); expected 0 (App Registration)."
-                }
+            $identityTypeValue = if ($null -ne $record.PSObject.Properties['identitytype']) {
+                $record.identitytype
+            }
+            else {
+                $null
+            }
+            $identityType = Get-AlmOptionSetNumber -Value $identityTypeValue -Labels @{
+                'App Registeration' = 0; AppRegistration = 0; AgentId = 1; AgentIdentityBlueprint = 2; AgentUser = 3
+            }
+            if ($identityType -ne 0) {
+                throw "$entryLabel has identitytype '$identityTypeValue'; expected 0 (App Registration)."
             }
             $recordVersion = Get-AlmOptionSetNumber -Value $record.version
             if ($null -ne $resolved.Version -and $recordVersion -ne [int]$resolved.Version) {
                 throw "$entryLabel has version $($record.version); expected $($resolved.Version)."
             }
-            if (-not $UseUnmanagedSolutions -and $null -ne $record.PSObject.Properties['ismanaged'] -and -not [bool]$record.ismanaged) {
-                Write-Host "##[warning]$entryLabel is not managed in the target environment. An unmanaged layer can override the deployed application ID." -ForegroundColor Yellow
+            if (-not $UseUnmanagedSolutions) {
+                $recordIsManaged = $null -ne $record.PSObject.Properties['ismanaged'] -and [bool]$record.ismanaged
+                if (-not $recordIsManaged) {
+                    throw "$entryLabel is not managed in the target environment. An unmanaged layer can override the deployed application ID. Remove the unmanaged layer and deploy again."
+                }
             }
 
             $componentRecord = $null
@@ -1400,8 +1421,11 @@ function Assert-AlmManagedIdentityDeployment {
                 if ($componentIdentityId -ne $recordId) {
                     throw "$entryLabel is not bound to $($entry.ComponentType) '$($entry.ComponentName)' after import; the component points to '$componentIdentityId'. Check for an unmanaged layer."
                 }
-                if (-not $UseUnmanagedSolutions -and $null -ne $componentRecord.PSObject.Properties['ismanaged'] -and -not [bool]$componentRecord.ismanaged) {
-                    Write-Host "##[warning]$entryLabel component '$($entry.ComponentName)' is not managed in the target environment." -ForegroundColor Yellow
+                if (-not $UseUnmanagedSolutions) {
+                    $componentIsManaged = $null -ne $componentRecord.PSObject.Properties['ismanaged'] -and [bool]$componentRecord.ismanaged
+                    if (-not $componentIsManaged) {
+                        throw "$entryLabel component '$($entry.ComponentName)' is not managed in the target environment. Remove the unmanaged layer and deploy again."
+                    }
                 }
             }
             else {
@@ -1486,11 +1510,26 @@ function Assert-AlmManagedIdentityDeployment {
                 else {
                     'PluginAssembly'
                 }
-                $componentId = [string]$componentRecord.pluginpackageid
-                if ([string]::IsNullOrWhiteSpace($componentId)) {
+                $componentId = if ($null -ne $componentRecord.PSObject.Properties['pluginpackageid']) {
+                    [string]$componentRecord.pluginpackageid
+                }
+                else {
+                    ''
+                }
+                if ([string]::IsNullOrWhiteSpace($componentId) -and $null -ne $componentRecord.PSObject.Properties['pluginassemblyid']) {
                     $componentId = [string]$componentRecord.pluginassemblyid
                 }
-                if (-not [string]::IsNullOrWhiteSpace($componentId) -and -not [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+                if ([string]::IsNullOrWhiteSpace($componentId) -or [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+                    $missingInputs = @()
+                    if ([string]::IsNullOrWhiteSpace($componentId)) { $missingInputs += 'component ID' }
+                    if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) { $missingInputs += 'DATAVERSE_URL' }
+                    $message = "$entryLabel cannot verify the federated identity credential because $($missingInputs -join ' and ') is unavailable."
+                    if ($entry.FederatedCredentialCheck -eq 'error') {
+                        throw $message
+                    }
+                    Write-Host "##[warning]$message" -ForegroundColor Yellow
+                }
+                else {
                     $null = Invoke-AlmManagedIdentityFederatedCredentialCheck -ComponentType $componentType -ComponentId $componentId -EnvironmentUrl $env:DATAVERSE_URL -CheckMode $entry.FederatedCredentialCheck
                 }
             }
