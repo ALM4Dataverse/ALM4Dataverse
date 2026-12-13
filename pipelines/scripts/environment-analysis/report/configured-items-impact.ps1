@@ -11,7 +11,7 @@ function Add-AnalysisConfiguredItemsReportSection {
     $lines.Add('')
     $lines.Add('## Other configured items')
     $lines.Add('')
-    $lines.Add('These configured items could not be fully compared. The reason is shown for each one.')
+    $lines.Add('These configured items and deployment behaviors could not be fully compared. The reason is shown for each one.')
     $lines.Add('')
     $lines.Add('| Type | Configuration path | Configured item | Why it could not be compared |')
     $lines.Add('|---|---|---|---|')

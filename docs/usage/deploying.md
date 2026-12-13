@@ -77,7 +77,9 @@ compared. **Not assessed** means the report could not compare that area. Neither
 there were no changes. The report does not simulate a deployment: it cannot always link
 changed package files to a specific component. Mapping paths and package metadata link
 files to existing components only when that match is unambiguous; other effects remain
-not assessed. The report does not run hooks or scripts.
+not assessed. The report compares deployment hook files by path and content, but it does
+not run hooks and does not claim to know their effects. Hook paths that are missing from
+the build or resolve outside the build artifact are marked **Not assessed**.
 Classic Power Pages files are compared, but a deployment profile selected for the
 environment is marked **Not assessed**; the report does not compare the values it applies.
 Analysis does not import solutions, change Dataverse records or apply infrastructure
@@ -106,7 +108,7 @@ fails the run.
 
 | Last deployed build | Proposed build | Environment drift | Deployment impact |
 |---|---|---|---|
-| Not recorded | Not available | **Assessed** - 2 confirmed differences | **Partially assessed** - 2 possible solution changes or issues; 3 configured data changes; 2 security assignment changes; 0 infrastructure changes |
+| Build 1234 | Build 5678 | **Assessed** - 2 confirmed differences | **Partially assessed** - 2 possible solution changes or issues; 3 configured data changes; 2 security assignment changes; 0 infrastructure changes |
 
 **How to read this:** the proposed build is the latest successful build for the selected branch. Environment drift shows differences from the last deployed build. Deployment impact estimates what the proposed build may change; it does not simulate a solution import. Review items marked **Partially assessed** or **Not assessed** before deployment.
 
@@ -132,14 +134,14 @@ Possible effects of deploying the proposed build to this environment:
 | Component added to proposed build | The proposed build adds component 'new_flow' (type 29) compared with the last deployed build. |
 | Package files differ from last deployed build | The proposed package files differ from the last deployed build. This does not show exactly what an import will change. Files: customizations.xml, solution.xml. |
 
+
 ### Dynamics 365 apps
 
-Drift assessment: **Not assessed**.
-Details: No last-deployed build is recorded.
+Drift assessment: **Not configured**.
+No app minimum versions were recorded for the last deployment.
 
 Deployment impact assessment: **Not configured**.
 No Dynamics 365 app minimum versions are configured.
-
 ### Configuration data
 
 Assessment: **Assessed**. The report shows record identifiers and changed column names, but not other record values.
@@ -150,9 +152,9 @@ Assessment: **Assessed**. The report shows record identifiers and changed column
 
 | Change | Table | Record | Changed columns | Found in | Details | Target record |
 |---|---|---|---|---|---|---|
-| Update | contoso_setting | Id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | contoso_value | data/settings | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
-| Create | contoso_setting | Id=candidate-new |  | data/settings | - | - |
-| Delete | contoso_setting | Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb |  | data/settings/deletions | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
+| Update | contoso_setting | Id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa | contoso_value | Proposed build | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
+| Create | contoso_setting | Id=proposed-new |  | Proposed build | - | - |
+| Delete | contoso_setting | Id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb |  | Last deployed build | - | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=contoso_setting&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
 
 ### Environment settings
 
@@ -189,13 +191,23 @@ Assessment: **Not configured**. Code App files are compared with the current env
 
 No Code App file changes were identified.
 
+
+### Deployment hooks
+
+Assessment: **Partially assessed**. Configured hook files are compared by content between the last deployed build and the proposed build. Hook effects are **not assessed**: the report never runs hook code and cannot know what it would change.
+
+| Change | Hook point | Hook file | Effect |
+|---|---|---|---|
+| Changed | preDeploy | hooks/pre.ps1 | The deployment runs this hook, but the report cannot determine its effects without executing it. |
+| Added | postDeploy | hooks/post.ps1 | The deployment runs this hook, but the report cannot determine its effects without executing it. |
+
 ### Package file changes and component updates
 
 Mapping paths and solution-package metadata can link some changed files to existing components. This compares package contents only; it does not simulate a solution import.
 
 | Solution | Component type | Components | Changed package files | Assessment |
 |---|---|---|---|---|
-| Example | Workflow (29) | example_flow | customizations.xml | Not assessed |
+| Example | Workflow (29) | Not identified | customizations.xml | Not assessed |
 
 ### Solution component coverage
 
@@ -235,10 +247,15 @@ No SharePoint template folders are configured.
 
 ## Other configured items
 
-These configured items could not be fully compared. The reason is shown for each one.
+These configured items and deployment behaviors could not be fully compared. The reason is shown for each one.
 
 | Type | Configuration path | Configured item | Why it could not be compared |
 |---|---|---|---|
+| CMR app | cmrApps[0] | Contacts (ALM4Dataverse) | CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files with the environment. |
+| Deployment hook | hooks.preDeploy[0] | hooks/pre.ps1 | The report compares configured hook files between builds but does not run hooks or assess their effects. |
+| Process ownership and activation | solutions.Example.serviceAccountUpnConfigKey | Example | Deployment assigns the processes in this solution to the configured service account and activates them. The report does not compare process ownership or activation state. |
+| Customization publishing | solutions | Publish all customizations | Deployment publishes customizations after imports and process activation. Publishing can surface components and cascade changes; the report does not simulate it. |
+| Solution import behavior | solutions | Import, upgrade and same-version skip | Deployment chooses import, update, staged upgrade or skip based on the installed solution. The report compares package contents but does not simulate these decisions or holding solutions. |
 | Power Pages code site | solutions.Example.codeSites |  | The proposed code site files could not be inspected. Check the pipeline logs for details. |
 
 
@@ -265,6 +282,12 @@ Some comparisons need extra setup or permissions:
   environment. Check the report to see which was used.
 - Code Apps configured with `codeAppPublishMethod = 'pac'` are not yet assessed;
   that method deploys project files separately from the solution package.
+- CMR apps, process ownership and activation, customization publishing, solution
+  import mode and same-version skip decisions, infrastructure module parameter values,
+  managed identity ID replacement, and data drift since the last deployed build are
+  not compared. They appear in **Other configured items** with a reason.
+- Deployment hook files are compared by content, but their effects are unknown and
+  they are never executed. Inspect hook changes before deployment.
 - Infrastructure plans need suitable Azure and Terraform backend access for each
   configured scope. A failed plan is marked as not assessed; it does not run a
   deployment command. Some Azure results cannot confirm whether a resource will

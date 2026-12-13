@@ -161,6 +161,20 @@ needs read access to the solution inventory and configured data tables, plus exp
 permission for unmanaged solutions. Failure to query or export stops analysis rather
 than returning a success-shaped report.
 
+The report compares configured deployment hook files between the last deployed build
+and the proposed build by path and content hash. It lists added, changed and removed
+hook files with unknown effects; it never runs hook code, so it cannot say what those
+hooks will change. A hook path that is not packaged in both builds, or that resolves
+outside the build artifact, is listed as not compared.
+
+Every other step in the [deployment sequence](../usage/deploying.md#deployment-sequence)
+is covered by a report section or named in `UnsupportedConfiguredComponents` with a
+reason. That inventory includes CMR apps, process ownership and activation,
+customization publishing, solution import mode and same-version skip decisions,
+infrastructure module parameter values, managed identity ID replacement, and data
+drift since the last deployed build. CMR apps are deployed by the platform CLI outside
+Dataverse, so the report does not inspect the target app or its built files.
+
 The report catalogs component types exposed by the target's
 `solutioncomponent.componenttype` metadata, then adds types found only in solution
 packages or optional Dataverse summaries. Components are matched by type and package
@@ -334,7 +348,9 @@ BUILD package; managed Canvas App package content is not readable from the targe
 Dataverse API and is explicitly not presented as live-verified.
 Code Apps configured with `codeAppPublishMethod = 'pac'` are unassessed because DEPLOY
 pushes the built project files separately from the solution package, and analysis does
-not yet compare those PAC push inputs with the target.
+not yet compare those PAC push inputs with the target. A missing or empty `codeApps`
+collection means no Code Apps are configured for that solution and is reported as not
+configured, not as an unassessed check.
 
 ## Setup Script Parameters
 
@@ -461,7 +477,8 @@ exact comparable root-component additions/removals and declarative data record
 creates, updates, deletes, and deactivations. Data matching follows configured
 `matchOn` rules; the report lists record identity keys and changed column names,
 not other record values. Where the target row has a Dataverse ID, the report links to
-that record. It does not execute hooks or write records.
+that record. It compares configured deployment hook files without executing them and
+does not write records.
 
 The report builds its component-type catalog from Dataverse metadata and includes
 types found in solution manifests even when Dataverse has no catalog entry for
@@ -487,8 +504,10 @@ paths and package metadata identify one existing manifest component, it reports
 that package component as updated without claiming to simulate an import. Its
 `UnsupportedComponentTypes` section lists observed solution component types whose
 identity or update comparison is incomplete. `UnsupportedConfiguredComponents`
-also inventories configured assets, infrastructure modules, code apps/sites,
-Power Pages sites, deployment hooks, settings, and data features not yet compared.
+also inventories CMR apps, process ownership and activation, customization
+publishing, solution import decisions, infrastructure module parameter values,
+managed identity replacement, configured assets, code apps/sites, Power Pages sites,
+deployment hooks, settings, and data features not yet compared.
 Configured lookups are resolved with `lookupColumns` keys rather than compared by
 environment-specific record IDs. File and image columns are compared by content
 hashes; neither data nor file contents are included in the report. Ambiguous data
