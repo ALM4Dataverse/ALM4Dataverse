@@ -7,6 +7,11 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 ## Orientation
 
 - Read the [source map](docs/maintainers.md#source-map) to find where a behavior lives.
+- **Guided setup UI and screenshots.** Use the shared setup menu layouts: tables with
+  row actions for collections, two-column forms with action sections for editors, and
+  tables for diagnostics. Add a capture scene and regenerate the affected screenshots
+  for every new or changed setup screen. See
+  [guided setup UI and screenshots](docs/maintainers.md#guided-setup-ui-and-screenshots).
 - A user-visible contract usually spans the runtime script under `pipelines/scripts`,
   the Azure DevOps template under `pipelines/templates`, the GitHub action under
   `.github/actions`, the setup entrypoints (`setup-azdo.ps1`, `setup-github.ps1`) and
@@ -82,8 +87,10 @@ Maintain a generated screenshot for every guided setup step, whether or not it a
 in a guide. Add capture scenes for new steps and update affected scenes and screenshots
 when setup changes. Include screenshots in documentation selectively: show a meaningful
 decision or orientation point, not every prompt, provider variation, or error. Prefer
-one representative image and clear text when screens are similar. Tests may verify
-capture coverage, but must not require every generated screenshot to appear in the docs.
+one representative image and clear text when screens are similar. Seed capture state so
+collection and editor screenshots show real rows, values and actions; an empty menu is
+not useful evidence. Tests may verify capture coverage, but must not require every
+generated screenshot to appear in the docs.
 
 Add only breaking changes that force action when upgrading to
 [upgrade notes](docs/usage/upgrade-notes.md). Group entries under the version that

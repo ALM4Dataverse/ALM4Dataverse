@@ -870,7 +870,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -878,6 +878,200 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Solution check override' }
             )
             WebWaitText = 'Solution check override (current:'
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identities'
+            Provider = 'common'
+            ExpectedText = 'contoso-keyvault'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+            )
+            WebWaitText = "Managed identities for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-editor'
+            Provider = 'common'
+            ExpectedText = 'Application ID:'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+            )
+            WebWaitText = "Managed identity for solution 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-name'
+            Provider = 'common'
+            ExpectedText = 'Managed identity record name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Name' }
+            )
+            WebWaitText = "Managed identity record name for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-application-id'
+            Provider = 'common'
+            ExpectedText = 'Application (client) ID'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Application ID' }
+            )
+            WebWaitText = "Application (client) ID for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-tenant-id'
+            Provider = 'common'
+            ExpectedText = 'Tenant ID'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Tenant ID' }
+            )
+            WebWaitText = "Tenant ID for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-certificate'
+            Provider = 'common'
+            ExpectedText = 'Public signing certificate path'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Signing certificate' }
+            )
+            WebWaitText = "Public signing certificate path for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-certificate-type'
+            Provider = 'common'
+            ExpectedText = 'Self-signed certificate'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Certificate type' }
+            )
+            WebWaitText = "Certificate type for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-version'
+            Provider = 'common'
+            ExpectedText = 'Version 2 (recommended)'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Version' }
+            )
+            WebWaitText = "Managed identity version for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-component'
+            Provider = 'common'
+            ExpectedText = 'Discover any bound plug-in package or assembly'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Component' }
+            )
+            WebWaitText = "Bound component for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-component-name'
+            Provider = 'common'
+            ExpectedText = 'Component name'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Component' }
+                [ordered]@{ clickText = 'Plug-in package' }
+            )
+            WebWaitText = "Component name for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-fic-check'
+            Provider = 'common'
+            ExpectedText = 'warn: report values and warn'
+            Rows = 32
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'FIC check' }
+            )
+            WebWaitText = "Federated credential check for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identity-warnings'
+            Provider = 'common'
+            ExpectedText = 'Managed identity warnings for'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+                [ordered]@{ clickText = 'contoso-keyvault' }
+                [ordered]@{ clickText = 'Review required environment values and warnings' }
+            )
+            WebWaitText = "Managed identity warnings for 'contoso_sales'"
+        },
+        [pscustomobject]@{
+            Name = 'solution-advanced-settings-managed-identities'
+            Provider = 'common'
+            ExpectedText = 'Managed identities'
+            Rows = 44
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+            )
+            WebWaitText = "Advanced settings for 'Contoso Sales (contoso_sales)'"
         },
         [pscustomobject]@{
             Name = 'solution-actions-menu'
@@ -3386,8 +3580,36 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu', 'solution-managed-identities', 'solution-managed-identity-editor', 'solution-managed-identity-name', 'solution-managed-identity-application-id', 'solution-managed-identity-tenant-id', 'solution-managed-identity-certificate', 'solution-managed-identity-certificate-type', 'solution-managed-identity-version', 'solution-managed-identity-component', 'solution-managed-identity-component-name', 'solution-managed-identity-fic-check', 'solution-managed-identity-warnings', 'solution-advanced-settings-managed-identities') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
+        $managedIdentitySceneNames = @(
+            'solution-managed-identities'
+            'solution-managed-identity-editor'
+            'solution-managed-identity-name'
+            'solution-managed-identity-application-id'
+            'solution-managed-identity-tenant-id'
+            'solution-managed-identity-certificate'
+            'solution-managed-identity-certificate-type'
+            'solution-managed-identity-version'
+            'solution-managed-identity-component'
+            'solution-managed-identity-component-name'
+            'solution-managed-identity-fic-check'
+            'solution-managed-identity-warnings'
+            'solution-advanced-settings-managed-identities'
+        )
+        if ($scene -in $managedIdentitySceneNames) {
+            $solutionSceneData.Settings['contoso_sales']['managedIdentities'] = @(
+                @{
+                    name            = 'contoso-keyvault'
+                    applicationId   = '$(CONTOSO_KEYVAULT_APP_ID)'
+                    certificatePath = 'certs/contoso-signing.cer'
+                    component       = @{
+                        type = 'PluginPackage'
+                        name = 'contoso_Contoso.Plugins'
+                    }
+                }
+            )
+        }
         Select-OrderedSolution `
             -AvailableSolutions @($solutionSceneData.Solutions) `
             -InitiallySelectedSolutions @($solutionSceneData.Solutions) `

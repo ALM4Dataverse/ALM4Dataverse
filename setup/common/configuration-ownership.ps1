@@ -72,13 +72,15 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
     return [ordered]@{
         'branches'                    = @('developmentEnvironment', 'deploymentEnvironments', 'scheduledAnalysisEnvironments', 'buildValidation')
         'branches.buildValidation'    = @('environmentName', 'baselineRelease')
-        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck')
+        'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck', 'managedIdentities')
         'd365Apps'                    = @('uniqueName', 'minimumVersion')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
         'modules'                     = @('type', 'source', 'path', 'parameters')
         'solutions.solutionCheck'     = @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')
+        'solutions.managedIdentities' = @('name', 'applicationId', 'tenantId', 'certificatePath', 'certificateType', 'component', 'version', 'federatedCredentialCheck')
+        'solutions.managedIdentities.component' = @('type', 'name')
         'data'                        = @(
             'tableName', 'name', 'dependsOn', 'path', 'columns', 'excludeColumns', 'filterValues',
             'excludeFilterValues', 'excludeFilterOr', 'activeOnly', 'orderBy', 'top', 'idProperties',
@@ -228,6 +230,31 @@ function Get-SetupConfigurationOwnership {
                                         -Path "solutions[$solutionLabel].mappings[$mappingIndex].buildCommand.$property" `
                                         -Status 'Preserved' `
                                         -Description 'Supported build command property that guided setup does not edit.'))
+                        }
+                    }
+                }
+            }
+            if ($solution.Contains('managedIdentities') -and $solution.managedIdentities -is [System.Collections.IEnumerable] -and $solution.managedIdentities -isnot [System.Collections.IDictionary]) {
+                $identityIndex = 0
+                foreach ($identity in @($solution.managedIdentities)) {
+                    $identityIndex++
+                    if ($identity -isnot [System.Collections.IDictionary]) { continue }
+                    $identityName = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')
+                    if ([string]::IsNullOrWhiteSpace($identityName)) { $identityName = "#$identityIndex" }
+                    foreach ($property in @($identity.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested['solutions.managedIdentities']) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "solutions[$solutionLabel].managedIdentities[$identityName].$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Supported managed identity property that guided setup does not edit.'))
+                    }
+                    if ($identity.Contains('component') -and $identity.component -is [System.Collections.IDictionary]) {
+                        foreach ($property in @($identity.component.Keys | Sort-Object)) {
+                            if ([string]$property -in $nested['solutions.managedIdentities.component']) { continue }
+                            $records.Add((Get-SetupConfigurationOwnershipMember `
+                                        -Path "solutions[$solutionLabel].managedIdentities[$identityName].component.$property" `
+                                        -Status 'Preserved' `
+                                        -Description 'Supported managed identity component property that guided setup does not edit.'))
                         }
                     }
                 }

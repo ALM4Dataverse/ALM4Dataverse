@@ -200,6 +200,8 @@ When Dataverse can identify a component's table and record name, the report incl
 
 These component types were found in the solution packages but could not be fully compared with the environment. The reason is shown for each type.
 
+Managed identity application and tenant IDs are replaced during deployment and are not compared by this report.
+
 | Solution | Component type | Count | Found in | Why it was not compared |
 |---|---|---:|---|---|
 | Example | Attribute (2) | 1 | Current environment | These components could not be identified well enough to match them to the current environment. |
@@ -355,6 +357,7 @@ separately with the same build identity.
   This stage is designed to let you run steps that need both the old and new components to be present. For instance, moving data from an old/obsolete column (which is no longer present in the solution version being upgraded to) and into a new column.
 - **Solutions that have a pending upgrade then have them applied in reverse dependency order**.
 - **Processes are assigned to the configured service-account user and activated.** Custom per-solution owner keys can select different users.
+- **Managed identity solution components are validated before import, and their application and tenant IDs are replaced for the target environment.** After import, deployment verifies the record, its component binding and the managed layer, then prints the federated identity credential values. See [Deploy plug-in managed identities](managed-identities.md).
 - **Code apps are deployed with their solution changes, configured [`data`](versioning-configuration-data.md) records are created or updated, then `postDeploy` hooks run.** By default, built files are patched into existing solution components before import; set `codeAppPublishMethod = 'pac'` to push with PAC after customizations are published. Code apps are configured per solution using the [`codeApps` setting](../config/alm-config.md#solutions).
 - **Power Pages sites are uploaded after customizations are published.** Classic sites use the deployment profile mapped to the environment and apply the deletions recorded in `.portalconfig/manifest.yml`; code sites are uploaded with `pac pages upload-code-site`. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
 - **The workflow or pipeline records deployment success only after these steps complete.** Azure DevOps updates the environment pointer; GitHub updates the environment pointer in both promotion modes and writes a per-build success gate only in `manual-gate-tag` mode.

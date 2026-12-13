@@ -120,7 +120,7 @@ modules = @(
 
 | Setting | Type | Default or template value |
 | --- | --- | --- |
-| `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `deployUnmanaged` and other per-solution options. |
+| `solutions` | Array of hashtables | Empty in the template; list solutions in dependency order. Each entry can set `mappings`, `codeApps`, `codeSites`, `managedIdentities`, `deployUnmanaged` and other per-solution options. |
 | `classicPowerPagesSites` | Array of hashtables | Absent in the template; Power Pages sites exchanged with `pac pages`. See [Classic Power Pages sites](#classic-power-pages-sites). |
 | `modules` | Array of hashtables | Empty; optional Bicep/Terraform modules whose parameters are populated from environment variables during BUILD and deployment. |
 | `d365Apps` | Array of hashtables | Empty; optional Dynamics 365 app minimum versions, exported from DEV and enforced before deployment. |
@@ -622,6 +622,95 @@ code.
 
 The service account is a real Dataverse user used to own and activate processes, not the
 application user used to authenticate.
+
+#### Managed identities
+
+Dataverse plug-ins can authenticate to Azure resources with a
+[Power Platform managed identity](https://learn.microsoft.com/en-us/power-platform/admin/managed-identity-overview).
+The identity is a `managedidentity` solution component bound to a plug-in package or
+assembly. Its application ID is environment-specific, while the federated identity
+credential (FIC) is environment- and certificate-specific.
+
+Use `managedIdentities` on a solution to keep that component in the managed solution and
+replace its values for the target environment before import:
+
+```powershell
+solutions = @(
+    @{
+        name = 'ContosoPlugins'
+        managedIdentities = @(
+            @{
+                name                      = 'contoso-keyvault'
+                applicationId             = '$(CONTOSO_KEYVAULT_APP_ID)'
+                tenantId                  = '$(AZURE_TENANT_ID)'
+                certificatePath           = 'certs/contoso-plugin-signing.cer'
+                certificateType           = 'TrustedIssuer'
+                version                   = 2
+                component                 = @{
+                    type = 'PluginPackage'
+                    name = 'contoso_Contoso.Plugins'
+                }
+                federatedCredentialCheck = 'warn'
+            }
+        )
+    }
+)
+```
+
+| Property | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | Primary name of the `managedidentity` record in the solution. Names must be unique. |
+| `applicationId` | Yes | Target Entra application (client) ID. A literal GUID or one `$(ENV_VAR)` placeholder. |
+| `tenantId` | No | Target tenant ID. Defaults to `$(AZURE_TENANT_ID)` at deployment. |
+| `certificatePath` | No | Public signing certificate used to compute FIC values. Use a `.cer`, `.crt` or `.der` file; `.pfx`/`.p12` is rejected. |
+| `certificateType` | No | `TrustedIssuer` (default) or `SelfSigned` (development only). |
+| `version` | No | Patch the record's FIC format version (`0`, `1` or `2`). Omit to keep the exported value. Version 2 is recommended. |
+| `component.type` | No | `PluginPackage` or `PluginAssembly`. Omit to verify any bound component. |
+| `component.name` | With type | Package `uniquename` or assembly simple name. |
+| `federatedCredentialCheck` | No | `warn` (default), `error` or `off`. Controls FIC reporting and the optional PAC verification. |
+
+A present `managedIdentities` array opts the solution into strict validation. Every
+`managedidentity` component in the solution must have one entry, and every entry must
+match one component. Use `managedIdentities = @()` to assert that a solution contains
+none. Omitting the key leaves the feature off. Removing an entry while the solution still
+contains the record fails deployment; remove the component from the solution in DEV and
+export again. Deployment never deletes identities or bindings.
+
+BUILD checks both the managed and unmanaged packages and writes
+`managed-identities.json` with certificate hash material. DEPLOY and IMPORT resolve the
+application and tenant IDs in the target environment, patch the matching
+`customizations.xml` values in the solution package, import the package, and then verify
+the record, its binding and the managed layer. The feature never creates or updates the
+record through the Web API after import, so downstream environments keep a managed layer.
+
+The public certificate is not a secret, but it must match the certificate that signs the
+plug-in package. Keep the private key (`.pfx`) in the pipeline secret store. The generated
+`managed-identities.json` contains only public hash material. Do not also version
+`managedidentity` records through `data`; a data upsert creates an unmanaged layer and the
+deployment verification reports it.
+
+DEPLOY prints the FIC issuer, audience and subject for each environment. The environment
+ID is resolved through the Power Platform API when possible; set
+`ALM_DATAVERSE_ENVIRONMENT_ID` to a Power Platform environment GUID to avoid that
+permission dependency. `federatedCredentialCheck = 'error'` makes an unverifiable
+credential fail the deployment; `warn` reports it and continues. `error` requires
+`certificatePath`, a resolvable environment ID, and an available PAC verification command.
+Verification uses the preview PAC `managed-identity verify-fic` command and may be
+unavailable on Linux or for user-assigned managed identities.
+
+The platform recommends FIC version 2. Version 1 can fail with `AADSTS70050` for
+non-ASCII certificate names or `AADSTS700213` for commas in a CN. A plug-in package and an
+assembly are separate component types; the identity link does not carry between them. An
+existing unsigned assembly update may need a signed-only deployment before the
+`ManagedIdentityId` binding is added.
+
+Because strict validation covers every `managedidentity` in the solution, a solution that
+also contains a service endpoint or another consumer type should keep the key absent until
+those component types are supported. The current component types are `PluginPackage` and
+`PluginAssembly`.
+
+See [Deploy plug-in managed identities](../usage/managed-identities.md) for the full
+Entra, signing, solution, deployment and troubleshooting walkthrough.
 
 ### Guided component mappings
 

@@ -173,6 +173,39 @@ The `buildCommand` runs during BUILD, not EXPORT. For an existing solution, the 
 source path must be available when EXPORT compares the previous package. See the
 [SolutionPackager mapping reference](../config/alm-config.md#build-processing).
 
+### Managed Identities
+
+A plug-in that calls an Azure resource can use a Dataverse managed identity instead of a
+stored secret. The plug-in package or assembly must be signed, and the `managedidentity`
+record must be a solution component bound to the component in DEV. Add the per-environment
+values to the solution configuration so deployment replaces the exported application ID:
+
+```powershell
+@{
+    solutions = @(
+        @{
+            name = 'ContosoPlugins'
+            managedIdentities = @(
+                @{
+                    name            = 'contoso-keyvault'
+                    applicationId   = '$(CONTOSO_KEYVAULT_APP_ID)'
+                    certificatePath = 'certs/contoso-plugin-signing.cer'
+                    component       = @{
+                        type = 'PluginPackage'
+                        name = 'contoso_Contoso.Plugins'
+                    }
+                }
+            )
+        }
+    )
+}
+```
+
+BUILD validates the record and binding, DEPLOY and IMPORT patch the target application and
+tenant IDs before import, and the deployment report contains the federated identity
+credential values. See [Deploy plug-in managed identities](managed-identities.md) for the
+full setup, signing and troubleshooting walkthrough.
+
 ## Web Resources
 
 ### Simple Web Resources

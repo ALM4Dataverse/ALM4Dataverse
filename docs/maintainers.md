@@ -89,6 +89,45 @@ Mappings are the documented exception: setup maps individual components, code ap
 build commands, but it does not offer a raw mapping-table editor. Keep them classified as
 preserved/manual and documented as such.
 
+## Guided Setup UI and Screenshots
+
+Guided setup screens should use the shared menu vocabulary instead of ad-hoc lists:
+
+- Use `Select-FromMenu -MenuSections` when a screen shows a collection or an editable
+  object.
+- Use a `Table` section for a collection. Give each row useful columns rather than a
+  single label, and attach actions to the row. Supported row actions are `Remove`,
+  `MoveUp` and `MoveDown`; selecting the row itself opens its editor. The solution order
+  screen in [solution-configuration.ps1](../setup/common/solution-configuration.ps1) is
+  the reference.
+- Use a two-column `Form` section with `Setting` and `Value` columns for one editable
+  object, with one row per field. The web host renders an edit action for each row. Keep
+  review, save, remove and done actions in a separate action section below the form, as
+  the advanced settings and managed identity editors do.
+- Keep every label and ordering stable between the console and browser. The web host
+  renders the same `Items` and `MenuSections`; each table or form row still needs a
+  stable menu item label for search and keyboard navigation.
+- Render diagnostics as a table, using `Add-SetupWebContentBlock` for the browser and
+  the Spectre table helpers for the console, as in
+  `Show-SetupManagedIdentityDiagnostics`.
+- Cover the layout in Pester: assert table columns, row cells, row actions and action
+  indices, not only that a label appears.
+
+Every new or changed setup screen also needs a generated screenshot scene:
+
+- Add a scene under
+  [Capture-SetupScreenshots.ps1](../tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1)
+  and seed sample state so the image shows configured values, not an empty menu.
+- Use `WebActions` and `WebWaitText` for the browser path and `Interactions` for the
+  console path. Capture each distinct menu, form, prompt, warning table and relevant
+  advanced-settings variant.
+- Regenerate affected scenes with
+  `pwsh -NoLogo -NoProfile -File ./tools/SetupScreenshotCapture/Capture-SetupScreenshots.ps1 -Scene <name>`.
+  Reference images selectively in guides, but keep the generated set complete.
+- A scene body that reads the current scene name must use the switch variable (`$scene`)
+  rather than an unrelated parameter name, and provider variants (`github-*`, `azdo-*`)
+  must stay in sync with their source scene.
+
 ## Shared Template Version
 
 Application caller pipelines and workflows embed the shared template version their
