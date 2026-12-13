@@ -658,6 +658,29 @@ Describe 'Managed identity environment and PAC checks' {
                 -CheckMode error
         } | Should -Throw '*could not be verified*'
     }
+
+    It 'clears a best-effort PAC failure exit code' {
+        function global:Invoke-AlmManagedIdentityFakePac {
+            $global:LASTEXITCODE = 1
+            Write-Output 'Error: Insufficient privileges to complete the operation.'
+        }
+        try {
+            Mock Get-Command {
+                [pscustomobject]@{ Source = 'Invoke-AlmManagedIdentityFakePac' }
+            } -ParameterFilter { $Name -eq 'pac' }
+            $result = Invoke-AlmManagedIdentityFederatedCredentialCheck `
+                -ComponentType PluginAssembly `
+                -ComponentId 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' `
+                -EnvironmentUrl 'https://org.crm.dynamics.com' `
+                -CheckMode warn
+            $result | Should -BeFalse
+            $global:LASTEXITCODE | Should -Be 0
+        }
+        finally {
+            Remove-Item Function:\Invoke-AlmManagedIdentityFakePac -ErrorAction SilentlyContinue
+            $global:LASTEXITCODE = 0
+        }
+    }
 }
 
 Describe 'Managed identity deployment verification' {

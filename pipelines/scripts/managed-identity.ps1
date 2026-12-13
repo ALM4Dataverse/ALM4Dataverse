@@ -1212,6 +1212,9 @@ function Invoke-AlmManagedIdentityFederatedCredentialCheck {
     )
     $output = @(& $pacCommand.Source @pacArguments 2>&1)
     $exitCode = $LASTEXITCODE
+    # The preview command may fail without failing the deployment. Clear the native
+    # exit code so a best-effort warning cannot become the step's exit status.
+    $global:LASTEXITCODE = 0
     $text = (@($output) | ForEach-Object { [string]$_ }) -join "`n"
     $unavailable = $text -match '(?im)unrecognized|unknown command|not supported|not available|does not support'
     $failed = $exitCode -ne 0 -or $text -match '(?im)not found|does not exist|no matching|failed to|error:'
