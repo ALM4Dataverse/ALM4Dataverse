@@ -1786,20 +1786,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
             })
         }
-        $propertyHelperPath = 'Function:\global:Get-OptionalObjectPropertyValue'
-        $existingPropertyHelper = Get-Item -Path $propertyHelperPath -ErrorAction SilentlyContinue
-        $propertyHelper = Get-Command -Name Get-OptionalObjectPropertyValue -CommandType Function
-        Set-Item -Path $propertyHelperPath -Value $propertyHelper.ScriptBlock
         try {
             $null = & $Wizard @script:wizardParameters
         }
         finally {
-            if ($null -ne $existingPropertyHelper) {
-                Set-Item -Path $propertyHelperPath -Value $existingPropertyHelper.ScriptBlock
-            }
-            else {
-                Remove-Item -Path $propertyHelperPath -ErrorAction SilentlyContinue
-            }
             $script:captureRuntimeRequirementWarning = $false
         }
         $branchMenuItems = $script:setupWizardStepSubItems['Choose branches and environments']

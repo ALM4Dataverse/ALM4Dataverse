@@ -230,11 +230,12 @@ function Invoke-AzDoBranchAwareSetup {
     )
 
     $getDataverseSolutionsSelectionCommand = Get-SetupCommandBinding -Name 'Get-DataverseSolutionsSelection'
+    $getOptionalObjectPropertyValueCommand = Get-SetupCommandBinding -Name 'Get-OptionalObjectPropertyValue'
     $updateDataverseRuntimeValueRequirementStateCommand = Get-SetupCommandBinding -Name 'Update-SetupDataverseRuntimeValueRequirementState'
     $discoverConfiguredSolutionRuntimeRequirements = {
         param($branchState, $environmentConfiguration)
         $null = $branchState
-        $environmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'Url')
+        $environmentUrl = [string](& $getOptionalObjectPropertyValueCommand -InputObject $environmentConfiguration -PropertyName 'Url')
         & $getDataverseSolutionsSelectionCommand `
             -ExistingEnvironmentUrl $environmentUrl `
             -ExistingEnvironmentConfiguration $environmentConfiguration `
