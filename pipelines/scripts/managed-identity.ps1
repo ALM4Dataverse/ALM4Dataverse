@@ -692,6 +692,11 @@ function Test-AlmManagedIdentityPackage {
     $customizations = Read-AlmSolutionCustomizationsDocument -PackagePath $PackagePath
     $identities = @(Get-AlmManagedIdentityNodes -Document $customizations.Document)
     $components = @(Get-AlmManagedIdentityComponentNodes -Document $customizations.Document)
+    foreach ($component in $components) {
+        if ([string]::IsNullOrWhiteSpace((ConvertTo-AlmGuidString -Value $component.IdentityId))) {
+            throw "Solution '$SolutionName' has a $($component.Type) component '$($component.Name)' with no valid managedidentityid binding. Re-export the solution with the binding."
+        }
+    }
 
     if ($Entries.Count -eq 0) {
         if ($identities.Count -gt 0) {
@@ -745,6 +750,9 @@ function Test-AlmManagedIdentityPackage {
         }
 
         $identityGuid = ConvertTo-AlmGuidString -Value $identity.ManagedIdentityId
+        if ([string]::IsNullOrWhiteSpace($identityGuid)) {
+            throw "Managed identity '$($entry.Name)' in solution '$SolutionName' has no valid managedidentityid. Re-export the record from DEV."
+        }
         $bound = @($components | Where-Object { (ConvertTo-AlmGuidString -Value $_.IdentityId) -eq $identityGuid })
         if ([string]::IsNullOrWhiteSpace($entry.ComponentType)) {
             if ($bound.Count -eq 0) {
@@ -1135,9 +1143,10 @@ function Invoke-AlmManagedIdentityDeployment {
         }
 
         $stateSolutions.Add([pscustomobject]@{
-                Name    = $solutionName
-                File    = $packagePath
-                Entries = @($resolvedEntries.ToArray())
+                Name           = $solutionName
+                File           = $packagePath
+                DeployUnmanaged = [bool]$solution.DeployUnmanaged
+                Entries        = @($resolvedEntries.ToArray())
             })
     }
 
@@ -1295,15 +1304,19 @@ function Get-AlmOptionSetNumber {
         [Parameter()][hashtable]$Labels = @{}
     )
 
-    if ($null -eq $Value -or [string]::IsNullOrWhiteSpace([string]$Value)) {
+    $rawValue = $Value
+    if ($null -ne $Value -and $null -ne $Value.PSObject.Properties['Value']) {
+        $rawValue = $Value.Value
+    }
+    if ($null -eq $rawValue -or [string]::IsNullOrWhiteSpace([string]$rawValue)) {
         return -1
     }
     $number = 0
-    if ([int]::TryParse([string]$Value, [ref]$number)) {
+    if ([int]::TryParse([string]$rawValue, [ref]$number)) {
         return $number
     }
-    if ($Labels.ContainsKey([string]$Value)) {
-        return [int]$Labels[[string]$Value]
+    if ($Labels.ContainsKey([string]$rawValue)) {
+        return [int]$Labels[[string]$rawValue]
     }
     return -1
 }
@@ -1334,6 +1347,8 @@ function Assert-AlmManagedIdentityDeployment {
     }
 
     foreach ($solutionState in @($State.Solutions)) {
+        $solutionUsesUnmanaged = [bool]$UseUnmanagedSolutions -or
+            ($null -ne $solutionState.PSObject.Properties['DeployUnmanaged'] -and [bool]$solutionState.DeployUnmanaged)
         foreach ($resolved in @($solutionState.Entries)) {
             $entry = $resolved.Entry
             $entryLabel = "Managed identity '$($entry.Name)' in solution '$($solutionState.Name)'"
@@ -1352,6 +1367,9 @@ function Assert-AlmManagedIdentityDeployment {
             }
             if ([string]::IsNullOrWhiteSpace($recordId)) {
                 $recordId = ConvertTo-AlmGuidString -Value $record.ManagedIdentityId
+            }
+            if ([string]::IsNullOrWhiteSpace($recordId)) {
+                throw "$entryLabel has no resolvable record ID after import. Re-export the record and retry."
             }
 
             $actualApplicationId = ConvertTo-AlmGuidString -Value $record.applicationid
@@ -1395,7 +1413,7 @@ function Assert-AlmManagedIdentityDeployment {
             if ($null -ne $resolved.Version -and $recordVersion -ne [int]$resolved.Version) {
                 throw "$entryLabel has version $($record.version); expected $($resolved.Version)."
             }
-            if (-not $UseUnmanagedSolutions) {
+            if (-not $solutionUsesUnmanaged) {
                 $recordIsManaged = $null -ne $record.PSObject.Properties['ismanaged'] -and [bool]$record.ismanaged
                 if (-not $recordIsManaged) {
                     throw "$entryLabel is not managed in the target environment. An unmanaged layer can override the deployed application ID. Remove the unmanaged layer and deploy again."
@@ -1421,7 +1439,7 @@ function Assert-AlmManagedIdentityDeployment {
                 if ($componentIdentityId -ne $recordId) {
                     throw "$entryLabel is not bound to $($entry.ComponentType) '$($entry.ComponentName)' after import; the component points to '$componentIdentityId'. Check for an unmanaged layer."
                 }
-                if (-not $UseUnmanagedSolutions) {
+                if (-not $solutionUsesUnmanaged) {
                     $componentIsManaged = $null -ne $componentRecord.PSObject.Properties['ismanaged'] -and [bool]$componentRecord.ismanaged
                     if (-not $componentIsManaged) {
                         throw "$entryLabel component '$($entry.ComponentName)' is not managed in the target environment. Remove the unmanaged layer and deploy again."
@@ -1435,6 +1453,12 @@ function Assert-AlmManagedIdentityDeployment {
                     throw "$entryLabel is not bound to any plug-in package or assembly after import."
                 }
                 $componentRecord = @($packages + $assemblies)[0]
+                if (-not $solutionUsesUnmanaged) {
+                    $componentIsManaged = $null -ne $componentRecord.PSObject.Properties['ismanaged'] -and [bool]$componentRecord.ismanaged
+                    if (-not $componentIsManaged) {
+                        throw "$entryLabel is bound to a component that is not managed in the target environment. Remove the unmanaged layer and deploy again."
+                    }
+                }
             }
 
             if ($entry.FederatedCredentialCheck -eq 'off') {

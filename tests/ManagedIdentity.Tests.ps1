@@ -32,6 +32,8 @@ BeforeAll {
             [switch]$OmitVersion,
             [switch]$OmitIdentityType,
             [switch]$OmitStateCode,
+            [switch]$OmitIdentityId,
+            [switch]$OmitComponentId,
             [switch]$OmitBinding,
             [string]$ComponentName = 'contoso_Contoso.Plugins',
             [switch]$IncludeExtraIdentity
@@ -41,11 +43,13 @@ BeforeAll {
         $identityTypeXml = if ($OmitIdentityType) { '' } else { "      <identitytype>$IdentityType</identitytype>`n" }
         $stateCodeXml = if ($OmitStateCode) { '' } else { "      <statecode>$StateCode</statecode>`n" }
         $clientSecretXml = if ([string]::IsNullOrWhiteSpace($ClientSecret)) { '' } else { "      <clientsecret>$ClientSecret</clientsecret>`n" }
+        $identityIdAttribute = if ($OmitIdentityId) { '' } else { ' managedidentityid="9d01f8c0-84c3-4d48-b430-ed8c6e64647e"' }
+        $componentIdentityXml = if ($OmitComponentId) { '' } else { "      <managedidentityid><managedidentityid>9d01f8c0-84c3-4d48-b430-ed8c6e64647e</managedidentityid></managedidentityid>`n" }
         $bindingXml = if ($OmitBinding) {
             ''
         }
         else {
-            "    <pluginpackage uniquename=`"$ComponentName`">`n      <managedidentityid><managedidentityid>9d01f8c0-84c3-4d48-b430-ed8c6e64647e</managedidentityid></managedidentityid>`n      <name>$ComponentName</name>`n    </pluginpackage>`n"
+            "    <pluginpackage uniquename=`"$ComponentName`">`n$componentIdentityXml      <name>$ComponentName</name>`n    </pluginpackage>`n"
         }
         $extraIdentityXml = if ($IncludeExtraIdentity) {
             "    <managedidentity managedidentityid=`"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`">`n      <applicationid>{33333333-3333-3333-3333-333333333333}</applicationid>`n      <credentialsource>2</credentialsource>`n      <name>other-identity</name>`n      <subjectscope>1</subjectscope>`n      <tenantid>{22222222-2222-2222-2222-222222222222}</tenantid>`n      <version>2</version>`n    </managedidentity>`n"
@@ -58,7 +62,7 @@ BeforeAll {
 <?xml version="1.0" encoding="utf-8"?>
 <ImportExportXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <managedidentities>
-    <managedidentity managedidentityid="9d01f8c0-84c3-4d48-b430-ed8c6e64647e">
+    <managedidentity$identityIdAttribute>
       <applicationid>$ApplicationId</applicationid>
       <credentialsource>$CredentialSource</credentialsource>
 $clientSecretXml$identityTypeXml      <iscustomizable>1</iscustomizable>
@@ -435,6 +439,18 @@ Describe 'Managed identity package validation' {
         { Test-AlmManagedIdentityPackage -PackagePath $script:packagePath -SolutionName 'ContosoPlugins' -Entries @($entry) } | Should -Throw '*not bound to PluginPackage*'
     }
 
+    It 'rejects a record with no managedidentityid' {
+        New-ManagedIdentitySolutionPackage -Path $script:packagePath -OmitIdentityId
+        $entry = New-ManagedIdentityEntry
+        { Test-AlmManagedIdentityPackage -PackagePath $script:packagePath -SolutionName 'ContosoPlugins' -Entries @($entry) } | Should -Throw '*no valid managedidentityid*'
+    }
+
+    It 'rejects a component binding with no managedidentityid' {
+        New-ManagedIdentitySolutionPackage -Path $script:packagePath -OmitComponentId
+        $entry = New-ManagedIdentityEntry
+        { Test-AlmManagedIdentityPackage -PackagePath $script:packagePath -SolutionName 'ContosoPlugins' -Entries @($entry) } | Should -Throw '*no valid managedidentityid binding*'
+    }
+
     It 'allows a version change that deployment will patch' {
         $entry = New-ManagedIdentityEntry -Version 2
         New-ManagedIdentitySolutionPackage -Path $script:packagePath -Version 1
@@ -610,6 +626,23 @@ Describe 'Managed identity deployment preparation' {
         $identity.TenantId | Should -Be '{44444444-4444-4444-4444-444444444444}'
     }
 
+    It 'carries the per-solution unmanaged mode into verification state' {
+        $config = @{
+            solutions = @(@{
+                    name              = 'ContosoPlugins'
+                    managedIdentities = @(@{
+                            name          = 'contoso-keyvault'
+                            applicationId = '$(TEST_MI_APP_ID)'
+                            federatedCredentialCheck = 'off'
+                        })
+                })
+        }
+        $solutions = @(@{ Name = 'ContosoPlugins'; File = $script:packagePath; DeployUnmanaged = $true })
+        $state = Invoke-AlmManagedIdentityDeployment -Config $config -ArtifactsPath $TestDrive -Solutions $solutions
+
+        $state.Solutions[0].DeployUnmanaged | Should -BeTrue
+    }
+
     It 'fails when a placeholder variable is missing' {
         $config = @{
             solutions = @(@{
@@ -652,6 +685,11 @@ Describe 'Managed identity environment and PAC checks' {
         finally {
             $env:ALM_DATAVERSE_ENVIRONMENT_ID = $savedEnvironmentId
         }
+    }
+
+    It 'unwraps Dataverse option set values before parsing' {
+        Get-AlmOptionSetNumber -Value ([pscustomobject]@{ Value = 2 }) | Should -Be 2
+        Get-AlmOptionSetNumber -Value ([pscustomobject]@{ Value = 'IsManaged' }) -Labels @{ IsManaged = 2 } | Should -Be 2
     }
 
     It 'warns when PAC is unavailable and the check is best effort' {
@@ -958,6 +996,71 @@ Describe 'Managed identity deployment verification' {
         }
 
         { Assert-AlmManagedIdentityDeployment -State $script:state } | Should -Throw '*identitytype*'
+    }
+
+    It 'rejects an imported record with no resolvable ID' {
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'managedidentity') {
+                return [pscustomobject]@{
+                    applicationid    = [guid]'33333333-3333-3333-3333-333333333333'
+                    tenantid         = [guid]'44444444-4444-4444-4444-444444444444'
+                    credentialsource = 2
+                    subjectscope     = 1
+                    statecode        = 0
+                    identitytype     = 0
+                    version          = 2
+                    ismanaged        = $true
+                }
+            }
+            return [pscustomobject]@{ pluginpackageid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; managedidentityid = [guid]'9d01f8c0-84c3-4d48-b430-ed8c6e64647e'; ismanaged = $true }
+        }
+
+        { Assert-AlmManagedIdentityDeployment -State $script:state } | Should -Throw '*no resolvable record ID*'
+    }
+
+    It 'rejects an unmanaged discovered component in a managed deployment' {
+        $script:state.Solutions[0].Entries[0].Entry.ComponentType = ''
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'managedidentity') {
+                return [pscustomobject]@{
+                    Id               = '9d01f8c0-84c3-4d48-b430-ed8c6e64647e'
+                    applicationid    = [guid]'33333333-3333-3333-3333-333333333333'
+                    tenantid         = [guid]'44444444-4444-4444-4444-444444444444'
+                    credentialsource = 2
+                    subjectscope     = 1
+                    statecode        = 0
+                    identitytype     = 0
+                    version          = 2
+                    ismanaged        = $true
+                }
+            }
+            if ($TableName -eq 'pluginassembly') { return @() }
+            return [pscustomobject]@{ pluginpackageid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; managedidentityid = [guid]'9d01f8c0-84c3-4d48-b430-ed8c6e64647e'; ismanaged = $false }
+        }
+
+        { Assert-AlmManagedIdentityDeployment -State $script:state } | Should -Throw '*component that is not managed*'
+    }
+
+    It 'allows unmanaged layers for a per-solution unmanaged deployment' {
+        $script:state.Solutions[0] | Add-Member -NotePropertyName DeployUnmanaged -NotePropertyValue $true -Force
+        Mock Get-DataverseRecord {
+            if ($TableName -eq 'managedidentity') {
+                return [pscustomobject]@{
+                    Id               = '9d01f8c0-84c3-4d48-b430-ed8c6e64647e'
+                    applicationid    = [guid]'33333333-3333-3333-3333-333333333333'
+                    tenantid         = [guid]'44444444-4444-4444-4444-444444444444'
+                    credentialsource = 2
+                    subjectscope     = 1
+                    statecode        = 0
+                    identitytype     = 0
+                    version          = 2
+                    ismanaged        = $false
+                }
+            }
+            return [pscustomobject]@{ pluginpackageid = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'; managedidentityid = [guid]'9d01f8c0-84c3-4d48-b430-ed8c6e64647e'; ismanaged = $false }
+        }
+
+        { Assert-AlmManagedIdentityDeployment -State $script:state } | Should -Not -Throw
     }
 
     It 'fails a required FIC check when its inputs are unavailable' {
