@@ -870,7 +870,7 @@ function Get-CaptureScene {
             Interactions = @(
                 [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
                 [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
-                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
             )
             WebActions = @(
                 [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
@@ -878,6 +878,23 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Solution check override' }
             )
             WebWaitText = 'Solution check override (current:'
+        },
+        [pscustomobject]@{
+            Name = 'solution-managed-identities'
+            Provider = 'common'
+            ExpectedText = 'Managed identity: contoso-keyvault'
+            Rows = 40
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Add a solution'; Input = "$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Remove solution'; Input = "$arrowDown$arrowDown$arrowDown$enter" }
+                [pscustomobject]@{ WaitForText = 'Deploy unmanaged package'; Input = "$arrowDown$arrowDown$arrowDown$arrowDown$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Contoso Sales (contoso_sales)' }
+                [ordered]@{ clickText = 'Advanced settings' }
+                [ordered]@{ clickText = 'Managed identities' }
+            )
+            WebWaitText = "Managed identities for 'contoso_sales'"
         },
         [pscustomobject]@{
             Name = 'solution-actions-menu'
@@ -3386,8 +3403,21 @@ switch ($scene) {
             -PreviewAction {} `
             -ApplyAction {} | Out-Null
     }
-    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu') } {
+    { $_ -in @('solution-actions-menu', 'solution-advanced-settings', 'solution-deploy-mode', 'solution-service-account-menu', 'solution-service-account', 'solution-code-app-paths-menu', 'solution-code-app-paths', 'solution-code-site-paths', 'solution-code-site-path-prompt', 'solution-code-app-publish-method', 'solution-check-override', 'solution-checker-solution-menu', 'solution-managed-identities') } {
         $solutionSceneData = Get-CaptureSolutionSceneData
+        if ($SceneName -eq 'solution-managed-identities') {
+            $solutionSceneData.Settings['contoso_sales']['managedIdentities'] = @(
+                @{
+                    name            = 'contoso-keyvault'
+                    applicationId   = '$(CONTOSO_KEYVAULT_APP_ID)'
+                    certificatePath = 'certs/contoso-signing.cer'
+                    component       = @{
+                        type = 'PluginPackage'
+                        name = 'contoso_Contoso.Plugins'
+                    }
+                }
+            )
+        }
         Select-OrderedSolution `
             -AvailableSolutions @($solutionSceneData.Solutions) `
             -InitiallySelectedSolutions @($solutionSceneData.Solutions) `

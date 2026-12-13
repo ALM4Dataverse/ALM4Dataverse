@@ -200,6 +200,8 @@ When Dataverse can identify a component's table and record name, the report incl
 
 These component types were found in the solution packages but could not be fully compared with the environment. The reason is shown for each type.
 
+Managed identity application and tenant IDs are replaced during deployment and are not compared by this report.
+
 | Solution | Component type | Count | Found in | Why it was not compared |
 |---|---|---:|---|---|
 | Example | Attribute (2) | 1 | Current environment | These components could not be identified well enough to match them to the current environment. |

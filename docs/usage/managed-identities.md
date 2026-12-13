@@ -191,6 +191,23 @@ Set the application ID variable in every deployment target.
 The values are not secrets. They are public identifiers, but keeping them in the target
 environment prevents a development identity from reaching production.
 
+### Setup warnings
+
+Guided setup reviews the exported solution source and the current configuration before it
+writes changes. The **Managed identities** editor and the solutions step warn when:
+
+- a `$(VARIABLE_NAME)` must be set in each development or deployment environment;
+- `applicationId` is a literal GUID, so every environment shares one identity;
+- `federatedCredentialCheck = 'error'` is set without `certificatePath`;
+- the configured record is not in `solutions/<name>/managedidentities`;
+- the record exists but the configured component is not bound to it;
+- the solution source contains a managed identity while `managedIdentities` is absent, or
+  `@()` is asserted while a record exists.
+
+Setup cannot verify provider variable values or Entra resources; it lists the values you
+must provide and leaves the runtime checks to BUILD and DEPLOY. Select **Review required
+environment values and warnings** in the editor to see the full list.
+
 ## Step 7: Build and deploy
 
 BUILD validates the solution package, checks the record and binding, and writes

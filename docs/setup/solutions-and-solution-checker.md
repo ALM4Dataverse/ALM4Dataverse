@@ -16,11 +16,23 @@ unrelated checker settings are retained. Code App and Code Site paths are valida
 The **Managed identities** editor lists the identities configured for the solution. Each
 entry must match a `managedidentity` record that is already a component of the exported
 solution. Use `$(VARIABLE_NAME)` for the application and tenant IDs so deployment can
-replace the development identity. Setup warns about missing per-environment variables,
-literal shared identities, an `error` check without a public certificate, records that are
-not in the solution source, and components that are not bound to the identity. The optional
-public certificate is validated against the repository; private-key containers are rejected.
-See [Deploy plug-in managed identities](../usage/managed-identities.md).
+replace the development identity. Setup warns about:
+
+- each environment variable the deployment must provide, with the configured development
+  and deployment environment names where available;
+- a literal application ID, which makes every environment share one identity;
+- `federatedCredentialCheck = 'error'` without a public signing certificate;
+- a record that is not in the solution source;
+- a component that is not bound to the identity in the solution source;
+- a solution source that contains a managed identity while the setting is absent, or
+  asserts `@()` when a record exists.
+
+Select **Review required environment values and warnings** inside the editor to see the
+full list. The optional public certificate is validated against the repository; private-key
+containers are rejected. See
+[Deploy plug-in managed identities](../usage/managed-identities.md).
+
+![Managed identities editor](./screenshots/solution-managed-identities.png)
 
 The optional **Configure Solution Checker** step edits global checker settings: whether
 checking runs, geography, failure threshold, rule set, excluded files, rule overrides and

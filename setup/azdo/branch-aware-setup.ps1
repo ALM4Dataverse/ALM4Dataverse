@@ -750,9 +750,32 @@ function Invoke-AzDoBranchAwareSetup {
                 Get-SetupSolutionMenuItems -SolutionData $wizardState.SolutionData
             }
             Warning = {
+                $warnings = @()
                 if ($null -eq $wizardState.SolutionData -or @($wizardState.SolutionData.Solutions).Count -eq 0) {
-                    'Recommended: add at least one solution.'
+                    $warnings += 'Recommended: add at least one solution.'
                 }
+                else {
+                    $environmentNames = @(
+                        @(
+                            foreach ($branchState in @($wizardState.BranchStates | Where-Object { $null -ne $_ })) {
+                                if ($null -ne $branchState.DevEnvironmentConfiguration) {
+                                    [string]$branchState.DevEnvironmentConfiguration.ShortName
+                                }
+                                foreach ($environment in @($branchState.DeploymentEnvironments)) {
+                                    [string]$environment.ShortName
+                                }
+                            }
+                        ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+                    )
+                    $managedIdentityWarning = Get-SetupManagedIdentityWarningSummary `
+                        -Solutions @($wizardState.SolutionData.Solutions) `
+                        -RepositoryRoot $MainRepoWorkingRoot `
+                        -EnvironmentNames $environmentNames
+                    if (-not [string]::IsNullOrWhiteSpace($managedIdentityWarning)) {
+                        $warnings += $managedIdentityWarning
+                    }
+                }
+                return ($warnings -join ' ')
             }
             Action = {
                 param($menuTarget)

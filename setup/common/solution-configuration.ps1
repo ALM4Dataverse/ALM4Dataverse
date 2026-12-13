@@ -192,7 +192,10 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns menu item labels for the advanced solution settings collection.')]
     [CmdletBinding()]
     [OutputType([object[]])]
-    param([Parameter()][AllowNull()]$Entry)
+    param(
+        [Parameter()][AllowNull()]$Entry,
+        [Parameter()][int]$ManagedIdentityWarningCount = 0
+    )
 
     $deployUnmanaged = [bool](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'deployUnmanaged')
     $serviceAccountKey = [string](Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'serviceAccountUpnConfigKey')
@@ -214,7 +217,7 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
         "Code app paths: $(if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' })"
         "Code app publish method: $publishMethod"
         "Code site paths: $(if ($codeSites.Count -eq 0) { 'none' } else { $codeSites -join ', ' })"
-        "Managed identities: $managedIdentityCount"
+        "Managed identities: $managedIdentityCount$(if ($ManagedIdentityWarningCount -gt 0) { " ($ManagedIdentityWarningCount warning(s))" })"
         "Solution check override: $checkText"
     )
 }
@@ -634,6 +637,540 @@ function Test-SetupManagedIdentityIdentifierShape {
     return $Value -match '^\$\([A-Za-z_][A-Za-z0-9_]*\)$'
 }
 
+function Get-SetupManagedIdentityPlaceholderName {
+    <#
+    .SYNOPSIS
+        Returns the environment variable name from a single $(NAME) placeholder.
+    .PARAMETER Value
+        Configured application or tenant ID value.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return ''
+    }
+    $placeholder = [regex]::Match($Value, '^\$\((?<name>[A-Za-z_][A-Za-z0-9_]*)\)$')
+    if ($placeholder.Success) {
+        return $placeholder.Groups['name'].Value
+    }
+    return ''
+}
+
+function Get-SetupManagedIdentityXmlChildValue {
+    <#
+    .SYNOPSIS
+        Returns a direct child element's trimmed text from a solution XML component.
+    .PARAMETER Element
+        Parent XML element.
+    .PARAMETER LocalName
+        Case-insensitive child element name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][System.Xml.XmlNode]$Element,
+        [Parameter(Mandatory)][string]$LocalName
+    )
+
+    foreach ($child in @($Element.ChildNodes)) {
+        if ($child.NodeType -eq [System.Xml.XmlNodeType]::Element -and $child.LocalName -ieq $LocalName) {
+            return ([string]$child.InnerText).Trim()
+        }
+    }
+    return ''
+}
+
+function ConvertTo-SetupManagedIdentityGuidString {
+    <#
+    .SYNOPSIS
+        Normalizes a solution component GUID for comparison.
+    .PARAMETER Value
+        GUID object, braced string or plain string.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()]$Value
+    )
+
+    if ($null -eq $Value) {
+        return ''
+    }
+    $parsedGuid = [guid]::Empty
+    if ([guid]::TryParse([string]$Value, [ref]$parsedGuid)) {
+        return $parsedGuid.ToString()
+    }
+    return ([string]$Value).Trim()
+}
+
+function Get-SetupManagedIdentitySource {
+    <#
+    .SYNOPSIS
+        Reads managed identity records and component bindings from an unpacked solution.
+    .DESCRIPTION
+        Setup reads the exported source, not a live environment, so it can warn before
+        BUILD. The function only reads XML files under solutions/<name> and never
+        executes solution content.
+    .PARAMETER SolutionName
+        Solution unique name.
+    .PARAMETER RepositoryRoot
+        Setup working tree root.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter(Mandatory)][string]$RepositoryRoot
+    )
+
+    $solutionRoot = Join-Path $RepositoryRoot "solutions/$SolutionName"
+    $records = [System.Collections.Generic.List[object]]::new()
+    $components = [System.Collections.Generic.List[object]]::new()
+    if (-not (Test-Path -LiteralPath $solutionRoot -PathType Container)) {
+        return [pscustomobject]@{
+            Exists     = $false
+            Path       = $solutionRoot
+            Records    = @()
+            Components = @()
+        }
+    }
+
+    $solutionDirectories = @(Get-ChildItem -LiteralPath $solutionRoot -Directory -ErrorAction SilentlyContinue)
+    $identityDirectory = $solutionDirectories | Where-Object { $_.Name -ieq 'managedidentities' } | Select-Object -First 1
+    $packageDirectory = $solutionDirectories | Where-Object { $_.Name -ieq 'pluginpackages' } | Select-Object -First 1
+    $assemblyDirectory = $solutionDirectories | Where-Object { $_.Name -ieq 'PluginAssemblies' } | Select-Object -First 1
+
+    if ($null -ne $identityDirectory) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $identityDirectory.FullName -File -Filter '*.meta.xml' -ErrorAction SilentlyContinue)) {
+            try {
+                [xml]$document = Get-Content -LiteralPath $file.FullName -Raw
+            }
+            catch {
+                continue
+            }
+            $root = $document.DocumentElement
+            if ($null -eq $root -or $root.LocalName -ine 'managedidentity') {
+                continue
+            }
+            $records.Add([pscustomobject]@{
+                    Name     = Get-SetupManagedIdentityXmlChildValue -Element $root -LocalName 'name'
+                    Id       = ConvertTo-SetupManagedIdentityGuidString -Value $root.GetAttribute('managedidentityid')
+                    FilePath = $file.FullName
+                })
+        }
+    }
+
+    foreach ($file in @(if ($null -ne $packageDirectory) { Get-ChildItem -LiteralPath $packageDirectory.FullName -Recurse -File -Filter 'pluginpackage.xml' -ErrorAction SilentlyContinue })) {
+        try {
+            [xml]$document = Get-Content -LiteralPath $file.FullName -Raw
+        }
+        catch {
+            continue
+        }
+        $root = $document.DocumentElement
+        if ($null -eq $root -or $root.LocalName -ine 'pluginpackage') {
+            continue
+        }
+        $packageName = $root.GetAttribute('uniquename')
+        if ([string]::IsNullOrWhiteSpace($packageName)) {
+            $packageName = Get-SetupManagedIdentityXmlChildValue -Element $root -LocalName 'uniquename'
+        }
+        if ([string]::IsNullOrWhiteSpace($packageName)) {
+            $packageName = Get-SetupManagedIdentityXmlChildValue -Element $root -LocalName 'name'
+        }
+        $identityNode = $root.SelectSingleNode(".//*[local-name()='managedidentityid']")
+        $identityId = if ($null -ne $identityNode) { ([string]$identityNode.InnerText).Trim() } else { '' }
+        $components.Add([pscustomobject]@{
+                Type       = 'PluginPackage'
+                Name       = $packageName
+                SimpleName = $packageName
+                IdentityId = ConvertTo-SetupManagedIdentityGuidString -Value $identityId
+            })
+    }
+
+    foreach ($file in @(if ($null -ne $assemblyDirectory) { Get-ChildItem -LiteralPath $assemblyDirectory.FullName -Recurse -File -Filter '*.data.xml' -ErrorAction SilentlyContinue })) {
+        try {
+            [xml]$document = Get-Content -LiteralPath $file.FullName -Raw
+        }
+        catch {
+            continue
+        }
+        $root = $document.DocumentElement
+        if ($null -eq $root -or $root.LocalName -ine 'PluginAssembly') {
+            continue
+        }
+        $fullName = $root.GetAttribute('FullName')
+        $simpleName = if ([string]::IsNullOrWhiteSpace($fullName)) { '' } else { ($fullName -split ',')[0].Trim() }
+        if ([string]::IsNullOrWhiteSpace($simpleName)) {
+            $fileName = Get-SetupManagedIdentityXmlChildValue -Element $root -LocalName 'FileName'
+            if (-not [string]::IsNullOrWhiteSpace($fileName)) {
+                $simpleName = [System.IO.Path]::GetFileNameWithoutExtension($fileName)
+            }
+        }
+        $components.Add([pscustomobject]@{
+                Type       = 'PluginAssembly'
+                Name       = $fullName
+                SimpleName = $simpleName
+                IdentityId = ConvertTo-SetupManagedIdentityGuidString -Value (Get-SetupManagedIdentityXmlChildValue -Element $root -LocalName 'ManagedIdentityId')
+            })
+    }
+
+    return [pscustomobject]@{
+        Exists     = $true
+        Path       = $solutionRoot
+        Records    = @($records.ToArray())
+        Components = @($components.ToArray())
+    }
+}
+
+function Get-SetupManagedIdentityEnvironmentNames {
+    <#
+    .SYNOPSIS
+        Returns the environment names that need managed identity deployment values.
+    .DESCRIPTION
+        Prefers environment names supplied by the wizard state. Otherwise reads the
+        configured branch development and deployment environments from the working
+        tree's alm-config.psd1. Returns an empty array when none are configured.
+    .PARAMETER RepositoryRoot
+        Setup working tree root.
+    .PARAMETER EnvironmentNames
+        Optional environment names from the current wizard state.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the environment name collection.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @()
+    )
+
+    $names = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($EnvironmentNames)) {
+        $trimmedName = ([string]$name).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($trimmedName) -and $seen.Add($trimmedName)) {
+            $names.Add($trimmedName)
+        }
+    }
+
+    if ($names.Count -eq 0) {
+        $configPath = Join-Path $RepositoryRoot 'alm-config.psd1'
+        if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+            try {
+                $configuration = Import-PowerShellDataFile -LiteralPath $configPath
+            }
+            catch {
+                $configuration = $null
+            }
+            if ($configuration -is [System.Collections.IDictionary] -and
+                $configuration.Contains('branches') -and
+                $configuration['branches'] -is [System.Collections.IDictionary]) {
+                foreach ($branch in $configuration['branches'].Values) {
+                    if ($branch -isnot [System.Collections.IDictionary]) {
+                        continue
+                    }
+                    if ($branch.Contains('developmentEnvironment')) {
+                        $developmentEnvironment = ([string]$branch['developmentEnvironment']).Trim()
+                        if (-not [string]::IsNullOrWhiteSpace($developmentEnvironment) -and $seen.Add($developmentEnvironment)) {
+                            $names.Add($developmentEnvironment)
+                        }
+                    }
+                    if ($branch.Contains('deploymentEnvironments')) {
+                        foreach ($environment in @($branch['deploymentEnvironments'])) {
+                            $environmentName = ([string]$environment).Trim()
+                            if (-not [string]::IsNullOrWhiteSpace($environmentName) -and $seen.Add($environmentName)) {
+                                $names.Add($environmentName)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    return [string[]]@($names.ToArray())
+}
+
+function Get-SetupManagedIdentityDiagnostics {
+    <#
+    .SYNOPSIS
+        Returns actionable setup warnings for one solution's managed identities.
+    .DESCRIPTION
+        Checks required environment variables, literal shared identities, an error FIC
+        check without a certificate, records missing from the solution source,
+        unbound components, and source identities with no configuration entry.
+        These are setup guidance only; the runtime remains the authoritative validator.
+    .PARAMETER SolutionName
+        Solution unique name.
+    .PARAMETER SolutionEntry
+        Editable solution configuration entry.
+    .PARAMETER RepositoryRoot
+        Setup working tree root.
+    .PARAMETER EnvironmentNames
+        Optional environment names from the current wizard state.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the diagnostic collection for one solution.')]
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionEntry,
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @()
+    )
+
+    $diagnostics = [System.Collections.Generic.List[object]]::new()
+    $addDiagnostic = {
+        param([string]$Severity, [string]$Code, [string]$IdentityName, [string]$Message)
+        $diagnostics.Add([pscustomobject]@{
+                Severity     = $Severity
+                Code         = $Code
+                SolutionName = $SolutionName
+                IdentityName = $IdentityName
+                Message      = $Message
+            })
+    }
+
+    $hasSetting = $SolutionEntry.Contains('managedIdentities') -and $null -ne $SolutionEntry['managedIdentities']
+    $identities = @()
+    if ($hasSetting) {
+        $identities = @($SolutionEntry['managedIdentities'] | Where-Object { $_ -is [System.Collections.IDictionary] })
+    }
+    $source = Get-SetupManagedIdentitySource -SolutionName $SolutionName -RepositoryRoot $RepositoryRoot
+    $environmentNameList = @(Get-SetupManagedIdentityEnvironmentNames -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames)
+    $targetText = if ($environmentNameList.Count -gt 0) { $environmentNameList -join ', ' } else { 'every deployment environment' }
+    $requiredVariables = [ordered]@{}
+    $configuredNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    if ($source.Exists -and @($source.Records).Count -gt 0) {
+        $recordNames = @($source.Records | ForEach-Object { $_.Name } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if (-not $SolutionEntry.Contains('managedIdentities') -or $null -eq $SolutionEntry['managedIdentities']) {
+            & $addDiagnostic 'Warning' 'ManagedIdentitySettingMissing' '' "Solution '$SolutionName' contains managed identity '$($recordNames -join ''', ''')' but managedIdentities is not configured. Add an entry or set managedIdentities = @() to assert none."
+        }
+        elseif ($identities.Count -eq 0) {
+            & $addDiagnostic 'Warning' 'ManagedIdentityAssertionFailed' '' "managedIdentities asserts no identities, but the solution source contains '$($recordNames -join ''', ''')'. BUILD will fail."
+        }
+    }
+
+    foreach ($identity in $identities) {
+        $identityName = ([string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')).Trim()
+        $identityLabel = if ([string]::IsNullOrWhiteSpace($identityName)) { 'unnamed identity' } else { $identityName }
+        if ([string]::IsNullOrWhiteSpace($identityName)) {
+            & $addDiagnostic 'Warning' 'ManagedIdentityNameMissing' '' "A managedIdentities entry for solution '$SolutionName' has no name."
+        }
+        else {
+            [void]$configuredNames.Add($identityName)
+        }
+
+        $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'applicationId')
+        $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'tenantId')
+        $certificatePath = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'certificatePath')
+        $checkMode = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'federatedCredentialCheck')
+        if ([string]::IsNullOrWhiteSpace($checkMode)) {
+            $checkMode = 'warn'
+        }
+        $component = Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'component'
+        $componentType = if ($component -is [System.Collections.IDictionary]) {
+            [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'type')
+        }
+        else {
+            ''
+        }
+        $componentName = if ($component -is [System.Collections.IDictionary]) {
+            [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'name')
+        }
+        else {
+            ''
+        }
+
+        $parsedGuid = [guid]::Empty
+        if ([guid]::TryParse($applicationId, [ref]$parsedGuid)) {
+            & $addDiagnostic 'Warning' 'ManagedIdentitySharedApplicationId' $identityLabel "Managed identity '$identityLabel' uses a literal application ID. Every environment will use the same identity; use `$(VARIABLE_NAME)` for a separate identity per environment."
+        }
+        elseif (-not (Test-SetupManagedIdentityIdentifierShape -Value $applicationId)) {
+            & $addDiagnostic 'Warning' 'ManagedIdentityApplicationIdInvalid' $identityLabel "Managed identity '$identityLabel' applicationId must be a GUID or a single `$(ENV_VAR)` placeholder."
+        }
+
+        if ($checkMode -eq 'error' -and [string]::IsNullOrWhiteSpace($certificatePath)) {
+            & $addDiagnostic 'Warning' 'ManagedIdentityErrorCheckWithoutCertificate' $identityLabel "Managed identity '$identityLabel' uses federatedCredentialCheck = 'error' but has no certificatePath. Deployment will fail because the FIC cannot be computed or verified."
+        }
+
+        $applicationVariable = Get-SetupManagedIdentityPlaceholderName -Value $applicationId
+        if (-not [string]::IsNullOrWhiteSpace($applicationVariable)) {
+            if (-not $requiredVariables.Contains($applicationVariable)) {
+                $requiredVariables[$applicationVariable] = [System.Collections.Generic.List[string]]::new()
+            }
+            $requiredVariables[$applicationVariable].Add($identityLabel)
+        }
+        $tenantVariable = if ([string]::IsNullOrWhiteSpace($tenantId)) {
+            'AZURE_TENANT_ID'
+        }
+        else {
+            Get-SetupManagedIdentityPlaceholderName -Value $tenantId
+        }
+        if (-not [string]::IsNullOrWhiteSpace($tenantVariable) -and $tenantVariable -ne 'AZURE_TENANT_ID') {
+            if (-not $requiredVariables.Contains($tenantVariable)) {
+                $requiredVariables[$tenantVariable] = [System.Collections.Generic.List[string]]::new()
+            }
+            $requiredVariables[$tenantVariable].Add($identityLabel)
+        }
+
+        if ($source.Exists -and -not [string]::IsNullOrWhiteSpace($identityName)) {
+            $recordMatches = @($source.Records | Where-Object { $_.Name -ieq $identityName })
+            if ($recordMatches.Count -eq 0) {
+                & $addDiagnostic 'Warning' 'ManagedIdentityRecordMissing' $identityLabel "Managed identity '$identityLabel' is not in the solution source. Add the managedidentity record to solution '$SolutionName' in DEV and export again."
+            }
+            else {
+                $identityId = [string]$recordMatches[0].Id
+                $bound = @($source.Components | Where-Object { $_.IdentityId -eq $identityId })
+                if (-not [string]::IsNullOrWhiteSpace($componentType)) {
+                    $componentMatches = @($bound | Where-Object {
+                            $_.Type -ieq $componentType -and
+                            ($_.Name -ieq $componentName -or $_.SimpleName -ieq $componentName)
+                        })
+                    if ($componentMatches.Count -eq 0) {
+                        & $addDiagnostic 'Warning' 'ManagedIdentityComponentUnbound' $identityLabel "Managed identity '$identityLabel' is not bound to $componentType '$componentName' in the solution source. Bind it in DEV and export again."
+                    }
+                    if ($componentType -ieq 'PluginPackage') {
+                        $assemblyMatches = @($source.Components | Where-Object {
+                                $_.Type -eq 'PluginAssembly' -and
+                                $_.SimpleName -ieq $componentName -and
+                                $_.IdentityId -eq $identityId
+                            })
+                        if ($assemblyMatches.Count -gt 0) {
+                            & $addDiagnostic 'Warning' 'ManagedIdentityAssemblyBinding' $identityLabel "Managed identity '$identityLabel' is also bound to plug-in assembly '$componentName'. Keep the binding on the package; the link does not carry between component types."
+                        }
+                    }
+                }
+                elseif ($bound.Count -eq 0) {
+                    & $addDiagnostic 'Warning' 'ManagedIdentityComponentUnbound' $identityLabel "Managed identity '$identityLabel' is not bound to any plug-in package or assembly in the solution source. Bind it in DEV and export again."
+                }
+            }
+        }
+    }
+
+    if ($hasSetting -and $identities.Count -gt 0) {
+        foreach ($record in @($source.Records)) {
+            if (-not [string]::IsNullOrWhiteSpace($record.Name) -and -not $configuredNames.Contains($record.Name)) {
+                & $addDiagnostic 'Warning' 'ManagedIdentityRecordUnconfigured' $record.Name "Solution '$SolutionName' contains managed identity '$($record.Name)' with no managedIdentities entry. Add one so deployment cannot use the development application ID."
+            }
+        }
+    }
+
+    if ($hasSetting -and $identities.Count -gt 0 -and -not $source.Exists) {
+        & $addDiagnostic 'Warning' 'ManagedIdentitySourceMissing' '' "Solution source folder 'solutions/$SolutionName' was not found. Export the solution before BUILD."
+    }
+
+    foreach ($variableName in $requiredVariables.Keys) {
+        $identityLabels = @($requiredVariables[$variableName] | Select-Object -Unique)
+        $identityText = if ($identityLabels.Count -eq 1) {
+            "managed identity '$($identityLabels[0])'"
+        }
+        else {
+            "managed identities $(@($identityLabels | ForEach-Object { "'$_'" }) -join ', ')"
+        }
+        & $addDiagnostic 'Warning' 'ManagedIdentityEnvironmentVariable' ($identityLabels -join ', ') "Set $variableName in $targetText for $identityText."
+    }
+
+    return @($diagnostics.ToArray())
+}
+
+function Get-SetupManagedIdentityWarningSummary {
+    <#
+    .SYNOPSIS
+        Returns a one-line managed identity warning for the setup map.
+    .PARAMETER Solutions
+        Selected solution entries.
+    .PARAMETER RepositoryRoot
+        Setup working tree root.
+    .PARAMETER EnvironmentNames
+        Optional environment names from the current wizard state.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyCollection()][object[]]$Solutions = @(),
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][AllowEmptyCollection()][string[]]$EnvironmentNames = @()
+    )
+
+    $warnings = [System.Collections.Generic.List[object]]::new()
+    foreach ($solution in @($Solutions)) {
+        if ($null -eq $solution) {
+            continue
+        }
+        $solutionName = Get-SetupSolutionIdentity -Solution $solution
+        if ([string]::IsNullOrWhiteSpace($solutionName)) {
+            continue
+        }
+        foreach ($diagnostic in @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $solution -RepositoryRoot $RepositoryRoot -EnvironmentNames $EnvironmentNames | Where-Object { $_.Severity -eq 'Warning' })) {
+            $warnings.Add($diagnostic)
+        }
+    }
+
+    if ($warnings.Count -eq 0) {
+        return ''
+    }
+    $environmentWarnings = @($warnings | Where-Object { $_.Code -eq 'ManagedIdentityEnvironmentVariable' })
+    $primary = if ($environmentWarnings.Count -gt 0) { $environmentWarnings[0] } else { $warnings[0] }
+    $suffix = if ($warnings.Count -gt 1) { " (+$($warnings.Count - 1) more)" } else { '' }
+    return "Managed identity warnings: $($primary.Message)$suffix Open Advanced settings > Managed identities for details."
+}
+
+function Show-SetupManagedIdentityDiagnostics {
+    <#
+    .SYNOPSIS
+        Renders managed identity setup warnings in the console or browser.
+    .PARAMETER SolutionName
+        Solution unique name used in the heading.
+    .PARAMETER Diagnostics
+        Output of Get-SetupManagedIdentityDiagnostics.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Renders the diagnostic collection for one solution.')]
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$SolutionName,
+        [Parameter()][AllowEmptyCollection()][object[]]$Diagnostics = @()
+    )
+
+    $items = @($Diagnostics |
+            Where-Object { $null -ne $_ } |
+            Sort-Object -Property @{ Expression = { if ($_.Severity -eq 'Warning') { 0 } else { 1 } } }, IdentityName, Message)
+    if ($items.Count -eq 0) {
+        Write-Host "No managed identity warnings for '$SolutionName'." -ForegroundColor Green
+        return
+    }
+
+    $rows = [System.Collections.Generic.List[object]]::new()
+    foreach ($item in $items) {
+        $rows.Add([string[]]@(
+                [string]$item.Severity
+                $(if ([string]::IsNullOrWhiteSpace([string]$item.IdentityName)) { '-' } else { [string]$item.IdentityName })
+                [string]$item.Message
+            ))
+    }
+    $rowArray = @($rows.ToArray())
+    if ($null -ne (Get-SetupWebHost)) {
+        Add-SetupWebContentBlock -Block ([ordered]@{
+                type    = 'table'
+                heading = "Managed identity warnings for '$SolutionName'"
+                columns = @('Severity', 'Identity', 'Message')
+                rows    = $rowArray
+            })
+        return
+    }
+
+    $table = New-SpectreTable -Columns @('Severity', 'Identity', 'Message')
+    foreach ($row in $rowArray) {
+        Add-SpectreTableRow -Table $table -Cells $row
+    }
+    [Spectre.Console.AnsiConsole]::Write($table)
+}
+
 function Read-SetupManagedIdentityEntry {
     <#
     .SYNOPSIS
@@ -685,6 +1222,16 @@ function Read-SetupManagedIdentityEntry {
     }
 
     while ($true) {
+        $diagnosticEntry = @{
+            name              = $SolutionName
+            managedIdentities = @($Identity)
+        }
+        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $SolutionName -SolutionEntry $diagnosticEntry -RepositoryRoot $RepositoryRoot)
+        $warningCount = @($diagnostics | Where-Object { $_.Severity -eq 'Warning' }).Count
+        $menuTitle = "Managed identity for solution '$SolutionName'"
+        if ($warningCount -gt 0) {
+            $menuTitle += " ($warningCount warning(s))"
+        }
         $menuItems = @(
             "Name: $(if ([string]::IsNullOrWhiteSpace($name)) { 'not set' } else { $name })"
             "Application ID: $(if ([string]::IsNullOrWhiteSpace($applicationId)) { 'not set' } else { $applicationId })"
@@ -694,15 +1241,16 @@ function Read-SetupManagedIdentityEntry {
             "Version: $(if ($null -eq $version) { 'keep solution value' } else { [string]$version })"
             "Component: $(if ([string]::IsNullOrWhiteSpace($componentType)) { 'discover bound component' } else { "$componentType '$componentName'" })"
             "FIC check: $checkMode"
+            'Review required environment values and warnings'
             'Save and return'
             'Remove this managed identity entry'
         )
         $menuActions = @(
             'Name', 'ApplicationId', 'TenantId', 'CertificatePath', 'CertificateType',
-            'Version', 'Component', 'CheckMode', 'Save', 'Remove'
+            'Version', 'Component', 'CheckMode', 'Review', 'Save', 'Remove'
         )
         $selection = Select-FromMenu `
-            -Title "Managed identity for solution '$SolutionName'" `
+            -Title $menuTitle `
             -Items $menuItems `
             -ActionItems @('Save and return', 'Remove this managed identity entry') `
             -ActionSectionTitle '---' `
@@ -718,6 +1266,9 @@ function Read-SetupManagedIdentityEntry {
         }
 
         switch ($menuActions[$selection]) {
+            'Review' {
+                Show-SetupManagedIdentityDiagnostics -SolutionName $SolutionName -Diagnostics $diagnostics
+            }
             'Save' {
                 if ([string]::IsNullOrWhiteSpace($name)) {
                     Write-Host 'A managed identity name is required. It must match the managedidentity record name in the solution.' -ForegroundColor Yellow
@@ -936,6 +1487,12 @@ function Invoke-SetupManagedIdentitySettingsEditor {
     while ($true) {
         $identities = @((Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'managedIdentities') |
                 Where-Object { $null -ne $_ -and $_ -is [System.Collections.IDictionary] })
+        $diagnostics = @(Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot)
+        $warningCount = @($diagnostics | Where-Object { $_.Severity -eq 'Warning' }).Count
+        $menuTitle = "Managed identities for '$solutionName'"
+        if ($warningCount -gt 0) {
+            $menuTitle += " ($warningCount warning(s))"
+        }
         $labels = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
         foreach ($identity in $identities) {
@@ -949,10 +1506,11 @@ function Invoke-SetupManagedIdentitySettingsEditor {
         if ($entry.Contains('managedIdentities') -and $null -ne $entry['managedIdentities']) {
             $labels.Add('Disable managed identity validation'); $actions.Add([pscustomobject]@{ Kind = 'Disable' })
         }
+        $labels.Add('Review required environment values and warnings'); $actions.Add([pscustomobject]@{ Kind = 'Review' })
         $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
 
         $selection = Select-FromMenu `
-            -Title "Managed identities for '$solutionName'" `
+            -Title $menuTitle `
             -Items $labels.ToArray() `
             -ActionItems @('Done') `
             -ActionSectionTitle '---' `
@@ -968,6 +1526,9 @@ function Invoke-SetupManagedIdentitySettingsEditor {
 
         $action = $actions[$selection]
         switch ($action.Kind) {
+            'Review' {
+                Show-SetupManagedIdentityDiagnostics -SolutionName $solutionName -Diagnostics $diagnostics
+            }
             'Edit' {
                 $updated = Read-SetupManagedIdentityEntry -Identity $action.Identity -RepositoryRoot $RepositoryRoot -SolutionName $solutionName -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($null -eq $updated) {
@@ -1059,6 +1620,10 @@ function Invoke-SetupSolutionAdvancedSettings {
             $publishMethod = 'solution'
         }
         $checkValue = Get-OptionalObjectPropertyValue -InputObject $entry -PropertyName 'solutionCheck'
+        $managedIdentityWarningCount = @(
+            Get-SetupManagedIdentityDiagnostics -SolutionName $solutionName -SolutionEntry $entry -RepositoryRoot $RepositoryRoot |
+                Where-Object { $_.Severity -eq 'Warning' }
+        ).Count
 
         $advancedSettingLabels = @(
             'Deploy unmanaged package'
@@ -1069,7 +1634,7 @@ function Invoke-SetupSolutionAdvancedSettings {
             'Managed identities'
             'Solution check override'
         )
-        $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry)
+        $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry -ManagedIdentityWarningCount $managedIdentityWarningCount)
         $advancedMenuItems = @($advancedSettingItems) + @('Done')
         $advancedMenuRows = @(
             for ($rowIndex = 0; $rowIndex -lt $advancedSettingItems.Count; $rowIndex++) {

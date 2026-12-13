@@ -62,6 +62,8 @@ function Add-AnalysisSolutionComponentReportSection {
     $lines.Add('')
     $lines.Add('These component types were found in the solution packages but could not be fully compared with the environment. The reason is shown for each type.')
     $lines.Add('')
+    $lines.Add('Managed identity application and tenant IDs are replaced during deployment and are not compared by this report.')
+    $lines.Add('')
     $unsupportedTypes = @($Report.UnsupportedComponentTypes)
     if ($unsupportedTypes.Count -eq 0) {
         $lines.Add('No unsupported component types were observed.')
