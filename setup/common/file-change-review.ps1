@@ -1390,8 +1390,8 @@ function Get-SetupReviewOutcomeReport {
     $actionPlan = Get-Variable -Name 'SetupReviewOutcomePlan' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($null -eq $actionPlan) {
         $fallbackVariable = Get-Variable -Name 'SetupReviewOutcomeFallback' -Scope Script -ErrorAction SilentlyContinue
-        $fallbackItems = if ($null -ne $fallbackVariable) { @($fallbackVariable.Value) } else { @() }
-        if ($fallbackItems.Count -gt 0) {
+        $fallbackItems = @(if ($null -ne $fallbackVariable) { $fallbackVariable.Value } else { @() })
+        if (@($fallbackItems).Count -gt 0) {
             return [pscustomobject]@{
                 Items   = $fallbackItems
                 Message = 'Preview was not completed. Completed setup steps are shown; any changes they made are not rolled back.'
