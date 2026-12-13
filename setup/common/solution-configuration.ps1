@@ -1493,28 +1493,79 @@ function Invoke-SetupManagedIdentitySettingsEditor {
         if ($warningCount -gt 0) {
             $menuTitle += " ($warningCount warning(s))"
         }
-        $labels = [System.Collections.Generic.List[string]]::new()
-        $actions = [System.Collections.Generic.List[object]]::new()
-        foreach ($identity in $identities) {
+
+        $menuItems = [System.Collections.Generic.List[string]]::new()
+        $menuActions = [System.Collections.Generic.List[object]]::new()
+        $menuSections = [System.Collections.Generic.List[object]]::new()
+        $identityRows = [System.Collections.Generic.List[object]]::new()
+
+        $menuItems.Add('Add a managed identity'); $menuActions.Add([pscustomobject]@{ Kind = 'Add' })
+        $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
+
+        $identityStartIndex = $menuItems.Count
+        for ($identityIndex = 0; $identityIndex -lt $identities.Count; $identityIndex++) {
+            $identity = $identities[$identityIndex]
             $identityName = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'name')
             if ([string]::IsNullOrWhiteSpace($identityName)) { $identityName = 'unnamed' }
-            $labels.Add("Managed identity: $identityName")
-            $actions.Add([pscustomobject]@{ Kind = 'Edit'; Identity = $identity })
+            $applicationId = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'applicationId')
+            if ([string]::IsNullOrWhiteSpace($applicationId)) { $applicationId = '(not set)' }
+            $component = Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'component'
+            $componentType = [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'type')
+            $componentName = [string](Get-OptionalObjectPropertyValue -InputObject $component -PropertyName 'name')
+            $componentText = if ([string]::IsNullOrWhiteSpace($componentType)) {
+                'discover bound component'
+            }
+            elseif ([string]::IsNullOrWhiteSpace($componentName)) {
+                $componentType
+            }
+            else {
+                "$componentType '$componentName'"
+            }
+            $versionValue = Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'version'
+            $versionText = if ($null -eq $versionValue) { 'keep' } else { [string]$versionValue }
+            $checkMode = [string](Get-OptionalObjectPropertyValue -InputObject $identity -PropertyName 'federatedCredentialCheck')
+            if ([string]::IsNullOrWhiteSpace($checkMode)) { $checkMode = 'warn' }
+            $identityWarningCount = @($diagnostics | Where-Object {
+                    $_.Severity -eq 'Warning' -and [string]$_.IdentityName -eq $identityName
+                }).Count
+
+            $menuItems.Add("$identityName - $componentText")
+            $menuActions.Add([pscustomobject]@{ Kind = 'Edit'; Identity = $identity })
+            $identityRows.Add([pscustomobject]@{
+                    Cells   = @($identityName, $applicationId, $componentText, $versionText, $checkMode, [string]$identityWarningCount)
+                    Actions = @([pscustomobject]@{ Name = 'Remove' })
+                })
         }
-        $labels.Add('Add a managed identity'); $actions.Add([pscustomobject]@{ Kind = 'Add' })
-        $labels.Add('Assert this solution has no managed identities'); $actions.Add([pscustomobject]@{ Kind = 'AssertNone' })
+        if ($identityRows.Count -gt 0) {
+            $menuSections.Add([pscustomobject]@{
+                    Title      = 'Configured identities'
+                    StartIndex = $identityStartIndex
+                    ItemCount  = $identityRows.Count
+                    Columns    = @('Identity', 'Application ID', 'Component', 'Version', 'FIC check', 'Warnings')
+                    Rows       = $identityRows.ToArray()
+                })
+        }
+
+        $moreOptionsStartIndex = $menuItems.Count
+        $menuItems.Add('Assert this solution has no managed identities'); $menuActions.Add([pscustomobject]@{ Kind = 'AssertNone' })
         if ($entry.Contains('managedIdentities') -and $null -ne $entry['managedIdentities']) {
-            $labels.Add('Disable managed identity validation'); $actions.Add([pscustomobject]@{ Kind = 'Disable' })
+            $menuItems.Add('Disable managed identity validation'); $menuActions.Add([pscustomobject]@{ Kind = 'Disable' })
         }
-        $labels.Add('Review required environment values and warnings'); $actions.Add([pscustomobject]@{ Kind = 'Review' })
-        $labels.Add('Done'); $actions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuItems.Add('Review required environment values and warnings'); $menuActions.Add([pscustomobject]@{ Kind = 'Review' })
+        $menuItems.Add('Done'); $menuActions.Add([pscustomobject]@{ Kind = 'Done' })
+        $menuSections.Add([pscustomobject]@{
+                Title      = 'More options'
+                StartIndex = $moreOptionsStartIndex
+                ItemCount  = $menuItems.Count - $moreOptionsStartIndex
+                IsAction   = $true
+            })
 
         $selection = Select-FromMenu `
             -Title $menuTitle `
-            -Items $labels.ToArray() `
-            -ActionItems @('Done') `
-            -ActionSectionTitle '---' `
+            -Items $menuItems.ToArray() `
+            -MenuSections $menuSections.ToArray() `
             -PromptGuidanceLines @(
+                'Select an identity to edit it, or use the row action to remove it.'
                 'Every managedidentity component in the solution must have one entry when validation is enabled.'
                 'Assert none writes an empty array and fails deployment if the solution unexpectedly contains a managed identity.'
             ) `
@@ -1524,7 +1575,18 @@ function Invoke-SetupManagedIdentitySettingsEditor {
             return
         }
 
-        $action = $actions[$selection]
+        $rowAction = Get-SetupMenuRowAction -Selection $selection
+        if ($null -ne $rowAction) {
+            $removedIdentity = $identities[$rowAction.Index]
+            $removedName = [string](Get-OptionalObjectPropertyValue -InputObject $removedIdentity -PropertyName 'name')
+            if ([string]::IsNullOrWhiteSpace($removedName)) { $removedName = 'unnamed' }
+            if ($rowAction.Action -eq 'Remove' -and (Read-YesNo -Prompt "Remove managed identity '$removedName'?" -DefaultNo)) {
+                $entry['managedIdentities'] = @($identities | Where-Object { $_ -ne $removedIdentity })
+            }
+            continue
+        }
+
+        $action = $menuActions[$selection]
         switch ($action.Kind) {
             'Review' {
                 Show-SetupManagedIdentityDiagnostics -SolutionName $solutionName -Diagnostics $diagnostics

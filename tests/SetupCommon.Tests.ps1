@@ -5918,7 +5918,7 @@ Describe 'Setup configuration and validation helpers' {
         Mock Select-FromMenu {
             $script:managedIdentityEditMenuCalls++
             switch ($script:managedIdentityEditMenuCalls) {
-                1 { return [array]::IndexOf(@($Items), 'Managed identity: old') }
+                1 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'old*' } | Select-Object -First 1)) }
                 2 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Name:*' } | Select-Object -First 1)) }
                 3 { return [array]::IndexOf(@($Items), (@($Items) | Where-Object { $_ -like 'Application ID:*' } | Select-Object -First 1)) }
                 4 { return [array]::IndexOf(@($Items), 'Save and return') }
@@ -5962,6 +5962,56 @@ Describe 'Setup configuration and validation helpers' {
             -RepositoryRoot $TestDrive
 
         $settings['Example'].Contains('managedIdentities') | Should -BeTrue
+        @($settings['Example'].managedIdentities).Count | Should -Be 0
+    }
+
+    It 'renders configured managed identities as a table with row actions' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{
+                        name                     = 'contoso-keyvault'
+                        applicationId            = '$(KEYVAULT_APP_ID)'
+                        version                  = 2
+                        federatedCredentialCheck = 'error'
+                        component                = @{ type = 'PluginPackage'; name = 'contoso_Contoso.Plugins' }
+                    }) } }
+        $script:managedIdentityTableSections = @()
+        Mock Select-FromMenu {
+            $script:managedIdentityTableSections = @($MenuSections)
+            return [array]::IndexOf(@($Items), 'Done')
+        }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
+        $table = @($script:managedIdentityTableSections | Where-Object { $_.Title -eq 'Configured identities' })
+        $table.Count | Should -Be 1
+        $table[0].Columns | Should -Be @('Identity', 'Application ID', 'Component', 'Version', 'FIC check', 'Warnings')
+        @($table[0].Rows[0].Cells)[0..4] | Should -Be @('contoso-keyvault', '$(KEYVAULT_APP_ID)', "PluginPackage 'contoso_Contoso.Plugins'", '2', 'error')
+        $table[0].Rows[0].Cells[5] | Should -Match '^\d+$'
+        $table[0].Rows[0].Actions.Name | Should -Contain 'Remove'
+    }
+
+    It 'removes a managed identity through the table row action' {
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{ name = 'old'; applicationId = '$(OLD)' }) } }
+        $script:managedIdentityRemoveMenuCalls = 0
+        Mock Select-FromMenu {
+            $script:managedIdentityRemoveMenuCalls++
+            if ($script:managedIdentityRemoveMenuCalls -eq 1) {
+                return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Remove' }
+            }
+            if ($script:managedIdentityRemoveMenuCalls -eq 2) {
+                return [array]::IndexOf(@($Items), 'Done')
+            }
+            throw 'Unexpected managed identity editor menu call.'
+        }
+        Mock Read-YesNo { $true }
+
+        Invoke-SetupManagedIdentitySettingsEditor `
+            -Solution @{ name = 'Example' } `
+            -SolutionSettings $settings `
+            -RepositoryRoot $TestDrive
+
         @($settings['Example'].managedIdentities).Count | Should -Be 0
     }
 
