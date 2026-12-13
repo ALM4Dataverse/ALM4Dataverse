@@ -419,7 +419,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-menu-existing-repository'
             Provider = 'common'
-            ExpectedText = 'Deployment: PROD -'
+            ExpectedText = 'msdyn_SalesApp'
             Rows = 84
             Interactions = @()
             WebWaitText = 'PREVIEW: Show project dashboard'
@@ -443,7 +443,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'azdo-menu-existing-repository'
             Provider = 'common'
-            ExpectedText = 'Deployment: PROD -'
+            ExpectedText = 'msdyn_SalesApp'
             Rows = 48
             Interactions = @()
             WebWaitText = 'PREVIEW: Show project dashboard'
@@ -669,6 +669,34 @@ function Get-CaptureScene {
             Provider = 'common'
             ExpectedText = 'Add a solution'
             Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'd365-apps-source-branch'
+            Provider = 'common'
+            ExpectedText = 'main - Contoso Development'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'd365-apps-configuration'
+            Provider = 'common'
+            ExpectedText = 'Add an app'
+            Rows = 44
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'd365-apps-add-app'
+            Provider = 'common'
+            ExpectedText = 'Field Service'
+            Rows = 32
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'd365-apps-app-actions'
+            Provider = 'common'
+            ExpectedText = 'Minimum required version'
+            Rows = 32
             Interactions = @()
         },
         [pscustomobject]@{
@@ -1857,6 +1885,10 @@ function Get-CaptureScene {
         'branch-environment-selection'
         'environment-detail-menu'
         'solutions-configuration'
+        'd365-apps-source-branch'
+        'd365-apps-configuration'
+        'd365-apps-add-app'
+        'd365-apps-app-actions'
         'setup-change-side-by-side-diff'
         'validation-application-not-found'
         'validation-missing-dataverse-permission'
@@ -2517,6 +2549,87 @@ function Get-CaptureSolutionSceneData {
         contoso_service = @{ name = 'contoso_service'; deployUnmanaged = $true }
     }
     return [pscustomobject]@{ Solutions = $solutions; Settings = $settings }
+}
+
+function Invoke-CaptureD365AppsScene {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$SceneName)
+
+    $branchStates = @(
+        [pscustomobject]@{
+            BranchName = 'main'
+            DevEnvironmentConfiguration = [pscustomobject]@{
+                Url = 'https://contoso-development.crm.dynamics.com'
+                FriendlyName = 'Contoso Development'
+            }
+        }
+        [pscustomobject]@{
+            BranchName = 'develop'
+            DevEnvironmentConfiguration = [pscustomobject]@{
+                Url = 'https://contoso-test.crm.dynamics.com'
+                FriendlyName = 'Contoso Test'
+            }
+        }
+    )
+    $applications = @(
+        [ordered]@{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.2.3.4' }
+        [ordered]@{ uniqueName = 'msdyn_CustomerService' }
+    )
+    if ($SceneName -eq 'd365-apps-source-branch') {
+        Invoke-SetupD365AppConfigurationEditor `
+            -InitialApps $applications `
+            -BranchStates $branchStates `
+            -HelpDocRelativePath 'docs/setup/d365-apps.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+        return
+    }
+
+    $originalInventory = (Get-Item Function:\Get-SetupD365AppInventory).ScriptBlock
+    [void](Set-Item Function:\Get-SetupD365AppInventory -Value {
+        param(
+            [Parameter()][string]$EnvironmentUrl,
+            [Parameter()][string]$TenantId
+        )
+
+        [pscustomobject]@{
+            EnvironmentId = 'example-environment-id'
+            Packages = @(
+                [pscustomobject]@{ UniqueName = 'msdyn_SalesApp'; DisplayName = 'Sales Hub'; Version = '1.2.3.4' }
+                [pscustomobject]@{ UniqueName = 'msdyn_CustomerService'; DisplayName = 'Customer Service Hub'; Version = '2.3.4.5' }
+                [pscustomobject]@{ UniqueName = 'msdyn_FieldService'; DisplayName = 'Field Service'; Version = '3.4.5.6' }
+            )
+        }
+    })
+    try {
+        switch ($SceneName) {
+            'd365-apps-configuration' {
+                Invoke-SetupD365AppConfigurationEditor `
+                    -InitialApps $applications `
+                    -BranchStates @($branchStates[0]) `
+                    -HelpDocRelativePath 'docs/setup/d365-apps.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+            'd365-apps-add-app' {
+                Invoke-SetupD365AppConfigurationEditor `
+                    -InitialApps $applications `
+                    -BranchStates @($branchStates[0]) `
+                    -InitialAction Add `
+                    -HelpDocRelativePath 'docs/setup/d365-apps.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+            'd365-apps-app-actions' {
+                Invoke-SetupD365AppConfigurationEditor `
+                    -InitialApps $applications `
+                    -BranchStates @($branchStates[0]) `
+                    -InitialAppName 'msdyn_SalesApp' `
+                    -HelpDocRelativePath 'docs/setup/d365-apps.md' `
+                    -HelpRef $script:ALM4DataverseRef | Out-Null
+            }
+        }
+    }
+    finally {
+        [void](Set-Item Function:\Get-SetupD365AppInventory -Value $originalInventory)
+    }
 }
 
 switch ($scene) {
@@ -3220,6 +3333,9 @@ switch ($scene) {
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-repository') `
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    { $_ -in @('d365-apps-source-branch', 'd365-apps-configuration', 'd365-apps-add-app', 'd365-apps-app-actions') } {
+        Invoke-CaptureD365AppsScene -SceneName $scene
     }
     'solutions-main-menu' {
         $solutionData = [pscustomobject]@{
@@ -4236,6 +4352,7 @@ IsOptional = $true
             @(
                 $branchStepName,
                 'Configure solutions',
+                'Configure Dynamics 365 apps',
                 'Configure environment settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
@@ -4249,6 +4366,7 @@ IsOptional = $true
             @(
                 $branchStepName,
                 'Configure solutions',
+                'Configure Dynamics 365 apps',
                 'Configure environment settings',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
@@ -4258,9 +4376,21 @@ IsOptional = $true
                 'Advanced'
             )
         }
+        $sampleD365Apps = if ($isExistingRepository) {
+            @(
+                [ordered]@{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.2.3.4' }
+                [ordered]@{ uniqueName = 'msdyn_CustomerService' }
+            )
+        }
+        else {
+            @()
+        }
         $branchSummaries = if ($isExistingRepository) {
             @{
                 'Configure solutions' = 'develop: Core, Sales'
+                'Configure Dynamics 365 apps' = Get-SetupD365AppConfigurationSummary `
+                    -Applications $sampleD365Apps `
+                    -SourceBranch 'develop'
                 'Configure plug-ins, Code Apps and web resources' = '1 mapping'
                 'Configure data' = '2 entries: categories, contoso_setting'
                 'Configure assets and hooks' = '1 asset; 1 hook stage: postDeploy'
@@ -4445,6 +4575,13 @@ IsOptional = $true
                     if (-not $isExistingRepository) {
                         Add-Member -InputObject $step -NotePropertyName 'Warning' -NotePropertyValue 'Recommended: add at least one solution.'
                     }
+                }
+                elseif ($stepName -eq 'Configure Dynamics 365 apps') {
+                    Add-Member `
+                        -InputObject $step `
+                        -NotePropertyName 'SubItems' `
+                        -NotePropertyValue @(Get-SetupD365AppMenuItem -Applications $sampleD365Apps)
+                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure plug-ins, Code Apps and web resources') {
                     Add-Member `

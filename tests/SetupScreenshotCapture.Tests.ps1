@@ -117,6 +117,12 @@ Describe 'Setup screenshot capture infrastructure' {
         $scenes.Name | Should -Contain 'github-shared-workflow-repository'
         $scenes.Name | Should -Contain 'github-shared-workflow-repository-existing'
         $scenes.Name | Should -Contain 'solutions-configuration'
+        $scenes.Name | Should -Contain 'd365-apps-source-branch'
+        $scenes.Name | Should -Contain 'azdo-d365-apps-source-branch'
+        $scenes.Name | Should -Contain 'd365-apps-configuration'
+        $scenes.Name | Should -Contain 'azdo-d365-apps-configuration'
+        $scenes.Name | Should -Contain 'd365-apps-add-app'
+        $scenes.Name | Should -Contain 'd365-apps-app-actions'
         $scenes.Name | Should -Contain 'github-oidc-identity'
         $scenes.Name | Should -Contain 'github-advanced-settings'
         $scenes.Name | Should -Contain 'azdo-advanced-settings'
@@ -187,9 +193,9 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-menu-new-repository').ExpectedText |
             Should -Be 'main'
         ($scenes | Where-Object Name -eq 'github-menu-existing-repository').ExpectedText |
-            Should -Be 'Deployment: PROD -'
+            Should -Be 'msdyn_SalesApp'
         ($scenes | Where-Object Name -eq 'azdo-menu-existing-repository').ExpectedText |
-            Should -Be 'Deployment: PROD -'
+            Should -Be 'msdyn_SalesApp'
         ($scenes | Where-Object Name -eq 'github-menu-unavailable-shared-repository').ExpectedText |
             Should -Be 'Unavailable:'
         ($scenes | Where-Object Name -eq 'azdo-menu-unavailable-shared-repository').ExpectedText |
@@ -808,6 +814,12 @@ Describe 'Setup screenshot capture infrastructure' {
         $listedScenes | Should -Contain 'github-solutions-discovery-branch'
         $listedScenes | Should -Contain 'azdo-solutions-discovery-branch'
         $listedScenes | Should -Contain 'solutions-configuration'
+        $listedScenes | Should -Contain 'd365-apps-source-branch'
+        $listedScenes | Should -Contain 'azdo-d365-apps-source-branch'
+        $listedScenes | Should -Contain 'd365-apps-configuration'
+        $listedScenes | Should -Contain 'azdo-d365-apps-configuration'
+        $listedScenes | Should -Contain 'd365-apps-add-app'
+        $listedScenes | Should -Contain 'd365-apps-app-actions'
         $listedScenes | Should -Contain 'solutions-main-menu'
         $listedScenes | Should -Contain 'solution-actions-menu'
         $listedScenes | Should -Contain 'solution-advanced-settings'

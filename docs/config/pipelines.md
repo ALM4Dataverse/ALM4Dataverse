@@ -297,6 +297,12 @@ environment-variable values and connection IDs are compared with Dataverse, but
 their values are never written to either report. The analysis identity also needs
 `EnvironmentManagement.Settings.Read` to compare Power Platform settings; denied
 access is reported as unassessed.
+When `d365Apps` is configured, Environment Analysis also needs
+`EnvironmentManagement.Environments.Read` to resolve the target environment and
+`AppManagement.ApplicationPackages.Read` to compare installed and available app
+versions. DEPLOY needs those read permissions and
+`AppManagement.ApplicationPackages.Install`; the installing identity must also be
+allowed to administer apps in the target environment.
 
 The GitHub analysis action receives environment/repository variables through
 `vars-json` and only the explicitly selected secrets through `secrets-json`. Add
@@ -305,8 +311,9 @@ sensitive Dataverse environment-variable values to that input under their
 environment's configured variables, not from solution-package defaults; if no
 runtime value is supplied, the analyzer does not infer one.
 
-The report also compares configured organization settings and OrgDbOrgSettings,
-Power Pages code-site and classic-site files, and Code App package files. Site
+The report also compares configured Dynamics 365 app versions, organization settings
+and OrgDbOrgSettings, Power Pages code-site and classic-site files, and Code App
+package files. Site
 matching requires exactly one target with the configured site name; missing or
 ambiguous matches and failed PAC downloads are unassessed. Classic-site PAC
 file removals are unassessed because a file missing from the candidate is not

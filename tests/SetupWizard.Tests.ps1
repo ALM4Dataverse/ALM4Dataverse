@@ -152,7 +152,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
             }
             foreach ($step in $Steps) {
-                if ($step.Name -eq 'Configure job runners') {
+                if ($step.Name -in @('Configure job runners', 'Configure Dynamics 365 apps')) {
                     continue
                 }
                 try {
@@ -1699,13 +1699,14 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Should -Invoke Get-DataverseSolutionsSelection -Times 0 -Exactly -ParameterFilter { -not $DiscoveryOnly }
     }
 
-    It 'makes settings, solutions and data optional with direct add subitems' {
+    It 'makes settings, solutions, Dynamics 365 apps and data optional with direct add subitems' {
         Mock Invoke-SetupWizard {
             $steps = @($Steps)
             $script:optionalStepNames = @($steps.Name)
             $script:optionalBranchStep = @($steps | Where-Object { $_.Name -eq 'Choose branches and environments' })[0]
             $script:optionalSettingsStep = @($steps | Where-Object { $_.Name -eq 'Configure environment settings' })[0]
             $script:optionalSolutionsStep = @($steps | Where-Object { $_.Name -eq 'Configure solutions' })[0]
+            $script:optionalD365AppsStep = @($steps | Where-Object { $_.Name -eq 'Configure Dynamics 365 apps' })[0]
             $script:optionalCheckerStep = @($steps | Where-Object { $_.Name -eq 'Configure Solution Checker' })[0]
             $script:optionalComponentStep = @($steps | Where-Object { $_.Name -eq 'Configure plug-ins, Code Apps and web resources' })[0]
             $script:optionalDataStep = @($steps | Where-Object { $_.Name -eq 'Configure data' })[0]
@@ -1713,6 +1714,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 Branch    = @(& $script:optionalBranchStep.SubItems | ForEach-Object { $_.Label })
                 Settings  = @(& $script:optionalSettingsStep.SubItems | ForEach-Object { $_.Label })
                 Solutions = @(& $script:optionalSolutionsStep.SubItems | ForEach-Object { $_.Label })
+                D365Apps  = @(& $script:optionalD365AppsStep.SubItems | ForEach-Object { $_.Label })
                 Component = @(& $script:optionalComponentStep.SubItems | ForEach-Object { $_.Label })
                 Data      = @(& $script:optionalDataStep.SubItems | ForEach-Object { $_.Label })
             }
@@ -1724,6 +1726,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $script:optionalSettingsStep.IsOptional | Should -BeTrue
         $script:optionalSolutionsStep.IsOptional | Should -BeTrue
+        $script:optionalD365AppsStep.IsOptional | Should -BeTrue
         $script:optionalCheckerStep.IsOptional | Should -BeTrue
         $script:optionalComponentStep.IsOptional | Should -BeTrue
         $script:optionalDataStep.IsOptional | Should -BeTrue
@@ -1731,11 +1734,14 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:optionalSubItemLabels.Branch | Should -Contain 'Add a deployment environment'
         $script:optionalSubItemLabels.Settings | Should -Contain 'Add setting'
         $script:optionalSubItemLabels.Solutions | Should -Contain 'Add solution'
+        $script:optionalSubItemLabels.D365Apps | Should -Contain 'Add an app'
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a mapping'
         $script:optionalSubItemLabels.Component | Should -Contain 'Add a Code App'
         $script:optionalSubItemLabels.Data | Should -Contain 'Add a data entry'
         $script:optionalSolutionWarning | Should -Match '^Recommended'
         [Array]::IndexOf($script:optionalStepNames, 'Configure solutions') |
+            Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps'))
+        [Array]::IndexOf($script:optionalStepNames, 'Configure Dynamics 365 apps') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure environment settings'))
