@@ -248,6 +248,58 @@ Describe 'Playwright account manifest and runner' {
     }
 }
 
+Describe 'Playwright report summary' {
+    BeforeEach {
+        $script:savedSummaryEnvironment = @{}
+        foreach ($name in @('GITHUB_STEP_SUMMARY', 'GITHUB_WORKSPACE', 'GITHUB_SERVER_URL', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ID')) {
+            $script:savedSummaryEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        }
+        $script:summaryPath = Join-Path $TestDrive 'step-summary.md'
+        Remove-Item -LiteralPath $script:summaryPath -Force -ErrorAction SilentlyContinue
+        $env:GITHUB_STEP_SUMMARY = $script:summaryPath
+        $env:GITHUB_WORKSPACE = $TestDrive
+        $env:GITHUB_SERVER_URL = 'https://github.com'
+        $env:GITHUB_REPOSITORY = 'owner/repository'
+        $env:GITHUB_RUN_ID = '12345'
+        $script:summaryScript = Join-Path $repoRoot '.github/actions/common/write-playwright-summary.ps1'
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedSummaryEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedSummaryEnvironment[$name])
+        }
+    }
+
+    It 'lists stage folders and links to the run artifacts' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'playwright-report/preExport'), (Join-Path $TestDrive 'playwright-report/preDeploy') -Force | Out-Null
+
+        & $script:summaryScript -ReportDirectory 'playwright-report' -ArtifactName 'playwright-report'
+
+        $content = Get-Content -LiteralPath $script:summaryPath -Raw
+        $content | Should -Match 'Playwright UI tests'
+        $content | Should -Match 'preDeploy'
+        $content | Should -Match 'preExport'
+        $content | Should -Match 'preDeploy/index\.html'
+        $content | Should -Match 'runs/12345#artifacts'
+        $content | Should -Match '`playwright-report` artifact'
+    }
+
+    It 'writes nothing when the report folder is missing' {
+        & $script:summaryScript -ReportDirectory 'missing-report'
+
+        Test-Path -LiteralPath $script:summaryPath | Should -BeFalse
+    }
+
+    It 'writes nothing outside GitHub Actions' {
+        $env:GITHUB_STEP_SUMMARY = ''
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'missing-standalone-report/standalone') -Force | Out-Null
+
+        & $script:summaryScript -ReportDirectory 'missing-standalone-report'
+
+        Test-Path -LiteralPath $script:summaryPath | Should -BeFalse
+    }
+}
+
 Describe 'Playwright setup configuration and scaffold' {
     It 'writes known keys first and preserves unknown keys' {
         $configuration = Get-SetupPlaywrightTestConfiguration -Config @{
