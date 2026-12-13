@@ -68,7 +68,7 @@ Not sure which platform? Read
 ## Features
 
 - Zero, one, or multiple solutions per application, ordered by dependency; managed deployment by default with per-solution unmanaged options.
-- Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, and process ownership/activation.
+- Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, process ownership/activation, and declarative security role, column security profile, and owner-team membership assignments.
 - Configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
 - Optional Bicep or Terraform modules and SharePoint PnP template sets, packaged and deployed with the application.
 - Classic Power Pages sites with per-environment deployment profiles, Power Pages code sites built from source, and configurable self-hosted runners or job containers.

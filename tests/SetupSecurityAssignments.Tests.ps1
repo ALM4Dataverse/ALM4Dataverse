@@ -52,6 +52,32 @@ Describe 'Setup security assignments' {
         $setting.securityAssignments.securityRoles | Should -Be @()
     }
 
+    It 'writes the edited configuration and leaves a repeated write unchanged' {
+        $path = Join-Path $TestDrive 'alm-config.psd1'
+        Set-Content -LiteralPath $path -Value @'
+@{
+    provider = 'GitHub'
+}
+'@ -NoNewline
+        $configuration = Get-SetupSecurityAssignmentConfiguration -Config @{}
+        $configuration['excludeEnvironments'] = @('BUILD-*')
+        $configuration['securityRoles'] = @(
+            [ordered]@{
+                mode             = 'Add'
+                roleBusinessUnit = 'Contoso'
+                roles            = @('Contoso App User')
+                principal        = [ordered]@{ type = 'Team'; name = 'Contoso App Team' }
+            }
+        )
+        $setting = Get-SetupSecurityAssignmentWriteSetting -Configuration $configuration -Changed
+        (Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings $setting) | Should -BeTrue
+        $parsed = Import-PowerShellDataFile -LiteralPath $path
+        $parsed.securityAssignments.securityRoles[0].mode | Should -Be 'Add'
+        $parsed.securityAssignments.securityRoles[0].principal.type | Should -Be 'Team'
+        $parsed.securityAssignments.excludeEnvironments | Should -Be @('BUILD-*')
+        (Set-AlmConfigSetupSettingsInFile -ConfigPath $path -Settings $setting) | Should -BeFalse
+    }
+
     It 'classifies the new root key as managed and preserves unknown nested properties' {
         $ownership = @(Get-SetupConfigurationOwnership -Configuration @{
                 securityAssignments = @{

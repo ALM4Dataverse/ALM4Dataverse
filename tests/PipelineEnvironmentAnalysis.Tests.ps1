@@ -497,6 +497,20 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($TableName -eq 'msdyn_solutioncomponentcountsummary' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_total = [decimal]1
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]29
+                        msdyn_componentlogicalname = 'workflow'
+                        msdyn_primaryentityname = 'workflow'
+                        msdyn_total = [decimal]1
+                    })
+            }
             if ($FetchXml -match "entity name='msdyn_solutioncomponentcountsummary'") {
                 return @([pscustomobject]@{
                         msdyn_componenttype = [decimal]1
@@ -509,6 +523,28 @@ Describe 'Read-only Dataverse environment analysis' {
                         msdyn_componentlogicalname = 'workflow'
                         msdyn_primaryentityname = 'workflow'
                         msdyn_total = [decimal]1
+                    })
+            }
+            if ($TableName -eq 'msdyn_solutioncomponentsummary' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        msdyn_componenttype = [decimal]1
+                        msdyn_componenttypename = 'Entity'
+                        msdyn_componentlogicalname = 'entity'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $entityId
+                        msdyn_displayname = 'Widget'
+                        msdyn_name = 'contoso_widget'
+                    }
+                    [pscustomobject]@{
+                        msdyn_componenttype = [decimal]2
+                        msdyn_componenttypename = 'Attribute'
+                        msdyn_componentlogicalname = 'attribute'
+                        msdyn_primaryentityname = 'contoso_widget'
+                        msdyn_primaryidattribute = 'contoso_widgetid'
+                        msdyn_objectid = $attributeId
+                        msdyn_displayname = 'Name'
+                        msdyn_name = 'contoso_name'
                     })
             }
             if ($FetchXml -match "entity name='msdyn_solutioncomponentsummary'") {
@@ -626,6 +662,15 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($TableName -eq 'solutioncomponentdefinition' -and $null -eq $FetchXml) {
+                return @([pscustomobject]@{
+                        solutioncomponenttype = 10780
+                        objecttypecode = 10780
+                        name = 'Custom Thing'
+                        primaryentityname = 'customthing'
+                        componentxpath = 'customthings/customthing'
+                    })
+            }
             if ($FetchXml -match "entity name='solutioncomponentdefinition'") {
                 return @([pscustomobject]@{
                         solutioncomponenttype = 10780

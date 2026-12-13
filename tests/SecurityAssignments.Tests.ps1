@@ -12,14 +12,12 @@ BeforeAll {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty Pester stub; the mock replaces the body.')]
         [CmdletBinding()]
         param($Connection, $TableName, [Parameter(ValueFromPipeline = $true)]$InputObject, [switch]$CreateOnly)
-        process { }
     }
     function Remove-DataverseRecord {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock signature.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty Pester stub; the mock replaces the body.')]
         [CmdletBinding()]
         param($Connection, $TableName, [Parameter(ValueFromPipeline = $true)]$InputObject, [switch]$IfExists)
-        process { }
     }
     function Invoke-AlmDataJobPhase {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock signature.')]

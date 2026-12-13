@@ -1181,7 +1181,8 @@ function Invoke-AlmSecurityAssignmentGroup {
     )
 
     foreach ($rule in @($Rules | Sort-Object Sequence)) {
-        Write-Host "##[group]Security assignment: $($rule.Type) $($rule.Mode) for $($rule.PrincipalType) '$($rule.PrincipalName)'"
+        $ruleMode = if ($null -ne $rule.PSObject.Properties['Mode']) { [string]$rule.Mode } else { '' }
+        Write-Host "##[group]Security assignment: $($rule.Type) $ruleMode for $($rule.PrincipalType) '$($rule.PrincipalName)'"
         try {
             switch ($rule.Type) {
                 'SecurityRole' {
