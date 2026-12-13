@@ -881,6 +881,7 @@ function Copy-AlmBuildAsset {
     # Pre-deploy UI tests run from the artifact, so the Playwright project and its
     # lock file must match the BUILD being promoted even when the team did not also
     # list the folder in assets.
+    $playwrightSettings = $null
     if ($Config.ContainsKey('playwright')) {
         $playwrightSettings = Get-AlmPlaywrightTestConfiguration -Config $Config
         if ($playwrightSettings.Enabled -and -not ($assetPaths | Where-Object { $_ -ieq $playwrightSettings.Path })) {
