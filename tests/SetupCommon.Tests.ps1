@@ -5746,15 +5746,15 @@ Describe 'Setup configuration and validation helpers' {
         (Get-Content -LiteralPath $configPath -Raw) | Should -BeExactly $originalContent
     }
 
-    It 'serializes non-string dictionary keys without losing their values' {
-        $literal = ConvertTo-SetupPowerShellDataLiteral -Value @{ 1 = 'one'; 2 = 'two' }
+    It 'rejects non-string dictionary keys instead of losing or merging their values' {
+        { ConvertTo-SetupPowerShellDataLiteral -Value @{ 1 = 'one' } } |
+            Should -Throw '*Dictionary keys must be strings*'
 
-        $literal | Should -Match "'1' = 'one'"
-        $literal | Should -Match "'2' = 'two'"
-        $literal | Should -Not -Match '\$null'
-        $parsed = ConvertFrom-AlmSetupPowerShellDataValue -Text $literal
-        $parsed['1'] | Should -Be 'one'
-        $parsed['2'] | Should -Be 'two'
+        $collidingKeys = @{}
+        $collidingKeys[1] = 'one'
+        $collidingKeys['1'] = 'uno'
+        { ConvertTo-SetupPowerShellDataLiteral -Value $collidingKeys } |
+            Should -Throw '*Dictionary keys must be strings*'
     }
 
     It 'rejects unsupported setup setting values and returns empty state for a missing config' {

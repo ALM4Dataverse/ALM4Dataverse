@@ -2229,9 +2229,15 @@ function ConvertTo-SetupPowerShellDataLiteral {
         $lines = @('@{')
         # Imported PSD1 maps are unordered hashtables whose enumeration order can vary
         # between processes. Sort those keys so generated text is stable; ordered maps
-        # already carry an intentional key order and keep it. Keep the original key
-        # objects for lookup, because stringifying a non-string key would miss its value.
+        # already carry an intentional key order and keep it. PSD1 keys are strings, so
+        # reject other key types rather than changing their type or colliding with an
+        # existing string key when the data is imported again.
         [object[]]$keys = @($Value.Keys)
+        foreach ($key in $keys) {
+            if ($key -isnot [string]) {
+                throw "Unsupported ALM configuration data key type '$($key.GetType().FullName)'. Dictionary keys must be strings."
+            }
+        }
         if ($Value -isnot [System.Collections.Specialized.OrderedDictionary]) {
             $sortKeys = [string[]]@($keys | ForEach-Object { [string]$_ })
             [Array]::Sort($sortKeys, $keys, [System.StringComparer]::OrdinalIgnoreCase)
