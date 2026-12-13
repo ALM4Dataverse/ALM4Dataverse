@@ -972,19 +972,10 @@ function Get-AlmSecurityAssignmentPlan {
         if (-not $roleState.ContainsKey($stateKey)) {
             $current = Get-AlmSecurityCurrentRoleIds -PrincipalType $principal.Type -PrincipalId $principalId -Connection $Connection -Cache $currentRoleCache
             $roleState[$stateKey] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-            $crossBusinessUnitRole = $false
-            foreach ($currentRoleId in @($current)) {
+            foreach ($currentRoleId in $current) {
                 if ($roleCatalog.ById.ContainsKey($currentRoleId)) {
                     [void]$roleState[$stateKey].Add($currentRoleId)
                 }
-                elseif ($principal.Type -eq 'Team') {
-                    $crossBusinessUnitRole = $true
-                    break
-                }
-            }
-            if ($crossBusinessUnitRole) {
-                $ruleResults.Add((New-AlmSecurityRuleResult -Sequence $sequence -Collection 'securityRoles' -CollectionIndex $rule.Index -Type 'SecurityRole' -Mode $rule.Mode -PrincipalType $principal.Type -PrincipalName $principal.Name -PrincipalId $principalId -PrincipalUrl $principalUrl -RoleBusinessUnit $roleBusinessUnit -RoleBusinessUnitId $unit.BusinessUnit.Id -Status 'NotAssessed' -Reason "Team '$($principal.Name)' has a direct role from another business unit; inspect it before using role rules."))
-                continue
             }
         }
 
@@ -1007,7 +998,7 @@ function Get-AlmSecurityAssignmentPlan {
             }
         }
         else {
-            foreach ($currentId in @($roleState[$stateKey])) {
+            foreach ($currentId in $roleState[$stateKey]) {
                 if (-not $desiredIds.Contains($currentId)) {
                     $currentRole = $roleCatalog.ById[$currentId]
                     $changes.Add([pscustomobject]@{ Action = 'Remove'; Name = $currentRole.Name; Id = $currentId; CurrentlyAssigned = $true })

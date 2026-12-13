@@ -257,6 +257,34 @@ Describe 'Security assignment planning' {
         }
     }
 
+    It 'ignores a team role from another business unit when planning this unit' {
+        $script:records.teamroles = @([pscustomobject]@{ teamid = 'team-1'; roleid = 'role-other' })
+        $config = Get-PlanConfig @{
+            securityRoles = @(
+                @{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role A'); principal = @{ type = 'Team'; name = 'Team A' } }
+            )
+        }
+        $plan = Get-AlmSecurityAssignmentPlan -Config $config -Connection $null -EnvironmentName 'TEST'
+        $plan.Rules[0].Status | Should -Be 'Assessed'
+        $plan.ChangeCounts.Add | Should -Be 1
+        $plan.ChangeCounts.Remove | Should -Be 0
+    }
+
+    It 'allows role assignments on an Entra group team but not manual membership' {
+        $config = Get-PlanConfig @{
+            securityRoles = @(
+                @{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role A'); principal = @{ type = 'Team'; name = 'Group A' } }
+            )
+            teamMemberships = @(
+                @{ team = 'Group A'; principal = @{ type = 'User'; name = 'maker@example.com' } }
+            )
+        }
+        $plan = Get-AlmSecurityAssignmentPlan -Config $config -Connection $null -EnvironmentName 'TEST'
+        $plan.Rules[0].Status | Should -Be 'Assessed'
+        $plan.Rules[1].Status | Should -Be 'NotAssessed'
+        $plan.Rules[1].Reason | Should -Match 'owner team'
+    }
+
     It 'plans a column security profile add' {
         $config = Get-PlanConfig @{
             columnSecurityProfiles = @(
