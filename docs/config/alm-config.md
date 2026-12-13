@@ -766,7 +766,8 @@ When `targetDisplayName` is omitted, the source app display name plus
 artifact manifest, so target configuration does not need to repeat them.
 
 BUILD stores the resolved `cloud` value in the build manifest and passes it to every
-CMR command.
+CMR command. DEPLOY rejects an artifact whose recorded cloud differs from the current
+`cloud`, so rebuild after changing it.
 
 `deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
 then stages the configured client build output and deployment metadata. DEPLOY creates

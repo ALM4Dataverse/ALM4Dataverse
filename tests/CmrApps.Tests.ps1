@@ -254,7 +254,15 @@ Describe 'CMR app export and deployment' {
         Test-Path (Join-Path $appPath 'source.ts') | Should -BeTrue
         Test-Path (Join-Path $appPath '.git') | Should -BeFalse
         Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter {
-            $Arguments -contains 'clone' -and $GitAuthorizationUrl -eq $expectedCloneUrl
+            $Arguments -contains 'clone' -and
+            $Arguments -contains '--cloud' -and
+            $Arguments -contains 'public' -and
+            $GitAuthorizationUrl -eq $expectedCloneUrl
+        }
+        Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter {
+            $Arguments -contains 'info' -and
+            $Arguments -contains '--cloud' -and
+            $Arguments -contains 'public'
         }
     }
 
@@ -323,6 +331,24 @@ Describe 'CMR app export and deployment' {
         $dataSourceCall.Arguments | Should -Contain '--use-sso'
         $dataSourceCall.Arguments | Should -Contain '--dataverse-environment-id'
         Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'deploy' }
+    }
+
+    It 'rejects an artifact built for a different cloud than the configuration' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-cloud-mismatch'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -Cloud 'test'
+        Mock Invoke-CmrCli { throw 'The CMR CLI must not run for a mismatched artifact cloud.' }
+
+        {
+            Deploy-CmrApp -Config @{
+                cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
+                cmrCliVersion = '1.0.1'
+                cmrNodeVersion = '24.11.1'
+                cloud = 'public'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() }
+        } | Should -Throw '*was built for cloud ''test'' but the configuration selects ''public''*'
+
+        Should -Invoke Invoke-CmrCli -Times 0 -Exactly
     }
 
     It 'deploys source through the target managed Git repository without an artifact' {

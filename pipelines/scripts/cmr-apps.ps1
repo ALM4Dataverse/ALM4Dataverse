@@ -761,11 +761,13 @@ function Export-CmrApp {
         $localConfigPath = Join-Path $entry.AppPath 'ms.config.json'
         $sourceAppId = $entry.ConfiguredAppId
         $sourceEnvironmentId = ''
+        $sourceCloud = Resolve-CmrCloud -ConfiguredCloud ([string]$Config['cloud'])
         if (Test-Path -LiteralPath $entry.AppPath -PathType Container) {
             if (Test-Path -LiteralPath $localConfigPath -PathType Leaf) {
                 $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cloud'])
                 $sourceAppId = $localDefinition.AppId
                 $sourceEnvironmentId = $localDefinition.EnvironmentId
+                $sourceCloud = [string]$localDefinition.Cloud
             }
             elseif (@(Get-ChildItem -LiteralPath $entry.AppPath -Force).Count -gt 0) {
                 throw "CMR app path '$($entry.RelativePath)' contains files but no ms.config.json."
@@ -779,7 +781,7 @@ function Export-CmrApp {
         }
 
         $infoOutput = Invoke-CmrCli `
-            -Arguments @('app', 'info', '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--non-interactive', '--json') `
+            -Arguments @('app', 'info', '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--cloud', $sourceCloud, '--non-interactive', '--json') `
             -WorkingDirectory $SourceDirectory `
             -CliVersion ([string]$Config.cmrCliVersion) `
             -NodeVersion ([string]$Config.cmrNodeVersion)
@@ -807,7 +809,7 @@ function Export-CmrApp {
         $backupPath = $null
         try {
             $null = Invoke-CmrCli `
-                -Arguments @('app', 'clone', $stagingPath, '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--non-interactive', '--json') `
+                -Arguments @('app', 'clone', $stagingPath, '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--cloud', $sourceCloud, '--non-interactive', '--json') `
                 -WorkingDirectory $SourceDirectory `
                 -CliVersion ([string]$Config.cmrCliVersion) `
                 -NodeVersion ([string]$Config.cmrNodeVersion) `
@@ -1343,6 +1345,14 @@ function Deploy-CmrApp {
     foreach ($entry in $entries) {
         $appArtifactPath = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $ArtifactsPath -Path $entry.AppPath
         $manifest = Read-CmrArtifactManifest -AppArtifactPath $appArtifactPath
+        # The artifact travels between jobs and can be edited or stale. Never let its
+        # cloud override the pipeline configuration, which validated the target
+        # environment and identity.
+        $artifactCloud = Assert-CmrCloud -Cloud ([string]$manifest['cloud']) -SettingName 'cmr-app.json cloud'
+        $configuredCloud = Resolve-CmrCloud -ConfiguredCloud ([string]$Config['cloud'])
+        if ($artifactCloud -cne $configuredCloud) {
+            throw "CMR artifact for '$($entry.RelativePath)' was built for cloud '$artifactCloud' but the configuration selects '$configuredCloud'. Rebuild the artifact after changing cloud."
+        }
         $targetDisplayName = if ([string]::IsNullOrWhiteSpace($entry.TargetDisplayName)) {
             [string]$manifest['targetDisplayName']
         }
@@ -1434,7 +1444,7 @@ function Deploy-CmrApp {
                 }
                 else {
                     $null = Invoke-CmrCli `
-                        -Arguments @('app', 'clone', $workspace, '--app', $targetApp.AppId, '--environment-id', $environmentId, '--non-interactive', '--json') `
+                        -Arguments @('app', 'clone', $workspace, '--app', $targetApp.AppId, '--environment-id', $environmentId, '--cloud', [string]$manifest['cloud'], '--non-interactive', '--json') `
                         -WorkingDirectory $workspace `
                         -CliVersion ([string]$Config.cmrCliVersion) `
                         -NodeVersion ([string]$Config.cmrNodeVersion)
