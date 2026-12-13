@@ -2,6 +2,16 @@
 
 The `alm-config.psd1` file in your application repository configures both Azure DevOps and GitHub Actions. It defines solutions, configuration data, deployment assets, hooks, dependencies, import timeouts, build validation, and Solution Checker settings. Credentials and target-specific values belong in your CI platform's environment configuration, not in this file.
 
+> [!TIP]
+> **Edit with setup, not by hand.** The easiest way to change this file is to run
+> `./edit-alm-config.ps1` in a clone of your application repository. The launcher opens
+> guided setup from the shared ALM4Dataverse version the file already uses, writes
+> supported settings with validation, reports which keys setup preserves, and
+> regenerates the caller workflows or pipelines.
+> See [Re-Running Setup](../setup/automated-setup.md#re-running-setup) for prerequisites
+> and cautions, and [Apply a Committed Configuration](../setup/apply-committed-config.md)
+> when you only need to regenerate files from changes you committed yourself.
+
 ## Location
 
 Place the file at the application repository root; unpacked solutions live in `solutions/<unique-name>/`. Start with the [supplied configuration](../../copy-to-your-repo/alm-config.psd1).
