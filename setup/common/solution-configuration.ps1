@@ -1232,28 +1232,52 @@ function Read-SetupManagedIdentityEntry {
         if ($warningCount -gt 0) {
             $menuTitle += " ($warningCount warning(s))"
         }
-        $menuItems = @(
-            "Name: $(if ([string]::IsNullOrWhiteSpace($name)) { 'not set' } else { $name })"
-            "Application ID: $(if ([string]::IsNullOrWhiteSpace($applicationId)) { 'not set' } else { $applicationId })"
-            "Tenant ID: $tenantId"
-            "Signing certificate: $(if ([string]::IsNullOrWhiteSpace($certificatePath)) { 'none' } else { $certificatePath })"
-            "Certificate type: $certificateType"
-            "Version: $(if ($null -eq $version) { 'keep solution value' } else { [string]$version })"
-            "Component: $(if ([string]::IsNullOrWhiteSpace($componentType)) { 'discover bound component' } else { "$componentType '$componentName'" })"
-            "FIC check: $checkMode"
-            'Review required environment values and warnings'
-            'Save and return'
-            'Remove this managed identity entry'
+        $settingPairs = @(
+            @{ Action = 'Name'; Label = 'Name'; Value = $(if ([string]::IsNullOrWhiteSpace($name)) { 'not set' } else { $name }) }
+            @{ Action = 'ApplicationId'; Label = 'Application ID'; Value = $(if ([string]::IsNullOrWhiteSpace($applicationId)) { 'not set' } else { $applicationId }) }
+            @{ Action = 'TenantId'; Label = 'Tenant ID'; Value = $tenantId }
+            @{ Action = 'CertificatePath'; Label = 'Signing certificate'; Value = $(if ([string]::IsNullOrWhiteSpace($certificatePath)) { 'none' } else { $certificatePath }) }
+            @{ Action = 'CertificateType'; Label = 'Certificate type'; Value = $certificateType }
+            @{ Action = 'Version'; Label = 'Version'; Value = $(if ($null -eq $version) { 'keep solution value' } else { [string]$version }) }
+            @{ Action = 'Component'; Label = 'Component'; Value = $(if ([string]::IsNullOrWhiteSpace($componentType)) { 'discover bound component' } else { "$componentType '$componentName'" }) }
+            @{ Action = 'CheckMode'; Label = 'FIC check'; Value = $checkMode }
         )
-        $menuActions = @(
-            'Name', 'ApplicationId', 'TenantId', 'CertificatePath', 'CertificateType',
-            'Version', 'Component', 'CheckMode', 'Review', 'Save', 'Remove'
-        )
+        $menuItems = [System.Collections.Generic.List[string]]::new()
+        $menuActions = [System.Collections.Generic.List[string]]::new()
+        $formRows = [System.Collections.Generic.List[object]]::new()
+        foreach ($setting in $settingPairs) {
+            $menuItems.Add("$($setting.Label): $($setting.Value)")
+            $menuActions.Add($setting.Action)
+            $formRows.Add([pscustomobject]@{ Cells = @($setting.Label, $setting.Value) })
+        }
+        $actionStartIndex = $menuItems.Count
+        foreach ($action in @(
+                @{ Action = 'Review'; Label = 'Review required environment values and warnings' }
+                @{ Action = 'Save'; Label = 'Save and return' }
+                @{ Action = 'Remove'; Label = 'Remove this managed identity entry' }
+            )) {
+            $menuItems.Add($action.Label)
+            $menuActions.Add($action.Action)
+        }
         $selection = Select-FromMenu `
             -Title $menuTitle `
-            -Items $menuItems `
-            -ActionItems @('Save and return', 'Remove this managed identity entry') `
-            -ActionSectionTitle '---' `
+            -Items $menuItems.ToArray() `
+            -MenuSections @(
+                [pscustomobject]@{
+                    Title      = 'Identity settings'
+                    StartIndex = 0
+                    ItemCount  = $formRows.Count
+                    Layout     = 'Form'
+                    Columns    = @('Setting', 'Value')
+                    Rows       = $formRows.ToArray()
+                }
+                [pscustomobject]@{
+                    Title      = 'Actions'
+                    StartIndex = $actionStartIndex
+                    ItemCount  = $menuActions.Count - $actionStartIndex
+                    IsAction   = $true
+                }
+            ) `
             -PromptGuidanceLines @(
                 'The managed identity record must already be a component of this solution in DEV.'
                 'Use $(VARIABLE_NAME) for application and tenant IDs so each target environment supplies its own identity.'

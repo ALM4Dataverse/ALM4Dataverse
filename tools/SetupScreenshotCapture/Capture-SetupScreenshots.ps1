@@ -921,7 +921,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Name:' }
+                [ordered]@{ clickText = 'Name' }
             )
             WebWaitText = "Managed identity record name for 'contoso_sales'"
         },
@@ -936,7 +936,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Application ID:' }
+                [ordered]@{ clickText = 'Application ID' }
             )
             WebWaitText = "Application (client) ID for 'contoso_sales'"
         },
@@ -951,7 +951,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Tenant ID:' }
+                [ordered]@{ clickText = 'Tenant ID' }
             )
             WebWaitText = "Tenant ID for 'contoso_sales'"
         },
@@ -966,7 +966,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Signing certificate:' }
+                [ordered]@{ clickText = 'Signing certificate' }
             )
             WebWaitText = "Public signing certificate path for 'contoso_sales'"
         },
@@ -981,7 +981,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Certificate type:' }
+                [ordered]@{ clickText = 'Certificate type' }
             )
             WebWaitText = "Certificate type for 'contoso_sales'"
         },
@@ -996,7 +996,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Version:' }
+                [ordered]@{ clickText = 'Version' }
             )
             WebWaitText = "Managed identity version for 'contoso_sales'"
         },
@@ -1011,7 +1011,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Component:' }
+                [ordered]@{ clickText = 'Component' }
             )
             WebWaitText = "Bound component for 'contoso_sales'"
         },
@@ -1026,7 +1026,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'Component:' }
+                [ordered]@{ clickText = 'Component' }
                 [ordered]@{ clickText = 'Plug-in package' }
             )
             WebWaitText = "Component name for 'contoso_sales'"
@@ -1042,7 +1042,7 @@ function Get-CaptureScene {
                 [ordered]@{ clickText = 'Advanced settings' }
                 [ordered]@{ clickText = 'Managed identities' }
                 [ordered]@{ clickText = 'contoso-keyvault' }
-                [ordered]@{ clickText = 'FIC check:' }
+                [ordered]@{ clickText = 'FIC check' }
             )
             WebWaitText = "Federated credential check for 'contoso_sales'"
         },
