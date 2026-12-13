@@ -954,9 +954,10 @@ function Set-AlmConfigSolutionsInFile {
         file requires CreateIfMissing and uses an existing TemplatePath or a minimal
         root hashtable. Parses source and, when solutions already exists, imports
         restricted PowerShell data to match names to source entries. Replaces only
-        the solutions value, preserving unrelated source. Parse/root/import errors throw.
-        Returns whether the resulting text differs from the text read after creation,
-        not whether a file was created. Writes are not transactional.
+        the solutions value, preserving unrelated source. A selected list that already
+        matches the committed data leaves the value text untouched. Parse/root/import
+        errors throw. Returns whether the resulting text differs from the text read
+        after creation, not whether a file was created. Writes are not transactional.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -1111,6 +1112,18 @@ function Set-AlmConfigSolutionsInFile {
     }
 
     if ($solutionsEntry) {
+        # A selected list that matches the committed data must not rewrite the value:
+        # reserialization can reorder properties even though nothing changed.
+        try {
+            $generatedSolutions = ConvertFrom-AlmSetupPowerShellDataValue -Text $solutionsArray
+            if (Test-SetupConfigurationDataEqual -Left @($existingSolutions) -Right @($generatedSolutions)) {
+                return $false
+            }
+        }
+        catch {
+            Write-Verbose "Comparing generated solutions as text because they could not be imported: $($_.Exception.Message)"
+        }
+
         $valueExtent = $solutionsEntry.Item2.Extent
         $updatedContent = $configContent.Substring(0, $valueExtent.StartOffset) + $solutionsArray + $configContent.Substring($valueExtent.EndOffset)
     }
@@ -2214,9 +2227,24 @@ function ConvertTo-SetupPowerShellDataLiteral {
         $childIndent = $Indent + 4
         $childPrefix = ' ' * $childIndent
         $lines = @('@{')
-        foreach ($entry in $Value.GetEnumerator()) {
-            $escapedKey = ([string]$entry.Key).Replace("'", "''")
-            $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $entry.Value -Indent $childIndent
+        # Imported PSD1 maps are unordered hashtables whose enumeration order can vary
+        # between processes. Sort those keys so generated text is stable; ordered maps
+        # already carry an intentional key order and keep it. PSD1 keys are strings, so
+        # reject other key types rather than changing their type or colliding with an
+        # existing string key when the data is imported again.
+        [object[]]$keys = @($Value.Keys)
+        foreach ($key in $keys) {
+            if ($key -isnot [string]) {
+                throw "Unsupported ALM configuration data key type '$($key.GetType().FullName)'. Dictionary keys must be strings."
+            }
+        }
+        if ($Value -isnot [System.Collections.Specialized.OrderedDictionary]) {
+            $sortKeys = [string[]]@($keys | ForEach-Object { [string]$_ })
+            [Array]::Sort($sortKeys, $keys, [System.StringComparer]::OrdinalIgnoreCase)
+        }
+        foreach ($key in $keys) {
+            $escapedKey = ([string]$key).Replace("'", "''")
+            $serializedValue = ConvertTo-SetupPowerShellDataLiteral -Value $Value[$key] -Indent $childIndent
             $lines += "$childPrefix'$escapedKey' = $serializedValue"
         }
         $lines += (' ' * $Indent) + '}'

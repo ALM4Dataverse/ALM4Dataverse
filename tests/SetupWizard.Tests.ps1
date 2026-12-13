@@ -1970,6 +1970,31 @@ Describe 'Provider setup artifact preview scopes' {
         [System.IO.File]::ReadAllText((Join-Path $fixture.RepositoryRoot 'README.md')) | Should -Be 'outside comparison scope'
     }
 
+    It 'keeps existing scaffold bytes when content only differs by line endings' {
+        $sourceRoot = Join-Path $TestDrive 'scaffold-line-ending/source'
+        $targetRoot = Join-Path $TestDrive 'scaffold-line-ending/target'
+        foreach ($root in @($sourceRoot, $targetRoot, (Join-Path $sourceRoot '.github/workflows'), (Join-Path $targetRoot '.github/workflows'))) {
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText((Join-Path $sourceRoot '.github/workflows/SCAFFOLD.yml'), "name: SCAFFOLD`non: push`n")
+        $workflowPath = Join-Path $targetRoot '.github/workflows/SCAFFOLD.yml'
+        [System.IO.File]::WriteAllText($workflowPath, "name: SCAFFOLD`r`non: push`r`n")
+        $originalWorkflowContent = [System.IO.File]::ReadAllText($workflowPath)
+        [System.IO.File]::WriteAllText((Join-Path $sourceRoot 'edit-alm-config.ps1'), "param()`nWrite-Host 'setup'`n")
+        $scriptPath = Join-Path $targetRoot 'edit-alm-config.ps1'
+        [System.IO.File]::WriteAllText($scriptPath, "param()`r`nWrite-Host 'setup'`r`n")
+        $originalScriptContent = [System.IO.File]::ReadAllText($scriptPath)
+
+        Copy-WorkflowTemplatesToRepo `
+            -SourceRoot $sourceRoot `
+            -TargetRoot $targetRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable'
+
+        [System.IO.File]::ReadAllText($workflowPath) | Should -BeExactly $originalWorkflowContent
+        [System.IO.File]::ReadAllText($scriptPath) | Should -BeExactly $originalScriptContent
+    }
+
     It 'compares the complete Azure DevOps scaffold scope without changing the source repository' {
         $repositoryRoot = Join-Path $TestDrive 'azdo-preview/repository'
         $copyRoot = Join-Path $TestDrive 'azdo-preview/scaffold'

@@ -686,15 +686,19 @@ function Sync-CopyToYourRepoIntoGitRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
+                    # Preview ignores line-ending-only differences for every copied
+                    # file. Keep the checked-out bytes so Apply does not commit an
+                    # unreported change.
+                    $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                        -RelativePath $normalizedRelativePath `
+                        -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                        -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
+                    if (-not $equivalentLineEndings) {
+                        Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }
                 }
-                else {
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
-                    }
+                if (Test-Path -LiteralPath "$destPath.template") {
+                    Remove-Item -LiteralPath "$destPath.template" -Force
                 }
             }
             else {

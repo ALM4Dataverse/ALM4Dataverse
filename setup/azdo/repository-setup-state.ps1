@@ -261,9 +261,10 @@ function Update-AlmConfigInWorkingTree {
     # unless SolutionCheckerSettings is supplied, in which case the reviewed global
     # checker settings, including enabled, win. A non-null RuntimeDependencies writes
     # explicit versions and removes reset keys. BuildExportTuning writes changed build,
-    # export and deployment overrides and removes reset keys. Returns whether any helper
-    # changed the file, or false under WhatIf; shared helpers preserve unrelated
-    # configuration.
+    # export and deployment overrides and removes reset keys. When the generated data is
+    # equivalent, the original text is restored so a no-op run stays byte-identical.
+    # Returns whether any helper changed the file, or false under WhatIf; shared helpers
+    # preserve unrelated configuration.
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
     param(
@@ -286,6 +287,18 @@ function Update-AlmConfigInWorkingTree {
 
     $configPath = Join-Path $RepoRoot 'alm-config.psd1'
     $templatePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'copy-to-your-repo\alm-config.psd1' } else { $null }
+    $originalConfigContent = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllText($configPath)
+    }
+    else {
+        $null
+    }
+    $originalConfigBytes = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllBytes($configPath)
+    }
+    else {
+        $null
+    }
     $solutionsChanged = $false
     $dataJobsChanged = $false
     if ($null -ne $Solutions) {
@@ -331,8 +344,11 @@ function Update-AlmConfigInWorkingTree {
         $solutionCheckChanged = (Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath) -or $solutionCheckChanged
     }
     $changed = ($solutionsChanged -or $solutionCheckChanged -or $dataJobsChanged -or $tuningChanged)
-
-    if ($changed) {
+    if (Restore-SetupAlmConfigIfUnchanged -ConfigPath $configPath -OriginalContent $originalConfigContent -OriginalBytes $originalConfigBytes) {
+        $changed = $false
+        Write-Host 'alm-config.psd1 already describes the selected settings; its existing text was retained.' -ForegroundColor Green
+    }
+    elseif ($changed) {
         Write-Host 'Updated alm-config.psd1 in the working tree.' -ForegroundColor Green
     }
     else {
@@ -416,7 +432,7 @@ stages:
         if (-not (Test-Path -LiteralPath $buildPipelineDirectory)) {
             New-Item -ItemType Directory -Path $buildPipelineDirectory -Force | Out-Null
         }
-        Set-Content -LiteralPath $buildPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+        return Set-SetupGeneratedTextFile -Path $buildPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Update-AzDoExportPipelineInWorkingTree {
@@ -495,7 +511,7 @@ stages:
     if (-not (Test-Path -LiteralPath $exportPipelineDirectory)) {
         New-Item -ItemType Directory -Path $exportPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $exportPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    return Set-SetupGeneratedTextFile -Path $exportPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Update-AzDoImportPipelineInWorkingTree {
@@ -568,7 +584,7 @@ stages:
     if (-not (Test-Path -LiteralPath $importPipelineDirectory)) {
         New-Item -ItemType Directory -Path $importPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $importPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    return Set-SetupGeneratedTextFile -Path $importPipelinePath -Content $newContent.TrimStart("`r", "`n")
 }
 
 function Initialize-DataverseApplicationUser {
