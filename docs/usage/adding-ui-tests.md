@@ -86,6 +86,12 @@ Both methods need a dedicated test account. Follow
 Entra ID configuration, including enabling MFA or certificate-based authentication and
 mapping the certificate to the account.
 
+> [!IMPORTANT]
+> The scaffold never overwrites existing files. A project created before certificate
+> support needs the current `alm/auth.setup.ts` and `alm/accounts.ts`, or the
+> certificate handling merged into its own helper, before `accountAuthentication` is
+> set to `Certificate`.
+
 The scaffolded sign-in helper handles the standard Entra ID username, password, TOTP,
 certificate and "Stay signed in?" prompts. It also reports the Entra ID error text when
 an account or credential is rejected. Tenant branding or a custom sign-in policy can

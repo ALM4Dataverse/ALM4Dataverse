@@ -98,6 +98,13 @@ The generated test caller is owned by setup. Apply again after changing account 
 or environments. Removing the feature removes only a generated `TEST.yml` that carries
 the setup notice.
 
+> [!IMPORTANT]
+> Scaffolding never overwrites an existing project. If you scaffolded before
+> certificate sign-in was available, update `alm/auth.setup.ts` and `alm/accounts.ts`
+> from the current starter before choosing **Certificate**. Scaffold into a temporary
+> folder to copy the current files, or merge the certificate handling into your
+> existing helper.
+
 ## Run locally
 
 From the test folder:
