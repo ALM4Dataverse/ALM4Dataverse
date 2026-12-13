@@ -435,6 +435,17 @@ function Get-AlmPlaywrightTestConfiguration {
         $accounts.Add($account)
     }
 
+    $accountAuthentication = if ($raw.Contains('accountAuthentication') -and -not [string]::IsNullOrWhiteSpace([string]$raw['accountAuthentication'])) {
+        [string]$raw['accountAuthentication']
+    }
+    else {
+        'Password'
+    }
+    $accountAuthentication = @('Password', 'Certificate') | Where-Object { $_ -eq $accountAuthentication } | Select-Object -First 1
+    if ([string]::IsNullOrWhiteSpace($accountAuthentication)) {
+        throw "playwright.accountAuthentication must be 'Password' or 'Certificate'."
+    }
+
     $environmentMode = if ($raw.Contains('environmentMode') -and -not [string]::IsNullOrWhiteSpace([string]$raw['environmentMode'])) {
         [string]$raw['environmentMode']
     }
@@ -478,6 +489,7 @@ function Get-AlmPlaywrightTestConfiguration {
         FailOperation        = [bool]$failOperation
         TimeoutMinutes       = [int]$timeoutMinutes
         Accounts             = [string[]]$accounts.ToArray()
+        AccountAuthentication = [string]$accountAuthentication
         EnvironmentMode      = [string]$environmentMode
         Environments         = [string[]]$environments.ToArray()
         ExcludedEnvironments = [string[]]$excludedEnvironments.ToArray()
@@ -517,20 +529,22 @@ function Get-AlmPlaywrightAccountVariableName {
         Returns the provider variable or secret name for one account slot field.
     .DESCRIPTION
         Slot names are already validated and lower-case. Kind is username,
-        password or totpSecret. The ALM_TEST_ prefix separates UI test accounts
-        from target configuration values.
+        password, totpSecret, certificate or certificatePassword. The ALM_TEST_
+        prefix separates UI test accounts from target configuration values.
     #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$Account,
-        [Parameter(Mandatory)][ValidateSet('username', 'password', 'totpSecret')][string]$Kind
+        [Parameter(Mandatory)][ValidateSet('username', 'password', 'totpSecret', 'certificate', 'certificatePassword')][string]$Kind
     )
 
     $suffix = switch ($Kind) {
         'username' { 'USERNAME' }
         'password' { 'PASSWORD' }
         'totpSecret' { 'TOTP_SECRET' }
+        'certificate' { 'CERTIFICATE' }
+        'certificatePassword' { 'CERTIFICATE_PASSWORD' }
     }
     return "ALM_TEST_$($Account.ToUpperInvariant())_$suffix"
 }
@@ -540,11 +554,13 @@ function Get-AlmPlaywrightAccountManifest {
     .SYNOPSIS
         Resolves account slots from process variables and returns a secret-free manifest.
     .DESCRIPTION
-        Requires a username and password for every configured slot. A TOTP seed is
-        optional so accounts without MFA remain usable. Missing values produce one
-        error naming the environment and every provider setting required, without
-        reading or printing any secret value. Storage states are relative to the
-        test project and must not be committed.
+        Every slot requires a username. Password authentication additionally requires
+        a password; a TOTP seed is optional so accounts without MFA remain usable.
+        Certificate authentication requires a Base64 PFX certificate; the PFX
+        password is optional. Missing values produce one error naming the environment
+        and every provider setting required, without reading or printing any secret
+        value. Storage states are relative to the test project and must not be
+        committed.
     .PARAMETER Settings
         Normalized playwright settings.
     .PARAMETER EnvironmentName
@@ -552,8 +568,8 @@ function Get-AlmPlaywrightAccountManifest {
     .PARAMETER Stage
         Stage name used only in diagnostics.
     .OUTPUTS
-        PSCustomObject with Id, Username, PasswordEnvironmentVariable,
-        TotpEnvironmentVariable and StorageState.
+        PSCustomObject with Id, Username, Authentication, credential environment
+        variable names and StorageState.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -563,21 +579,42 @@ function Get-AlmPlaywrightAccountManifest {
         [Parameter(Mandatory)][string]$Stage
     )
 
+    $authentication = if ([string]$Settings.AccountAuthentication -eq 'Certificate') { 'Certificate' } else { 'Password' }
     $manifest = [System.Collections.Generic.List[object]]::new()
     $missing = [System.Collections.Generic.List[string]]::new()
     foreach ($account in @($Settings.Accounts)) {
         $usernameVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind username
+        $username = [Environment]::GetEnvironmentVariable($usernameVariable)
+        if ([string]::IsNullOrWhiteSpace($username)) { $missing.Add($usernameVariable) }
+
+        if ($authentication -eq 'Certificate') {
+            $certificateVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind certificate
+            $certificatePasswordVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind certificatePassword
+            $certificate = [Environment]::GetEnvironmentVariable($certificateVariable)
+            $certificatePassword = [Environment]::GetEnvironmentVariable($certificatePasswordVariable)
+            if ([string]::IsNullOrWhiteSpace($certificate)) { $missing.Add($certificateVariable) }
+
+            $manifest.Add([pscustomobject]@{
+                    Id                                  = [string]$account
+                    Username                            = [string]$username
+                    Authentication                     = 'Certificate'
+                    CertificateEnvironmentVariable     = $certificateVariable
+                    CertificatePasswordEnvironmentVariable = if ([string]::IsNullOrWhiteSpace($certificatePassword)) { '' } else { $certificatePasswordVariable }
+                    StorageState                       = ".auth/$account.json"
+                })
+            continue
+        }
+
         $passwordVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind password
         $totpVariable = Get-AlmPlaywrightAccountVariableName -Account $account -Kind totpSecret
-        $username = [Environment]::GetEnvironmentVariable($usernameVariable)
         $password = [Environment]::GetEnvironmentVariable($passwordVariable)
         $totp = [Environment]::GetEnvironmentVariable($totpVariable)
-        if ([string]::IsNullOrWhiteSpace($username)) { $missing.Add($usernameVariable) }
         if ([string]::IsNullOrWhiteSpace($password)) { $missing.Add($passwordVariable) }
 
         $manifest.Add([pscustomobject]@{
                 Id                          = [string]$account
                 Username                    = [string]$username
+                Authentication              = 'Password'
                 PasswordEnvironmentVariable = $passwordVariable
                 TotpEnvironmentVariable     = if ([string]::IsNullOrWhiteSpace($totp)) { '' } else { $totpVariable }
                 StorageState                = ".auth/$account.json"
@@ -594,22 +631,36 @@ function Get-AlmPlaywrightAccountManifest {
 function Get-AlmPlaywrightSecretVariableNames {
     <#
     .SYNOPSIS
-        Returns the password and TOTP secret names for configured account slots.
+        Returns the provider secret names for configured account slots.
     .DESCRIPTION
         Used by setup and pipeline generators to map only the secrets that the
-        configured slots need. Names are deterministic and contain no values.
+        configured authentication method needs. Password authentication uses the
+        password and optional TOTP seed; certificate authentication uses the Base64
+        PFX certificate and optional PFX password. Names are deterministic and
+        contain no values.
+    .PARAMETER Accounts
+        Configured account slot names.
+    .PARAMETER Authentication
+        Password or Certificate.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the collection of secret names consumed by provider generators.')]
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
-        [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @()
+        [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password'
     )
 
     return [string[]]@(
         foreach ($account in @($Accounts)) {
-            Get-AlmPlaywrightAccountVariableName -Account $account -Kind password
-            Get-AlmPlaywrightAccountVariableName -Account $account -Kind totpSecret
+            if ($Authentication -eq 'Certificate') {
+                Get-AlmPlaywrightAccountVariableName -Account $account -Kind certificate
+                Get-AlmPlaywrightAccountVariableName -Account $account -Kind certificatePassword
+            }
+            else {
+                Get-AlmPlaywrightAccountVariableName -Account $account -Kind password
+                Get-AlmPlaywrightAccountVariableName -Account $account -Kind totpSecret
+            }
         }
     )
 }

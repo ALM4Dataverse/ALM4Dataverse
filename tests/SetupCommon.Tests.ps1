@@ -9959,4 +9959,44 @@ Describe 'Playwright UI test setup values' {
         $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_PASSWORD'
         $writeSet.VariablesToDelete | Should -Not -Contain 'ALM_TEST_MAKER_USERNAME'
     }
+
+    It 'writes certificate values and removes password credentials when certificate authentication is selected' {
+        $environment = [pscustomobject]@{
+            ShortName              = 'TEST'
+            Url                    = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{
+                ALM_TEST_MAKER_USERNAME              = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
+                ALM_TEST_MAKER_PASSWORD              = [pscustomobject]@{ Value = 'password-value'; IsConfigured = $true; IsSensitive = $true }
+                ALM_TEST_MAKER_TOTP_SECRET           = [pscustomobject]@{ Value = 'JBSWY3DPEHPK3PXP'; IsConfigured = $true; IsSensitive = $true }
+                ALM_TEST_MAKER_CERTIFICATE           = [pscustomobject]@{ Value = 'YmFzZTY0LXBmeA=='; IsConfigured = $true; IsSensitive = $true }
+                ALM_TEST_MAKER_CERTIFICATE_PASSWORD  = [pscustomobject]@{ Value = 'pfx-password-value'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker') -PlaywrightAuthentication Certificate
+
+        $writeSet.SecretVariables['ALM_TEST_MAKER_CERTIFICATE'] | Should -Be 'YmFzZTY0LXBmeA=='
+        $writeSet.SecretVariables['ALM_TEST_MAKER_CERTIFICATE_PASSWORD'] | Should -Be 'pfx-password-value'
+        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_PASSWORD'
+        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_TOTP_SECRET'
+        $writeSet.SecretsToDelete | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+    }
+
+    It 'removes certificate credentials when password authentication is selected' {
+        $environment = [pscustomobject]@{
+            ShortName              = 'TEST'
+            Url                    = 'https://contoso-test.crm.dynamics.com'
+            DataverseRuntimeValues = @{
+                ALM_TEST_MAKER_USERNAME             = [pscustomobject]@{ Value = 'maker@contoso.com'; IsConfigured = $true; IsSensitive = $false }
+                ALM_TEST_MAKER_CERTIFICATE          = [pscustomobject]@{ Value = 'YmFzZTY0LXBmeA=='; IsConfigured = $true; IsSensitive = $true }
+                ALM_TEST_MAKER_CERTIFICATE_PASSWORD = [pscustomobject]@{ Value = 'pfx-password-value'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -PlaywrightAccounts @('maker') -PlaywrightAuthentication Password
+
+        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+        $writeSet.SecretsToDelete | Should -Contain 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $writeSet.SecretVariables.Keys | Should -Not -Contain 'ALM_TEST_MAKER_CERTIFICATE'
+    }
 }

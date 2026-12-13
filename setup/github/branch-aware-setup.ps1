@@ -1641,7 +1641,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 Get-OptionalObjectPropertyValue `
                                     -InputObject $wizardState.SolutionResult `
                                     -PropertyName 'RuntimeValueRequirements'
-                            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($wizardState.Playwright.accounts)) | Select-Object -Unique) `
+                            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($wizardState.Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $wizardState.Playwright)) | Select-Object -Unique) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `

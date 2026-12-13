@@ -2167,6 +2167,24 @@ Describe 'Generated GitHub workflow files' {
         Get-Content (Join-Path $workingRoot '.github/workflows/EXPORT.yml') -Raw | Should -Be $exportContent
     }
 
+    It 'maps certificate secrets when certificate authentication is selected' {
+        $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $workingRoot -Force | Out-Null
+
+        Update-TestWorkflowInRepoClone `
+            -RepoRoot $workingRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable' `
+            -Playwright ([ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }) `
+            -DefaultBranch 'main'
+
+        $content = Get-Content (Join-Path $workingRoot '.github/workflows/TEST.yml') -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE'
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $content | Should -Not -Match 'ALM_TEST_MAKER_PASSWORD'
+    }
+
     It 'generates a manual TEST workflow with only configured account secrets' {
         $workingRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $workingRoot -Force | Out-Null
@@ -2995,6 +3013,22 @@ Describe 'Generated Azure DevOps pipeline files' {
             $content | Should -Match 'group: Environment-Dev-\$\{\{ variables\[''Build.SourceBranchName''\] \}\}'
             @([regex]::Matches($content, '(?m)^\s*-\s*''DataverseEnvVar_contoso_APIKey''\s*$')).Count | Should -Be 1
         }
+    }
+
+    It 'generates a manual Azure DevOps TEST pipeline with certificate secrets' {
+        Update-AzDoTestPipelineInWorkingTree `
+            -RepoRoot $workingRoot `
+            -SharedRepositoryName shared `
+            -SharedRepositoryRef main `
+            -Playwright ([ordered]@{ enabled = $true; devWorkflow = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }) `
+            -DefaultBranch main
+        $path = Join-Path $workingRoot 'pipelines/TEST.yml'
+        $content = Get-Content -LiteralPath $path -Raw
+        $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
+        Assert-GeneratedAzurePipelineSchema -Path $path
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE'
+        $content | Should -Match 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $content | Should -Not -Match 'ALM_TEST_MAKER_PASSWORD'
     }
 
     It 'generates a manual Azure DevOps TEST pipeline with only configured account secrets' {

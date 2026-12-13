@@ -76,16 +76,24 @@ Describe 'Playwright setup editor' {
 
     It 'enables tests and selects default stages' {
         $script:menuAnswers.Enqueue(0)
-        $script:menuAnswers.Enqueue(12)
+        $script:menuAnswers.Enqueue(13)
         $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         $result.Changed | Should -BeTrue
         $result.Configuration.enabled | Should -BeTrue
         $result.Configuration.runOn | Should -Be @('preExport', 'preDeploy')
     }
 
+    It 'switches account authentication to certificate' {
+        $script:menuAnswers.Enqueue(1)
+        $script:menuAnswers.Enqueue(13)
+        $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
+        $result.Changed | Should -BeTrue
+        $result.Configuration.accountAuthentication | Should -Be 'Certificate'
+    }
+
     It 'edits the test path, stages, failure policy and DEV workflow' {
         $script:textAnswers.Enqueue('tests/ui')
-        foreach ($answer in @(1, 2, 3, 4, 5, 6, 12)) { $script:menuAnswers.Enqueue($answer) }
+        foreach ($answer in @(2, 3, 4, 5, 6, 7, 13)) { $script:menuAnswers.Enqueue($answer) }
         $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         $result.Configuration.path | Should -Be 'tests/ui'
         $result.Configuration.runOn | Should -Contain 'preExport'
@@ -99,8 +107,9 @@ Describe 'Playwright setup editor' {
         $script:textAnswers.Enqueue('Maker')
         $script:textAnswers.Enqueue('approver')
         $script:textAnswers.Enqueue('Dev-main, TEST')
-        # Add maker, add approver, edit environments, choose opt-in, then Done.
-        foreach ($answer in @(8, 9, 7, 0, 14)) { $script:menuAnswers.Enqueue($answer) }
+        # Add maker, then the account row shifts later actions down; add approver,
+        # edit environments, choose opt-in, then Done.
+        foreach ($answer in @(9, 10, 8, 0, 15)) { $script:menuAnswers.Enqueue($answer) }
 
         $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         $result.Configuration.accounts | Should -Be @('maker', 'approver')
@@ -123,9 +132,9 @@ Describe 'Playwright setup editor' {
         }
         Mock Invoke-SetupPlaywrightAccountValuesEditor {}
         $script:configuration.accounts = @('maker')
-        $script:menuAnswers.Enqueue(10)
+        $script:menuAnswers.Enqueue(11)
         $script:menuAnswers.Enqueue(0)
-        $script:menuAnswers.Enqueue(13)
+        $script:menuAnswers.Enqueue(14)
 
         $null = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive -BranchStates @()
         Should -Invoke Invoke-SetupPlaywrightAccountValuesEditor -Times 1 -ParameterFilter {
@@ -144,6 +153,18 @@ Describe 'Playwright setup editor' {
         ($warnings -join ' ') | Should -Match "Environment 'TEST' has no password for account slot 'maker'"
     }
 
+    It 'warns about a missing certificate instead of a password for certificate authentication' {
+        $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
+        Mock Get-SetupPlaywrightTargetEnvironments { [pscustomobject]@{ Name = 'TEST'; Url = $environment.Url; Configuration = $environment } }
+        $configuration = Get-SetupPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); environments = @('TEST'); accountAuthentication = 'Certificate' }
+        }
+        $warnings = @(Get-SetupPlaywrightTestWarning -Configuration $configuration -BranchStates @([pscustomobject]@{ BranchName = 'main' }))
+        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no username for account slot 'maker'"
+        ($warnings -join ' ') | Should -Match "Environment 'TEST' has no certificate for account slot 'maker'"
+        ($warnings -join ' ') | Should -Not -Match 'no password'
+    }
+
     It 'runs the account sign-in test action without changing configuration' {
         $environment = [pscustomobject]@{ ShortName = 'TEST'; Url = 'https://contoso-test.crm.dynamics.com'; DataverseRuntimeValues = @{} }
         Mock Get-SetupPlaywrightTargetEnvironments { [pscustomobject]@{ Name = 'TEST'; Url = $environment.Url; Configuration = $environment } }
@@ -151,8 +172,8 @@ Describe 'Playwright setup editor' {
         Mock Select-SetupPlaywrightTestAccountSlot { 'maker' }
         Mock Invoke-SetupPlaywrightAccountSignInTest { [pscustomobject]@{ Tested = 1; Passed = 0; Failed = 1; Skipped = 0 } }
         $script:configuration.accounts = @('maker')
-        $script:menuAnswers.Enqueue(11)
-        $script:menuAnswers.Enqueue(13)
+        $script:menuAnswers.Enqueue(12)
+        $script:menuAnswers.Enqueue(14)
 
         $result = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
 
@@ -207,8 +228,8 @@ Describe 'Playwright setup editor' {
         Mock New-SetupPlaywrightScaffold {
             [pscustomobject]@{ TestRoot = 'root'; Created = @('package.json'); Skipped = @() }
         }
-        $script:menuAnswers.Enqueue(11)
         $script:menuAnswers.Enqueue(12)
+        $script:menuAnswers.Enqueue(13)
         $null = Invoke-SetupPlaywrightTestEditor -Configuration $script:configuration -RepositoryRoot $TestDrive
         Should -Invoke New-SetupPlaywrightScaffold -Times 1
     }
@@ -249,5 +270,30 @@ Describe 'Playwright account value editor' {
 
         (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_PASSWORD').Value | Should -Be 'existing'
         Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_TOTP_SECRET' | Should -BeNullOrEmpty
+    }
+
+    It 'stores a certificate and PFX password for certificate authentication' {
+        $script:textAnswers.Enqueue('maker@contoso.com')
+        $script:yesNoAnswers.Enqueue($true) # PFX has a password
+        $script:secretAnswers.Enqueue("YmFzZTY0`nLXBmeA==")
+        $script:secretAnswers.Enqueue('pfx-password-value')
+
+        Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $script:environment -Accounts @('maker') -Authentication Certificate
+
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_USERNAME').Value | Should -Be 'maker@contoso.com'
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_CERTIFICATE').Value | Should -Be 'YmFzZTY0LXBmeA=='
+        (Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD').Value | Should -Be 'pfx-password-value'
+        Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $script:environment -RuntimeName 'ALM_TEST_MAKER_PASSWORD' | Should -BeNullOrEmpty
+    }
+
+    It 'lists only the secrets for the selected authentication method' {
+        @(Get-SetupPlaywrightSecretVariableNames -Accounts @('maker')) | Should -Be @(
+            'ALM_TEST_MAKER_PASSWORD'
+            'ALM_TEST_MAKER_TOTP_SECRET'
+        )
+        @(Get-SetupPlaywrightSecretVariableNames -Accounts @('maker') -Authentication Certificate) | Should -Be @(
+            'ALM_TEST_MAKER_CERTIFICATE'
+            'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        )
     }
 }

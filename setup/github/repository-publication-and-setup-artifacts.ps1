@@ -824,7 +824,7 @@ function Invoke-GitHubBranchAwareSetupApply {
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
     $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
                 Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts)) | Select-Object -Unique)
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
@@ -1228,6 +1228,7 @@ function Get-GitHubSetupResourceChange {
         if (@($PlaywrightAccounts).Count -gt 0 -and
             (Test-SetupPlaywrightEnvironmentSelected -Configuration $PlaywrightConfiguration -EnvironmentName $environmentName)) {
             $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+            $runtimeValueWriteSetParameters.PlaywrightAuthentication = Get-SetupPlaywrightAuthentication -Configuration $PlaywrightConfiguration
         }
         $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
         $existingCredentials = Get-OptionalObjectPropertyValue -InputObject $environmentTarget.ExistingConfiguration -PropertyName 'Credentials'
@@ -1543,6 +1544,7 @@ function Invoke-GitHubSetupPostApply {
                         -UseImmutableWifSubject $useImmutableWifSubject `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $devEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1587,6 +1589,7 @@ function Invoke-GitHubSetupPostApply {
                         -UseImmutableWifSubject $useImmutableWifSubject `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false
@@ -1630,6 +1633,7 @@ function Invoke-GitHubSetupPostApply {
                             -UseImmutableWifSubject $useImmutableWifSubject `
                             -RuntimeValueRequirements $runtimeValueRequirements `
                             -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environment.ShortName) { $playwrightAccounts } else { @() }) `
+                            -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration) `
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `

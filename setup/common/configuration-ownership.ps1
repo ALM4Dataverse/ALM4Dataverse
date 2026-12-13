@@ -96,7 +96,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'runner'                       = @('GitHub', 'azDO')
-        'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
+        'playwright'                   = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'accountAuthentication', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
         'hooks'                       = @()
     }
 }

@@ -614,7 +614,7 @@ function Update-AzDoTestPipelineInWorkingTree {
     $runnerJson = ConvertTo-Json -InputObject (Get-SetupEffectiveRunner -Provider azDO -Scope export -Configuration (Get-SetupActiveRunnerConfiguration)) -Depth 10 -Compress
     $defaultBranchValue = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch.Replace("'", "''") }
     $secretLines = @(
-        foreach ($secretName in @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts))) {
+        foreach ($secretName in @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Playwright))) {
             "    - $secretName"
         }
     )

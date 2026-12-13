@@ -25,7 +25,8 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][object]$DeployPipeline,
         [Parameter()][object]$AnalysisPipeline,
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
-        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @()
+        [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$PlaywrightAuthentication = 'Password'
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
@@ -198,6 +199,7 @@ function Set-AzDoEnvironmentConfiguration {
     }
     if (@($PlaywrightAccounts).Count -gt 0) {
         $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+        $runtimeValueWriteSetParameters.PlaywrightAuthentication = $PlaywrightAuthentication
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
     if (
@@ -269,7 +271,7 @@ function Get-AzDoSetupArtifactsPreview {
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
     $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
                 Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts)) | Select-Object -Unique)
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($Playwright.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Playwright)) | Select-Object -Unique)
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -455,7 +457,7 @@ function Invoke-AzDoBranchAwareSetupApply {
     $playwrightConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Playwright'
     $dataverseRuntimeSecretNames = @(@(Get-SetupDataverseSecretVariableName -Requirements @(
                 Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
-            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts)) | Select-Object -Unique)
+            )) + @(Get-SetupPlaywrightSecretVariableNames -Accounts @($playwrightConfiguration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)) | Select-Object -Unique)
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -876,6 +878,7 @@ function Get-AzDoSetupResourceChange {
         [Parameter()][AllowEmptyCollection()][string[]]$InstalledExtensionsDuringSetup = @(),
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
         [Parameter()][AllowEmptyCollection()][string[]]$PlaywrightAccounts = @(),
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$PlaywrightConfiguration,
         [Parameter()][bool]$IsNewRepository = $false
     )
 
@@ -1191,6 +1194,9 @@ function Get-AzDoSetupResourceChange {
         }
         if (@($PlaywrightAccounts).Count -gt 0) {
             $runtimeValueWriteSetParameters.PlaywrightAccounts = @($PlaywrightAccounts)
+            if ($null -ne $PlaywrightConfiguration) {
+                $runtimeValueWriteSetParameters.PlaywrightAuthentication = Get-SetupPlaywrightAuthentication -Configuration $PlaywrightConfiguration
+            }
         }
         $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
         $runtimeVariableNames = @($runtimeValueWriteSet.Variables.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)
@@ -1460,7 +1466,8 @@ function Invoke-AzDoSetupPostApply {
                         -DeployPipeline $deployPipeline `
                         -AnalysisPipeline $analysisPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
-                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $branchState.DevEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() })
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $branchState.DevEnvironmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
                 } | Out-Null
         }
     }
@@ -1501,7 +1508,8 @@ function Invoke-AzDoSetupPostApply {
                         -ExportPipeline $null `
                         -DeployPipeline $buildPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
-                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() })
+                        -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $environmentConfiguration.ShortName) { $playwrightAccounts } else { @() }) `
+                        -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
                 } | Out-Null
         }
     }
@@ -1530,7 +1538,8 @@ function Invoke-AzDoSetupPostApply {
                             -DeployPipeline $deployPipeline `
                             -AnalysisPipeline $analysisPipeline `
                             -RuntimeValueRequirements $runtimeValueRequirements `
-                            -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $deploymentEnvironment.ShortName) { $playwrightAccounts } else { @() })
+                            -PlaywrightAccounts $(if (Test-SetupPlaywrightEnvironmentSelected -Configuration $playwrightConfiguration -EnvironmentName $deploymentEnvironment.ShortName) { $playwrightAccounts } else { @() }) `
+                            -PlaywrightAuthentication (Get-SetupPlaywrightAuthentication -Configuration $playwrightConfiguration)
                     } | Out-Null
             }
         }

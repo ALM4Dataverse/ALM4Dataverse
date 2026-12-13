@@ -201,7 +201,7 @@ application at `self` and ALM4Dataverse at `alm`.
 | --- | --- | --- | --- |
 | `environment-name` | Yes | None | GitHub environment whose `DATAVERSE_URL`, usernames and test-account secrets are used. The generated workflow sets `Dev-<branch>`. |
 | `test-filter` | No | `''` | Optional Playwright `--grep` expression. |
-| `shared-template-version`, `vars-json`, `secrets-json` | No | See [common inputs](#common-inputs) | The generated workflow maps only `ALM_TEST_<SLOT>_PASSWORD` and `ALM_TEST_<SLOT>_TOTP_SECRET` values for configured account slots. |
+| `shared-template-version`, `vars-json`, `secrets-json` | No | See [common inputs](#common-inputs) | The generated workflow maps only the credential secrets for the selected Playwright `accountAuthentication` method and configured account slots. |
 
 No action outputs. The action fails the workflow when tests ran and failed, even when
 `playwright.failOperation` is `false`, because a manual test run is itself the operation.
@@ -273,7 +273,7 @@ change `alm-config.psd1`, commit it, and re-run setup to regenerate the pipeline
 | test | `testFilter` | String | `''` | Optional Playwright `--grep` expression. |
 | test | `runner` | Object | Windows hosted agent | Job runner configuration. |
 | test | `sharedTemplateVersion` | String | `''` | Shared template version this pipeline was generated for; a missing or stale value fails the pipeline's first step with a regeneration instruction. |
-| test | `testSecretVariables` | List of names | `[]` | Test-account password and TOTP secret names to map from the development variable group. The generated `TEST.yml` lists only the configured slots. |
+| test | `testSecretVariables` | List of names | `[]` | Playwright credential secret names to map from the development variable group. The generated `TEST.yml` lists only the configured slots and selected authentication method. |
 | [apply config](../../pipelines/templates/apply-config.yml) | `organizationUri` | String | `''` | Azure DevOps collection URI; the template derives the organization from it. The static APPLY-CONFIG pipeline passes `$(System.CollectionUri)`. |
 | apply config | `projectName` | String | `''` | Azure DevOps project name. The static APPLY-CONFIG pipeline passes `$(System.TeamProject)`. |
 | apply config | `preview` | Boolean | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |

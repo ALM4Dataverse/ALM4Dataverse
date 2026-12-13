@@ -1288,6 +1288,13 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'playwright-tests-certificate-editor'
+            Provider = 'common'
+            ExpectedText = 'Playwright UI tests'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'playwright-tests-account-values'
             Provider = 'common'
             ExpectedText = 'Fill UI test account values'
@@ -3713,7 +3720,7 @@ switch ($scene) {
         }
         }
     }
-    { $_ -in @('playwright-tests-step', 'playwright-tests-editor', 'playwright-tests-account-values', 'playwright-tests-account-test', 'playwright-tests-account-slot') } {
+    { $_ -in @('playwright-tests-step', 'playwright-tests-editor', 'playwright-tests-certificate-editor', 'playwright-tests-account-values', 'playwright-tests-account-test', 'playwright-tests-account-slot') } {
         $capturePlaywrightConfiguration = [ordered]@{
             enabled              = $true
             path                 = 'tests/playwright'
@@ -3721,6 +3728,7 @@ switch ($scene) {
             failOperation        = $true
             timeoutMinutes       = 30
             accounts             = @('maker', 'approver')
+            accountAuthentication = 'Password'
             environmentMode      = 'OptIn'
             environments         = @('Dev-main', 'TEST')
             excludedEnvironments = @()
@@ -3740,6 +3748,14 @@ switch ($scene) {
         )
     }
     'playwright-tests-editor' {
+        Invoke-SetupPlaywrightTestEditor `
+            -Configuration $capturePlaywrightConfiguration `
+            -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-playwright') `
+            -BranchStates @() `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'playwright-tests-certificate-editor' {
+        $capturePlaywrightConfiguration.accountAuthentication = 'Certificate'
         Invoke-SetupPlaywrightTestEditor `
             -Configuration $capturePlaywrightConfiguration `
             -RepositoryRoot (Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-playwright') `

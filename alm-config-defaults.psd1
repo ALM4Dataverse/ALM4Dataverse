@@ -101,7 +101,8 @@
     # Playwright UI tests for the deployed application. Tests are opt-in per target
     # environment: list the provider environment names in environments, or set
     # environmentMode = 'All' to run everywhere. Account slots are named in
-    # accounts; setup stores their usernames and secrets in provider storage.
+    # accounts; accountAuthentication selects Password + TOTP or certificate
+    # sign-in, and setup stores their usernames and secrets in provider storage.
     # See docs/config/alm-config.md#playwright-ui-tests.
     playwright = @{
         enabled            = $false
@@ -110,6 +111,7 @@
         failOperation      = $true
         timeoutMinutes     = 30
         accounts           = @()
+        accountAuthentication = 'Password'
         environmentMode    = 'OptIn'
         environments       = @()
         excludedEnvironments = @()

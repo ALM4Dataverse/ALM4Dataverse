@@ -28,6 +28,7 @@ Describe 'Playwright UI test configuration' {
         $settings.EnvironmentMode | Should -Be 'OptIn'
         $settings.FailOperation | Should -BeTrue
         $settings.Accounts.Count | Should -Be 0
+        $settings.AccountAuthentication | Should -Be 'Password'
     }
 
     It 'normalizes account slots and rejects duplicate names' {
@@ -50,6 +51,13 @@ Describe 'Playwright UI test configuration' {
             Should -Throw '*unsupported stage*'
     }
 
+    It 'accepts only password or certificate account authentication' {
+        (Get-AlmPlaywrightTestConfiguration -Config @{ playwright = @{ accountAuthentication = 'Certificate' } }).AccountAuthentication | Should -Be 'Certificate'
+        (Get-AlmPlaywrightTestConfiguration -Config @{ playwright = @{ accountAuthentication = 'password' } }).AccountAuthentication | Should -Be 'Password'
+        { Get-AlmPlaywrightTestConfiguration -Config @{ playwright = @{ accountAuthentication = 'Federated' } } } |
+            Should -Throw '*accountAuthentication*Password*Certificate*'
+    }
+
     It 'selects opt-in environments case-insensitively and supports all with exclusions' {
         $optIn = Get-AlmPlaywrightTestConfiguration -Config @{
             playwright = @{ enabled = $true; environmentMode = 'OptIn'; environments = @('TEST', 'Dev-main') }
@@ -69,9 +77,15 @@ Describe 'Playwright UI test configuration' {
         Get-AlmPlaywrightAccountVariableName -Account 'maker' -Kind username | Should -Be 'ALM_TEST_MAKER_USERNAME'
         Get-AlmPlaywrightAccountVariableName -Account 'maker' -Kind password | Should -Be 'ALM_TEST_MAKER_PASSWORD'
         Get-AlmPlaywrightAccountVariableName -Account 'maker' -Kind totpSecret | Should -Be 'ALM_TEST_MAKER_TOTP_SECRET'
+        Get-AlmPlaywrightAccountVariableName -Account 'maker' -Kind certificate | Should -Be 'ALM_TEST_MAKER_CERTIFICATE'
+        Get-AlmPlaywrightAccountVariableName -Account 'maker' -Kind certificatePassword | Should -Be 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
         @(Get-AlmPlaywrightSecretVariableNames -Accounts @('maker')) | Should -Be @(
             'ALM_TEST_MAKER_PASSWORD'
             'ALM_TEST_MAKER_TOTP_SECRET'
+        )
+        @(Get-AlmPlaywrightSecretVariableNames -Accounts @('maker') -Authentication Certificate) | Should -Be @(
+            'ALM_TEST_MAKER_CERTIFICATE'
+            'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
         )
     }
 }
@@ -104,6 +118,28 @@ Describe 'Playwright account manifest and runner' {
         (ConvertTo-Json -InputObject $manifest -Compress) | Should -Not -Match 'secret-value'
     }
 
+    It 'builds a certificate manifest without password or certificate values' {
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_USERNAME', 'maker@example.invalid')
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_CERTIFICATE', 'YmFzZTY0LXBmeA==')
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_CERTIFICATE_PASSWORD', 'pfx-password-value')
+        $settings = Get-AlmPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }
+        }
+
+        $manifest = @(Get-AlmPlaywrightAccountManifest -Settings $settings -EnvironmentName 'TEST' -Stage 'preDeploy')
+        $manifest.Count | Should -Be 1
+        $manifest[0].Authentication | Should -Be 'Certificate'
+        $manifest[0].CertificateEnvironmentVariable | Should -Be 'ALM_TEST_MAKER_CERTIFICATE'
+        $manifest[0].CertificatePasswordEnvironmentVariable | Should -Be 'ALM_TEST_MAKER_CERTIFICATE_PASSWORD'
+        $manifest[0].PSObject.Properties.Name | Should -Not -Contain 'PasswordEnvironmentVariable'
+        $serialized = ConvertTo-Json -InputObject $manifest -Compress
+        $serialized | Should -Not -Match 'YmFzZTY0LXBmeA'
+        $serialized | Should -Not -Match 'pfx-password-value'
+
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_CERTIFICATE', $null)
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_CERTIFICATE_PASSWORD', $null)
+    }
+
     It 'names every missing provider value without reading secrets' {
         foreach ($name in @('ALM_TEST_MAKER_USERNAME', 'ALM_TEST_MAKER_PASSWORD', 'ALM_TEST_MAKER_TOTP_SECRET')) {
             [Environment]::SetEnvironmentVariable($name, $null)
@@ -112,6 +148,18 @@ Describe 'Playwright account manifest and runner' {
 
         { Get-AlmPlaywrightAccountManifest -Settings $settings -EnvironmentName 'TEST' -Stage 'preDeploy' } |
             Should -Throw '*ALM_TEST_MAKER_USERNAME*ALM_TEST_MAKER_PASSWORD*'
+    }
+
+    It 'names a missing certificate without requiring a password' {
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_USERNAME', 'maker@example.invalid')
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_PASSWORD', $null)
+        [Environment]::SetEnvironmentVariable('ALM_TEST_MAKER_CERTIFICATE', $null)
+        $settings = Get-AlmPlaywrightTestConfiguration -Config @{
+            playwright = @{ enabled = $true; accounts = @('maker'); accountAuthentication = 'Certificate' }
+        }
+
+        { Get-AlmPlaywrightAccountManifest -Settings $settings -EnvironmentName 'TEST' -Stage 'preDeploy' } |
+            Should -Throw '*ALM_TEST_MAKER_CERTIFICATE*'
     }
 
     It 'does nothing when disabled or outside the selected environment' {
@@ -205,6 +253,7 @@ Describe 'Playwright setup configuration and scaffold' {
                 enabled         = $true
                 path            = 'tests/ui'
                 accounts        = @('Maker')
+                accountAuthentication = 'Certificate'
                 environmentMode = 'All'
                 futureSetting   = 'keep-me'
             }
@@ -214,6 +263,7 @@ Describe 'Playwright setup configuration and scaffold' {
         $data.enabled | Should -BeTrue
         $data.path | Should -Be 'tests/ui'
         $data.accounts | Should -Be @('maker')
+        $data.accountAuthentication | Should -Be 'Certificate'
         $data.environmentMode | Should -Be 'All'
         $data.futureSetting | Should -Be 'keep-me'
     }
@@ -282,8 +332,12 @@ Describe 'Playwright setup configuration and scaffold' {
         $first.Created | Should -Contain 'alm/accounts.ts'
         Test-Path (Join-Path $root 'tests/playwright/package.json') | Should -BeTrue
         Get-Content (Join-Path $root 'tests/playwright/package.json') -Raw | Should -Match 'otpauth'
+        Get-Content (Join-Path $root 'tests/playwright/package.json') -Raw | Should -Match '@types/node'
         Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'ALM_TEST_ACCOUNTS'
         Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'OTPAuth'
+        Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'clientCertificates'
+        Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'CertificateEnvironmentVariable'
+        Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'readSignInError'
 
         $second = New-SetupPlaywrightScaffold -RepositoryRoot $root -Configuration $configuration
         $second.Created.Count | Should -Be 0

@@ -9,15 +9,17 @@ run only in the environments you choose.
 - A Playwright project that signs in and tests your application. Setup can scaffold a
   starter project, but you must replace the example test with real checks.
 - One or more dedicated test accounts in the same Microsoft Entra tenant. Each account
-  needs a username, password and, where MFA applies, an authenticator app TOTP seed.
+  needs a username and either a password with an optional authenticator app TOTP seed
+  or a certificate. See [Set up test accounts](../config/alm-config.md#set-up-test-accounts).
 - Permission to write GitHub environment secrets/variables or Azure DevOps
   `Environment-<name>` variable-group values.
 
 > [!WARNING]
-> Automated sign-in supports TOTP codes. Push notifications, number matching, FIDO keys
-> and other interactive MFA methods cannot run unattended. Conditional Access policies
-> can also block hosted agents. Use dedicated non-production accounts and exclude
-> production unless you accept that risk.
+> Automated password sign-in supports TOTP codes. Push notifications, number matching,
+> FIDO keys and other interactive MFA methods cannot run unattended. Certificate
+> sign-in needs a tenant policy and certificate that Microsoft Entra ID accepts for
+> the account. Conditional Access policies can also block hosted agents. Use dedicated
+> non-production accounts and exclude production unless you accept that risk.
 
 ![Guided setup map showing the Configure UI tests step](./screenshots/playwright-tests-step.png)
 
@@ -26,47 +28,70 @@ run only in the environments you choose.
 1. Sign in and open the setup map.
 2. Choose **Configure UI tests**.
 3. Turn **Enabled** on.
-4. Review the test folder. The default is `tests/playwright`.
-5. Choose whether tests run before EXPORT, before DEPLOY, after DEPLOY, or a
+4. Choose **Authentication**. Use **Password + TOTP** for a password and optional
+   authenticator app seed, or **Certificate** for Microsoft Entra ID certificate-based
+   authentication. This choice applies to every account slot.
+5. Review the test folder. The default is `tests/playwright`.
+6. Choose whether tests run before EXPORT, before DEPLOY, after DEPLOY, or a
    combination. Most teams start with before EXPORT and before DEPLOY.
-6. Keep **Fail operation when tests fail** on unless you only want reports.
-7. Add account slots. Use short lower-case names such as `maker`, `approver` or
+7. Keep **Fail operation when tests fail** on unless you only want reports.
+8. Add account slots. Use short lower-case names such as `maker`, `approver` or
    `reader`. Each slot can use different credentials in every environment.
-8. Choose **Environments**. Opt-in is the default. Select the DEV and deployment
+9. Choose **Environments**. Opt-in is the default. Select the DEV and deployment
    environments that should run the tests, or switch to all environments and list
    exclusions.
-9. Choose **Fill account values per environment** and enter each slot's username,
-   password and TOTP seed. Leave a secret blank to keep an existing value.
-10. Optionally choose **Test account sign-in**, select an environment and one slot or
+10. Choose **Fill account values per environment**. For password authentication enter
+    each slot's username, password and optional TOTP seed. For certificate
+    authentication enter the username, Base64 PFX certificate and optional PFX
+    password. Leave a secret blank to keep an existing value.
+11. Optionally choose **Test account sign-in**, select an environment and one slot or
     all slots. Setup runs the local Playwright auth project. Missing values, Node.js,
     dependencies, a browser or a failed sign-in only produce a warning; setup is never
     blocked. Existing secret values that were not re-entered in this run cannot be
     tested.
-11. Choose **Scaffold Playwright project** if the folder does not exist yet.
-12. Return to the setup map, preview, and apply.
+12. Choose **Scaffold Playwright project** if the folder does not exist yet.
+13. Return to the setup map, preview, and apply.
 
 ![Playwright UI test editor showing stages, account slots and environment selection](./screenshots/playwright-tests-editor.png)
 
-The environment values are stored in provider storage, not `alm-config.psd1`:
+When you choose certificate authentication, the account table shows the certificate
+and PFX password variables instead of the password and TOTP variables.
+
+![Playwright UI test editor with certificate authentication selected](./screenshots/playwright-tests-certificate-editor.png)
+
+The environment values are stored in provider storage, not `alm-config.psd1`.
+
+For **Password + TOTP**:
 
 | Provider | Username | Password | TOTP seed |
 | --- | --- | --- | --- |
 | GitHub | Environment variable | Environment secret | Environment secret |
 | Azure DevOps | Variable-group variable | Variable-group secret | Variable-group secret |
 
-Names use the slot name, for example `ALM_TEST_MAKER_USERNAME`,
-`ALM_TEST_MAKER_PASSWORD` and `ALM_TEST_MAKER_TOTP_SECRET`. Setup also writes
-`DATAVERSE_URL` for Azure DevOps test runs; GitHub already stores it.
+For **Certificate**:
+
+| Provider | Username | Base64 PFX | PFX password |
+| --- | --- | --- | --- |
+| GitHub | Environment variable | Environment secret | Environment secret |
+| Azure DevOps | Variable-group variable | Variable-group secret | Variable-group secret |
+
+Names use the slot name. Password authentication uses
+`ALM_TEST_MAKER_USERNAME`, `ALM_TEST_MAKER_PASSWORD` and
+`ALM_TEST_MAKER_TOTP_SECRET`. Certificate authentication uses
+`ALM_TEST_MAKER_USERNAME`, `ALM_TEST_MAKER_CERTIFICATE` and
+`ALM_TEST_MAKER_CERTIFICATE_PASSWORD`. Setup also writes `DATAVERSE_URL` for Azure
+DevOps test runs; GitHub already stores it.
 
 ## What setup generates
 
 - The `playwright` section in `alm-config.psd1`.
 - A starter project when you choose the scaffold action. It uses native Playwright
-  sign-in helpers and [`otpauth`](https://www.npmjs.com/package/otpauth) for optional
-  TOTP. The sign-in helper handles the current Entra ID visible-field and alternate
-  verification prompts.
+  sign-in helpers, [`otpauth`](https://www.npmjs.com/package/otpauth) for optional
+  TOTP, and Playwright `clientCertificates` for certificate sign-in. The helper handles
+  the current Entra ID visible-field, alternate-verification and certificate prompts.
 - A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
-  exporting. It maps only the configured test-account secrets.
+  exporting. It maps only the credential secrets for the selected authentication
+  method.
 - Provider variables and secrets for every configured environment.
 
 The generated test caller is owned by setup. Apply again after changing account slots
@@ -81,9 +106,18 @@ From the test folder:
 npm ci
 npx playwright install chromium
 $env:ALM_TEST_BASE_URL = 'https://contoso-dev.crm.dynamics.com'
-$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
+$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Password","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
 $env:ALM_TEST_MAKER_PASSWORD = '<password>'
 $env:ALM_TEST_MAKER_TOTP_SECRET = '<base32 seed>'
+npm run test:ui
+```
+
+For a certificate account, set `Authentication` to `Certificate` and provide the PFX:
+
+```powershell
+$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Certificate","CertificateEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE","CertificatePasswordEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE_PASSWORD","StorageState":".auth/maker.json"}]'
+$env:ALM_TEST_MAKER_CERTIFICATE = '<base64 PFX>'
+$env:ALM_TEST_MAKER_CERTIFICATE_PASSWORD = '<PFX password>'
 npm run test:ui
 ```
 

@@ -1474,6 +1474,7 @@ playwright = @{
     failOperation        = $true
     timeoutMinutes       = 30
     accounts             = @('maker', 'approver')
+    accountAuthentication = 'Password'
     environmentMode      = 'OptIn'
     environments         = @('Dev-main', 'TEST')
     excludedEnvironments = @()
@@ -1488,25 +1489,83 @@ playwright = @{
 | `runOn` | Array | `@('preExport', 'preDeploy')` | Stages: `preExport`, `preDeploy`, `postDeploy`. `preExport` runs after the pre-export hook and before solutions are captured. `preDeploy` runs after the pre-deploy hook and before imports. `postDeploy` runs after post-deploy hooks and settings, so it validates the newly imported version. |
 | `failOperation` | Boolean | `$true` | Stops EXPORT or DEPLOY when tests fail. When `$false`, reports are still produced and the operation continues with a warning. |
 | `timeoutMinutes` | Number | `30` | Passed to Playwright as `globalTimeout`. Pipeline job limits still apply. |
-| `accounts` | Array of slot names | `@()` | Named test accounts. Each slot becomes `ALM_TEST_<SLOT>_USERNAME`, `ALM_TEST_<SLOT>_PASSWORD` and `ALM_TEST_<SLOT>_TOTP_SECRET` in provider storage. |
+| `accounts` | Array of slot names | `@()` | Named test accounts. Each slot becomes `ALM_TEST_<SLOT>_USERNAME` plus the credential names for the selected method. |
+| `accountAuthentication` | String | `'Password'` | `Password` signs in with a password and, when available, a TOTP seed. `Certificate` uses Microsoft Entra ID certificate-based authentication with a Base64 PFX certificate. Both methods need a username. See [Set up test accounts](#set-up-test-accounts). |
 | `environmentMode` | String | `'OptIn'` | `OptIn` runs only `environments`. `All` runs every environment except `excludedEnvironments`. |
 | `environments` | Array | `@()` | Provider environment names included in `OptIn` mode. Matching is case-insensitive. DEV names are `Dev-<branch>`. |
 | `excludedEnvironments` | Array | `@()` | Provider environment names skipped in `All` mode. |
 | `devWorkflow` | Boolean | `$true` | Generates the manual DEV test workflow or pipeline. Requires at least one account slot. |
 
 Setup fills the account values per environment. Usernames are provider variables;
-passwords and TOTP seeds are provider secrets and are never written to
-`alm-config.psd1` or logs. The scaffolded `alm/auth.setup.ts` signs in each slot,
-saves token state under `.auth/<slot>.json`, and reuses it for the test projects.
-A slot without `ALM_TEST_<SLOT>_TOTP_SECRET` is supported for accounts without MFA;
-if the tenant prompts for a code, that slot fails with a clear sign-in error.
+credentials are provider secrets and are never written to `alm-config.psd1` or logs.
+The scaffolded `alm/auth.setup.ts` signs in each slot, saves token state under
+`.auth/<slot>.json`, and reuses it for the test projects.
+
+Password authentication stores `ALM_TEST_<SLOT>_PASSWORD` and an optional
+`ALM_TEST_<SLOT>_TOTP_SECRET`. A slot without a TOTP seed is supported for accounts
+without MFA; if the tenant prompts for a code, that slot fails with a clear sign-in
+error. Certificate authentication stores `ALM_TEST_<SLOT>_CERTIFICATE` (the Base64
+PFX) and an optional `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`, and presents the
+certificate through Playwright's Chromium `clientCertificates` support.
 
 > [!WARNING]
-> Automated sign-in supports an authenticator app TOTP seed. Push notifications,
-> number matching, FIDO keys and other interactive MFA methods cannot run unattended.
-> Use dedicated non-production test accounts, keep their secrets in provider secret
-> storage, and exclude production with `environmentMode = 'OptIn'` or
-> `excludedEnvironments` unless you deliberately accept the risk.
+> Automated password sign-in supports an authenticator app TOTP seed. Push
+> notifications, number matching, FIDO keys and other interactive MFA methods cannot
+> run unattended. Certificate sign-in needs a certificate that Microsoft Entra ID
+> accepts for the account and a tenant policy that allows certificate-based
+> authentication. Use dedicated non-production test accounts, keep their secrets in
+> provider secret storage, and exclude production with `environmentMode = 'OptIn'`
+> or `excludedEnvironments` unless you deliberately accept the risk.
+
+#### Set up test accounts
+
+Create dedicated test accounts in the same Microsoft Entra tenant as the
+environments under test, with only the access the tests need. Set
+`accountAuthentication` once for all slots, then fill every slot in each environment.
+
+**Password and TOTP**
+
+1. Create or choose a dedicated account and keep interactive access restricted to
+   test use. Do not reuse a daily administrator account.
+2. Enable MFA for the account. The recommended approach is a Conditional Access
+   policy; per-user MFA also works. See
+   [Enable per-user Microsoft Entra multifactor authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userstates).
+3. Register an authenticator app for the account and capture the Base32 setup key
+   offered by manual setup. Store that key as `ALM_TEST_<SLOT>_TOTP_SECRET`. See
+   [Manage user authentication methods](https://learn.microsoft.com/en-us/entra/identity/authentication/howto-mfa-userdevicesettings).
+4. Store the account password as `ALM_TEST_<SLOT>_PASSWORD` and avoid methods that
+   need a human, such as push approval or number matching.
+
+**Certificate**
+
+1. Configure Microsoft Entra ID certificate-based authentication: trusted certificate
+   authorities, username binding and the authentication policy that allows (or
+   requires) certificates for the test account. Follow
+   [Set up Microsoft Entra certificate-based authentication](https://learn.microsoft.com/en-us/entra/identity/authentication/how-to-certificate-based-authentication).
+   The [CBA overview](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication)
+   explains the supported certificate fields and user bindings.
+2. Issue a user certificate from a trusted authority and bind it to the test account,
+   for example through the certificate's UPN subject alternative name or a configured
+   `certificateUserIds` value.
+3. Export the certificate and private key as a PFX file, then encode it as Base64:
+
+   ```powershell
+   $pfxBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes('C:\certs\test-account.pfx'))
+   ```
+
+4. Store the Base64 text as `ALM_TEST_<SLOT>_CERTIFICATE`. If the PFX has a password,
+   store it as `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`.
+5. Keep the account's username available as `ALM_TEST_<SLOT>_USERNAME`. The helper uses
+   it for diagnostics and for tenants that show the username page before the
+   certificate option.
+
+The scaffold presents the certificate to the public-cloud
+`https://login.microsoftonline.com` origin. A sovereign-cloud tenant needs that origin
+adjusted in `alm/auth.setup.ts`.
+
+Some tenants still display a password option when CBA is enabled; that is a Microsoft
+limitation, not an ALM4Dataverse requirement. See
+[CBA limitations](https://learn.microsoft.com/en-us/entra/identity/authentication/concept-certificate-based-authentication-limitations).
 
 Guided setup adds **Configure UI tests** to the setup map. It edits these settings,
 prompts for each environment's slot values, writes provider variables and secrets,

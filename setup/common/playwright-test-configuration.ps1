@@ -11,7 +11,8 @@ function Get-SetupPlaywrightTestConfiguration {
         Imported alm-config.psd1 data.
     .OUTPUTS
         Ordered hashtable with enabled, path, runOn, failOperation, timeoutMinutes,
-        accounts, environmentMode, environments, excludedEnvironments and devWorkflow.
+        accounts, accountAuthentication, environmentMode, environments,
+        excludedEnvironments and devWorkflow.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -32,6 +33,7 @@ function Get-SetupPlaywrightTestConfiguration {
     if (-not $result.Contains('failOperation')) { $result.failOperation = $true }
     if (-not $result.Contains('timeoutMinutes')) { $result.timeoutMinutes = 30 }
     if (-not $result.Contains('accounts')) { $result.accounts = @() }
+    if (-not $result.Contains('accountAuthentication')) { $result.accountAuthentication = 'Password' }
     if (-not $result.Contains('environmentMode')) { $result.environmentMode = 'OptIn' }
     if (-not $result.Contains('environments')) { $result.environments = @() }
     if (-not $result.Contains('excludedEnvironments')) { $result.excludedEnvironments = @() }
@@ -48,6 +50,7 @@ function Get-SetupPlaywrightTestConfiguration {
             Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
             Select-Object -Unique
     )
+    $result.accountAuthentication = if ([string]$result.accountAuthentication -eq 'Certificate') { 'Certificate' } else { 'Password' }
     $result.environmentMode = if ([string]$result.environmentMode -eq 'All') { 'All' } else { 'OptIn' }
     $result.environments = @(@($result.environments) | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
     $result.excludedEnvironments = @(@($result.excludedEnvironments) | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique)
@@ -74,7 +77,7 @@ function ConvertTo-SetupPlaywrightConfigurationData {
         [Parameter(Mandatory)][System.Collections.IDictionary]$Configuration
     )
 
-    $known = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
+    $known = @('enabled', 'path', 'runOn', 'failOperation', 'timeoutMinutes', 'accounts', 'accountAuthentication', 'environmentMode', 'environments', 'excludedEnvironments', 'devWorkflow')
     $result = [ordered]@{}
     foreach ($key in $known) {
         if ($Configuration.Contains($key)) {
@@ -88,6 +91,36 @@ function ConvertTo-SetupPlaywrightConfigurationData {
     }
 
     return $result
+}
+
+function Get-SetupPlaywrightAuthentication {
+    <#
+    .SYNOPSIS
+        Returns the normalized authentication method for account slots.
+    .DESCRIPTION
+        Password is the default. Certificate selects Entra ID certificate-based
+        authentication for every configured slot.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$Configuration
+    )
+
+    $value = $null
+    if ($Configuration -is [System.Collections.IDictionary]) {
+        if ($Configuration.Contains('accountAuthentication')) {
+            $value = $Configuration['accountAuthentication']
+        }
+    }
+    elseif ($null -ne $Configuration -and $Configuration.PSObject.Properties.Name -contains 'accountAuthentication') {
+        $value = $Configuration.accountAuthentication
+    }
+
+    if ([string]$value -eq 'Certificate') {
+        return 'Certificate'
+    }
+    return 'Password'
 }
 
 function Get-SetupPlaywrightTestSummary {
@@ -107,6 +140,7 @@ function Get-SetupPlaywrightTestSummary {
 
     $stages = @($Configuration.runOn)
     $stageText = if ($stages.Count -eq 0) { 'no stages selected' } else { $stages -join ', ' }
+    $methodText = if ((Get-SetupPlaywrightAuthentication -Configuration $Configuration) -eq 'Certificate') { 'certificate' } else { 'password + TOTP' }
     $accountText = if (@($Configuration.accounts).Count -eq 0) { 'no account slots' } else { @($Configuration.accounts) -join ', ' }
     $environmentText = if ([string]$Configuration.environmentMode -eq 'All') {
         if (@($Configuration.excludedEnvironments).Count -eq 0) { 'all environments' } else { "all except $(@($Configuration.excludedEnvironments) -join ', ')" }
@@ -117,7 +151,7 @@ function Get-SetupPlaywrightTestSummary {
     else {
         @($Configuration.environments) -join ', '
     }
-    return "$stageText; $accountText; $environmentText"
+    return "$stageText; $methodText; $accountText; $environmentText"
 }
 
 function Get-SetupPlaywrightTestWarning {
@@ -164,12 +198,14 @@ function Get-SetupPlaywrightTestWarning {
         $warnings.Add('No UI test stages are selected, so tests will not run during EXPORT or DEPLOY.')
     }
     if (@($BranchStates).Count -gt 0) {
+        $authentication = Get-SetupPlaywrightAuthentication -Configuration $Configuration
+        $requiredKinds = if ($authentication -eq 'Certificate') { @('username', 'certificate') } else { @('username', 'password') }
         foreach ($target in @(Get-SetupPlaywrightTargetEnvironments -BranchStates @($BranchStates))) {
             if (-not (Test-SetupPlaywrightEnvironmentSelected -Configuration $Configuration -EnvironmentName $target.Name)) {
                 continue
             }
             foreach ($account in @($Configuration.accounts)) {
-                foreach ($kind in @('username', 'password')) {
+                foreach ($kind in $requiredKinds) {
                     $runtimeName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $kind
                     $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName $runtimeName
                     if ($null -eq $state -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')) {
@@ -191,13 +227,15 @@ function Get-SetupPlaywrightAccountRuntimeName {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$Account,
-        [Parameter(Mandatory)][ValidateSet('username', 'password', 'totpSecret')][string]$Kind
+        [Parameter(Mandatory)][ValidateSet('username', 'password', 'totpSecret', 'certificate', 'certificatePassword')][string]$Kind
     )
 
     $suffix = switch ($Kind) {
         'username' { 'USERNAME' }
         'password' { 'PASSWORD' }
         'totpSecret' { 'TOTP_SECRET' }
+        'certificate' { 'CERTIFICATE' }
+        'certificatePassword' { 'CERTIFICATE_PASSWORD' }
     }
     return "ALM_TEST_$($Account.ToUpperInvariant())_$suffix"
 }
@@ -226,19 +264,30 @@ function Test-SetupPlaywrightEnvironmentSelected {
 function Get-SetupPlaywrightSecretVariableNames {
     <#
     .SYNOPSIS
-        Returns the password and TOTP provider names for configured slots.
+        Returns the credential provider names for configured slots.
+    .DESCRIPTION
+        Password authentication returns the password and optional TOTP names;
+        certificate authentication returns the Base64 PFX and optional PFX password
+        names.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the collection of provider secret names consumed by setup generators.')]
     [CmdletBinding()]
     [OutputType([string[]])]
     param(
-        [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @()
+        [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password'
     )
 
     return [string[]]@(
         foreach ($account in @($Accounts)) {
-            Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind password
-            Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind totpSecret
+            if ($Authentication -eq 'Certificate') {
+                Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind certificate
+                Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind certificatePassword
+            }
+            else {
+                Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind password
+                Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind totpSecret
+            }
         }
     )
 }
@@ -277,14 +326,17 @@ function Invoke-SetupPlaywrightAccountValuesEditor {
         Fills UI test account values for one provider environment.
     .DESCRIPTION
         Values are stored as provider runtime values on the environment object, not
-        in alm-config.psd1. Usernames are non-secret variables; passwords and TOTP
-        seeds are secrets. Blank input keeps an existing value, and existing secrets
-        are never displayed. TOTP is optional so accounts without MFA still work.
+        in alm-config.psd1. Usernames are non-secret variables; passwords, TOTP
+        seeds, certificates and PFX passwords are secrets. Blank input keeps an
+        existing value, and existing secrets are never displayed. The selected
+        authentication method decides whether password/TOTP or certificate values
+        are collected.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$EnvironmentConfiguration,
         [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password',
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/playwright-tests.md',
         [Parameter()][string]$HelpRef
     )
@@ -296,14 +348,8 @@ function Invoke-SetupPlaywrightAccountValuesEditor {
 
     foreach ($account in @($Accounts)) {
         $usernameName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind username
-        $passwordName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind password
-        $totpName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind totpSecret
         $usernameState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $usernameName
-        $passwordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $passwordName
-        $totpState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $totpName
         $currentUsername = [string](Get-OptionalObjectPropertyValue -InputObject $usernameState -PropertyName 'Value')
-        $hasPassword = $null -ne $passwordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'IsConfigured')
-        $hasTotp = $null -ne $totpState -and [bool](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'IsConfigured')
 
         $username = Read-TextWithDefault `
             -Prompt "Username for account slot '$account' in '$($EnvironmentConfiguration.ShortName)'" `
@@ -324,6 +370,77 @@ function Invoke-SetupPlaywrightAccountValuesEditor {
                 -IsConfigured:$true `
                 -IsSensitive:$false
         }
+
+        if ($Authentication -eq 'Certificate') {
+            $certificateName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind certificate
+            $certificatePasswordName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind certificatePassword
+            $certificateState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $certificateName
+            $certificatePasswordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $certificatePasswordName
+            $hasCertificate = $null -ne $certificateState -and [bool](Get-OptionalObjectPropertyValue -InputObject $certificateState -PropertyName 'IsConfigured')
+            $hasCertificatePassword = $null -ne $certificatePasswordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $certificatePasswordState -PropertyName 'IsConfigured')
+
+            if (-not $hasCertificate -or (Read-YesNo -Prompt "Replace the configured certificate for slot '$account' in '$($EnvironmentConfiguration.ShortName)'?" -DefaultNo -PromptGuidanceLines @('The existing certificate cannot be displayed. Choose No to keep it unchanged.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef)) {
+                $certificate = Read-SecretText `
+                    -Prompt "Base64 PFX certificate for account slot '$account' in '$($EnvironmentConfiguration.ShortName)' (blank keeps the existing value)" `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @(
+                        'Export the account certificate as a PFX file, then paste its Base64 text.',
+                        'The certificate is stored as a provider secret and is never written to alm-config.psd1 or logs.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if (-not [string]::IsNullOrEmpty($certificate)) {
+                    Update-SetupDataverseRuntimeValueState `
+                        -EnvironmentConfiguration $EnvironmentConfiguration `
+                        -RuntimeName $certificateName `
+                        -Value ($certificate -replace '\s', '') `
+                        -IsConfigured:$true `
+                        -IsSensitive:$true
+                }
+            }
+
+            $configureCertificatePassword = if ($hasCertificatePassword) {
+                Read-YesNo `
+                    -Prompt "Replace the configured PFX password for slot '$account' in '$($EnvironmentConfiguration.ShortName)'?" `
+                    -DefaultNo `
+                    -PromptGuidanceLines @('The existing PFX password cannot be displayed. Choose No to keep it unchanged.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+            }
+            else {
+                Read-YesNo `
+                    -Prompt "Does the PFX certificate for slot '$account' in '$($EnvironmentConfiguration.ShortName)' have a password?" `
+                    -PromptGuidanceLines @(
+                        'Export the PFX with a password when the certificate or export policy requires one.',
+                        'Choose No when the PFX has no password.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+            }
+            if ($configureCertificatePassword) {
+                $certificatePassword = Read-SecretText `
+                    -Prompt "PFX password for account slot '$account' in '$($EnvironmentConfiguration.ShortName)' (blank keeps the existing value)" `
+                    -AllowEmpty `
+                    -PromptGuidanceLines @('The PFX password is stored as a provider secret and is never logged.') `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if (-not [string]::IsNullOrEmpty($certificatePassword)) {
+                    Update-SetupDataverseRuntimeValueState `
+                        -EnvironmentConfiguration $EnvironmentConfiguration `
+                        -RuntimeName $certificatePasswordName `
+                        -Value $certificatePassword `
+                        -IsConfigured:$true `
+                        -IsSensitive:$true
+                }
+            }
+            continue
+        }
+
+        $passwordName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind password
+        $totpName = Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind totpSecret
+        $passwordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $passwordName
+        $totpState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName $totpName
+        $hasPassword = $null -ne $passwordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'IsConfigured')
 
         if (-not $hasPassword -or (Read-YesNo -Prompt "Replace the configured password for slot '$account' in '$($EnvironmentConfiguration.ShortName)'?" -DefaultNo -PromptGuidanceLines @('The existing secret cannot be displayed. Choose No to keep it unchanged.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef)) {
             $password = Read-SecretText `
@@ -416,6 +533,7 @@ function New-SetupPlaywrightScaffold {
   },
   "devDependencies": {
     "@playwright/test": "^1.64.0",
+    "@types/node": "^24.0.0",
     "otpauth": "^9.3.4"
   }
 }
@@ -462,17 +580,56 @@ export default defineConfig({
 import { test as setup, expect, Browser, Page } from '@playwright/test';
 import * as OTPAuth from 'otpauth';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 type Account = {
   Id: string;
   Username: string;
-  PasswordEnvironmentVariable: string;
-  TotpEnvironmentVariable: string;
+  Authentication?: 'Password' | 'Certificate';
+  PasswordEnvironmentVariable?: string;
+  TotpEnvironmentVariable?: string;
+  CertificateEnvironmentVariable?: string;
+  CertificatePasswordEnvironmentVariable?: string;
   StorageState: string;
 };
 
 const accounts: Account[] = JSON.parse(process.env.ALM_TEST_ACCOUNTS ?? '[]');
+const loginHost = 'login.microsoftonline.com';
+const loginOrigin = `https://${loginHost}`;
+
+// Entra ID renders a hidden, off-screen password input on the username page.
+// Excluding moveOffScreen keeps the helper on the real password step instead of
+// filling that phantom field and timing out later.
+const usernameSelectors = [
+  'input[type=email]:visible',
+  'input[name=loginfmt]:visible',
+  'input[placeholder*="Email" i]:visible',
+  'input[placeholder*="phone" i]:visible',
+];
+const passwordSelectors = [
+  'input#i0118:not(.moveOffScreen):visible',
+  'input[type=password]:not(.moveOffScreen):visible',
+  'input[name=passwd]:not(.moveOffScreen):visible',
+];
+const certificateLinkSelectors = [
+  '#idA_PWD_SwitchToCertificate:visible',
+  'a:has-text("Sign in with a certificate"):visible',
+  'button:has-text("Sign in with a certificate"):visible',
+];
+const otpSelectors = [
+  'input#idTxtBx_SAOTCC_OTC:visible',
+  'input[name=otc]:visible',
+  'input[placeholder*="code" i]:visible',
+];
+const signInErrorSelectors = [
+  '#usernameError',
+  '#passwordError',
+  '#errorText',
+  '#loginMessage',
+  '#idDiv_SAOTCAS_Description',
+  'div[role=alert]',
+];
 
 function requireValue(name: string): string {
   const value = process.env[name];
@@ -482,13 +639,44 @@ function requireValue(name: string): string {
   return value;
 }
 
-async function waitForVisible(page: Page, selectors: string[], timeout = 20000) {
+function isLoginPage(page: Page): boolean {
+  return page.url().toLowerCase().includes(loginHost);
+}
+
+async function readSignInError(page: Page): Promise<string> {
+  for (const selector of signInErrorSelectors) {
+    const element = page.locator(selector).first();
+    if (await element.isVisible().catch(() => false)) {
+      const text = ((await element.innerText().catch(() => '')) || (await element.textContent().catch(() => '')) || '').trim();
+      if (text) {
+        return text.replace(/\s+/g, ' ');
+      }
+    }
+  }
+  return '';
+}
+
+async function failWithSignInError(page: Page, account: Account): Promise<never> {
+  const detail = await readSignInError(page);
+  const suffix = detail ? `: ${detail}` : `; the page stayed at ${page.url()}`;
+  throw new Error(`Entra ID could not sign in account slot '${account.Id}'${suffix}`);
+}
+
+async function waitForVisible(page: Page, selectors: string[], timeout = 30000, account?: Account): Promise<{ locator: ReturnType<Page['locator']>; selector: string } | null> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
+    if (!isLoginPage(page)) {
+      return null;
+    }
+    const error = await readSignInError(page);
+    if (error) {
+      const slot = account ? ` for account slot '${account.Id}'` : '';
+      throw new Error(`Entra ID rejected the sign-in${slot}: ${error}`);
+    }
     for (const selector of selectors) {
-      const field = page.locator(selector).first();
-      if (await field.isVisible().catch(() => false)) {
-        return field;
+      const locator = page.locator(selector).first();
+      if (await locator.isVisible().catch(() => false)) {
+        return { locator, selector };
       }
     }
     await page.waitForTimeout(250);
@@ -496,91 +684,161 @@ async function waitForVisible(page: Page, selectors: string[], timeout = 20000) 
   throw new Error(`None of the expected Entra ID fields appeared: ${selectors.join(', ')}`);
 }
 
-async function submitVisible(page: Page) {
+async function submitVisible(page: Page): Promise<void> {
   await page.locator('input[type=submit]:visible, button[type=submit]:visible').first().click();
 }
 
-async function signIn(browser: Browser, account: Account) {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  try {
-    const baseUrl = process.env.ALM_TEST_BASE_URL ?? '';
-    if (!baseUrl) {
-      throw new Error('ALM_TEST_BASE_URL is missing.');
+async function completeSignIn(page: Page, account: Account): Promise<void> {
+  const deadline = Date.now() + 90000;
+  while (Date.now() < deadline) {
+    if (!isLoginPage(page)) {
+      return;
     }
-    const password = requireValue(account.PasswordEnvironmentVariable);
-    const totpSecret = account.TotpEnvironmentVariable
-      ? requireValue(account.TotpEnvironmentVariable)
-      : '';
-
-    await page.goto(baseUrl);
-
-    const usernameField = await waitForVisible(page, [
-      'input[type=email]:visible',
-      'input[name=loginfmt]:visible',
-      'input[placeholder*="Email" i]:visible',
-      'input[placeholder*="phone" i]:visible',
-    ]);
-    await usernameField.fill(account.Username);
-    await submitVisible(page);
-
-    const passwordField = await waitForVisible(page, [
-      'input[type=password]:visible',
-      'input[name=passwd]:visible',
-    ]);
-    await passwordField.fill(password);
-    await submitVisible(page);
-
-    if (totpSecret) {
-      // An Authenticator push prompt offers "Sign in another way"; switch to the
-      // software TOTP option before entering the generated code.
-      const otherWay = page.locator('a#signInAnotherWay:visible').first();
-      if (await otherWay.isVisible({ timeout: 3000 }).catch(() => false)) {
-        await otherWay.click();
-        const otpOption = page.locator('div[data-value="PhoneAppOTP"]:visible').first();
-        if (await otpOption.isVisible({ timeout: 5000 }).catch(() => false)) {
-          await otpOption.click();
-        }
-      }
-
-      const otpField = await waitForVisible(page, [
-        'input#idTxtBx_SAOTCC_OTC:visible',
-        'input[name=otc]:visible',
-        'input[placeholder*="code" i]:visible',
-      ]);
-      const totp = new OTPAuth.TOTP({
-        issuer: 'Microsoft',
-        label: account.Username,
-        algorithm: 'SHA1',
-        digits: 6,
-        period: 30,
-        secret: totpSecret,
-      });
-      await otpField.fill(totp.generate());
-      await submitVisible(page);
+    const error = await readSignInError(page);
+    if (error) {
+      throw new Error(`Entra ID could not sign in account slot '${account.Id}': ${error}`);
     }
 
     const staySignedIn = page.locator('input[type=submit][value="Yes"]:visible, button:has-text("Yes"):visible').first();
-    if (await staySignedIn.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await staySignedIn.click();
+    if (await staySignedIn.isVisible().catch(() => false)) {
+      await staySignedIn.click().catch(() => undefined);
+    }
+    await page.waitForTimeout(250);
+  }
+  await failWithSignInError(page, account);
+}
+
+async function signInWithPassword(page: Page, account: Account): Promise<void> {
+  if (!isLoginPage(page)) {
+    return;
+  }
+  const password = requireValue(account.PasswordEnvironmentVariable ?? '');
+  const totpSecret = account.TotpEnvironmentVariable
+    ? requireValue(account.TotpEnvironmentVariable)
+    : '';
+
+  const usernameStep = await waitForVisible(page, usernameSelectors, 30000, account);
+  if (usernameStep) {
+    await usernameStep.locator.fill(account.Username);
+    await submitVisible(page);
+  }
+
+  const passwordStep = await waitForVisible(page, passwordSelectors, 30000, account);
+  if (!passwordStep) {
+    return;
+  }
+  await passwordStep.locator.fill(password);
+  await submitVisible(page);
+
+  if (!totpSecret) {
+    return;
+  }
+
+  // An Authenticator push prompt offers "Sign in another way"; switch to the
+  // software TOTP option before entering the generated code.
+  const otherWay = page.locator('#signInAnotherWay:visible, a:has-text("Sign in another way"):visible').first();
+  if (await otherWay.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await otherWay.click().catch(() => undefined);
+    const otpOption = page.locator('div[data-value="PhoneAppOTP"]:visible').first();
+    if (await otpOption.isVisible({ timeout: 5000 }).catch(() => false)) {
+      await otpOption.click().catch(() => undefined);
+    }
+  }
+
+  const otpStep = await waitForVisible(page, otpSelectors, 30000, account);
+  if (!otpStep) {
+    return;
+  }
+  const totp = new OTPAuth.TOTP({
+    issuer: 'Microsoft',
+    label: account.Username,
+    algorithm: 'SHA1',
+    digits: 6,
+    period: 30,
+    secret: totpSecret,
+  });
+  await otpStep.locator.fill(totp.generate());
+  await submitVisible(page);
+}
+
+async function signInWithCertificate(page: Page, account: Account): Promise<void> {
+  if (!isLoginPage(page)) {
+    return;
+  }
+
+  const firstStep = await waitForVisible(page, [...certificateLinkSelectors, ...usernameSelectors], 60000, account);
+  if (!firstStep) {
+    return;
+  }
+
+  if (certificateLinkSelectors.includes(firstStep.selector)) {
+    await firstStep.locator.click();
+    return;
+  }
+
+  await firstStep.locator.fill(account.Username);
+  await submitVisible(page);
+
+  // The certificate link can live on the password page after the username is
+  // accepted. Some tenants skip it and start the browser certificate prompt
+  // immediately, which appears as a navigation away from the sign-in host.
+  const certificateStep = await waitForVisible(page, certificateLinkSelectors, 30000, account);
+  if (certificateStep) {
+    await certificateStep.locator.click();
+  }
+}
+
+async function createContext(browser: Browser, account: Account, temporaryDirectory: string) {
+  if ((account.Authentication ?? 'Password') !== 'Certificate') {
+    return browser.newContext();
+  }
+
+  const certificate = requireValue(account.CertificateEnvironmentVariable ?? '').replace(/\s+/g, '');
+  const pfxPath = path.join(temporaryDirectory, `${account.Id}.pfx`);
+  fs.writeFileSync(pfxPath, Buffer.from(certificate, 'base64'));
+  const passphrase = account.CertificatePasswordEnvironmentVariable
+    ? requireValue(account.CertificatePasswordEnvironmentVariable)
+    : undefined;
+
+  return browser.newContext({
+    clientCertificates: [{ origin: loginOrigin, pfxPath, passphrase }],
+  });
+}
+
+async function signIn(browser: Browser, account: Account): Promise<void> {
+  const baseUrl = process.env.ALM_TEST_BASE_URL ?? '';
+  if (!baseUrl) {
+    throw new Error('ALM_TEST_BASE_URL is missing.');
+  }
+
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'alm-playwright-auth-'));
+  let context: Awaited<ReturnType<typeof createContext>> | undefined;
+  try {
+    context = await createContext(browser, account, temporaryDirectory);
+    const page = await context.newPage();
+    await page.goto(baseUrl);
+
+    if ((account.Authentication ?? 'Password') === 'Certificate') {
+      await signInWithCertificate(page, account);
+    }
+    else {
+      await signInWithPassword(page, account);
     }
 
-    await page.waitForURL(
-      (url) => !url.hostname.includes('login.microsoftonline.com'),
-      { timeout: 60000 }
-    );
+    await completeSignIn(page, account);
 
     const storagePath = path.resolve(__dirname, '..', account.StorageState);
     fs.mkdirSync(path.dirname(storagePath), { recursive: true });
     await context.storageState({ path: storagePath });
   }
   finally {
-    await context.close();
+    await context?.close().catch(() => undefined);
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
 setup.describe.configure({ mode: 'serial' });
-setup.setTimeout(120000);
+setup.setTimeout(180000);
 
 for (const account of accounts) {
   setup(`sign in account slot ${account.Id}`, async ({ browser }) => {
@@ -597,8 +855,11 @@ import * as path from 'path';
 type Account = {
   Id: string;
   Username: string;
-  PasswordEnvironmentVariable: string;
-  TotpEnvironmentVariable: string;
+  Authentication?: 'Password' | 'Certificate';
+  PasswordEnvironmentVariable?: string;
+  TotpEnvironmentVariable?: string;
+  CertificateEnvironmentVariable?: string;
+  CertificatePasswordEnvironmentVariable?: string;
   StorageState: string;
 };
 
@@ -672,11 +933,23 @@ starts them from the configured `playwright` settings, or run them locally:
 npm ci
 npx playwright install chromium
 $env:ALM_TEST_BASE_URL = 'https://contoso-dev.crm.dynamics.com'
-$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
+$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Password","PasswordEnvironmentVariable":"ALM_TEST_MAKER_PASSWORD","TotpEnvironmentVariable":"ALM_TEST_MAKER_TOTP_SECRET","StorageState":".auth/maker.json"}]'
 $env:ALM_TEST_MAKER_PASSWORD = '<password>'
 $env:ALM_TEST_MAKER_TOTP_SECRET = '<base32 seed>'
 npm run test:ui
 ```
+
+For certificate authentication, set `Authentication` to `Certificate` and provide the
+Base64 PFX instead of a password:
+
+```powershell
+$env:ALM_TEST_ACCOUNTS = '[{"Id":"maker","Username":"maker@contoso.com","Authentication":"Certificate","CertificateEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE","CertificatePasswordEnvironmentVariable":"ALM_TEST_MAKER_CERTIFICATE_PASSWORD","StorageState":".auth/maker.json"}]'
+$env:ALM_TEST_MAKER_CERTIFICATE = '<base64 PFX>'
+$env:ALM_TEST_MAKER_CERTIFICATE_PASSWORD = '<PFX password>'
+```
+
+See `docs/usage/adding-ui-tests.md` in the ALM4Dataverse repository for account setup,
+Microsoft Entra ID certificate-based authentication and troubleshooting.
 
 Do not commit `.auth`, `node_modules`, reports or secrets.
 '@
@@ -710,40 +983,47 @@ function Show-SetupPlaywrightAccountMatrix {
     .SYNOPSIS
         Renders per-environment account value status as a table.
     .DESCRIPTION
-        Passwords and TOTP seeds never appear; the table shows configured, missing,
-        or existing-but-not-reentered state. Usernames are shown because they are
-        provider variables, not secrets.
+        Passwords, TOTP seeds, certificates and PFX passwords never appear; the
+        table shows configured, missing, or existing-but-not-reentered state.
+        Usernames are shown because they are provider variables, not secrets.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$Targets = @(),
         [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password',
         [Parameter()][string]$Heading = 'UI test accounts'
     )
 
+    $isCertificate = $Authentication -eq 'Certificate'
+    $credentialKind = if ($isCertificate) { 'certificate' } else { 'password' }
+    $secondaryKind = if ($isCertificate) { 'certificatePassword' } else { 'totpSecret' }
+    $credentialLabel = if ($isCertificate) { 'Certificate' } else { 'Password' }
+    $secondaryLabel = if ($isCertificate) { 'PFX password' } else { 'TOTP' }
+    $columns = @('Environment', 'Account slot', 'Username', $credentialLabel, $secondaryLabel)
     $rows = [System.Collections.Generic.List[object]]::new()
     foreach ($target in @($Targets)) {
         foreach ($account in @($Accounts)) {
             $usernameState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind username)
-            $passwordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind password)
-            $totpState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind totpSecret)
+            $credentialState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $credentialKind)
+            $secondaryState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $target.Configuration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $account -Kind $secondaryKind)
             $username = [string](Get-OptionalObjectPropertyValue -InputObject $usernameState -PropertyName 'Value')
-            $passwordValue = [string](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'Value')
-            $totpValue = [string](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'Value')
-            $passwordStateText = if ($null -eq $passwordState -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'IsConfigured')) {
+            $credentialValue = [string](Get-OptionalObjectPropertyValue -InputObject $credentialState -PropertyName 'Value')
+            $secondaryValue = [string](Get-OptionalObjectPropertyValue -InputObject $secondaryState -PropertyName 'Value')
+            $credentialStateText = if ($null -eq $credentialState -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $credentialState -PropertyName 'IsConfigured')) {
                 'Missing'
             }
-            elseif ([string]::IsNullOrWhiteSpace($passwordValue)) { 'Existing (not re-entered)' } else { 'Configured' }
-            $totpStateText = if ($null -eq $totpState -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'IsConfigured')) {
+            elseif ([string]::IsNullOrWhiteSpace($credentialValue)) { 'Existing (not re-entered)' } else { 'Configured' }
+            $secondaryStateText = if ($null -eq $secondaryState -or -not [bool](Get-OptionalObjectPropertyValue -InputObject $secondaryState -PropertyName 'IsConfigured')) {
                 'Not configured'
             }
-            elseif ([string]::IsNullOrWhiteSpace($totpValue)) { 'Existing (not re-entered)' } else { 'Configured' }
+            elseif ([string]::IsNullOrWhiteSpace($secondaryValue)) { 'Existing (not re-entered)' } else { 'Configured' }
             $rows.Add(@(
                     [string]$target.Name
                     [string]$account
                     $(if ([string]::IsNullOrWhiteSpace($username)) { 'Missing' } else { $username })
-                    $passwordStateText
-                    $totpStateText
+                    $credentialStateText
+                    $secondaryStateText
                 ))
         }
     }
@@ -752,14 +1032,14 @@ function Show-SetupPlaywrightAccountMatrix {
         Add-SetupWebContentBlock -Block ([ordered]@{
                 type    = 'table'
                 heading = $Heading
-                columns = @('Environment', 'Account slot', 'Username', 'Password', 'TOTP')
+                columns = $columns
                 rows    = @($rows)
             })
         return
     }
 
     Initialize-SpectreConsole
-    $table = New-SpectreTable -Columns @('Environment', 'Account slot', 'Username', 'Password', 'TOTP')
+    $table = New-SpectreTable -Columns $columns
     foreach ($row in $rows) { Add-SpectreTableRow -Table $table -Cells $row }
     [Spectre.Console.AnsiConsole]::Write($table)
 }
@@ -774,6 +1054,7 @@ function Select-SetupPlaywrightAccountValuesTargetEnvironment {
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$Targets = @(),
         [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password',
         [Parameter()][string]$HelpRef
     )
 
@@ -782,7 +1063,7 @@ function Select-SetupPlaywrightAccountValuesTargetEnvironment {
         return $null
     }
 
-    Show-SetupPlaywrightAccountMatrix -Targets $Targets -Accounts $Accounts -Heading 'UI test accounts to fill'
+    Show-SetupPlaywrightAccountMatrix -Targets $Targets -Accounts $Accounts -Authentication $Authentication -Heading 'UI test accounts to fill'
     $items = @($Targets | ForEach-Object { [string]$_.Name }) + 'Back'
     $selection = Select-FromMenu `
         -Title 'Fill UI test account values' `
@@ -811,6 +1092,7 @@ function Select-SetupPlaywrightTestTargetEnvironment {
     param(
         [Parameter()][AllowEmptyCollection()][object[]]$Targets = @(),
         [Parameter()][AllowEmptyCollection()][string[]]$Accounts = @(),
+        [Parameter()][ValidateSet('Password', 'Certificate')][string]$Authentication = 'Password',
         [Parameter()][string]$HelpRef
     )
 
@@ -819,7 +1101,7 @@ function Select-SetupPlaywrightTestTargetEnvironment {
         return $null
     }
 
-    Show-SetupPlaywrightAccountMatrix -Targets $Targets -Accounts $Accounts -Heading 'Accounts available for sign-in testing'
+    Show-SetupPlaywrightAccountMatrix -Targets $Targets -Accounts $Accounts -Authentication $Authentication -Heading 'Accounts available for sign-in testing'
     $items = @($Targets | ForEach-Object { [string]$_.Name }) + 'Back'
     $selection = Select-FromMenu `
         -Title 'Test UI test account sign-in' `
@@ -955,6 +1237,8 @@ function Invoke-SetupPlaywrightAccountSignInTest {
         'ALM_TEST_ACCOUNTS'
         'ALM_TEST_PASSWORD'
         'ALM_TEST_TOTP_SECRET'
+        'ALM_TEST_CERTIFICATE'
+        'ALM_TEST_CERTIFICATE_PASSWORD'
         'ALM_TEST_REPORT_DIR'
         'ALM_TEST_JUNIT_FILE'
         'PLAYWRIGHT_HTML_OUTPUT_DIR'
@@ -965,40 +1249,76 @@ function Invoke-SetupPlaywrightAccountSignInTest {
         $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
     }
 
+    $authentication = Get-SetupPlaywrightAuthentication -Configuration $Configuration
     try {
         foreach ($slot in $accounts) {
             $usernameState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind username)
-            $passwordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind password)
-            $totpState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind totpSecret)
             $username = [string](Get-OptionalObjectPropertyValue -InputObject $usernameState -PropertyName 'Value')
-            $password = [string](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'Value')
-            $totp = [string](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'Value')
-            $passwordConfigured = $null -ne $passwordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'IsConfigured')
-            $totpConfigured = $null -ne $totpState -and [bool](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'IsConfigured')
 
-            if ([string]::IsNullOrWhiteSpace($username) -or -not $passwordConfigured) {
-                Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' was skipped because setup does not have both the username and password values in this run. Re-enter those values to test them."
-                $result.Skipped++
-                continue
+            if ($authentication -eq 'Certificate') {
+                $certificateState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind certificate)
+                $certificatePasswordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind certificatePassword)
+                $certificate = [string](Get-OptionalObjectPropertyValue -InputObject $certificateState -PropertyName 'Value')
+                $certificatePassword = [string](Get-OptionalObjectPropertyValue -InputObject $certificatePasswordState -PropertyName 'Value')
+                $certificateConfigured = $null -ne $certificateState -and [bool](Get-OptionalObjectPropertyValue -InputObject $certificateState -PropertyName 'IsConfigured')
+                $certificatePasswordConfigured = $null -ne $certificatePasswordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $certificatePasswordState -PropertyName 'IsConfigured')
+
+                if ([string]::IsNullOrWhiteSpace($username) -or -not $certificateConfigured) {
+                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' was skipped because setup does not have both the username and certificate values in this run. Re-enter those values to test them."
+                    $result.Skipped++
+                    continue
+                }
+                if ($certificatePasswordConfigured -and [string]::IsNullOrWhiteSpace($certificatePassword)) {
+                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' will run without a PFX password because the existing secret value is not available in this run. If the certificate needs a password, the test will fail."
+                }
+
+                $manifest = @(
+                    [pscustomobject]@{
+                        Id                                     = $slot
+                        Username                               = $username
+                        Authentication                         = 'Certificate'
+                        CertificateEnvironmentVariable         = 'ALM_TEST_CERTIFICATE'
+                        CertificatePasswordEnvironmentVariable = if ($certificatePasswordConfigured -and -not [string]::IsNullOrWhiteSpace($certificatePassword)) { 'ALM_TEST_CERTIFICATE_PASSWORD' } else { '' }
+                        StorageState                           = Join-Path $temporaryRoot "state-$slot.json"
+                    }
+                )
+                $env:ALM_TEST_CERTIFICATE = $certificate
+                $env:ALM_TEST_CERTIFICATE_PASSWORD = $certificatePassword
             }
-            if ($totpConfigured -and [string]::IsNullOrWhiteSpace($totp)) {
-                Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' will run without a TOTP seed because the existing secret value is not available in this run. If the tenant prompts for a code, the test will fail."
+            else {
+                $passwordState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind password)
+                $totpState = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $EnvironmentConfiguration -RuntimeName (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind totpSecret)
+                $password = [string](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'Value')
+                $totp = [string](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'Value')
+                $passwordConfigured = $null -ne $passwordState -and [bool](Get-OptionalObjectPropertyValue -InputObject $passwordState -PropertyName 'IsConfigured')
+                $totpConfigured = $null -ne $totpState -and [bool](Get-OptionalObjectPropertyValue -InputObject $totpState -PropertyName 'IsConfigured')
+
+                if ([string]::IsNullOrWhiteSpace($username) -or -not $passwordConfigured) {
+                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' was skipped because setup does not have both the username and password values in this run. Re-enter those values to test them."
+                    $result.Skipped++
+                    continue
+                }
+                if ($totpConfigured -and [string]::IsNullOrWhiteSpace($totp)) {
+                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' will run without a TOTP seed because the existing secret value is not available in this run. If the tenant prompts for a code, the test will fail."
+                }
+
+                $manifest = @(
+                    [pscustomobject]@{
+                        Id                          = $slot
+                        Username                    = $username
+                        Authentication              = 'Password'
+                        PasswordEnvironmentVariable = 'ALM_TEST_PASSWORD'
+                        TotpEnvironmentVariable     = if ($totpConfigured -and -not [string]::IsNullOrWhiteSpace($totp)) { 'ALM_TEST_TOTP_SECRET' } else { '' }
+                        StorageState                = Join-Path $temporaryRoot "state-$slot.json"
+                    }
+                )
+                $env:ALM_TEST_PASSWORD = $password
+                $env:ALM_TEST_TOTP_SECRET = $totp
             }
 
             $storageState = Join-Path $temporaryRoot "state-$slot.json"
-            $manifest = @(
-                [pscustomobject]@{
-                    Id                          = $slot
-                    Username                    = $username
-                    PasswordEnvironmentVariable = 'ALM_TEST_PASSWORD'
-                    TotpEnvironmentVariable     = if ($totpConfigured -and -not [string]::IsNullOrWhiteSpace($totp)) { 'ALM_TEST_TOTP_SECRET' } else { '' }
-                    StorageState                = $storageState
-                }
-            )
             $env:ALM_TEST_BASE_URL = $environmentUrl
             $env:ALM_TEST_ACCOUNTS = ConvertTo-Json -InputObject @($manifest) -Depth 5 -Compress
-            $env:ALM_TEST_PASSWORD = $password
-            $env:ALM_TEST_TOTP_SECRET = $totp
             $env:ALM_TEST_REPORT_DIR = Join-Path $temporaryRoot "report-$slot"
             $env:ALM_TEST_JUNIT_FILE = Join-Path $temporaryRoot "results-$slot.xml"
             $env:PLAYWRIGHT_HTML_OUTPUT_DIR = $env:ALM_TEST_REPORT_DIR
@@ -1031,7 +1351,7 @@ function Invoke-SetupPlaywrightAccountSignInTest {
                 else {
                     $tail = @($jobOutput | Where-Object { [string]$_ -notmatch '^ALM_EXIT_CODE=' } | Select-Object -Last 15)
                     foreach ($line in $tail) { Write-Host ([string]$line) -ForegroundColor DarkGray }
-                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' failed with exit code $exitCode. Check the account values, MFA method, Conditional Access policy and local Playwright browser installation. Setup will continue."
+                    Write-Warning "Account sign-in test for slot '$slot' in '$($EnvironmentConfiguration.ShortName)' failed with exit code $exitCode. Check the account values, authentication method, Conditional Access policy and local Playwright browser installation. Setup will continue."
                     $result.Failed++
                 }
             }
@@ -1092,6 +1412,7 @@ function Invoke-SetupPlaywrightTestEditor {
         $settingRows = [System.Collections.Generic.List[object]]::new()
         $settings = @(
             [pscustomobject]@{ Name = 'Enabled'; Label = 'Enabled'; Value = $(if ([bool]$Configuration.enabled) { 'Yes' } else { 'No' }) }
+            [pscustomobject]@{ Name = 'Authentication'; Label = 'Authentication'; Value = $(if ((Get-SetupPlaywrightAuthentication -Configuration $Configuration) -eq 'Certificate') { 'Certificate' } else { 'Password + TOTP' }) }
             [pscustomobject]@{ Name = 'Path'; Label = 'Test folder'; Value = [string]$Configuration.path }
             [pscustomobject]@{ Name = 'PreExport'; Label = 'Run before EXPORT'; Value = $(if ($stages -contains 'preExport') { 'Yes' } else { 'No' }) }
             [pscustomobject]@{ Name = 'PreDeploy'; Label = 'Run before DEPLOY'; Value = $(if ($stages -contains 'preDeploy') { 'Yes' } else { 'No' }) }
@@ -1116,6 +1437,11 @@ function Invoke-SetupPlaywrightTestEditor {
 
         $accountStartIndex = $menuItems.Count
         $accountRows = [System.Collections.Generic.List[object]]::new()
+        $authentication = Get-SetupPlaywrightAuthentication -Configuration $Configuration
+        $credentialKind = if ($authentication -eq 'Certificate') { 'certificate' } else { 'password' }
+        $secondaryKind = if ($authentication -eq 'Certificate') { 'certificatePassword' } else { 'totpSecret' }
+        $credentialColumn = if ($authentication -eq 'Certificate') { 'Certificate variable' } else { 'Password variable' }
+        $secondaryColumn = if ($authentication -eq 'Certificate') { 'PFX password variable' } else { 'TOTP variable' }
         foreach ($slot in @($Configuration.accounts)) {
             $menuItems.Add("Account slot: $slot")
             $menuActions.Add([pscustomobject]@{ Kind = 'AccountSlot'; Slot = $slot })
@@ -1123,8 +1449,8 @@ function Invoke-SetupPlaywrightTestEditor {
                     Cells = @(
                         [string]$slot
                         (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind username)
-                        (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind password)
-                        (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind totpSecret)
+                        (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind $credentialKind)
+                        (Get-SetupPlaywrightAccountRuntimeName -Account $slot -Kind $secondaryKind)
                     )
                     Actions = @([pscustomobject]@{ Name = 'Remove' })
                 })
@@ -1134,7 +1460,7 @@ function Invoke-SetupPlaywrightTestEditor {
                     Title      = 'Account slots'
                     StartIndex = $accountStartIndex
                     ItemCount  = $accountRows.Count
-                    Columns    = @('Slot', 'Username variable', 'Password variable', 'TOTP variable')
+                    Columns    = @('Slot', 'Username variable', $credentialColumn, $secondaryColumn)
                     Rows       = $accountRows.ToArray()
                 })
         }
@@ -1164,7 +1490,7 @@ function Invoke-SetupPlaywrightTestEditor {
             -PromptGuidanceLines @(
                 'UI tests run against the deployed application with the account slots configured here.',
                 'Choose a configuration row to change it, or use the account table actions to remove or fill slots.',
-                'Usernames are provider variables; passwords and TOTP seeds are provider secrets and never enter alm-config.psd1.'
+                'Usernames are provider variables; passwords, TOTP seeds, certificates and PFX passwords are provider secrets and never enter alm-config.psd1.'
             ) `
             -PromptGuidanceDocRelativePath $helpDoc `
             -PromptGuidanceRef $HelpRef `
@@ -1194,6 +1520,11 @@ function Invoke-SetupPlaywrightTestEditor {
                         if ([bool]$Configuration.enabled -and @($Configuration.runOn).Count -eq 0) {
                             $Configuration.runOn = @('preExport', 'preDeploy')
                         }
+                        $changed = $true
+                    }
+                    'Authentication' {
+                        $Configuration.accountAuthentication = if ((Get-SetupPlaywrightAuthentication -Configuration $Configuration) -eq 'Certificate') { 'Password' } else { 'Certificate' }
+                        Write-Host 'Account authentication changed. Fill the matching account values for each environment; unused credentials for the other method are removed on apply.' -ForegroundColor DarkGray
                         $changed = $true
                     }
                     'Path' {
@@ -1249,9 +1580,9 @@ function Invoke-SetupPlaywrightTestEditor {
             }
             'AccountSlot' {
                 $targets = @(Get-SetupPlaywrightTargetEnvironments -BranchStates $BranchStates)
-                $target = Select-SetupPlaywrightAccountValuesTargetEnvironment -Targets $targets -Accounts @($action.Slot) -HelpRef $HelpRef
+                $target = Select-SetupPlaywrightAccountValuesTargetEnvironment -Targets $targets -Accounts @($action.Slot) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration) -HelpRef $HelpRef
                 if ($null -ne $target) {
-                    Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $target.Configuration -Accounts @($action.Slot) -HelpDocRelativePath $helpDoc -HelpRef $HelpRef
+                    Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $target.Configuration -Accounts @($action.Slot) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration) -HelpDocRelativePath $helpDoc -HelpRef $HelpRef
                     $changed = $true
                 }
             }
@@ -1274,15 +1605,15 @@ function Invoke-SetupPlaywrightTestEditor {
             }
             'FillValues' {
                 $targets = @(Get-SetupPlaywrightTargetEnvironments -BranchStates $BranchStates)
-                $target = Select-SetupPlaywrightAccountValuesTargetEnvironment -Targets $targets -Accounts @($Configuration.accounts) -HelpRef $HelpRef
+                $target = Select-SetupPlaywrightAccountValuesTargetEnvironment -Targets $targets -Accounts @($Configuration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration) -HelpRef $HelpRef
                 if ($null -ne $target) {
-                    Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $target.Configuration -Accounts @($Configuration.accounts) -HelpDocRelativePath $helpDoc -HelpRef $HelpRef
+                    Invoke-SetupPlaywrightAccountValuesEditor -EnvironmentConfiguration $target.Configuration -Accounts @($Configuration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration) -HelpDocRelativePath $helpDoc -HelpRef $HelpRef
                     $changed = $true
                 }
             }
             'TestSignIn' {
                 $targets = @(Get-SetupPlaywrightTargetEnvironments -BranchStates $BranchStates)
-                $target = Select-SetupPlaywrightTestTargetEnvironment -Targets $targets -Accounts @($Configuration.accounts) -HelpRef $HelpRef
+                $target = Select-SetupPlaywrightTestTargetEnvironment -Targets $targets -Accounts @($Configuration.accounts) -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration) -HelpRef $HelpRef
                 if ($null -ne $target) {
                     $slot = Select-SetupPlaywrightTestAccountSlot -Accounts @($Configuration.accounts) -HelpRef $HelpRef
                     if ($null -ne $slot) {

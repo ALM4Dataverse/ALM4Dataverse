@@ -1376,6 +1376,7 @@ function Invoke-AzDoBranchAwareSetup {
                             -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
                             -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'RuntimeValueRequirements') `
                             -PlaywrightAccounts @($wizardState.Playwright.accounts) `
+                            -PlaywrightConfiguration $wizardState.Playwright `
                             -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
                     'The list shows only changes that remain to be made.'
                 }
