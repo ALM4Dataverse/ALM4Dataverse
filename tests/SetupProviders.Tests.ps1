@@ -882,6 +882,44 @@ Describe 'Provider alm-config writers' {
         }
         $outputs['azdo'] | Should -Be $outputs['github']
     }
+
+    It 'keeps a semantically unchanged configuration byte-identical for both providers' {
+        $configurationTemplate = @'
+@{
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+    solutionCheck = @{
+        enabled = $false
+        failThreshold = 'High'
+    }
+}
+'@
+        foreach ($provider in @('azdo', 'github')) {
+            $root = Join-Path $TestDrive "idempotent-$provider"
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+            $configPath = Join-Path $root 'alm-config.psd1'
+            Set-Content -LiteralPath $configPath -Value $configurationTemplate
+            $originalContent = Get-Content -LiteralPath $configPath -Raw
+            $configuration = Get-AlmConfigForSetup -ConfigPath $configPath
+            $settings = @{ d365Apps = @(Get-SetupD365AppConfiguration -Configuration $configuration) }
+
+            if ($provider -eq 'azdo') {
+                Update-AlmConfigInWorkingTree `
+                    -RepoRoot $root `
+                    -BuildValidationEnabled $false `
+                    -SetupSettings $settings | Should -BeFalse
+            }
+            else {
+                Update-AlmConfigInRepoClone `
+                    -RepoRoot $root `
+                    -BuildValidationEnabled $false `
+                    -SetupSettings $settings | Out-Null
+            }
+
+            (Get-Content -LiteralPath $configPath -Raw) | Should -BeExactly $originalContent
+        }
+    }
 }
 
 Describe 'GitHub credential writes: <Helper>' -ForEach @(

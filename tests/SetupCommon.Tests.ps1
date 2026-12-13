@@ -4794,6 +4794,17 @@ Describe 'Setup repository change review' {
             Should -Contain 'Secret values are intentionally omitted.'
     }
 
+    It 'reports an unavailable preview before the review plan is initialized' {
+        Set-StrictMode -Version Latest
+        Remove-Variable -Name SetupReviewOutcomePlan -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name SetupReviewOutcomeFallback -Scope Script -ErrorAction SilentlyContinue
+
+        $report = Get-SetupReviewOutcomeReport
+
+        @($report.Items).Count | Should -Be 0
+        $report.Message | Should -Match 'Preview was not completed'
+    }
+
     It 'reports completed, not-run, and uncertain outcomes without hiding prior work' {
         $plan = Get-SetupReviewActionPlan -ResourceChanges @(
             [pscustomobject]@{ Action = 'Already applied'; Resource = 'Entra app registration'; Target = 'app'; Details = 'Created before preview.' }
@@ -5071,6 +5082,83 @@ Describe 'Setup repository change review' {
         ($changes | Where-Object Path -eq 'pipelines/EXPORT.yml').Status | Should -Be Added
         $changes.Path | Should -Not -Contain 'outside-scope.txt'
         $changes.Path | Should -Not -Contain '.github/workflows/unchanged.yml'
+    }
+
+    It 'ignores line-ending-only differences when planning file changes' {
+        $repositoryRoot = Join-Path $TestDrive 'line-ending/repository'
+        $previewRoot = Join-Path $TestDrive 'line-ending/preview'
+        foreach ($root in @($repositoryRoot, $previewRoot)) {
+            New-Item -ItemType Directory -Path (Join-Path $root '.github/workflows') -Force | Out-Null
+        }
+
+        [System.IO.File]::WriteAllText((Join-Path $repositoryRoot '.github/workflows/BUILD.yml'), "name: BUILD`r`n`r`non: push`r`n")
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot '.github/workflows/BUILD.yml'), "name: BUILD`n`non: push`n")
+
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('.github'))
+
+        $changes.Count | Should -Be 0
+    }
+
+    It 'ignores alm-config.psd1 changes that only reorder or requote the same data' {
+        $repositoryRoot = Join-Path $TestDrive 'config-order/repository'
+        $previewRoot = Join-Path $TestDrive 'config-order/preview'
+        foreach ($root in @($repositoryRoot, $previewRoot)) {
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+        }
+
+        [System.IO.File]::WriteAllText((Join-Path $repositoryRoot 'alm-config.psd1'), @'
+@{
+    # Application-owned comment.
+    solutionCheck = @{
+        enabled = $true
+        failThreshold = 'High'
+    }
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@)
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot 'alm-config.psd1'), @'
+@{
+    d365Apps = @(
+        @{
+            'minimumVersion' = '1.0.0.0'
+            'uniqueName' = 'msdyn_SalesApp'
+        }
+    )
+    solutionCheck = @{
+        'failThreshold' = 'High'
+        'enabled' = $true
+    }
+}
+'@)
+
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('alm-config.psd1'))
+        $changes.Count | Should -Be 0
+
+        [System.IO.File]::WriteAllText((Join-Path $previewRoot 'alm-config.psd1'), @'
+@{
+    solutionCheck = @{
+        enabled = $false
+        failThreshold = 'High'
+    }
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@)
+        $changes = @(Get-SetupRepositoryFileChange `
+                -RepositoryRoot $repositoryRoot `
+                -PreviewRoot $previewRoot `
+                -RelativePaths @('alm-config.psd1'))
+        $changes.Count | Should -Be 1
+        $changes[0].Status | Should -Be Modified
     }
 
     It 'aligns shared context and pairs changed lines for a side-by-side diff' {
@@ -5624,6 +5712,26 @@ Describe 'Setup configuration and validation helpers' {
         $config.customSetting | Should -Be keep
         (Get-Content -LiteralPath $configPath -Raw) | Should -Match 'Keep this comment'
         Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
+    }
+
+    It 'leaves nested settings byte-identical when only key order would change' {
+        $configPath = Join-Path $TestDrive 'nested-order-settings.psd1'
+        Set-Content -LiteralPath $configPath -Value @'
+@{
+    d365Apps = @(
+        @{ uniqueName = 'msdyn_SalesApp'; minimumVersion = '1.0.0.0' }
+    )
+}
+'@
+        $originalContent = Get-Content -LiteralPath $configPath -Raw
+        $configuration = Get-AlmConfigForSetup -ConfigPath $configPath
+        $settings = @{
+            d365Apps = @(Get-SetupD365AppConfiguration -Configuration $configuration)
+        }
+
+        Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
+
+        (Get-Content -LiteralPath $configPath -Raw) | Should -BeExactly $originalContent
     }
 
     It 'rejects unsupported setup setting values and returns empty state for a missing config' {

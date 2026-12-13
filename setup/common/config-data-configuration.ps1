@@ -7,7 +7,9 @@ function Copy-SetupDataValue {
         return $null
     }
     if ($Value -is [System.Collections.IDictionary]) {
-        $copy = @{}
+        # Preserve an intentional ordered map so serialization keeps its keys in the
+        # order the editor defined; imported hashtables have no stable order.
+        $copy = if ($Value -is [System.Collections.Specialized.OrderedDictionary]) { [ordered]@{} } else { @{} }
         foreach ($key in $Value.Keys) {
             $copy[$key] = Copy-SetupDataValue -Value $Value[$key]
         }

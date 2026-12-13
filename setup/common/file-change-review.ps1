@@ -1,10 +1,60 @@
+function Test-SetupGeneratedFileContentUnchanged {
+    <#
+    .SYNOPSIS
+        Treats generated text as unchanged when only representation differs.
+    .DESCRIPTION
+        Line-ending differences are ignored for every text file. For alm-config.psd1
+        the complete data is compared semantically, so reordered keys, different
+        quoting and comments do not count as a configuration change. A file that
+        cannot be imported is compared as text so a broken or newly replaced
+        configuration is still reported.
+    .PARAMETER RelativePath
+        Repository-relative path that selects the comparison rules.
+    .PARAMETER BeforeContent
+        Existing file text.
+    .PARAMETER AfterContent
+        Generated file text.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter()][AllowNull()][string]$BeforeContent,
+        [Parameter()][AllowNull()][string]$AfterContent
+    )
+
+    $normalizeLineEnding = { param($Text) [regex]::Replace([string]$Text, "`r`n|`n|`r", "`n") }
+    $normalizedBefore = & $normalizeLineEnding $BeforeContent
+    $normalizedAfter = & $normalizeLineEnding $AfterContent
+    if ([string]::Equals($normalizedBefore, $normalizedAfter, [System.StringComparison]::Ordinal)) {
+        return $true
+    }
+
+    if ([System.IO.Path]::GetFileName($RelativePath) -ine 'alm-config.psd1') {
+        return $false
+    }
+
+    try {
+        $beforeConfiguration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $BeforeContent
+        $afterConfiguration = ConvertFrom-AlmConfigContentForSetup -ConfigContent $AfterContent
+    }
+    catch {
+        Write-Verbose "Comparing '$RelativePath' as text because it could not be imported: $($_.Exception.Message)"
+        return $false
+    }
+
+    return Test-SetupConfigurationDataEqual -Left $beforeConfiguration -Right $afterConfiguration
+}
+
 function Get-SetupRepositoryFileChange {
     <#
     .SYNOPSIS
         Compares generated setup files with the selected repository tree.
     .DESCRIPTION
         Only inspects the supplied relative paths and returns added, modified, and
-        deleted text files with their before and after contents.
+        deleted text files with their before and after contents. Line-ending-only
+        differences and an alm-config.psd1 that only reorders or requotes the same
+        data are not reported as changes.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -78,6 +128,16 @@ function Get-SetupRepositoryFileChange {
 
         $beforeContent = if ($hasBefore) { [System.IO.File]::ReadAllText($beforePath) } else { $null }
         $afterContent = if ($hasAfter) { [System.IO.File]::ReadAllText($afterPath) } else { $null }
+        # Git may check out text with different line endings than the generator emits,
+        # and a reordered alm-config.psd1 still describes the same configuration. Neither
+        # is a real change, so do not plan or display it as one.
+        if ($status -eq 'Modified' -and
+            (Test-SetupGeneratedFileContentUnchanged `
+                -RelativePath $relativePath `
+                -BeforeContent $beforeContent `
+                -AfterContent $afterContent)) {
+            continue
+        }
         $changes.Add([pscustomobject]@{
                 Path          = $relativePath
                 Status        = $status
@@ -1390,7 +1450,13 @@ function Get-SetupReviewOutcomeReport {
     $actionPlan = Get-Variable -Name 'SetupReviewOutcomePlan' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
     if ($null -eq $actionPlan) {
         $fallbackVariable = Get-Variable -Name 'SetupReviewOutcomeFallback' -Scope Script -ErrorAction SilentlyContinue
-        $fallbackItems = @($fallbackVariable.Value)
+        # Preview can fail before Set-SetupReviewOutcomePlan or
+        # Set-SetupReviewOutcomeFallback initializes this state. Treat that as an empty
+        # fallback list so the actionable failure message remains visible.
+        $fallbackItems = @()
+        if ($null -ne $fallbackVariable) {
+            $fallbackItems = @($fallbackVariable.Value)
+        }
         if ($fallbackItems.Count -gt 0) {
             return [pscustomobject]@{
                 Items   = $fallbackItems

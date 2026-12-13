@@ -209,8 +209,10 @@ function Update-AlmConfigInRepoClone {
         supplied. A non-null RuntimeDependencies writes explicit versions and removes
         reset keys so shared defaults apply again. A non-null BuildExportTuning writes
         only changed build, export and deployment overrides and removes reset keys so
-        shared defaults apply again. Targeted shared setters retain extended config.
-        ShouldProcess refusal returns false; successful writes emit no result object.
+        shared defaults apply again. Targeted shared setters retain extended config and
+        the original text is restored when the generated data is equivalent, so a no-op
+        run stays byte-identical. ShouldProcess refusal returns false; successful writes
+        emit no result object.
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([bool])]
@@ -234,6 +236,18 @@ function Update-AlmConfigInRepoClone {
 
     $configPath = Join-Path $RepoRoot 'alm-config.psd1'
     $templatePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot 'copy-to-your-repo\alm-config.psd1' } else { $null }
+    $originalConfigContent = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllText($configPath)
+    }
+    else {
+        $null
+    }
+    $originalConfigBytes = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+        [System.IO.File]::ReadAllBytes($configPath)
+    }
+    else {
+        $null
+    }
 
     $effectiveSolutions = @()
     if ($null -ne $Solutions) {
@@ -280,7 +294,12 @@ function Update-AlmConfigInRepoClone {
     if ($null -ne $SolutionCheckerSettings) {
         [void](Set-AlmConfigSolutionCheckerInFile -ConfigPath $configPath -Settings $SolutionCheckerSettings -CreateIfMissing -TemplatePath $templatePath)
     }
-    Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled."
+    if (Restore-SetupAlmConfigIfUnchanged -ConfigPath $configPath -OriginalContent $originalConfigContent -OriginalBytes $originalConfigBytes) {
+        Write-Host 'alm-config.psd1 already describes the selected settings; its existing text was retained.'
+    }
+    else {
+        Write-Host "Updated alm-config.psd1 with $($effectiveSolutions.Count) solution(s); solutionCheck.enabled=$BuildValidationEnabled."
+    }
 }
 
 function Update-BuildWorkflowInRepoClone {
