@@ -145,6 +145,32 @@ runs:
         path: ${{ runner.temp }}/export-staging/export-logs
         if-no-files-found: ignore
 
+    # Keep the interactive Playwright report even when the pre-export gate stops
+    # the export. The stage subfolder distinguishes preExport from deploy stages.
+    - name: Upload Playwright report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: playwright-report
+        path: self/playwright-report
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Upload Playwright results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: playwright-results
+        path: self/playwright-results
+        if-no-files-found: ignore
+        retention-days: 30
+
+    - name: Summarize Playwright report
+      if: always()
+      shell: pwsh
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/write-playwright-summary.ps1" -ReportDirectory 'self/playwright-report'
+
     # Stage all resulting working-tree changes, not only solution folders (hooks may
     # update other files). Mark pushed only after commit, push and SHA lookup succeed.
     - name: Commit and push changes
@@ -161,7 +187,8 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw 'git config user.email failed' }
         git config user.name "${{ github.actor }}"
         if ($LASTEXITCODE -ne 0) { throw 'git config user.name failed' }
-        git add .
+        # UI test reports are run evidence, not source changes.
+        git add -- . ':(exclude)playwright-report' ':(exclude)playwright-results'
         if ($LASTEXITCODE -ne 0) { throw 'git add failed' }
         $status = git status --porcelain
         if ([string]::IsNullOrEmpty($status)) {

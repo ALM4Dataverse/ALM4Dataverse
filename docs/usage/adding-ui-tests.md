@@ -110,8 +110,19 @@ setup.
 
 ## Reports and failure behavior
 
-The runner writes an HTML report to `playwright-report` and JUnit results to
-`playwright-results/results.xml` beside the project by default. CI uploads both.
+The runner writes an HTML report to `playwright-report/<stage>` and JUnit results to
+`playwright-results/<stage>/results.xml` beside the project by default. Stages are
+`preExport`, `preDeploy`, `postDeploy` and `standalone`, so deploy gates do not
+overwrite each other.
+
+The HTML report is the full interactive Playwright report, including traces for failed
+tests. On GitHub Actions, every EXPORT, DEPLOY, IMPORT and TEST run attaches it as the
+`playwright-report` artifact and adds a summary link to the run. Download the artifact,
+extract it and open the stage folder's `index.html`; no Playwright installation is
+needed. To browse traces locally instead, run `npx playwright show-trace
+<path-to-trace.zip>`. On Azure DevOps, the HTML report and JUnit results are published
+artifacts and the stage results also appear on the pipeline's **Tests** tab.
+
 `playwright.failOperation = $true` stops EXPORT or DEPLOY; `$false` reports and
 continues. A manual DEV run always fails the workflow or pipeline when tests fail.
 

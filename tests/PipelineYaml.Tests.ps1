@@ -27,7 +27,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $azdo.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $azdo.IndexOf('variable=Ready;isOutput=true')
         $azdo | Should -Match 'targetPath: ''\$\(snapshot\.BaselinePath\)'''
         $azdo | Should -Match 'targetPath: ''\$\(snapshot\.PublishPath\)'''
-        $azdo | Should -Not -Match 'targetPath: ''\$\(Build\.ArtifactStagingDirectory\)'
+        $azdo | Should -Not -Match "(?m)^\s*targetPath: '\`$\(Build\.ArtifactStagingDirectory\)'\s*$"
         $github.IndexOf('snapshot-build-artifacts.ps1') | Should -BeLessThan $github.IndexOf('deploy-build-validation.ps1" `')
         ([regex]::Matches($github, "if: always\(\) && steps\.build-and-validation\.outputs\.publish_path != ''")).Count | Should -Be 2
         $github | Should -Not -Match 'path: \$\{\{ github\.workspace \}\}/artifacts/'

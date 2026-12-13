@@ -404,6 +404,34 @@ stages:
               ${{ each secretVariable in parameters.secretVariables }}:
                 ${{ secretVariable }}: $(${{ secretVariable }})
 
+        # BUILD validation deploys the candidate through the same pre- and
+        # post-deploy gates. Keep the interactive report and publish test results.
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright report'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Build.ArtifactStagingDirectory)/playwright-report'
+            artifact: 'playwright-report'
+
+        - task: PublishPipelineArtifact@1
+          displayName: 'Publish Playwright results'
+          condition: always()
+          continueOnError: true
+          inputs:
+            targetPath: '$(Build.ArtifactStagingDirectory)/playwright-results'
+            artifact: 'playwright-results'
+
+        - pwsh: |
+            foreach ($stage in @('preDeploy', 'postDeploy')) {
+              $junitPath = "$(Build.ArtifactStagingDirectory)/playwright-results/$stage/results.xml"
+              if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
+                Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright $stage]$junitPath"
+              }
+            }
+          displayName: 'Publish Playwright test results'
+          condition: always()
+
         # Publish only a completed pre-validation snapshot, including partial build
         # diagnostics after failure. Failed builds are not deployable releases.
         - task: PublishPipelineArtifact@1

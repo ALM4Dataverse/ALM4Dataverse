@@ -1256,6 +1256,12 @@ jobs:
           secrets-json: >-
 $secretsJsonBody
 
+      - name: Summarize Playwright report
+        if: always()
+        shell: pwsh
+        run: |
+          & "`$env:GITHUB_WORKSPACE/alm/.github/actions/common/write-playwright-summary.ps1" -ReportDirectory 'self/playwright-report'
+
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@v4

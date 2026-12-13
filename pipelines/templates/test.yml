@@ -83,7 +83,7 @@ stages:
                 ${{ secretVariable }}: $(${{ secretVariable }})
 
           - pwsh: |
-              $junitPath = '$(Pipeline.Workspace)/self/playwright-results/results.xml'
+              $junitPath = '$(Pipeline.Workspace)/self/playwright-results/standalone/results.xml'
               if (Test-Path -LiteralPath $junitPath -PathType Leaf) {
                 Write-Host "##vso[results.publish type=JUnit;mergeResults=true;testRunTitle=Playwright UI tests]$junitPath"
               }

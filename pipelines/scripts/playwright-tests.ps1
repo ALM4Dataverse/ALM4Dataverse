@@ -47,12 +47,13 @@ function Invoke-AlmPlaywrightTestRun {
         Runs configured Playwright UI tests for one environment and stage.
     .DESCRIPTION
         Does nothing unless the feature is enabled, the environment is selected,
-        and the stage is configured. Resolves one username and password per account
-        slot, prepares report paths, installs the project and Chromium, then runs
-        npx playwright test. The account manifest contains usernames and variable
-        names only; secret values stay in process variables passed to Playwright.
-        Missing values fail before any test starts. A failed run is thrown when
-        failOperation is true and warned otherwise, after reports are produced.
+        and the stage is configured. Resolves the configured credential values per
+        account slot, prepares stage-specific report paths, installs the project and
+        Chromium, then runs npx playwright test. The account manifest contains
+        usernames, the authentication method and variable names only; secret values
+        stay in process variables passed to Playwright. Missing values fail before
+        any test starts. A failed run is thrown when failOperation is true and warned
+        otherwise, after reports are produced.
     .PARAMETER BaseDirectory
         Repository or artifact directory containing alm-config.psd1 and the test path.
     .PARAMETER Stage
@@ -125,13 +126,13 @@ function Invoke-AlmPlaywrightTestRun {
         [string]$env:ALM_TEST_REPORT_DIR
     }
     else {
-        Join-Path $BaseDirectory 'playwright-report'
+        Join-Path $BaseDirectory "playwright-report/$Stage"
     }
     $junitPath = if (-not [string]::IsNullOrWhiteSpace([string]$env:ALM_TEST_JUNIT_FILE)) {
         [string]$env:ALM_TEST_JUNIT_FILE
     }
     else {
-        Join-Path $BaseDirectory 'playwright-results/results.xml'
+        Join-Path $BaseDirectory "playwright-results/$Stage/results.xml"
     }
     New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null
     $junitDirectory = Split-Path -Parent $junitPath

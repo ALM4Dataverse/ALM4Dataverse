@@ -1508,6 +1508,11 @@ error. Certificate authentication stores `ALM_TEST_<SLOT>_CERTIFICATE` (the Base
 PFX) and an optional `ALM_TEST_<SLOT>_CERTIFICATE_PASSWORD`, and presents the
 certificate through Playwright's Chromium `clientCertificates` support.
 
+Each stage writes `playwright-report/<stage>` and
+`playwright-results/<stage>/results.xml` beside the test project. CI uploads the HTML
+report as the `playwright-report` artifact and publishes JUnit results; see
+[Reports and failure behavior](../usage/adding-ui-tests.md#reports-and-failure-behavior).
+
 > [!WARNING]
 > Automated password sign-in supports an authenticator app TOTP seed. Push
 > notifications, number matching, FIDO keys and other interactive MFA methods cannot

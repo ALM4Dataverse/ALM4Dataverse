@@ -218,6 +218,8 @@ Describe 'Playwright account manifest and runner' {
 
         $result.Ran | Should -BeTrue
         $result.Succeeded | Should -BeTrue
+        $result.ReportDirectory | Should -Match 'playwright-report[\\/]preDeploy'
+        $result.JUnitPath | Should -Match 'playwright-results[\\/]preDeploy[\\/]results\.xml'
         $script:recordedCommands | Should -Contain 'npm ci --no-audit --no-fund'
         $script:recordedCommands | Should -Contain 'npx playwright test'
         $script:manifestDuringTest | Should -Match 'PasswordEnvironmentVariable'

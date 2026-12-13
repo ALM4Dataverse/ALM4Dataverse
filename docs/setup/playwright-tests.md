@@ -143,7 +143,8 @@ JUnit results, and fails when tests fail even if `failOperation` is `false`.
 - EXPORT stops before changing solutions when a pre-export test fails.
 - DEPLOY stops before importing solutions when a pre-deploy test fails.
 - The BUILD artifact contains the test project for pre-deploy runs.
-- The run's artifact/report shows the Playwright HTML report and JUnit results.
+- Every run attaches the interactive Playwright HTML report as the `playwright-report`
+  artifact, with one folder per stage, plus JUnit results.
 - Secrets never appear in the report, transcript or `alm-config.psd1`.
 
 For the configuration reference, see
