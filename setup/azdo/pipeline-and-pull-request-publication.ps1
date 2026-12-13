@@ -203,9 +203,14 @@ function Update-AzDoEnvironmentAnalysisPipelineInWorkingTree {
         Write-Host 'COMPARE.yml already matches the configured deployment environments.' -ForegroundColor Green
         return $false
     }
-    [void](Set-SetupGeneratedTextFile -Path $analysisPath -Content $content)
-    Write-Host 'COMPARE.yml updated in the working tree.' -ForegroundColor Green
-    return $true
+    $written = Set-SetupGeneratedTextFile -Path $analysisPath -Content $content
+    if ($written) {
+        Write-Host 'COMPARE.yml updated in the working tree.' -ForegroundColor Green
+    }
+    else {
+        Write-Host 'COMPARE.yml already matches the configured deployment environments.' -ForegroundColor Green
+    }
+    return $written
 }
 
 function Update-DeployPipelineInWorkingTree {
@@ -426,9 +431,14 @@ stages:
         return $false
     }
 
-    [void](Set-SetupGeneratedTextFile -Path $deployYamlPath -Content $updatedContent)
-    Write-Host "$deployYamlName updated in the working tree." -ForegroundColor Green
-    return $true
+    $written = Set-SetupGeneratedTextFile -Path $deployYamlPath -Content $updatedContent
+    if ($written) {
+        Write-Host "$deployYamlName updated in the working tree." -ForegroundColor Green
+    }
+    else {
+        Write-Host "$deployYamlName already matches the selected deployment environments." -ForegroundColor Green
+    }
+    return $written
 }
 
 function New-AzDoPullRequest {
