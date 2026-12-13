@@ -61,9 +61,10 @@ Names use the slot name, for example `ALM_TEST_MAKER_USERNAME`,
 ## What setup generates
 
 - The `playwright` section in `alm-config.psd1`.
-- A starter project when you choose the scaffold action. It uses
-  [`playwright-m365-helpers`](https://www.npmjs.com/package/playwright-m365-helpers)
-  for Entra ID sign-in, including optional TOTP.
+- A starter project when you choose the scaffold action. It uses native Playwright
+  sign-in helpers and [`otpauth`](https://www.npmjs.com/package/otpauth) for optional
+  TOTP. The sign-in helper handles the current Entra ID visible-field and alternate
+  verification prompts.
 - A manual **TEST** workflow or pipeline that runs against `Dev-<branch>` without
   exporting. It maps only the configured test-account secrets.
 - Provider variables and secrets for every configured environment.

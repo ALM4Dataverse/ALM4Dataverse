@@ -45,10 +45,13 @@ values. Each account uses `.auth/<slot>.json` in the test folder; setup's scaffo
 
 ## Libraries and page objects
 
-The scaffold uses [`playwright-m365-helpers`](https://www.npmjs.com/package/playwright-m365-helpers)
-for Microsoft 365 sign-in. Its `login()` helper handles the Entra ID username,
-password, optional TOTP and common post-sign-in prompts, and it includes helpers for
-Canvas App frames, controls, galleries, inputs and connector requests.
+The scaffold uses native Playwright locators and
+[`otpauth`](https://www.npmjs.com/package/otpauth) for Microsoft 365 sign-in. The helper
+waits for visible Entra ID fields, handles the alternate-verification link for TOTP and
+saves storage state. `playwright-m365-helpers` remains useful for its Canvas App frame,
+control, gallery, input and connector helpers, but its `login()` helper is not used here
+because current Entra ID pages expose a hidden off-screen password field that its
+selector clicks.
 
 For broader Power Platform page objects, Microsoft publishes
 [`power-platform-playwright-samples`](https://github.com/microsoft/power-platform-playwright-samples)

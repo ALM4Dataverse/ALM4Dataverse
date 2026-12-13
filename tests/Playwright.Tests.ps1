@@ -281,9 +281,9 @@ Describe 'Playwright setup configuration and scaffold' {
         $first.Created | Should -Contain 'alm/auth.setup.ts'
         $first.Created | Should -Contain 'alm/accounts.ts'
         Test-Path (Join-Path $root 'tests/playwright/package.json') | Should -BeTrue
-        Get-Content (Join-Path $root 'tests/playwright/package.json') -Raw | Should -Match 'playwright-m365-helpers'
+        Get-Content (Join-Path $root 'tests/playwright/package.json') -Raw | Should -Match 'otpauth'
         Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'ALM_TEST_ACCOUNTS'
-        Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'playwright-m365-helpers'
+        Get-Content (Join-Path $root 'tests/playwright/alm/auth.setup.ts') -Raw | Should -Match 'OTPAuth'
 
         $second = New-SetupPlaywrightScaffold -RepositoryRoot $root -Configuration $configuration
         $second.Created.Count | Should -Be 0
