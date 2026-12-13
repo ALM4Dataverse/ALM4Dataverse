@@ -8,16 +8,16 @@ BeforeAll {
         param($Connection, $TableName, $FilterValues, $Columns, $Top)
     }
     function Set-DataverseRecord {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock signature.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty Pester stub; the mock replaces the body.')]
         [CmdletBinding()]
         param($Connection, $TableName, [Parameter(ValueFromPipeline = $true)]$InputObject, [switch]$CreateOnly)
+        process { $null = @($Connection, $TableName, $InputObject, $CreateOnly) }
     }
     function Remove-DataverseRecord {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock signature.')]
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty Pester stub; the mock replaces the body.')]
         [CmdletBinding()]
         param($Connection, $TableName, [Parameter(ValueFromPipeline = $true)]$InputObject, [switch]$IfExists)
+        process { $null = @($Connection, $TableName, $InputObject, $IfExists) }
     }
     function Invoke-AlmDataJobPhase {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Pester mock signature.')]
