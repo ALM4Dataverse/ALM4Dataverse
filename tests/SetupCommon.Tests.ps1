@@ -5102,6 +5102,18 @@ Describe 'Setup repository change review' {
         $changes.Count | Should -Be 0
     }
 
+    It 'writes generated text only when content meaning changes' {
+        $path = Join-Path $TestDrive 'generated-workflow.yml'
+        [System.IO.File]::WriteAllText($path, "name: BUILD`r`non: push`r`n")
+        $originalContent = [System.IO.File]::ReadAllText($path)
+
+        Set-SetupGeneratedTextFile -Path $path -Content "name: BUILD`non: push`n" | Should -BeFalse
+        [System.IO.File]::ReadAllText($path) | Should -BeExactly $originalContent
+
+        Set-SetupGeneratedTextFile -Path $path -Content "name: CHANGED`non: push`n" | Should -BeTrue
+        [System.IO.File]::ReadAllText($path) | Should -Match 'name: CHANGED'
+    }
+
     It 'ignores alm-config.psd1 changes that only reorder or requote the same data' {
         $repositoryRoot = Join-Path $TestDrive 'config-order/repository'
         $previewRoot = Join-Path $TestDrive 'config-order/preview'
@@ -5732,6 +5744,17 @@ Describe 'Setup configuration and validation helpers' {
         Set-AlmConfigSetupSettingsInFile -ConfigPath $configPath -Settings $settings | Should -BeFalse
 
         (Get-Content -LiteralPath $configPath -Raw) | Should -BeExactly $originalContent
+    }
+
+    It 'serializes non-string dictionary keys without losing their values' {
+        $literal = ConvertTo-SetupPowerShellDataLiteral -Value @{ 1 = 'one'; 2 = 'two' }
+
+        $literal | Should -Match "'1' = 'one'"
+        $literal | Should -Match "'2' = 'two'"
+        $literal | Should -Not -Match '\$null'
+        $parsed = ConvertFrom-AlmSetupPowerShellDataValue -Text $literal
+        $parsed['1'] | Should -Be 'one'
+        $parsed['2'] | Should -Be 'two'
     }
 
     It 'rejects unsupported setup setting values and returns empty state for a missing config' {

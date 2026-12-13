@@ -46,6 +46,42 @@ function Test-SetupGeneratedFileContentUnchanged {
     return Test-SetupConfigurationDataEqual -Left $beforeConfiguration -Right $afterConfiguration
 }
 
+function Set-SetupGeneratedTextFile {
+    <#
+    .SYNOPSIS
+        Writes generated text only when the existing content really differs.
+    .DESCRIPTION
+        Preview ignores line-ending-only differences, so Apply must do the same.
+        When the existing file already matches after line-ending normalization, its
+        bytes are left untouched and no change is staged. Returns true when the file
+        was written and false when it already matched.
+    .PARAMETER Path
+        Destination file path. The caller owns directory creation and ShouldProcess.
+    .PARAMETER Content
+        Generated text to write.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Callers own the approved setup mutation and this helper only skips representation-only writes.')]
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Content
+    )
+
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $existingContent = [System.IO.File]::ReadAllText($Path)
+        if (Test-SetupGeneratedFileContentUnchanged `
+                -RelativePath ([System.IO.Path]::GetFileName($Path)) `
+                -BeforeContent $existingContent `
+                -AfterContent $Content) {
+            return $false
+        }
+    }
+
+    Set-Content -LiteralPath $Path -Value $Content -NoNewline
+    return $true
+}
+
 function Get-SetupRepositoryFileChange {
     <#
     .SYNOPSIS

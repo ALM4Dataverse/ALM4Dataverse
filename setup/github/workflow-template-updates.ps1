@@ -171,15 +171,22 @@ function Copy-WorkflowTemplatesToRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath        -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
+                    # Preview treats line-ending-only workflow differences as unchanged.
+                    # Keep the checked-out bytes so Apply does not commit what Preview
+                    # reported as having no file action.
+                    $equivalentLineEndings = $false
+                    if ($normalizedRelativePath -like '.github/workflows/*.yml') {
+                        $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                            -RelativePath $normalizedRelativePath `
+                            -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                            -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
+                    }
+                    if (-not $equivalentLineEndings) {
+                        Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }
                 }
-                else {
-                    if (Test-Path -LiteralPath "$destPath.template") {
-                        Remove-Item -LiteralPath "$destPath.template" -Force
-                    }
+                if (Test-Path -LiteralPath "$destPath.template") {
+                    Remove-Item -LiteralPath "$destPath.template" -Force
                 }
             }
             else {
@@ -521,7 +528,7 @@ ${buildJobs}
                     if (-not (Test-Path -LiteralPath $buildWorkflowDirectory)) {
                         New-Item -ItemType Directory -Path $buildWorkflowDirectory -Force | Out-Null
                     }
-    Set-Content -LiteralPath $buildWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $buildWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-ExportWorkflowInRepoClone {
@@ -628,7 +635,7 @@ $exportSecretsJsonBody
     if (-not (Test-Path -LiteralPath $workflowDirectory)) {
         New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $exportWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $exportWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-ImportWorkflowInRepoClone {
@@ -728,7 +735,7 @@ $importSecretsJsonBody
     if (-not (Test-Path -LiteralPath $workflowDirectory)) {
         New-Item -ItemType Directory -Path $workflowDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $importWorkflowPath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $importWorkflowPath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-DeployWorkflowInRepoClone {
@@ -990,7 +997,7 @@ function Update-DeployWorkflowInRepoClone {
 
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
-    Set-Content -LiteralPath $deployFilePath -Value $output -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $deployFilePath -Content $output)
 
     $envList = ($DeploymentEnvironments | ForEach-Object { $_.ShortName }) -join ', '
     Write-Host "Updated DEPLOY workflow '$deployFilePath' with environments: $envList (promotion mode: $PromotionMode)" -ForegroundColor Green
@@ -1159,7 +1166,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
 
     $output = ($lines -join [Environment]::NewLine).TrimEnd() + [Environment]::NewLine
     $output = Merge-SecretJsonInput -ExistingContent $existingContent -GeneratedContent $output
-    Set-Content -LiteralPath $workflowPath -Value $output -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $workflowPath -Content $output)
     Write-Host "Updated COMPARE workflow '$workflowPath' for $($targets.Count) branch/environment pair(s)." -ForegroundColor Green
     return $true
 }

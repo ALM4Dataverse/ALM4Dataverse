@@ -432,7 +432,7 @@ stages:
         if (-not (Test-Path -LiteralPath $buildPipelineDirectory)) {
             New-Item -ItemType Directory -Path $buildPipelineDirectory -Force | Out-Null
         }
-        Set-Content -LiteralPath $buildPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+        [void](Set-SetupGeneratedTextFile -Path $buildPipelinePath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-AzDoExportPipelineInWorkingTree {
@@ -511,7 +511,7 @@ stages:
     if (-not (Test-Path -LiteralPath $exportPipelineDirectory)) {
         New-Item -ItemType Directory -Path $exportPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $exportPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $exportPipelinePath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Update-AzDoImportPipelineInWorkingTree {
@@ -584,7 +584,7 @@ stages:
     if (-not (Test-Path -LiteralPath $importPipelineDirectory)) {
         New-Item -ItemType Directory -Path $importPipelineDirectory -Force | Out-Null
     }
-    Set-Content -LiteralPath $importPipelinePath -Value $newContent.TrimStart("`r", "`n") -NoNewline
+    [void](Set-SetupGeneratedTextFile -Path $importPipelinePath -Content $newContent.TrimStart("`r", "`n"))
 }
 
 function Initialize-DataverseApplicationUser {

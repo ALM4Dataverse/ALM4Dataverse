@@ -2229,14 +2229,12 @@ function ConvertTo-SetupPowerShellDataLiteral {
         $lines = @('@{')
         # Imported PSD1 maps are unordered hashtables whose enumeration order can vary
         # between processes. Sort those keys so generated text is stable; ordered maps
-        # already carry an intentional key order and keep it.
-        $keys = if ($Value -is [System.Collections.Specialized.OrderedDictionary]) {
-            @($Value.Keys)
-        }
-        else {
-            $sortedKeys = [string[]]@($Value.Keys | ForEach-Object { [string]$_ })
-            [Array]::Sort($sortedKeys, [System.StringComparer]::OrdinalIgnoreCase)
-            $sortedKeys
+        # already carry an intentional key order and keep it. Keep the original key
+        # objects for lookup, because stringifying a non-string key would miss its value.
+        [object[]]$keys = @($Value.Keys)
+        if ($Value -isnot [System.Collections.Specialized.OrderedDictionary]) {
+            $sortKeys = [string[]]@($keys | ForEach-Object { [string]$_ })
+            [Array]::Sort($sortKeys, $keys, [System.StringComparer]::OrdinalIgnoreCase)
         }
         foreach ($key in $keys) {
             $escapedKey = ([string]$key).Replace("'", "''")

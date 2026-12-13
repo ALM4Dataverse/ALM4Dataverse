@@ -1970,6 +1970,26 @@ Describe 'Provider setup artifact preview scopes' {
         [System.IO.File]::ReadAllText((Join-Path $fixture.RepositoryRoot 'README.md')) | Should -Be 'outside comparison scope'
     }
 
+    It 'keeps existing workflow bytes when scaffold content only differs by line endings' {
+        $sourceRoot = Join-Path $TestDrive 'scaffold-line-ending/source'
+        $targetRoot = Join-Path $TestDrive 'scaffold-line-ending/target'
+        foreach ($root in @((Join-Path $sourceRoot '.github/workflows'), (Join-Path $targetRoot '.github/workflows'))) {
+            New-Item -ItemType Directory -Path $root -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText((Join-Path $sourceRoot '.github/workflows/SCAFFOLD.yml'), "name: SCAFFOLD`non: push`n")
+        $targetPath = Join-Path $targetRoot '.github/workflows/SCAFFOLD.yml'
+        [System.IO.File]::WriteAllText($targetPath, "name: SCAFFOLD`r`non: push`r`n")
+        $originalContent = [System.IO.File]::ReadAllText($targetPath)
+
+        Copy-WorkflowTemplatesToRepo `
+            -SourceRoot $sourceRoot `
+            -TargetRoot $targetRoot `
+            -SharedWorkflowRepository 'owner/shared' `
+            -SharedWorkflowRef 'stable'
+
+        [System.IO.File]::ReadAllText($targetPath) | Should -BeExactly $originalContent
+    }
+
     It 'compares the complete Azure DevOps scaffold scope without changing the source repository' {
         $repositoryRoot = Join-Path $TestDrive 'azdo-preview/repository'
         $copyRoot = Join-Path $TestDrive 'azdo-preview/scaffold'
