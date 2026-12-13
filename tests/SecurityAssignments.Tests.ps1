@@ -228,6 +228,35 @@ Describe 'Security assignment planning' {
         $plan.Rules[0].Reason | Should -Match 'owner team'
     }
 
+    It 'tells a default-team membership rule to use an owner team' {
+        $config = Get-PlanConfig @{
+            teamMemberships = @(
+                @{ team = 'BU1'; principal = @{ type = 'User'; name = 'maker@example.com' } }
+            )
+        }
+        $plan = Get-AlmSecurityAssignmentPlan -Config $config -Connection $null -EnvironmentName 'TEST'
+        $plan.Rules[0].Status | Should -Be 'NotAssessed'
+        $plan.Rules[0].Reason | Should -Match 'regular owner team'
+        $plan.Rules[0].Reason | Should -Not -Match 'systemManaged'
+    }
+
+    It 'normalizes the Dataverse URL when building principal links' {
+        $savedUrl = $env:DATAVERSE_URL
+        try {
+            $env:DATAVERSE_URL = 'https://example.crm.dynamics.com/'
+            $config = Get-PlanConfig @{
+                securityRoles = @(
+                    @{ mode = 'Add'; roleBusinessUnit = 'Root'; roles = @('Role A'); principal = @{ type = 'User'; name = 'maker@example.com' } }
+                )
+            }
+            $plan = Get-AlmSecurityAssignmentPlan -Config $config -Connection $null -EnvironmentName 'TEST'
+            $plan.Rules[0].PrincipalUrl | Should -Be 'https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=systemuser&id=user-1'
+        }
+        finally {
+            $env:DATAVERSE_URL = $savedUrl
+        }
+    }
+
     It 'plans a column security profile add' {
         $config = Get-PlanConfig @{
             columnSecurityProfiles = @(

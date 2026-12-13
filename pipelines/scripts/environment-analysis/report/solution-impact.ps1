@@ -31,7 +31,16 @@ function Add-AnalysisSolutionReportSection {
     $riskPhrase = if ($riskCount -eq 1) { '1 possible solution change or issue' } else { "$riskCount possible solution changes or issues" }
     $dataPhrase = if ($dataChanges -eq 1) { '1 configured data change' } else { "$dataChanges configured data changes" }
     $infrastructurePhrase = if ($infrastructureChanges -eq 1) { '1 infrastructure change' } else { "$infrastructureChanges infrastructure changes" }
-    $securityPhrase = if ($securityChanges -eq 1) { '1 security assignment change' } else { "$securityChanges security assignment changes" }
+    $securityPhrase = if ($null -ne $Report.DeploymentImpact.SecurityAssignments -and
+        [string]$Report.DeploymentImpact.SecurityAssignments.Status -eq 'Excluded') {
+        'security assignments excluded'
+    }
+    elseif ($securityChanges -eq 1) {
+        '1 security assignment change'
+    }
+    else {
+        "$securityChanges security assignment changes"
+    }
     $impactStatus = Get-AnalysisReportStatusLabel -Status ([string]$Report.DeploymentImpact.Status)
     $impactSummary = "**$impactStatus** - $riskPhrase; $dataPhrase; $securityPhrase; $infrastructurePhrase"
 

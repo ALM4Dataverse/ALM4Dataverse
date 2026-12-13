@@ -593,15 +593,15 @@ function Resolve-AlmSecurityTeam {
             SystemManaged = $isSystem
         }
 
-        if ($SystemManaged -and -not $isSystem) {
+        if ($RequireOwnerTeam -and ($teamType -ne 0 -or $isSystem)) {
+            $kind = if ($isSystem) { 'a system-managed/default team' } elseif ($teamType -eq 1) { 'an access team' } else { 'an Entra group team' }
+            $result = [pscustomobject]@{ Status = 'NotAssessed'; Reason = "Team '$Name' is $kind; owner-team membership requires a regular owner team."; Team = $null }
+        }
+        elseif ($SystemManaged -and -not $isSystem) {
             $result = [pscustomobject]@{ Status = 'NotAssessed'; Reason = "Team '$Name' is not system-managed; remove systemManaged = `$true or select a different team."; Team = $null }
         }
         elseif (-not $SystemManaged -and $isSystem) {
             $result = [pscustomobject]@{ Status = 'NotAssessed'; Reason = "Team '$Name' is a system-managed default team. Set principal.systemManaged = `$true to target it deliberately."; Team = $null }
-        }
-        elseif ($RequireOwnerTeam -and ($teamType -ne 0 -or $isSystem)) {
-            $kind = if ($isSystem) { 'a system-managed/default team' } elseif ($teamType -eq 1) { 'an access team' } else { 'an Entra group team' }
-            $result = [pscustomobject]@{ Status = 'NotAssessed'; Reason = "Team '$Name' is $kind; owner-team membership requires a regular owner team."; Team = $null }
         }
         elseif (-not $RequireOwnerTeam -and $teamType -eq 1) {
             $result = [pscustomobject]@{ Status = 'NotAssessed'; Reason = "Team '$Name' is an access team; access teams do not take role or column-profile assignments."; Team = $null }
@@ -914,12 +914,15 @@ function Get-AlmSecurityAssignmentPlan {
         }
 
         $principalId = if ($principal.Type -eq 'User') { $principalResult.User.Id } else { $principalResult.Team.Id }
-        $principalUrl = ''
-        if ($principal.Type -eq 'User') {
-            $principalUrl = "https://$([string]$env:DATAVERSE_URL -replace '^https?://', '')/main.aspx?pagetype=entityrecord&etn=systemuser&id=$principalId"
+        $dataverseHost = ([string]$env:DATAVERSE_URL -replace '^https?://', '').TrimEnd('/')
+        if ([string]::IsNullOrWhiteSpace($dataverseHost)) {
+            $principalUrl = ''
+        }
+        elseif ($principal.Type -eq 'User') {
+            $principalUrl = "https://$dataverseHost/main.aspx?pagetype=entityrecord&etn=systemuser&id=$principalId"
         }
         else {
-            $principalUrl = "https://$([string]$env:DATAVERSE_URL -replace '^https?://', '')/main.aspx?pagetype=entityrecord&etn=team&id=$principalId"
+            $principalUrl = "https://$dataverseHost/main.aspx?pagetype=entityrecord&etn=team&id=$principalId"
         }
 
         $roleBusinessUnit = $rule.RoleBusinessUnit
@@ -1182,7 +1185,8 @@ function Invoke-AlmSecurityAssignmentGroup {
 
     foreach ($rule in @($Rules | Sort-Object Sequence)) {
         $ruleMode = if ($null -ne $rule.PSObject.Properties['Mode']) { [string]$rule.Mode } else { '' }
-        Write-Host "##[group]Security assignment: $($rule.Type) $ruleMode for $($rule.PrincipalType) '$($rule.PrincipalName)'"
+        $modeLabel = if ([string]::IsNullOrWhiteSpace($ruleMode)) { '' } else { " $ruleMode" }
+        Write-Host "##[group]Security assignment: $($rule.Type)$modeLabel for $($rule.PrincipalType) '$($rule.PrincipalName)'"
         try {
             switch ($rule.Type) {
                 'SecurityRole' {
@@ -1277,6 +1281,15 @@ function Invoke-AlmSecurityAssignmentPlan {
     if ($maxParallel -gt 1 -and [string]::IsNullOrWhiteSpace($modulePath) -and @($Plan.Groups).Count -gt 1) {
         Write-Warning 'Parallel security assignments require the Rnwood.Dataverse.Data.PowerShell module. Running sequentially.'
         $maxParallel = 1
+    }
+    if ($maxParallel -gt 1 -and @($Plan.Groups).Count -gt 1 -and $null -ne $Connection) {
+        $cloneMethod = $Connection.GetType().GetMethods() | Where-Object {
+            $_.Name -eq 'Clone' -and $_.GetParameters().Count -eq 1
+        } | Select-Object -First 1
+        if (-not $cloneMethod) {
+            Write-Warning 'Parallel security assignments require a cloneable Dataverse connection. Running sequentially.'
+            $maxParallel = 1
+        }
     }
 
     $jobs = @(

@@ -124,6 +124,32 @@ Describe 'Security assignment analysis integration' {
         $text | Should -Not -Match '\| Change \|'
     }
 
+    It 'reports an excluded plan in the deployment impact summary' {
+        $report = [pscustomobject]@{
+            Builds = [pscustomobject]@{ Baseline = [pscustomobject]@{ Id = '' }; Candidate = [pscustomobject]@{ Id = '' } }
+            Drift = [pscustomobject]@{ Status = 'Assessed'; ConfirmedFindingCount = 0; Solutions = @() }
+            DeploymentImpact = [pscustomobject]@{
+                Status = 'Assessed'
+                PossibleRiskCount = 0
+                Solutions = @()
+                Data = [pscustomobject]@{ Counts = [pscustomobject]@{ Create = 0; Update = 0; Delete = 0; Deactivate = 0 } }
+                Infrastructure = [pscustomobject]@{ Operations = @() }
+                SecurityAssignments = [pscustomobject]@{
+                    Status = 'Excluded'
+                    ChangeCounts = [pscustomobject]@{ Add = 0; Remove = 0; NoChange = 0 }
+                }
+            }
+            GeneratedAtUtc = '2026-01-01T00:00:00Z'
+            EnvironmentName = 'BUILD-VAL'
+        }
+        $lines = [System.Collections.Generic.List[string]]::new()
+        . (Join-Path (Split-Path $PSScriptRoot -Parent) 'pipelines/scripts/environment-analysis/report/solution-impact.ps1')
+        Add-AnalysisSolutionReportSection -Lines $lines -Report $report
+        $summary = $lines -join "`n"
+        $summary | Should -Match 'security assignments excluded'
+        $summary | Should -Not -Match '0 security assignment changes'
+    }
+
     It 'adds the security change count to the deployment impact summary' {
         $report = [pscustomobject]@{
             Builds = [pscustomobject]@{ Baseline = [pscustomobject]@{ Id = '' }; Candidate = [pscustomobject]@{ Id = '' } }

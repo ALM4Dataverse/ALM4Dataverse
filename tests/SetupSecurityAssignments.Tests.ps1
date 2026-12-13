@@ -18,6 +18,68 @@ Describe 'Setup security assignments' {
         $configuration['maxParallel'] | Should -Be 1
     }
 
+    It 'rejects duplicate role names and de-duplicates manual entry' {
+        $issues = @(Get-SetupSecurityAssignmentIssue -Configuration @{
+                securityRoles = @(
+                    @{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role A', 'role a'); principal = @{ type = 'User'; name = 'user@example.com' } }
+                )
+            })
+        @($issues | Where-Object Severity -eq 'Error' | Where-Object Message -Match 'duplicate').Count | Should -Be 1
+
+        Mock Read-TextWithDefault { return 'Role A, role a, Role B' }
+        $roles = Select-SetupSecurityRoleSet -Catalog $null -BusinessUnit '' -HelpDocRelativePath 'docs/setup/security-assignments.md' -HelpRef 'stable'
+        $roles | Should -Be @('Role A', 'Role B')
+    }
+
+    It 'hides access teams from role and profile pickers' {
+        $script:teamItems = @()
+        Mock Select-FromMenu {
+            param($Title, $Items)
+            $null = $Title
+            $script:teamItems = @($Items)
+            for ($index = 0; $index -lt @($Items).Count; $index++) {
+                if ([string]$Items[$index] -match '^Team A ') { return $index }
+            }
+            return 0
+        }
+        $catalog = [pscustomobject]@{
+            Teams = @(
+                [pscustomobject]@{ teamid = 'team-1'; name = 'Team A'; teamtype = 0; isdefault = $false; systemmanaged = $false; SetupBusinessUnitName = 'BU1' }
+                [pscustomobject]@{ teamid = 'team-access'; name = 'Access A'; teamtype = 1; isdefault = $false; systemmanaged = $false; SetupBusinessUnitName = 'BU1' }
+                [pscustomobject]@{ teamid = 'team-default'; name = 'BU1'; teamtype = 0; isdefault = $true; systemmanaged = $true; SetupBusinessUnitName = 'BU1' }
+            )
+        }
+        $team = Select-SetupSecurityTeam `
+            -Catalog $catalog `
+            -AllowSystemManaged `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpRef 'stable'
+        $team.Name | Should -Be 'Team A'
+        ($script:teamItems -join '|') | Should -Not -Match 'Access A'
+    }
+
+    It 'keeps unknown rule and principal properties when a rule is edited' {
+        Mock Select-FromMenu { return 0 }
+        Mock Select-SetupSecurityPrincipal {
+            return [ordered]@{ type = 'Team'; name = 'Team A'; businessUnit = 'BU1' }
+        }
+        Mock Select-SetupSecurityRoleSet { return @('Role A') }
+        $rule = [ordered]@{
+            mode             = 'Add'
+            roleBusinessUnit = 'BU1'
+            roles            = @('Role A')
+            principal        = [ordered]@{ type = 'Team'; name = 'Team A'; businessUnit = 'BU1'; extraPrincipal = 'keep' }
+            unknownRule      = 'keep'
+        }
+        $result = Read-SetupSecurityRoleRule `
+            -Rule $rule `
+            -Catalog $null `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+            -HelpRef 'stable'
+        $result['unknownRule'] | Should -Be 'keep'
+        $result.principal['extraPrincipal'] | Should -Be 'keep'
+    }
+
     It 'validates roles, principals and exact-mode business units' {
         $issues = @(Get-SetupSecurityAssignmentIssue -Configuration @{
                 securityRoles = @(

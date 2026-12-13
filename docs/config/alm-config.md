@@ -1249,7 +1249,7 @@ securityAssignments = @{
 | Setting | Type | Meaning |
 | --- | --- | --- |
 | `maxParallel` | Integer 1 to 8 | Maximum principals changed at once. Default `1`. Rules for one principal always run sequentially. |
-| `excludeEnvironments` | Array of wildcard strings | Case-insensitive `-like` patterns matched against `ALM_ENVIRONMENT_NAME`. Matching environments skip all security assignments. Default `@()`. |
+| `excludeEnvironments` | Array of wildcard strings | Case-insensitive `-like` patterns matched against `ALM_ENVIRONMENT_NAME`. Matching environments skip assignment planning and writes. Default `@()`. |
 | `securityRoles` | Array of rule hashtables | Role rules. Each rule targets exactly one principal. |
 | `securityRoles[].mode` | `Add`, `Replace`, or `Remove` | `Add` grants; `Remove` removes listed direct roles; `Replace` makes the listed roles the only direct roles in `roleBusinessUnit`. Default `Add`. |
 | `securityRoles[].roleBusinessUnit` | String | The business unit whose role copy is managed. Required for `Replace` and `Remove` with a user principal. Optional for `Add` (root unit) and for team principals (the team's unit). |
@@ -1261,6 +1261,9 @@ securityAssignments = @{
 | `teamMemberships` | Array of rule hashtables | Additive owner-team membership rules. |
 | `teamMemberships[].team` | String or hashtable | Owner team name, optionally with `businessUnit`. |
 | `teamMemberships[].principal` | Principal object | One user. `type` must be `User`. |
+
+The configuration shape is validated before exclusions are evaluated, so a malformed
+rule fails in every environment, including an excluded one.
 
 A principal is exactly one user or team:
 

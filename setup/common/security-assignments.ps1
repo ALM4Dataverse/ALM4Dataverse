@@ -178,6 +178,13 @@ function Get-SetupSecurityAssignmentIssue {
             if ($roles.Count -eq 0 -or @($roles | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
                 $issues.Add([pscustomobject]@{ Severity = 'Error'; Scope = $label; Message = "$label.roles must contain at least one non-empty role name." })
             }
+            else {
+                $seenRoles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                $duplicateRoles = @($roles | Where-Object { -not $seenRoles.Add([string]$_) })
+                if ($duplicateRoles.Count -gt 0) {
+                    $issues.Add([pscustomobject]@{ Severity = 'Error'; Scope = $label; Message = "$label.roles contains duplicate role name(s): $((@($duplicateRoles | Select-Object -Unique)) -join ', ')." })
+                }
+            }
             $principal = Get-OptionalObjectPropertyValue -InputObject $rule -PropertyName 'principal'
             & $validatePrincipal $principal "$label.principal"
             $principalType = if ($principal -is [System.Collections.IDictionary]) { [string](Get-OptionalObjectPropertyValue -InputObject $principal -PropertyName 'type') } else { '' }
@@ -384,15 +391,19 @@ function Select-SetupSecurityTeam {
 
     if ($null -ne $Catalog -and @($Catalog.Teams).Count -gt 0) {
         $validTeams = @($Catalog.Teams | Where-Object {
+                $teamType = [int](Get-SetupSecurityValue -InputObject $_ -Name 'teamtype')
+                if ($teamType -eq 1) {
+                    # Access teams are dynamic and cannot take role or profile assignments.
+                    return $false
+                }
                 if ($RequireOwnerTeam) {
-                    [int](Get-SetupSecurityValue -InputObject $_ -Name 'teamtype') -eq 0 -and
+                    $teamType -eq 0 -and
                     -not [bool](Get-SetupSecurityValue -InputObject $_ -Name 'isdefault') -and
                     -not [bool](Get-SetupSecurityValue -InputObject $_ -Name 'systemmanaged')
                 }
                 elseif (-not $AllowSystemManaged) {
                     -not [bool](Get-SetupSecurityValue -InputObject $_ -Name 'isdefault') -and
-                    -not [bool](Get-SetupSecurityValue -InputObject $_ -Name 'systemmanaged') -and
-                    [int](Get-SetupSecurityValue -InputObject $_ -Name 'teamtype') -ne 1
+                    -not [bool](Get-SetupSecurityValue -InputObject $_ -Name 'systemmanaged')
                 }
                 else {
                     $true
@@ -588,7 +599,15 @@ function Select-SetupSecurityRoleSet {
         -PromptGuidanceLines @('Enter role names exactly as they appear in the target business unit.') `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
         -PromptGuidanceRef $HelpRef
-    return @($text -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $names = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in @($text -split ',')) {
+        $trimmed = $name.Trim()
+        if (-not [string]::IsNullOrWhiteSpace($trimmed) -and $seen.Add($trimmed)) {
+            $names.Add($trimmed)
+        }
+    }
+    return @($names)
 }
 
 function Select-SetupSecurityProfile {
@@ -620,6 +639,31 @@ function Select-SetupSecurityProfile {
         -PromptGuidanceLines @('The profile is normally a solution component. Enter its name exactly as it appears in the target.') `
         -PromptGuidanceDocRelativePath $HelpDocRelativePath `
         -PromptGuidanceRef $HelpRef
+}
+
+function Copy-SetupSecurityUnknownProperty {
+    <#
+    .SYNOPSIS
+        Copies properties that the editor does not manage to an edited rule.
+    .DESCRIPTION
+        Setup reports unknown security assignment properties as preserved. When a
+        user edits a rule, the editor rebuilds the known shape; this helper keeps
+        forward-compatible keys so a later version can still read them.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)][AllowNull()][System.Collections.IDictionary]$Source,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Target,
+        [Parameter(Mandatory)][string[]]$Known
+    )
+
+    if ($null -eq $Source) { return $Target }
+    foreach ($key in @($Source.Keys)) {
+        if ([string]$key -in $Known) { continue }
+        $Target[[string]$key] = Copy-SetupDataValue -Value $Source[$key]
+    }
+    return $Target
 }
 
 function Read-SetupSecurityRoleRule {
@@ -692,7 +736,14 @@ function Read-SetupSecurityRoleRule {
         roles            = @($roles)
         principal        = $principal
     }
-    return $result
+    $null = Copy-SetupSecurityUnknownProperty `
+        -Source (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'principal') `
+        -Target $result.principal `
+        -Known @('type', 'name', 'businessUnit', 'systemManaged')
+    return (Copy-SetupSecurityUnknownProperty `
+            -Source $current `
+            -Target $result `
+            -Known @('mode', 'roleBusinessUnit', 'roles', 'principal'))
 }
 
 function Read-SetupSecurityProfileRule {
@@ -719,7 +770,15 @@ function Read-SetupSecurityProfileRule {
         -HelpDocRelativePath $HelpDocRelativePath `
         -HelpRef $HelpRef
     if ($null -eq $principal) { return $null }
-    return [ordered]@{ name = $name.Trim(); principal = $principal }
+    $result = [ordered]@{ name = $name.Trim(); principal = $principal }
+    $null = Copy-SetupSecurityUnknownProperty `
+        -Source (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'principal') `
+        -Target $result.principal `
+        -Known @('type', 'name', 'businessUnit', 'systemManaged')
+    return (Copy-SetupSecurityUnknownProperty `
+            -Source $current `
+            -Target $result `
+            -Known @('name', 'principal'))
 }
 
 function Read-SetupSecurityTeamMembershipRule {
@@ -753,10 +812,23 @@ function Read-SetupSecurityTeamMembershipRule {
     if ([string]::IsNullOrWhiteSpace($user)) { return $null }
     $teamReference = [ordered]@{ name = $team.Name }
     if (-not [string]::IsNullOrWhiteSpace($team.BusinessUnit)) { $teamReference['businessUnit'] = $team.BusinessUnit }
-    return [ordered]@{
+    $null = Copy-SetupSecurityUnknownProperty `
+        -Source (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'team') `
+        -Target $teamReference `
+        -Known @('name', 'businessUnit')
+    $principal = [ordered]@{ type = 'User'; name = $user.Trim() }
+    $null = Copy-SetupSecurityUnknownProperty `
+        -Source (Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'principal') `
+        -Target $principal `
+        -Known @('type', 'name')
+    $result = [ordered]@{
         team      = $teamReference
-        principal = [ordered]@{ type = 'User'; name = $user.Trim() }
+        principal = $principal
     }
+    return (Copy-SetupSecurityUnknownProperty `
+            -Source $current `
+            -Target $result `
+            -Known @('team', 'principal'))
 }
 
 function Show-SetupSecurityAssignmentReview {

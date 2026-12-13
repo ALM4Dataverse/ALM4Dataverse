@@ -172,8 +172,8 @@ Assessment: **Assessed**. 1 addition(s), 1 removal(s), 1 unchanged.
 
 | Change | Rule | Principal | Scope | Details | Target |
 |---|---|---|---|---|---|
-| Add | #1 Add | Team: Contoso App Team | Contoso | Contoso App User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?etn=team&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
-| Remove | #2 Replace | User: maker@contoso.com | Contoso | Basic User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?etn=systemuser&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
+| Add | #1 Add | Team: Contoso App Team | Contoso | Contoso App User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=team&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
+| Remove | #2 Replace | User: maker@contoso.com | Contoso | Basic User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?pagetype=entityrecord&etn=systemuser&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
 
 Only direct assignments are compared. Roles inherited from team membership are not included. Replace entries are scoped to their role business unit.
 
