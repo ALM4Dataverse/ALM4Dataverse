@@ -10,6 +10,7 @@ BeforeAll {
             [PSCredential]$Credential,
             $ApplicationId,
             $FederatedToken,
+            $Environment,
             [switch]$SkipContextPopulation
         )
     }
@@ -56,7 +57,12 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
             $ServicePrincipal -and $Tenant -eq 'tenant-id' -and
             $Credential.UserName -eq 'application-id' -and
             $Credential.GetNetworkCredential().Password -eq 'client-secret' -and
+            $Environment -eq 'AzureCloud' -and
             $SkipContextPopulation
+        }
+        Should -Invoke az -Times 1 -Exactly -ParameterFilter {
+            $Arguments -contains 'cloud' -and $Arguments -contains 'set' -and
+            $Arguments -contains '-n' -and $Arguments -contains 'AzureCloud'
         }
         Should -Invoke az -Times 1 -Exactly -ParameterFilter {
             $Arguments -contains 'login' -and
@@ -69,6 +75,27 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
             $Arguments -contains '--output' -and
             $Arguments -contains 'none' -and
             $Arguments -contains '--password=client-secret'
+        }
+    }
+
+    It 'selects the configured sovereign cloud' {
+        $env:AZURE_CLIENT_SECRET = 'client-secret'
+        Push-Location $TestDrive
+        try {
+            Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value "@{ cloud = 'usgov' }"
+
+            & $script:connectAzScript
+        }
+        finally {
+            Pop-Location
+        }
+
+        Should -Invoke Connect-AzAccount -Times 1 -Exactly -ParameterFilter {
+            $Environment -eq 'AzureUSGovernment'
+        }
+        Should -Invoke az -Times 1 -Exactly -ParameterFilter {
+            $Arguments -contains 'cloud' -and $Arguments -contains 'set' -and
+            $Arguments -contains '-n' -and $Arguments -contains 'AzureUSGovernment'
         }
     }
 
@@ -110,10 +137,12 @@ Describe 'Azure DevOps Az PowerShell sign-in' {
 
     It 'fails if Azure CLI login returns a nonzero exit code' {
         $env:AZURE_CLIENT_SECRET = 'client-secret'
-        Mock az { $global:LASTEXITCODE = 1 }
+        Mock az {
+            $global:LASTEXITCODE = if ($Arguments -contains 'login') { 1 } else { 0 }
+        }
 
         { & $script:connectAzScript } | Should -Throw '*Azure CLI login failed with exit code 1*'
 
-        Should -Invoke az -Times 1 -Exactly
+        Should -Invoke az -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'login' }
     }
 }

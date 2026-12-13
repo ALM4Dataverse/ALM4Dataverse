@@ -106,7 +106,8 @@ function Get-AnalysisConfiguredSettingImpact {
                         -OrganizationId $organizationId `
                         -AccessToken $accessToken `
                         -DataverseUrl $env:DATAVERSE_URL
-                    $uri = "https://api.powerplatform.com/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01"
+                    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+                    $uri = "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments/$environmentId/settings?api-version=2024-10-01"
                     $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
                         Authorization = "Bearer $accessToken"
                     } -ErrorAction Stop

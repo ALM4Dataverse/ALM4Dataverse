@@ -381,9 +381,11 @@ function Get-AuthToken {
         $PreferredUsername = [string]$setupPreferredUsername
     }
 
+    $cloud = Get-SetupCloudConfiguration
+    $appVariableName = if ($cloud.Name -eq 'public') { 'MsalApp' } else { "MsalApp:$($cloud.Name)" }
     $app = $null
     try {
-        $app = Get-Variable -Name "MsalApp" -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
+        $app = Get-Variable -Name $appVariableName -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
     }
     catch {
         $app = $null
@@ -392,16 +394,16 @@ function Get-AuthToken {
     if (-not $app) {
         $builder = [Microsoft.Identity.Client.PublicClientApplicationBuilder]::Create($ClientId)
 
-        $authority = "https://login.microsoftonline.com/common"
+        $authority = "$($cloud.AuthorityHost)/common"
         if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
-            $authority = "https://login.microsoftonline.com/$TenantId"
+            $authority = "$($cloud.AuthorityHost)/$TenantId"
         }
 
         $builder = $builder.WithAuthority($authority)
         $builder = $builder.WithRedirectUri("http://localhost")
         $app = $builder.Build()
 
-        Set-Variable -Name "MsalApp" -Value $app -Scope Script
+        Set-Variable -Name $appVariableName -Value $app -Scope Script
     }
 
     $msalCacheDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'ALM4Dataverse'
@@ -649,7 +651,7 @@ function New-EntraIdApplicationSecret {
 
     if (-not $PSCmdlet.ShouldProcess($ApplicationObjectId, 'Create Entra application secret')) { return }
 
-    $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+    $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     $headers = @{
         Authorization  = "Bearer $($graphToken.AccessToken)"
         'Content-Type' = 'application/json'
@@ -661,7 +663,7 @@ function New-EntraIdApplicationSecret {
         }
     }
 
-    $secretUri = "https://graph.microsoft.com/v1.0/applications/$ApplicationObjectId/addPassword"
+    $secretUri = "$(Get-SetupGraphApiBaseUrl)/applications/$ApplicationObjectId/addPassword"
     try {
         $secretResponse = Invoke-RestMethod -Uri $secretUri -Headers $headers -Method Post -Body ($secretBody | ConvertTo-Json)
         return $secretResponse.secretText
@@ -734,7 +736,7 @@ function Resolve-EntraIdApplicationByAppId {
     }
 
     try {
-        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
     }
     catch {
         if (-not (Test-EntraIdPermissionDenied -ErrorRecord $_)) {
@@ -746,7 +748,7 @@ function Resolve-EntraIdApplicationByAppId {
         return $null
     }
     $headers = @{ Authorization = "Bearer $($graphToken.AccessToken)" }
-    $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=appId eq '$ApplicationId'&`$select=id,appId,displayName"
+    $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=appId eq '$ApplicationId'&`$select=id,appId,displayName"
 
     try {
         $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
@@ -896,7 +898,7 @@ function Get-EntraIdApplicationManagementState {
 
     $headers = $null
     try {
-        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
         if (-not $graphToken -or [string]::IsNullOrWhiteSpace([string]$graphToken.AccessToken)) {
             throw 'No Microsoft Graph access token was returned.'
         }
@@ -909,7 +911,7 @@ function Get-EntraIdApplicationManagementState {
 
     $userObjectId = $null
     try {
-        $me = Invoke-RestMethod -Uri 'https://graph.microsoft.com/v1.0/me?$select=id' -Headers $headers -Method Get
+        $me = Invoke-RestMethod -Uri ((Get-SetupGraphApiBaseUrl) + '/me?$select=id') -Headers $headers -Method Get
         $userObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $me -PropertyName 'id')
         if ([string]::IsNullOrWhiteSpace($userObjectId)) { $userObjectId = $null }
     }
@@ -921,7 +923,7 @@ function Get-EntraIdApplicationManagementState {
     $unrecognizedRoleCount = 0
     $rolesRead = $false
     try {
-        $rolesResponse = Invoke-RestMethod -Uri 'https://graph.microsoft.com/v1.0/me/transitiveMemberOf/microsoft.graph.directoryRole?$select=displayName,roleTemplateId' -Headers $headers -Method Get
+        $rolesResponse = Invoke-RestMethod -Uri ((Get-SetupGraphApiBaseUrl) + '/me/transitiveMemberOf/microsoft.graph.directoryRole?$select=displayName,roleTemplateId') -Headers $headers -Method Get
         $roleItems = @($rolesResponse.value | Where-Object { $null -ne $_ })
         $roleTemplateIds = @(
             $roleItems |
@@ -942,7 +944,7 @@ function Get-EntraIdApplicationManagementState {
 
     $allowedToCreateApps = $null
     try {
-        $authorizationPolicy = Invoke-RestMethod -Uri 'https://graph.microsoft.com/v1.0/policies/authorizationPolicy?$select=defaultUserRolePermissions' -Headers $headers -Method Get
+        $authorizationPolicy = Invoke-RestMethod -Uri ((Get-SetupGraphApiBaseUrl) + '/policies/authorizationPolicy?$select=defaultUserRolePermissions') -Headers $headers -Method Get
         $defaultUserPermissions = Get-OptionalObjectPropertyValue -InputObject $authorizationPolicy -PropertyName 'defaultUserRolePermissions'
         $allowedValue = Get-OptionalObjectPropertyValue -InputObject $defaultUserPermissions -PropertyName 'allowedToCreateApps'
         if ($null -ne $allowedValue) {
@@ -955,7 +957,7 @@ function Get-EntraIdApplicationManagementState {
 
     $canReadApplications = $null
     try {
-        [void](Invoke-RestMethod -Uri 'https://graph.microsoft.com/v1.0/applications?$top=1&$select=id' -Headers $headers -Method Get)
+        [void](Invoke-RestMethod -Uri ((Get-SetupGraphApiBaseUrl) + '/applications?$top=1&$select=id') -Headers $headers -Method Get)
         $canReadApplications = $true
     }
     catch {
@@ -1101,12 +1103,12 @@ function Test-EntraIdApplicationManagement {
 
     $result = $null
     try {
-        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
         if (-not $graphToken -or [string]::IsNullOrWhiteSpace([string]$graphToken.AccessToken)) {
             throw 'No Microsoft Graph access token was returned.'
         }
         $headers = @{ Authorization = "Bearer $($graphToken.AccessToken)" }
-        $ownersUri = "https://graph.microsoft.com/v1.0/applications/$([Uri]::EscapeDataString($ApplicationObjectId))/owners?`$select=id"
+        $ownersUri = "$(Get-SetupGraphApiBaseUrl)/applications/$([Uri]::EscapeDataString($ApplicationObjectId))/owners?`$select=id"
         $owners = Invoke-RestMethod -Uri $ownersUri -Headers $headers -Method Get
         $ownerObjectIds = @(
             $owners.value |
@@ -1203,7 +1205,7 @@ function Test-EntraIdApplicationRegistration {
     }
 
     try {
-        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
         if (-not $graphToken -or [string]::IsNullOrWhiteSpace([string]$graphToken.AccessToken)) {
             throw 'No Microsoft Graph access token was returned.'
         }
@@ -1219,7 +1221,7 @@ function Test-EntraIdApplicationRegistration {
     $escapedApplicationId = $ApplicationId.Replace("'", "''")
     $app = $null
     try {
-        $applicationUri = "https://graph.microsoft.com/v1.0/applications?`$filter=appId eq '$escapedApplicationId'&`$select=id,appId,displayName,passwordCredentials,requiredResourceAccess"
+        $applicationUri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=appId eq '$escapedApplicationId'&`$select=id,appId,displayName,passwordCredentials,requiredResourceAccess"
         $applicationResponse = Invoke-RestMethod -Uri $applicationUri -Headers $headers -Method Get
         $app = @($applicationResponse.value) | Select-Object -First 1
     }
@@ -1272,7 +1274,7 @@ function Test-EntraIdApplicationRegistration {
     }
 
     try {
-        $servicePrincipalUri = "https://graph.microsoft.com/v1.0/servicePrincipals?`$filter=appId eq '$escapedApplicationId'&`$select=id,appId,displayName"
+        $servicePrincipalUri = "$(Get-SetupGraphApiBaseUrl)/servicePrincipals?`$filter=appId eq '$escapedApplicationId'&`$select=id,appId,displayName"
         $servicePrincipalResponse = Invoke-RestMethod -Uri $servicePrincipalUri -Headers $headers -Method Get
         $result.HasServicePrincipal = @($servicePrincipalResponse.value).Count -gt 0
         if (-not $result.HasServicePrincipal) {
@@ -1333,7 +1335,7 @@ function Test-EntraIdApplicationRegistration {
     }
 
     try {
-        $federatedUri = "https://graph.microsoft.com/beta/applications/$([Uri]::EscapeDataString($result.ApplicationObjectId))/federatedIdentityCredentials?`$select=id,name,issuer,subject,audiences"
+        $federatedUri = "$(Get-SetupGraphApiUrl)/beta/applications/$([Uri]::EscapeDataString($result.ApplicationObjectId))/federatedIdentityCredentials?`$select=id,name,issuer,subject,audiences"
         $federatedResponse = Invoke-RestMethod -Uri $federatedUri -Headers $headers -Method Get
         $federatedCredentials = @($federatedResponse.value | Where-Object { $null -ne $_ })
         $result.HasFederatedCredential = $federatedCredentials.Count -gt 0
@@ -1457,7 +1459,7 @@ function Find-EntraIdApplicationByDisplayName {
     }
 
     try {
-        $graphToken = Get-AuthToken -ResourceUrl 'https://graph.microsoft.com' -TenantId $TenantId
+        $graphToken = Get-AuthToken -ResourceUrl (Get-SetupGraphApiUrl) -TenantId $TenantId
         if (-not $graphToken -or [string]::IsNullOrWhiteSpace([string]$graphToken.AccessToken)) {
             throw 'No Microsoft Graph access token was returned.'
         }
@@ -1470,7 +1472,7 @@ function Find-EntraIdApplicationByDisplayName {
 
     try {
         $escapedFragment = [Uri]::EscapeDataString($NameFragment.Replace("'", "''"))
-        $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=startswith(displayName,'$escapedFragment')&`$select=id,appId,displayName&`$top=$Limit"
+        $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=startswith(displayName,'$escapedFragment')&`$select=id,appId,displayName&`$top=$Limit"
         $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get
         $result.Applications = @($response.value | Sort-Object -Property displayName)
         return $result
@@ -1505,7 +1507,7 @@ function Get-UniqueEntraIdApplicationDisplayName {
         $candidate = "$DisplayName ($suffix)"
         $escapedName = $candidate.Replace("'", "''")
         $filter = [Uri]::EscapeDataString("displayName eq '$escapedName'")
-        $uri = "https://graph.microsoft.com/v1.0/applications?`$filter=$filter&`$select=id"
+        $uri = "$(Get-SetupGraphApiBaseUrl)/applications?`$filter=$filter&`$select=id"
         $response = Invoke-RestMethod -Uri $uri -Headers $Headers -Method Get
         if (@($response.value).Count -eq 0) {
             return $candidate

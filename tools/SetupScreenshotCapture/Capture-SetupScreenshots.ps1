@@ -169,6 +169,14 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'cloud-selection'
+            Provider = 'common'
+            ExpectedText = 'Select the cloud for Power Platform and Dataverse'
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'Select the cloud for Power Platform and Dataverse'
+        },
+        [pscustomobject]@{
             Name = 'github-dashboard'
             Provider = 'common'
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
@@ -2644,6 +2652,12 @@ switch ($scene) {
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -PromptGuidanceRef $script:ALM4DataverseRef
     }
+    'cloud-selection' {
+        $null = Invoke-SetupCloudConfigurationEditor `
+            -CurrentCloud 'public' `
+            -HelpDocRelativePath 'docs/config/alm-config.md' `
+            -HelpRef $script:ALM4DataverseRef
+    }
     'azdo-authentication' {
         $authentication = Initialize-AzDoAuthentication -TenantId 'example.invalid'
         $script:adoAccessToken = $authentication.AccessToken
@@ -4462,6 +4476,13 @@ IsOptional = $true
         else {
             @($sampleSolutionData.Solutions)
         }
+        $cloudStep = [pscustomobject]@{
+            Name = 'Select cloud'
+            Help = Get-SetupStepHelpText -Name 'Select cloud'
+            Summary = 'Public cloud (public)'
+            Action = {}
+            IsComplete = $true
+        }
         $sharedRepositoryStep = [pscustomobject]@{
             Name = if ($isGitHubSetup) { 'Select shared workflow repository' } else { 'Select shared repository' }
             Summary = if ($isSharedRepositoryUnavailable) {
@@ -4603,7 +4624,7 @@ IsOptional = $true
                 $step
             }
         )
-        $setupSteps = @($sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + $branchSteps + @($publicationStep)
+        $setupSteps = @($cloudStep, $sharedRepositoryStep, $sharedRepositoryVersionStep) + @($strategyStep | Where-Object { $null -ne $_ }) + $branchSteps + @($publicationStep)
         $setupSteps += [pscustomobject]@{
             Name = 'PREVIEW: Show project dashboard'
             IsOptional = $true

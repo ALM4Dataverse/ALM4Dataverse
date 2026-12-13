@@ -2,8 +2,8 @@
     # Consumer configuration overrides scalars, recursively merges hashtables and
     # appends arrays. Keep shared defaults here rather than in copied repositories.
     scriptDependencies = @{
-        # 3.5.5 converts organization setting values using metadata and includes connection-handling fixes.
-        "Rnwood.Dataverse.Data.PowerShell" = "3.5.5"
+        # 4.1.0 adds cloud-aware Dataverse environment discovery and includes the 3.5.5 fixes.
+        "Rnwood.Dataverse.Data.PowerShell" = "4.1.0"
         # Pin Az.Accounts to avoid Azure assembly conflicts with Dataverse PowerShell.
         "Az.Accounts" = "5.5.0"
     }
@@ -29,6 +29,20 @@
     # Node.js version required for BUILD/IMPORT when a solution configures codeApps.
     # Set a major version to use an installed compatible release or download the latest stable patch.
     nodeVersion = '26'
+
+    # Microsoft cloud used by the Power Platform API, BAP, Dataverse discovery,
+    # CMR, Azure CLI/Az authentication and PAC.
+    # Valid values: public, test, preprod, usgov, usgovhigh, usgovdod, china.
+    # Only public has been tested; report results for the other clouds.
+    cloud = 'public'
+    # Experimental CMR app automation. Only Microsoft's 'test' cloud is currently
+    # supported end to end; public-cloud app-only deployment is blocked by Microsoft.
+    # CMR CLI and Node.js versions used when cmrApps are configured.
+    # CMR CLI 1.0.1 requires Node.js 24.11 or newer; Node 24 remains isolated from codeApps' nodeVersion.
+    # cmrCliVersion accepts '' (latest stable), 'prerelease', or an exact npm version.
+    cmrCliVersion = '1.0.1'
+    cmrNodeVersion = '24.11.1'
+    cmrApps = @()
 
     # Timeout in seconds for each solution import operation.
     # Increase this value if solution imports time out in large or complex environments.
