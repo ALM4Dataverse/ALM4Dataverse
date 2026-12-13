@@ -71,8 +71,10 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
+. (Join-Path $PSScriptRoot 'security-assignments.ps1')
 $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'shared.ps1')
+. (Join-Path $analysisModuleRoot 'security-assignments.ps1')
 . (Join-Path $analysisModuleRoot 'data.ps1')
 . (Join-Path $analysisModuleRoot 'environment-settings.ps1')
 . (Join-Path $analysisModuleRoot 'runtime-values.ps1')
@@ -95,6 +97,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\sharepoint-pnp-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\d365-apps-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\security-assignment-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\summary.ps1')
 
 
@@ -264,6 +267,12 @@ if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
 }
 $dataImpact = Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection
 $candidateConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $CandidateArtifactsPath 'alm-config.psd1')
+$securityAssignmentConfiguration = Get-AlmConfig -BaseDirectory $CandidateArtifactsPath -LogConfig $false
+$securityAssignmentImpact = Get-AnalysisSecurityAssignmentImpact `
+    -Config $securityAssignmentConfiguration `
+    -Connection $connection `
+    -EnvironmentName $EnvironmentName
+$securityAssignmentPlan = $securityAssignmentImpact.Plan
 $candidateD365Apps = @(Get-AlmD365AppConfiguration -Config $candidateConfiguration -RequireMinimumVersion)
 $baselineD365Apps = @()
 $hasD365AppBaseline = -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath) -and
@@ -288,6 +297,7 @@ $infrastructureImpact = Get-AnalysisInfrastructureImpact -Config $candidateConfi
 $sharePointPnpImpact = Get-AnalysisSharePointPnpImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
 $unsupportedConfiguredComponents.AddRange([object[]]$infrastructureImpact.UnsupportedItems)
 $unsupportedConfiguredComponents.AddRange([object[]]$sharePointPnpImpact.UnsupportedItems)
+$unsupportedConfiguredComponents.AddRange([object[]]$securityAssignmentImpact.UnsupportedItems)
 
 $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-analysis-$([guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
@@ -348,6 +358,7 @@ try {
         $siteImpact.Status -eq 'PartiallyAssessed' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
         $unsupportedConfiguredComponents.Count -gt 0 -or
         $hasUnassessedSolutionImpact) {
         'PartiallyAssessed'
@@ -388,6 +399,7 @@ try {
             Sites = $siteImpact
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact
+            SecurityAssignments = $securityAssignmentPlan
             CodeApps = [pscustomobject]@{
                 Status = $codeAppStatus
                 Operations = @($codeAppImpacts.ToArray())

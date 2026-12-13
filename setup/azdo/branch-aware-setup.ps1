@@ -173,6 +173,8 @@ function Invoke-AzDoBranchAwareSetup {
         BuildValidationEnvironmentConfiguration = (Get-OptionalObjectPropertyValue -InputObject $existingSetupState -PropertyName 'ExistingBuildValidationEnvironment')
         DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         DataEntriesChanged = $false
+        SecurityAssignments = Get-SetupSecurityAssignmentConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        SecurityAssignmentsChanged = $false
         D365Apps = @(Get-SetupD365AppConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')))
         D365AppsChanged = $false
         D365AppSourceBranch = $null
@@ -1076,7 +1078,7 @@ function Invoke-AzDoBranchAwareSetup {
                     foreach ($branchState in @($wizardState.BranchStates)) {
                         $devEnvironment = Get-BranchSetupDevEnvironment -BranchState $branchState
                         if ($null -ne $devEnvironment) {
-                            $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $devEnvironment -PropertyName 'Url')
+                            $dataEnvironmentUrl = [string]$devEnvironment.Url
                             if (-not [string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) { break }
                         }
                     }
@@ -1238,7 +1240,7 @@ function Invoke-AzDoBranchAwareSetup {
             HelpDocRelativePath = 'docs/setup/automated-setup.md'
             IsOptional = $true
             Summary = {
-                'Configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                'Security assignments; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
             }
             Warning = {
                 $warnings = @(
@@ -1246,12 +1248,49 @@ function Invoke-AzDoBranchAwareSetup {
                         -Configuration $wizardState.RuntimeDependencies `
                         -Defaults $wizardState.RuntimeDependencyDefaults
                     Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                    Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
                     Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
                 ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                 $warnings -join ' '
             }
             Action = {
                 $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
+                $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
+                $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
+                $securityAssignmentStep = [pscustomobject]@{
+                    Name = 'Security assignments'
+                    IsComplete = $true
+                    IsOptional = $true
+                    Summary = {
+                        $roleCount = @($wizardState.SecurityAssignments.securityRoles).Count
+                        $profileCount = @($wizardState.SecurityAssignments.columnSecurityProfiles).Count
+                        $membershipCount = @($wizardState.SecurityAssignments.teamMemberships).Count
+                        $excludeCount = @($wizardState.SecurityAssignments.excludeEnvironments).Count
+                        "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
+                    }.GetNewClosure()
+                    Warning = {
+                        & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+                    }.GetNewClosure()
+                    Action = {
+                        $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                                $state = $_
+                                $devEnvironment = $state.ExistingDevEnvironment
+                                if ($null -eq $devEnvironment) {
+                                    $devEnvironment = $state.DevEnvironmentConfiguration
+                                }
+                                [string]$devEnvironment.Url
+                            } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                        $result = & $securityAssignmentEditorCommand `
+                            -Configuration $wizardState.SecurityAssignments `
+                            -EnvironmentUrl $devEnvironmentUrl `
+                            -TenantId $TenantId `
+                            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+                            -HelpRef $ALM4DataverseRef
+                        if ($null -eq $result) { return }
+                        $wizardState.SecurityAssignments = $result.Configuration
+                        $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
+                    }.GetNewClosure()
+                }
                 $ownershipStep = [pscustomobject]@{
                     Name = 'Configuration ownership'
                     IsComplete = $true
@@ -1282,7 +1321,7 @@ function Invoke-AzDoBranchAwareSetup {
                 }
                 $null = Invoke-SetupWizard `
                     -Title 'Advanced Azure DevOps settings' `
-                    -Steps (@($runnerStep) + @($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
+                    -Steps (@($runnerStep) + @($securityAssignmentStep) + @($ownershipStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)) `
                     -ApplyAction { return $true } `
                     -ApplyActionName 'Back to setup' `
                     -ReturnToCaller `
@@ -1324,6 +1363,11 @@ function Invoke-AzDoBranchAwareSetup {
                     Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
                     return $false
                 }
+                $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
+                if ($securityAssignmentErrors.Count -gt 0) {
+                    Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
+                    return $false
+                }
 
                 Show-SetupConfigurationOwnershipForPath `
                     -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1') `
@@ -1342,7 +1386,9 @@ function Invoke-AzDoBranchAwareSetup {
                     -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                         -Settings $wizardState.ConfigurationSettings `
                         -D365Apps @($wizardState.D365Apps) `
-                        -PersistD365Apps:$wizardState.D365AppsChanged) `
+                        -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
                     -SolutionData $wizardState.SolutionData `
                     -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                     -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1556,7 +1602,9 @@ function Invoke-AzDoBranchAwareSetup {
             -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
-                -PersistD365Apps:$wizardState.D365AppsChanged) `
+                -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult
@@ -1600,7 +1648,9 @@ function Invoke-AzDoBranchAwareSetup {
             -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                 -Settings $wizardState.ConfigurationSettings `
                 -D365Apps @($wizardState.D365Apps) `
-                -PersistD365Apps:$wizardState.D365AppsChanged) `
+                -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
             -ApplyConfig:$ApplyConfig
         if ($PostApplyAction) {
             & $PostApplyAction $applyResult

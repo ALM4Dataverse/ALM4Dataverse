@@ -22,6 +22,12 @@
     reverse order; the postDeploy hook runs afterward. A data folder missing from
     the artifact is skipped.
 
+    Declarative securityAssignments run after the postDeploy hook and before
+    post-deployment settings. Rules for one principal run sequentially in
+    configuration order; distinct principals can run in parallel. Environments
+    matching securityAssignments.excludeEnvironments are skipped without resolving
+    or writing anything.
+
     Hooks defined in alm-config.psd1 are invoked at various stages of the deployment
     process to allow for custom pre- and post-deployment actions.
 .PARAMETER ArtifactsPath
@@ -73,14 +79,18 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
 . (Join-Path $PSScriptRoot 'cmr-apps.ps1')
+. (Join-Path $PSScriptRoot 'security-assignments.ps1')
 
 Write-Host "##[section]Deploying "
 
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
-# Validate declarative data before staging or importing any solution.
+# Validate declarative data and security assignments before staging or importing
+# any solution. Security rules are resolved later, after data and the postDeploy
+# hook can create the teams and users they reference.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
+$securityAssignmentConfiguration = Get-AlmSecurityAssignmentConfiguration -Config $solutionsConfig
 $d365Apps = @(Get-AlmD365AppConfiguration -Config $solutionsConfig -RequireMinimumVersion)
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequireSiteUrls -RequirePaths -RequireTemplates)
 if ($sharePointPnpSets.Count -gt 0) {
@@ -415,6 +425,27 @@ Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Environmen
 Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
     ArtifactsPath = $ArtifactsPath
     UseUnmanagedSolutions = $UseUnmanagedSolutions
+}
+
+if ($securityAssignmentConfiguration.RuleCount -gt 0) {
+    $securityAssignmentExclusion = Test-AlmSecurityAssignmentEnvironmentExcluded `
+        -ExcludeEnvironments $securityAssignmentConfiguration.ExcludeEnvironments `
+        -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
+    $securityConnection = if ($securityAssignmentExclusion.Excluded) {
+        $null
+    }
+    else {
+        $defaultConnection = Get-DataverseConnection -GetDefault
+        if ($null -eq $defaultConnection) {
+            throw 'Security assignments require a default Dataverse connection.'
+        }
+        $defaultConnection
+    }
+    $securityAssignmentPlan = Get-AlmSecurityAssignmentPlan `
+        -Config $solutionsConfig `
+        -Connection $securityConnection `
+        -EnvironmentName ([string]$env:ALM_ENVIRONMENT_NAME)
+    Invoke-AlmSecurityAssignmentPlan -Plan $securityAssignmentPlan -Connection $securityConnection
 }
 
 $organizationSettingsContext.HookType = 'postDeploy'

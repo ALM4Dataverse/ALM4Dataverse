@@ -20,12 +20,20 @@ function Add-AnalysisSolutionReportSection {
     $dataCounts = $Report.DeploymentImpact.Data.Counts
     $dataChanges = [int]$dataCounts.Create + [int]$dataCounts.Update + [int]$dataCounts.Delete + [int]$dataCounts.Deactivate
     $infrastructureChanges = @($Report.DeploymentImpact.Infrastructure.Operations | Where-Object Operation -ne 'Unassessed').Count
+    $securityChangeCounts = if ($null -ne $Report.DeploymentImpact.SecurityAssignments) {
+        $Report.DeploymentImpact.SecurityAssignments.ChangeCounts
+    }
+    else {
+        [pscustomobject]@{ Add = 0; Remove = 0; NoChange = 0 }
+    }
+    $securityChanges = [int]$securityChangeCounts.Add + [int]$securityChangeCounts.Remove
     $riskCount = [int]$Report.DeploymentImpact.PossibleRiskCount
     $riskPhrase = if ($riskCount -eq 1) { '1 possible solution change or issue' } else { "$riskCount possible solution changes or issues" }
     $dataPhrase = if ($dataChanges -eq 1) { '1 configured data change' } else { "$dataChanges configured data changes" }
     $infrastructurePhrase = if ($infrastructureChanges -eq 1) { '1 infrastructure change' } else { "$infrastructureChanges infrastructure changes" }
+    $securityPhrase = if ($securityChanges -eq 1) { '1 security assignment change' } else { "$securityChanges security assignment changes" }
     $impactStatus = Get-AnalysisReportStatusLabel -Status ([string]$Report.DeploymentImpact.Status)
-    $impactSummary = "**$impactStatus** - $riskPhrase; $dataPhrase; $infrastructurePhrase"
+    $impactSummary = "**$impactStatus** - $riskPhrase; $dataPhrase; $securityPhrase; $infrastructurePhrase"
 
     $lines.Add("# PREVIEW: Environment comparison: $(ConvertTo-AnalysisMarkdownCell ([string]$Report.EnvironmentName))")
     $lines.Add('')

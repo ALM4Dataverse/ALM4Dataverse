@@ -562,6 +562,53 @@
         # @{ tableName = 'contoso_category' }
     )
 
+    # Environment-specific Dataverse security assignments applied after the
+    # postDeploy hook and before post-deployment settings. Each rule targets one
+    # user or team. Rules for one principal run in listed order; distinct
+    # principals can run in parallel up to maxParallel.
+    #
+    # securityRoles supports Add, Replace and Remove. Replace is exact within one
+    # business unit and removes other direct roles there, including Basic User
+    # unless it is listed. It does not change other business units or roles
+    # inherited from team membership.
+    #
+    # columnSecurityProfiles and teamMemberships are additive.
+    #
+    # excludeEnvironments uses case-insensitive wildcard patterns matched against
+    # ALM_ENVIRONMENT_NAME, for example 'BUILD-*' or 'DEV-*'. An empty list means
+    # no environment is excluded.
+    #
+    # securityAssignments = @{
+    #     maxParallel = 2
+    #     excludeEnvironments = @('BUILD-*')
+    #     securityRoles = @(
+    #         @{
+    #             mode             = 'Add'
+    #             roleBusinessUnit = 'Contoso'
+    #             roles            = @('Contoso App User')
+    #             principal        = @{ type = 'Team'; name = 'Contoso App Team' }
+    #         }
+    #         @{
+    #             mode             = 'Replace'
+    #             roleBusinessUnit = 'Contoso'
+    #             roles            = @('Contoso App User', 'Contoso Reader', 'Basic User')
+    #             principal        = @{ type = 'User'; name = 'maker@contoso.com' }
+    #         }
+    #     )
+    #     columnSecurityProfiles = @(
+    #         @{
+    #             name      = 'Contoso Field Security'
+    #             principal = @{ type = 'Team'; name = 'Contoso App Team' }
+    #         }
+    #     )
+    #     teamMemberships = @(
+    #         @{
+    #             team      = @{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
+    #             principal = @{ type = 'User'; name = 'maker@contoso.com' }
+    #         }
+    #     )
+    # }
+
     # Optional Bicep/Terraform modules deployed automatically after preDeploy.
     # Each item must set type, a repository path, and an explicit scope.
     # modules = @(

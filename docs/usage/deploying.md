@@ -61,7 +61,9 @@ for the full JSON report. The report has two main sections:
 - **Deployment impact** shows changes the proposed build may make, including solution
   components, configured data records, settings, environment variables, connection
   references, Dynamics 365 app installs or upgrades, Power Pages sites, Code App files,
-  and infrastructure plans. Data
+  security assignments, and infrastructure plans. Security assignments show planned
+  additions and removals for direct roles, column security profiles, and owner-team
+  membership; an excluded environment is reported with the matching pattern. Data
   changes show the record identity and changed columns, not the record's other values.
   Configured lookups are resolved by their configured key; file and image columns are
   compared by content hash. Neither lookup values nor file or image contents are included.
@@ -104,7 +106,7 @@ fails the run.
 
 | Last deployed build | Proposed build | Environment drift | Deployment impact |
 |---|---|---|---|
-| Not recorded | Not available | **Assessed** - 2 confirmed differences | **Partially assessed** - 2 possible solution changes or issues; 3 configured data changes; 0 infrastructure changes |
+| Not recorded | Not available | **Assessed** - 2 confirmed differences | **Partially assessed** - 2 possible solution changes or issues; 3 configured data changes; 2 security assignment changes; 0 infrastructure changes |
 
 **How to read this:** the proposed build is the latest successful build for the selected branch. Environment drift shows differences from the last deployed build. Deployment impact estimates what the proposed build may change; it does not simulate a solution import. Review items marked **Partially assessed** or **Not assessed** before deployment.
 
@@ -163,6 +165,17 @@ No configured setting changes were identified.
 Assessment: **Not configured**. Environment variable values, connection IDs and secrets are compared privately and are never included in this report.
 
 No environment variable or connection reference values were provided for comparison.
+
+### Security assignments
+
+Assessment: **Assessed**. 1 addition(s), 1 removal(s), 1 unchanged.
+
+| Change | Rule | Principal | Scope | Details | Target |
+|---|---|---|---|---|---|
+| Add | #1 Add | Team: Contoso App Team | Contoso | Contoso App User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?etn=team&id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa) |
+| Remove | #2 Replace | User: maker@contoso.com | Contoso | Basic User | [Open in Dataverse](https://example.crm.dynamics.com/main.aspx?etn=systemuser&id=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb) |
+
+Only direct assignments are compared. Roles inherited from team membership are not included. Replace entries are scoped to their role business unit.
 
 ### Power Pages sites
 
@@ -359,6 +372,7 @@ separately with the same build identity.
 - **Processes are assigned to the configured service-account user and activated.** Custom per-solution owner keys can select different users.
 - **Managed identity solution components are validated before import, and their application and tenant IDs are replaced for the target environment.** After import, deployment verifies the record, its component binding and the managed layer, then prints the federated identity credential values. See [Deploy plug-in managed identities](managed-identities.md).
 - **Code apps are deployed with their solution changes, configured [`data`](versioning-configuration-data.md) records are created or updated, then `postDeploy` hooks run.** By default, built files are patched into existing solution components before import; set `codeAppPublishMethod = 'pac'` to push with PAC after customizations are published. Code apps are configured per solution using the [`codeApps` setting](../config/alm-config.md#solutions).
+- **Configured security assignments run after `postDeploy` and before post-deployment settings.** Role, column security profile, and owner-team membership rules resolve users and teams in the target. Rules for one principal run in configured order; distinct principals can run in parallel. Environments matching `securityAssignments.excludeEnvironments` skip the step. See [Security assignments](security-assignments.md).
 - **Power Pages sites are uploaded after customizations are published.** Classic sites use the deployment profile mapped to the environment and apply the deletions recorded in `.portalconfig/manifest.yml`; code sites are uploaded with `pac pages upload-code-site`. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
 - **The workflow or pipeline records deployment success only after these steps complete.** Azure DevOps updates the environment pointer; GitHub updates the environment pointer in both promotion modes and writes a per-build success gate only in `manual-gate-tag` mode.
 

@@ -183,6 +183,8 @@ function Invoke-GitHubBranchAwareSetup {
             UseImmutableWifSubjectChosen = [bool]$ApplyConfig
             DataEntries = @(Get-SetupDataEntriesFromConfig -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             DataEntriesChanged = $false
+            SecurityAssignments = Get-SetupSecurityAssignmentConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            SecurityAssignmentsChanged = $false
             D365Apps = @(Get-SetupD365AppConfiguration -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')))
             D365AppsChanged = $false
             D365AppSourceBranch = $null
@@ -1301,7 +1303,7 @@ function Invoke-GitHubBranchAwareSetup {
                         foreach ($branchState in @($wizardState.BranchStates)) {
                             $devEnvironment = Get-BranchSetupDevEnvironment -BranchState $branchState
                             if ($null -ne $devEnvironment) {
-                                $dataEnvironmentUrl = [string](Get-OptionalObjectPropertyValue -InputObject $devEnvironment -PropertyName 'Url')
+                                $dataEnvironmentUrl = [string]$devEnvironment.Url
                                 if (-not [string]::IsNullOrWhiteSpace($dataEnvironmentUrl)) { break }
                             }
                         }
@@ -1482,7 +1484,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
                 }
                 Warning = {
                     $warnings = @(
@@ -1490,6 +1492,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Configuration $wizardState.RuntimeDependencies `
                             -Defaults $wizardState.RuntimeDependencyDefaults
                         Get-SetupBuildExportTuningWarning -Settings $wizardState.BuildExportTuning
+                        Get-SetupSecurityAssignmentWarning -Configuration $wizardState.SecurityAssignments
                         Get-SetupConfigurationOwnershipWarning -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
                     ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
                     $warnings -join ' '
@@ -1503,7 +1506,43 @@ function Invoke-GitHubBranchAwareSetup {
                     }
 
                     $runnerConfigurationSummaryCommand = Get-SetupCommandBinding -Name Get-SetupRunnerConfigurationSummary
+                    $securityAssignmentEditorCommand = Get-SetupCommandBinding -Name Invoke-SetupSecurityAssignmentEditor
+                    $securityAssignmentWarningCommand = Get-SetupCommandBinding -Name Get-SetupSecurityAssignmentWarning
                     $immutableSubjectChangelogUrl = 'https://github.blog/changelog/2026-04-23-immutable-subject-claims-for-github-actions-oidc-tokens/#opt-in-for-existing-repositories'
+                    $securityAssignmentStep = [pscustomobject]@{
+                        Name = 'Security assignments'
+                        IsComplete = $true
+                        IsOptional = $true
+                        Summary = {
+                            $roleCount = @($wizardState.SecurityAssignments.securityRoles).Count
+                            $profileCount = @($wizardState.SecurityAssignments.columnSecurityProfiles).Count
+                            $membershipCount = @($wizardState.SecurityAssignments.teamMemberships).Count
+                            $excludeCount = @($wizardState.SecurityAssignments.excludeEnvironments).Count
+                            "$roleCount role rule(s), $profileCount profile rule(s), $membershipCount membership rule(s), $excludeCount exclusion(s)"
+                        }.GetNewClosure()
+                        Warning = {
+                            & $securityAssignmentWarningCommand -Configuration $wizardState.SecurityAssignments
+                        }.GetNewClosure()
+                        Action = {
+                            $devEnvironmentUrl = [string]($wizardState.BranchStates | ForEach-Object {
+                                    $state = $_
+                                    $devEnvironment = $state.ExistingDevEnvironment
+                                    if ($null -eq $devEnvironment) {
+                                        $devEnvironment = $state.DevEnvironmentConfiguration
+                                    }
+                                    [string]$devEnvironment.Url
+                                } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+                            $result = & $securityAssignmentEditorCommand `
+                                -Configuration $wizardState.SecurityAssignments `
+                                -EnvironmentUrl $devEnvironmentUrl `
+                                -TenantId $TenantId `
+                                -HelpDocRelativePath 'docs/setup/security-assignments.md' `
+                                -HelpRef $ALM4DataverseRef
+                            if ($null -eq $result) { return }
+                            $wizardState.SecurityAssignments = $result.Configuration
+                            $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
+                        }.GetNewClosure()
+                    }
                     $advancedSteps = @(
                         [pscustomobject]@{
                             Name = 'Configure job runners'
@@ -1565,7 +1604,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
                             }
                         }
-                    ) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
+                    ) + @($securityAssignmentStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
                     $null = Invoke-SetupWizard `
                         -Title 'Advanced GitHub settings' `
@@ -1612,6 +1651,11 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the Advanced build, export and deployment settings before previewing: $($tuningErrors[0].Message)" -ForegroundColor Yellow
                         return $false
                     }
+                    $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
+                    if ($securityAssignmentErrors.Count -gt 0) {
+                        Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
 
                     Show-SetupConfigurationOwnershipForPath `
                         -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1') `
@@ -1631,7 +1675,9 @@ function Invoke-GitHubBranchAwareSetup {
                         -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                             -Settings $wizardState.ConfigurationSettings `
                             -D365Apps @($wizardState.D365Apps) `
-                            -PersistD365Apps:$wizardState.D365AppsChanged) `
+                            -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
                         -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(
                                 Get-OptionalObjectPropertyValue `
                                     -InputObject $wizardState.SolutionResult `
@@ -1861,7 +1907,9 @@ function Invoke-GitHubBranchAwareSetup {
                 -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
-                    -PersistD365Apps:$wizardState.D365AppsChanged)
+                    -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
@@ -1903,7 +1951,9 @@ function Invoke-GitHubBranchAwareSetup {
                 -ConfigurationSettings (Get-SetupConfigurationWriteSetting `
                     -Settings $wizardState.ConfigurationSettings `
                     -D365Apps @($wizardState.D365Apps) `
-                    -PersistD365Apps:$wizardState.D365AppsChanged)
+                    -PersistD365Apps:$wizardState.D365AppsChanged `
+                            -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
+                            -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged)
             if ($PostApplyAction) {
                 & $PostApplyAction $applyResult
             }
