@@ -675,17 +675,17 @@ function Get-AnalysisMsdynComponentRow {
             'msdyn_solutionid', 'msdyn_subtype', 'msdyn_total'
         )
     }
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $filterXml = if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
+    $filterValues = @{}
+    if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
         -not [string]::IsNullOrWhiteSpace($SolutionId)) {
-        $escapedSolutionId = [System.Security.SecurityElement]::Escape($SolutionId)
-        "<filter><condition attribute='msdyn_solutionid' operator='eq' value='$escapedSolutionId' /></filter>"
+        $filterValues['msdyn_solutionid'] = $SolutionId
     }
-    else {
-        ''
-    }
-    $fetchXml = "<fetch top='5000'><entity name='$TableName'>$attributesXml$filterXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -TableName $TableName -FetchXml $fetchXml)
+    return @(Get-DataverseRecord `
+            -Connection $Connection `
+            -TableName $TableName `
+            -Columns $columns `
+            -FilterValues $filterValues `
+            -Top 5000)
 }
 
 function Get-AnalysisComponentDefinitionRow {
@@ -699,9 +699,11 @@ function Get-AnalysisComponentDefinitionRow {
         'groupparentcomponenttype', 'viewabledescendentcomponenttype',
         'componentxpath', 'isviewable', 'isdisplayable', 'ismetadata'
     )
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $fetchXml = "<fetch top='5000'><entity name='solutioncomponentdefinition'>$attributesXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -TableName 'solutioncomponentdefinition' -FetchXml $fetchXml)
+    return @(Get-DataverseRecord `
+            -Connection $Connection `
+            -TableName 'solutioncomponentdefinition' `
+            -Columns $columns `
+            -Top 5000)
 }
 
 function Get-AnalysisComponentMapping {
