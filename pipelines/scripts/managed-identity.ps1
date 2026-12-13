@@ -40,6 +40,38 @@ function Test-AlmManagedIdentityIdentifierShape {
     return $Value -match '^\$\([A-Za-z_][A-Za-z0-9_]*\)$'
 }
 
+function Get-AlmManagedIdentityObjectValue {
+    <#
+    .SYNOPSIS
+        Reads an optional property from an object or dictionary.
+    .DESCRIPTION
+        Dataverse records are PSCustomObjects while deployment descriptors can be
+        hashtables. A missing property returns $null under StrictMode instead of
+        throwing, so verification can fail with its own message.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowNull()]$InputObject,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    if ($null -eq $InputObject) {
+        return $null
+    }
+    if ($InputObject -is [System.Collections.IDictionary]) {
+        if ($InputObject.Contains($Name)) {
+            return $InputObject[$Name]
+        }
+        return $null
+    }
+    $property = $InputObject.PSObject.Properties[$Name]
+    if ($null -eq $property) {
+        return $null
+    }
+    return $property.Value
+}
+
 function Get-AlmManagedIdentityConfiguration {
     <#
     .SYNOPSIS
@@ -1143,10 +1175,10 @@ function Invoke-AlmManagedIdentityDeployment {
         }
 
         $stateSolutions.Add([pscustomobject]@{
-                Name           = $solutionName
-                File           = $packagePath
-                DeployUnmanaged = [bool]$solution.DeployUnmanaged
-                Entries        = @($resolvedEntries.ToArray())
+                Name            = $solutionName
+                File            = $packagePath
+                DeployUnmanaged = [bool](Get-AlmManagedIdentityObjectValue -InputObject $solution -Name 'DeployUnmanaged')
+                Entries         = @($resolvedEntries.ToArray())
             })
     }
 
@@ -1304,9 +1336,9 @@ function Get-AlmOptionSetNumber {
         [Parameter()][hashtable]$Labels = @{}
     )
 
-    $rawValue = $Value
-    if ($null -ne $Value -and $null -ne $Value.PSObject.Properties['Value']) {
-        $rawValue = $Value.Value
+    $rawValue = Get-AlmManagedIdentityObjectValue -InputObject $Value -Name 'Value'
+    if ($null -eq $rawValue) {
+        $rawValue = $Value
     }
     if ($null -eq $rawValue -or [string]::IsNullOrWhiteSpace([string]$rawValue)) {
         return -1
@@ -1348,7 +1380,7 @@ function Assert-AlmManagedIdentityDeployment {
 
     foreach ($solutionState in @($State.Solutions)) {
         $solutionUsesUnmanaged = [bool]$UseUnmanagedSolutions -or
-            ($null -ne $solutionState.PSObject.Properties['DeployUnmanaged'] -and [bool]$solutionState.DeployUnmanaged)
+            [bool](Get-AlmManagedIdentityObjectValue -InputObject $solutionState -Name 'DeployUnmanaged')
         foreach ($resolved in @($solutionState.Entries)) {
             $entry = $resolved.Entry
             $entryLabel = "Managed identity '$($entry.Name)' in solution '$($solutionState.Name)'"
@@ -1361,12 +1393,12 @@ function Assert-AlmManagedIdentityDeployment {
             }
             $record = $records[0]
 
-            $recordId = ConvertTo-AlmGuidString -Value $record.Id
+            $recordId = ConvertTo-AlmGuidString -Value (Get-AlmManagedIdentityObjectValue -InputObject $record -Name 'Id')
             if ([string]::IsNullOrWhiteSpace($recordId)) {
-                $recordId = ConvertTo-AlmGuidString -Value $record.managedidentityid
+                $recordId = ConvertTo-AlmGuidString -Value (Get-AlmManagedIdentityObjectValue -InputObject $record -Name 'managedidentityid')
             }
             if ([string]::IsNullOrWhiteSpace($recordId)) {
-                $recordId = ConvertTo-AlmGuidString -Value $record.ManagedIdentityId
+                $recordId = ConvertTo-AlmGuidString -Value (Get-AlmManagedIdentityObjectValue -InputObject $record -Name 'ManagedIdentityId')
             }
             if ([string]::IsNullOrWhiteSpace($recordId)) {
                 throw "$entryLabel has no resolvable record ID after import. Re-export the record and retry."
