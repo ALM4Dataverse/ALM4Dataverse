@@ -686,15 +686,13 @@ function Sync-CopyToYourRepoIntoGitRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    # Preview ignores line-ending-only pipeline differences. Keep the
-                    # checked-out bytes so Apply does not commit an unreported change.
-                    $equivalentLineEndings = $false
-                    if ($normalizedRelativePath -like 'pipelines/*.yml' -or $normalizedRelativePath -like '.github/workflows/*.yml') {
-                        $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
-                            -RelativePath $normalizedRelativePath `
-                            -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
-                            -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
-                    }
+                    # Preview ignores line-ending-only differences for every copied
+                    # file. Keep the checked-out bytes so Apply does not commit an
+                    # unreported change.
+                    $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                        -RelativePath $normalizedRelativePath `
+                        -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                        -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
                     if (-not $equivalentLineEndings) {
                         Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }

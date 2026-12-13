@@ -171,16 +171,13 @@ function Copy-WorkflowTemplatesToRepo {
                 $dstHash = Get-FileHash -LiteralPath $destPath        -Algorithm SHA256
 
                 if ($srcHash.Hash -ne $dstHash.Hash) {
-                    # Preview treats line-ending-only workflow differences as unchanged.
-                    # Keep the checked-out bytes so Apply does not commit what Preview
-                    # reported as having no file action.
-                    $equivalentLineEndings = $false
-                    if ($normalizedRelativePath -like '.github/workflows/*.yml') {
-                        $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
-                            -RelativePath $normalizedRelativePath `
-                            -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
-                            -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
-                    }
+                    # Preview treats line-ending-only differences as unchanged for every
+                    # copied file. Keep the checked-out bytes so Apply does not commit
+                    # what Preview reported as having no file action.
+                    $equivalentLineEndings = Test-SetupGeneratedFileContentUnchanged `
+                        -RelativePath $normalizedRelativePath `
+                        -BeforeContent ([System.IO.File]::ReadAllText($destPath)) `
+                        -AfterContent ([System.IO.File]::ReadAllText($sourceFileToUse))
                     if (-not $equivalentLineEndings) {
                         Copy-Item -LiteralPath $sourceFileToUse -Destination $destPath -Force
                     }
