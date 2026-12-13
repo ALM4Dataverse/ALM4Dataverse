@@ -685,7 +685,7 @@ function Get-AnalysisMsdynComponentRow {
         ''
     }
     $fetchXml = "<fetch top='5000'><entity name='$TableName'>$attributesXml$filterXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord -Connection $Connection -TableName $TableName -FetchXml $fetchXml)
 }
 
 function Get-AnalysisComponentDefinitionRow {
@@ -701,7 +701,7 @@ function Get-AnalysisComponentDefinitionRow {
     )
     $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
     $fetchXml = "<fetch top='5000'><entity name='solutioncomponentdefinition'>$attributesXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord -Connection $Connection -TableName 'solutioncomponentdefinition' -FetchXml $fetchXml)
 }
 
 function Get-AnalysisComponentMapping {
