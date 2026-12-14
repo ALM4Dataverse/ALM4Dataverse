@@ -788,7 +788,8 @@ and EXPORT, and validates Code App metadata and safe build output during BUILD/I
 ### Cloud selection
 
 `cloud` selects the Microsoft cloud used by the pipeline scripts and guided setup. It
-applies to the Power Platform API, the Power Platform admin API, CMR commands and managed
+applies to the Power Platform API, the Power Platform admin API, Dynamics 365 app
+package inventory and installation, CMR commands and managed
 Git URLs, Dataverse environment discovery, Microsoft Graph identity provisioning, Azure
 CLI and Az PowerShell authentication, PAC authentication and the `AZURE_AUTHORITY_HOST`
 used by workload identity.

@@ -1,5 +1,6 @@
 BeforeAll {
     $script:repositoryRoot = Split-Path $PSScriptRoot -Parent
+    . (Join-Path $script:repositoryRoot 'pipelines/scripts/cloud-configuration.ps1')
     . (Join-Path $script:repositoryRoot 'pipelines/scripts/d365-apps.ps1')
     . (Join-Path $script:repositoryRoot 'pipelines/scripts/environment-analysis/d365-apps.ps1')
     . (Join-Path $script:repositoryRoot 'pipelines/scripts/environment-analysis/report/common.ps1')
@@ -428,5 +429,63 @@ Describe 'Dynamics 365 app drift and impact analysis' {
         $markdown | Should -Match '\| SalesApp \| 2\.0\.0\.0 \| Not installed \| Unassessed \| Read \\\| permission denied \|'
         $markdown | Should -Match 'Deployment action'
         $markdown | Should -Match '\| SalesApp \| 2\.0\.0\.0 \| - \| - \| Not assessed \| Read \\\| permission denied \|'
+    }
+}
+
+Describe 'Dynamics 365 app cloud endpoints' {
+    It 'resolves the Power Platform API URL from the configured cloud and trims a trailing slash' {
+        $savedCloud = $script:AlmCloudConfiguration
+        try {
+            $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+            Get-AlmD365AppApiUrl | Should -Be 'https://api.gov.powerplatform.microsoft.us'
+
+            $script:AlmCloudConfiguration = [pscustomobject]@{ PowerPlatformApiUrl = 'https://api.example.test/' }
+            Get-AlmD365AppApiUrl | Should -Be 'https://api.example.test'
+
+            $script:AlmCloudConfiguration = $null
+            Get-AlmD365AppApiUrl | Should -Be 'https://api.powerplatform.com'
+        }
+        finally {
+            $script:AlmCloudConfiguration = $savedCloud
+        }
+    }
+
+    It 'reads inventory and installs packages through the configured cloud host' {
+        $savedCloud = $script:AlmCloudConfiguration
+        $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+        try {
+            Mock Invoke-RestMethod {
+                if ($Method -eq 'Post') { return @{ lastOperation = @{ operationId = 'operation-id' } } }
+                if ($Uri -like '*/operations/*') { return @{ status = 'Succeeded' } }
+                return @{ value = @(@{ uniqueName = 'SalesApp'; version = '2.0.0.0'; state = 'Installed' }) }
+            }
+            Mock Start-Sleep {}
+
+            $packages = @(Get-AlmD365AppPackageList -EnvironmentId 'environment-id' -State Installed -AccessToken 'token')
+            $packages[0].UniqueName | Should -Be 'SalesApp'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://api.gov.powerplatform.microsoft.us/appmanagement/environments/environment-id/applicationPackages?appInstallState=Installed&api-version=2024-10-01'
+            }
+
+            $installed = Invoke-AlmD365AppPackageInstall `
+                -EnvironmentId 'environment-id' `
+                -UniqueName 'SalesApp' `
+                -MinimumVersion '2.0.0.0' `
+                -AccessToken 'token' `
+                -TimeoutSeconds 10 `
+                -PollIntervalSeconds 0
+
+            $installed.Version | Should -Be '2.0.0.0'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Method -eq 'Post' -and
+                $Uri -eq 'https://api.gov.powerplatform.microsoft.us/appmanagement/environments/environment-id/applicationPackages/SalesApp/install?api-version=2024-10-01'
+            }
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://api.gov.powerplatform.microsoft.us/appmanagement/environments/environment-id/operations/operation-id?api-version=2024-10-01'
+            }
+        }
+        finally {
+            $script:AlmCloudConfiguration = $savedCloud
+        }
     }
 }
