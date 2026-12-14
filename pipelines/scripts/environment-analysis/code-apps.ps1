@@ -18,7 +18,12 @@ function Get-AnalysisCodeAppPackageImpact {
         return [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
     }
 
-    $configuredPaths = @($configuredSolutions[0]['codeApps'] | ForEach-Object { [string]$_ })
+    $configuredPaths = @($configuredSolutions[0]['codeApps'] |
+            ForEach-Object { [string]$_ } |
+            Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($configuredPaths.Count -eq 0) {
+        return [pscustomobject]@{ Status = 'NotConfigured'; Operations = @(); UnsupportedItems = @() }
+    }
     if ($null -eq $CandidateSnapshot) {
         foreach ($path in $configuredPaths) {
             $unsupported.Add([pscustomobject]@{

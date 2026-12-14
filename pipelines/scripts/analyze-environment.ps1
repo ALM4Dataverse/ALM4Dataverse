@@ -80,6 +80,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'runtime-values.ps1')
 . (Join-Path $analysisModuleRoot 'power-pages.ps1')
 . (Join-Path $analysisModuleRoot 'code-apps.ps1')
+. (Join-Path $analysisModuleRoot 'deployment-hooks.ps1')
 . (Join-Path $analysisModuleRoot 'solutions.ps1')
 . (Join-Path $analysisModuleRoot 'configured-items.ps1')
 . (Join-Path $analysisModuleRoot 'infrastructure.ps1')
@@ -92,6 +93,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\runtime-value-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\power-pages-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\code-app-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\deployment-hook-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-component-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\configured-items-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
@@ -274,17 +276,25 @@ $securityAssignmentImpact = Get-AnalysisSecurityAssignmentImpact `
     -EnvironmentName $EnvironmentName
 $securityAssignmentPlan = $securityAssignmentImpact.Plan
 $candidateD365Apps = @(Get-AlmD365AppConfiguration -Config $candidateConfiguration -RequireMinimumVersion)
-$baselineD365Apps = @()
+$baselineConfiguration = $null
 $hasD365AppBaseline = -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath) -and
     (Test-Path -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1') -PathType Leaf)
 if ($hasD365AppBaseline) {
     $baselineConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
+}
+$baselineD365Apps = @()
+if ($null -ne $baselineConfiguration) {
     $baselineD365Apps = @(Get-AlmD365AppConfiguration -Config $baselineConfiguration -RequireMinimumVersion)
 }
 $d365AppsAnalysis = Get-AnalysisD365AppsImpact `
     -CandidateApplications $candidateD365Apps `
     -BaselineApplications $baselineD365Apps `
     -HasBaseline $hasD365AppBaseline
+$hookImpact = Get-AnalysisDeploymentHookImpact `
+    -BaselineArtifactsPath $BaselineArtifactsPath `
+    -CandidateArtifactsPath $CandidateArtifactsPath `
+    -BaselineConfig $baselineConfiguration `
+    -CandidateConfig $candidateConfiguration
 $configuredSettingImpact = Get-AnalysisConfiguredSettingImpact -Config $candidateConfiguration -Connection $connection
 $runtimeValueImpact = Get-AnalysisRuntimeValueImpact -Connection $connection
 $unsupportedConfiguredComponents = [System.Collections.Generic.List[object]]::new()
@@ -346,8 +356,12 @@ try {
     $hasDeploymentImpactInput = $candidateSolutions.Count -gt 0 -or
         $dataImpact.ConfiguredEntryCount -gt 0 -or
         $candidateD365Apps.Count -gt 0 -or
+        $configuredSettingImpact.Status -ne 'NotConfigured' -or
+        $runtimeValueImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -ne 'NotConfigured' -or
-        $sharePointPnpImpact.Status -ne 'NotConfigured'
+        $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $hookImpact.Status -ne 'NotConfigured' -or
+        ($candidateConfiguration.Contains('cmrApps') -and $null -ne $candidateConfiguration['cmrApps'] -and @($candidateConfiguration['cmrApps']).Count -gt 0)
     $impactStatus = if (-not $hasDeploymentImpactInput) {
         'NotAssessed'
     }
@@ -356,6 +370,7 @@ try {
         $runtimeValueImpact.Status -eq 'PartiallyAssessed' -or
         $d365AppsAnalysis.DeploymentImpact.Status -eq 'PartiallyAssessed' -or
         $siteImpact.Status -eq 'PartiallyAssessed' -or
+        $hookImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
         $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
@@ -404,6 +419,7 @@ try {
                 Status = $codeAppStatus
                 Operations = @($codeAppImpacts.ToArray())
             }
+            Hooks = $hookImpact
             ComponentUpdates = @(
                 foreach ($solutionReport in $solutionReports) {
                     foreach ($update in (@($solutionReport.MappedComponentUpdates) + @($solutionReport.UnassessedComponentUpdates))) {

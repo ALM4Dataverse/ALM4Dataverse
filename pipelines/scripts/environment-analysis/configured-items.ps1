@@ -22,6 +22,10 @@ function Get-AnalysisUnsupportedConfiguredComponent {
     if ($Config.Contains('data')) {
         $dataPaths = @(Get-AlmDataEntry -Config $Config | ForEach-Object { ([string]$_.Path -replace '\\', '/').Trim('/') })
     }
+    $solutions = @()
+    if ($Config.Contains('solutions') -and $null -ne $Config['solutions']) {
+        $solutions = @($Config['solutions'])
+    }
     if ($Config.Contains('assets')) {
         $assetIndex = 0
         foreach ($asset in @($Config['assets'])) {
@@ -41,9 +45,54 @@ function Get-AnalysisUnsupportedConfiguredComponent {
             foreach ($hook in @($Config['hooks'][$hookType])) {
                 $hookIndex++
                 if ([string]::IsNullOrWhiteSpace([string]$hook)) { continue }
-                & $addItem 'DeploymentHook' "hooks.$hookType[$($hookIndex - 1)]" ([string]$hook) 'Hooks can run custom actions. The report does not run or simulate them.'
+                & $addItem 'DeploymentHook' "hooks.$hookType[$($hookIndex - 1)]" ([string]$hook) 'The report compares configured hook files between builds but does not run hooks or assess their effects.'
             }
         }
+    }
+    if ($Config.Contains('cmrApps') -and $null -ne $Config['cmrApps']) {
+        $cmrApps = @($Config['cmrApps'])
+        for ($cmrIndex = 0; $cmrIndex -lt $cmrApps.Count; $cmrIndex++) {
+            $cmrApp = $cmrApps[$cmrIndex]
+            $appId = ''
+            $targetDisplayName = ''
+            if ($cmrApp -is [System.Collections.IDictionary]) {
+                $appId = [string]$cmrApp['appId']
+                $targetDisplayName = [string]$cmrApp['targetDisplayName']
+            }
+            else {
+                $appId = [string]$cmrApp
+            }
+            $name = if ([string]::IsNullOrWhiteSpace($targetDisplayName)) { $appId } else { $targetDisplayName }
+            & $addItem 'CmrApp' "cmrApps[$cmrIndex]" $name 'CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files with the environment.'
+        }
+    }
+    for ($solutionIndex = 0; $solutionIndex -lt $solutions.Count; $solutionIndex++) {
+        $solution = $solutions[$solutionIndex]
+        if ($solution -isnot [System.Collections.IDictionary]) { continue }
+        $solutionName = [string]$solution['name']
+        $solutionPath = if ([string]::IsNullOrWhiteSpace($solutionName)) { "solutions[$solutionIndex]" } else { "solutions.$solutionName" }
+        $solutionLabel = if ([string]::IsNullOrWhiteSpace($solutionName)) { "Solution $($solutionIndex + 1)" } else { $solutionName }
+        & $addItem 'ProcessOwnership' "$solutionPath.serviceAccountUpnConfigKey" $solutionLabel 'Deployment assigns the processes in this solution to the configured service account and activates them. The report does not compare process ownership or activation state.'
+        if ($solution.Contains('managedIdentities') -and
+            $null -ne $solution['managedIdentities'] -and
+            @($solution['managedIdentities']).Count -gt 0) {
+            & $addItem 'ManagedIdentity' "$solutionPath.managedIdentities" $solutionLabel 'Deployment replaces managed identity application and tenant IDs and verifies the managed layer. The report does not compare those target-specific values.'
+        }
+    }
+    if ($solutions.Count -gt 0) {
+        & $addItem 'PublishCustomizations' 'solutions' 'Publish all customizations' 'Deployment publishes customizations after imports and process activation. Publishing can surface components and cascade changes; the report does not simulate it.'
+        & $addItem 'SolutionImportMode' 'solutions' 'Import, upgrade and same-version skip' 'Deployment chooses import, update, staged upgrade or skip based on the installed solution. The report compares package contents but does not simulate these decisions or holding solutions.'
+    }
+    if ($Config.Contains('modules') -and $null -ne $Config['modules']) {
+        $modules = @($Config['modules'])
+        for ($moduleIndex = 0; $moduleIndex -lt $modules.Count; $moduleIndex++) {
+            $module = $modules[$moduleIndex]
+            $moduleName = if ($module -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$module['name'])) { [string]$module['name'] } else { "Module $($moduleIndex + 1)" }
+            & $addItem 'InfrastructureParameter' "modules[$moduleIndex]" $moduleName 'Analysis runs a plan-only check. It does not compare or show the configured module parameter values.'
+        }
+    }
+    if ($dataPaths.Count -gt 0) {
+        & $addItem 'DataBaseline' 'data' 'Changes since last deployment' 'Configured data is compared with the current environment, not with the last deployed build, so data drift since that deployment is not checked.'
     }
     foreach ($unsupported in @($DataUnsupportedItems)) {
         & $addItem $unsupported.Type $unsupported.ConfigPath $unsupported.Name $unsupported.Reason

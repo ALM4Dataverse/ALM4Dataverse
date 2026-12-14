@@ -94,6 +94,10 @@ fails with a missing-file error.
 Changes to a deployment hook take effect only in a **new BUILD**. Redeploying an existing
 build runs the hook version packaged with that build.
 
+Environment Analysis compares configured deployment hook files between the last
+deployed build and the proposed build. It reports added, changed and removed files
+without running them, so hook effects remain unassessed.
+
 ## What A Hook Can Use
 
 Every connected operation signs in before its hooks run:
