@@ -18,6 +18,29 @@
     }
 }
 
+function Test-SetupDashboardScheduledAnalysis {
+    <#
+    .SYNOPSIS
+        Returns whether an environment participates in scheduled COMPARE runs.
+    .DESCRIPTION
+        The dashboard shows scheduled analysis as a secondary detail on the COMPARE
+        action. An omitted or malformed list simply means the action is manual-only;
+        setup validation reports malformed configuration separately.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][object]$BranchConfiguration,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
+
+    $configuredNames = Get-OptionalObjectPropertyValue -InputObject $BranchConfiguration -PropertyName 'scheduledAnalysisEnvironments'
+    foreach ($configuredName in @($configuredNames)) {
+        if ([string]$configuredName -ieq $EnvironmentName) { return $true }
+    }
+    return $false
+}
+
 function Get-SetupDashboardDemoSnapshot {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -28,6 +51,7 @@ function Get-SetupDashboardDemoSnapshot {
         param($id, $message, $age, $build)
         [pscustomobject]@{
             Id = $id
+            Sha = $id
             Message = $message
             CreatedAt = $now.AddHours(-$age).ToString('o')
             Url = "https://github.com/demo/Contoso-ALM/commit/$id"
@@ -35,7 +59,7 @@ function Get-SetupDashboardDemoSnapshot {
         }
     }
 
-    Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'demo/Contoso-ALM' -RetrievedAt $now -Branches @(
+    $snapshot = Get-SetupDashboardSnapshotModel -Provider GitHub -Repository 'demo/Contoso-ALM' -RetrievedAt $now -Branches @(
         [pscustomobject]@{
             Name = 'main'
             Url = 'https://github.com/demo/Contoso-ALM/tree/main'
@@ -125,8 +149,20 @@ function Get-SetupDashboardDemoSnapshot {
             BehindBy = 14
             CreatePullRequestUrl = 'https://github.com/demo/Contoso-ALM/compare/main...hotfix?expand=1'
             Commits = @(
-                (& $commit 'b17e4d60' 'Fix contact synchronisation retry' 3 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.185-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'b17e4d60' 'Fix contact synchronisation retry' 20 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.185-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
                 (& $commit 'd03f9a12' 'Add regression coverage for retries' 8 ([pscustomobject]@{ Status = 'failed'; Name = 'BUILD'; Tag = ''; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c301' 'Tighten retry backoff' 1 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.188-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c302' 'Add contact merge guard' 2 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.189-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c303' 'Update audit labels' 4 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.190-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c304' 'Remove obsolete plug-in step' 5 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.191-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c305' 'Normalize phone numbers' 6 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.192-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c306' 'Add export filter' 7 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.193-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c307' 'Refine duplicate detection' 9 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.194-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c308' 'Update security role mapping' 10 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.195-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c309' 'Add contact form validation' 11 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.196-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c310' 'Optimize account queries' 12 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.197-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c311' 'Add regression for merge guard' 13 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.198-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
+                (& $commit 'a1b2c312' 'Document retry policy' 14 ([pscustomobject]@{ Status = 'success'; Name = 'BUILD'; Tag = '1.0.199-hotfix'; Url = 'https://github.com/demo/Contoso-ALM/actions' }))
             )
             RunningJobs = @(
                 [pscustomobject]@{ Name = 'DEPLOY'; Status = 'waiting'; Environment = 'PROD'; Url = 'https://github.com/demo/Contoso-ALM/actions' }
@@ -163,6 +199,65 @@ function Get-SetupDashboardDemoSnapshot {
             )
         }
     )
+
+    # Mark the demo's deployment environments so the capture shows both on-demand and
+    # scheduled COMPARE actions without exposing scheduled-analysis state for DEV.
+    $scheduledPairs = @('develop|TEST', 'hotfix|PROD')
+    $analysisDemo = @{
+        'main|TEST'    = [pscustomobject]@{ Status = 'succeeded'; Detail = 'succeeded'; At = $now.AddHours(-2).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/200' }
+        'main|PROD'    = [pscustomobject]@{ Status = 'succeeded'; Detail = 'succeeded'; At = $now.AddHours(-1).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/201' }
+        'develop|TEST' = [pscustomobject]@{ Status = 'failed'; Detail = 'failure'; At = $now.AddMinutes(-35).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/202' }
+        'develop|PROD' = [pscustomobject]@{ Status = 'succeeded'; Detail = 'succeeded'; At = $now.AddHours(-3).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/203' }
+        'hotfix|TEST'  = [pscustomobject]@{ Status = 'succeeded'; Detail = 'succeeded'; At = $now.AddHours(-14).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/204' }
+        'hotfix|PROD'  = [pscustomobject]@{ Status = 'failed'; Detail = 'failure'; At = $now.AddMinutes(-12).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/205' }
+    }
+    foreach ($branch in $snapshot.Branches) {
+        foreach ($environment in $branch.Environments) {
+            $pair = "$($branch.Name)|$($environment.Name)"
+            $analysis = $analysisDemo[$pair]
+            $environment | Add-Member -NotePropertyName 'CompareAvailable' -NotePropertyValue (-not $environment.IsDevelopment) -Force
+            $environment | Add-Member -NotePropertyName 'ScheduledAnalysis' -NotePropertyValue ($scheduledPairs -contains $pair) -Force
+            $environment | Add-Member -NotePropertyName 'CompareStatus' -NotePropertyValue $(if ($analysis) { [string]$analysis.Status } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareDetail' -NotePropertyValue $(if ($analysis) { [string]$analysis.Detail } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareAt' -NotePropertyValue $(if ($analysis) { [string]$analysis.At } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareUrl' -NotePropertyValue $(if ($analysis) { [string]$analysis.Url } else { '' }) -Force
+        }
+    }
+
+    $historyDemo = @{
+        'main|TEST'    = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'a81f2c9e'; Tag = '1.0.184-main'; CreatedAt = $now.AddHours(-3).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/210' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = '1c6a9f42'; Tag = '1.0.183-main'; CreatedAt = $now.AddHours(-26).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/209' }
+        )
+        'main|PROD'    = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'a81f2c9e'; Tag = '1.0.184-main'; CreatedAt = $now.AddHours(-2).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/210' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = '1c6a9f42'; Tag = '1.0.183-main'; CreatedAt = $now.AddHours(-25).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/209' }
+        )
+        'develop|TEST' = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'ce74aa03'; Tag = '1.1.92-develop'; CreatedAt = $now.AddHours(-5).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/220' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = '91c1db7e'; Tag = '1.1.90-develop'; CreatedAt = $now.AddHours(-30).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/219' }
+        )
+        'develop|PROD' = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'ce74aa03'; Tag = '1.1.92-develop'; CreatedAt = $now.AddHours(-4).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/220' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = '91c1db7e'; Tag = '1.1.90-develop'; CreatedAt = $now.AddHours(-29).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/219' }
+        )
+        'hotfix|TEST'  = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'b17e4d60'; Tag = '1.0.185-hotfix'; CreatedAt = $now.AddHours(-16).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/230' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'e5f6a7b8'; Tag = '1.0.180-hotfix'; CreatedAt = $now.AddHours(-30).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/229' }
+        )
+        'hotfix|PROD'  = @(
+            [pscustomobject]@{ Status = 'success'; DisplayName = '9c77be10'; Tag = '1.0.184-main'; CreatedAt = $now.AddHours(-18).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/240' }
+            [pscustomobject]@{ Status = 'success'; DisplayName = 'c3d4e5f6'; Tag = '1.0.178-main'; CreatedAt = $now.AddHours(-40).ToString('o'); Url = 'https://github.com/demo/Contoso-ALM/actions/runs/239' }
+        )
+    }
+    foreach ($branch in $snapshot.Branches) {
+        foreach ($environment in $branch.Environments) {
+            $history = $historyDemo["$($branch.Name)|$($environment.Name)"]
+            $environment | Add-Member -NotePropertyName 'DeploymentHistory' -NotePropertyValue $(if ($history) { @($history) } else { @() }) -Force
+        }
+    }
+
+    return $snapshot
 }
 
 function Format-SetupDashboardCommitGraph {

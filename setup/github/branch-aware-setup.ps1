@@ -1855,6 +1855,17 @@ function Invoke-GitHubBranchAwareSetup {
                 }
             }
         }
+        # The project dashboard is one of the prerequisite steps. Its settings actions
+        # reuse the branch editor so edits and setup state stay on the same path as the
+        # normal "Choose branches and environments" step.
+        $branchSettingsStep = @($branchSetupSteps | Where-Object { $_.Name -eq 'Choose branches and environments' }) | Select-Object -First 1
+        if ($null -ne $branchSettingsStep) {
+            $script:SetupDashboardOpenSettings = {
+                param($Target)
+                & $branchSettingsStep.Action $Target | Out-Null
+            }.GetNewClosure()
+        }
+
         $setupSteps = @($PrerequisiteSteps) +
             @($branchSetupSteps | Where-Object { $_.Name -ne 'Preview changes' }) +
             @($publicationPlanStep)
@@ -1962,6 +1973,7 @@ function Invoke-GitHubBranchAwareSetup {
         return $setupResult
     }
     finally {
+        Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
         if ($upstreamClone -and (Test-Path -LiteralPath $upstreamClone)) {
             try { Remove-Item -LiteralPath $upstreamClone -Recurse -Force -ErrorAction Stop } catch { Write-Verbose 'Could not remove the upstream repository clone; continuing cleanup.' }
         }

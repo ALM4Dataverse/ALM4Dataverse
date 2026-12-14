@@ -182,7 +182,33 @@ function Get-CaptureScene {
             ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
             Rows = 52
             Interactions = @()
-            WebWaitText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            WebWaitText = 'Demo Contoso-ALM dashboard'
+        },
+        [pscustomobject]@{
+            Name = 'github-dashboard-builds'
+            Provider = 'common'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            Rows = 52
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
+                [ordered]@{ clickText = 'Release' }
+            )
+            WebWaitText = 'Deployments'
+        },
+        [pscustomobject]@{
+            Name = 'github-dashboard-builds-expanded'
+            Provider = 'common'
+            ExpectedText = 'PREVIEW: Demo Contoso-ALM dashboard'
+            Rows = 52
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ typeText = 'hotfix'; selector = '#dashboard-branch-filter' }
+                [ordered]@{ clickText = 'Release' }
+                [ordered]@{ clickSelector = '[data-dashboard-omitted-group]' }
+                [ordered]@{ clickText = '2 older releases hidden' }
+            )
+            WebWaitText = 'Hide '
         },
         [pscustomobject]@{
             Name = 'azdo-authentication'
@@ -2936,6 +2962,32 @@ switch ($scene) {
             -PromptGuidanceRef $script:ALM4DataverseRef | Out-Null
     }
     'github-dashboard' {
+        $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($captureMode -eq 'Web') {
+            Invoke-SetupDashboardWeb `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+        else {
+            Invoke-SetupDashboardConsole `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+    }
+    'github-dashboard-builds' {
+        $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
+        if ($captureMode -eq 'Web') {
+            Invoke-SetupDashboardWeb `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+        else {
+            Invoke-SetupDashboardConsole `
+                -Refresh $dashboardRefresh `
+                -Title 'PREVIEW: Demo Contoso-ALM dashboard' | Out-Null
+        }
+    }
+    'github-dashboard-builds-expanded' {
         $dashboardRefresh = { Get-SetupDashboardDemoSnapshot }
         if ($captureMode -eq 'Web') {
             Invoke-SetupDashboardWeb `

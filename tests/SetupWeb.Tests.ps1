@@ -124,6 +124,23 @@ Describe 'Embedded browser setup assets' {
         $js | Should -Match 'aria-label="PR #'
         $js | Should -Match 'dashboardErrorHtml'
         $js | Should -Match 'role="alert"'
+        $js | Should -Match 'dashboard-statusline'
+        $js | Should -Match "classList\.toggle\('dashboard-mode'"
+        $js | Should -Match 'data-dashboard-action="settings"'
+        $js | Should -Match 'data-dashboard-action="compare"'
+        $js | Should -Match 'renderDashboardReleaseView'
+        $js | Should -Match 'data-dashboard-view="release"'
+        $js | Should -Match 'dashboard-release-table'
+        $js | Should -Match 'dashboard-release-pinned'
+        $js | Should -Match 'dashboard-release-group-toggle'
+        $js | Should -Match 'dashboard-release-check is-superseded'
+        $js | Should -Match 'dashboardExpandedGroups'
+        $js | Should -Match 'data-dashboard-action="deploy"'
+        $js | Should -Match 'dashboard-branch-filter'
+        $css | Should -Match ':root\.dashboard-mode body'
+        $css | Should -Match '\.dashboard-deployments'
+        $css | Should -Match '\.dashboard-env-card'
+        $css | Should -Match '\.dashboard-view-switch'
         $js | Should -Match 'postToLauncher'
         $js | Should -Match 'publishEmbeddedState'
         $js | Should -Match 'alm4dataverse-setup'
@@ -137,6 +154,39 @@ Describe 'Embedded browser setup assets' {
         $css | Should -Match 'search-field'
         $css.Length | Should -BeGreaterThan 10000
         $js.Length | Should -BeGreaterThan 10000
+    }
+
+    It 'embeds the pinned Lucide icon set with every semantic symbol' {
+        $html = Get-SetupWebUiAsset -Name 'index.html'
+        $js = Get-SetupWebUiAsset -Name 'app.js'
+        $expectedIcons = @(
+            'check', 'dismiss', 'info', 'sun', 'moon', 'repo', 'search', 'activity',
+            'warning', 'clock', 'branch', 'pull-request', 'commit', 'tag', 'environment',
+            'settings', 'solution', 'data', 'runtimevalues', 'asset', 'hook', 'plus',
+            'blocked', 'folder', 'file', 'identity', 'key', 'shield', 'project',
+            'mapping', 'export', 'import', 'codeapp', 'codesite', 'chevron', 'refresh',
+            'arrow-left', 'arrow-up', 'dashboard'
+        )
+        $symbols = @([regex]::Matches($html, '<symbol id="icon-(?<id>[^"]+)"[^>]*>') |
+                ForEach-Object { $_.Groups['id'].Value })
+        foreach ($name in $expectedIcons) {
+            $symbols | Should -Contain $name
+        }
+        $html | Should -Match 'Lucide v1\.91\.0'
+        $html | Should -Match 'ISC license'
+        foreach ($symbol in [regex]::Matches($html, '<symbol id="icon-[^>]+>')) {
+            $symbol.Value | Should -Match 'viewBox="0 0 24 24"'
+            $symbol.Value | Should -Match 'fill="none"'
+            $symbol.Value | Should -Match 'stroke="currentColor"'
+            $symbol.Value | Should -Match 'stroke-width="2"'
+        }
+
+        $literalIcons = @([regex]::Matches($js, "icon\('(?<name>[a-z0-9-]+)'") |
+                ForEach-Object { $_.Groups['name'].Value } |
+                Select-Object -Unique)
+        foreach ($name in $literalIcons) {
+            $symbols | Should -Contain $name
+        }
     }
 
     It 'keeps the embedded logo identical to logo.png' {
@@ -2099,6 +2149,33 @@ Describe 'Browser status and error handling' {
         $script:dashboardRefreshCount | Should -Be 2
         $script:publishedPrompts.Count | Should -Be 2
         $script:publishedPrompts[1].error | Should -Be 'Export could not be started.'
+    }
+
+    It 'forwards dashboard settings actions with their branch and environment context' {
+        $script:dashboardSettingsActions = [System.Collections.Generic.Queue[object]]::new()
+        $script:dashboardSettingsActions.Enqueue([pscustomobject]@{
+                operation     = 'settings'
+                branch        = 'main'
+                environment   = 'DEV'
+                isDevelopment = $true
+            })
+        $script:dashboardSettingsActions.Enqueue([pscustomobject]@{ operation = 'return' })
+        $script:dashboardSettingsForwarded = [System.Collections.Generic.List[object]]::new()
+        Mock Read-SetupWebPromptAction {
+            $script:dashboardSettingsActions.Dequeue()
+        }
+
+        Invoke-SetupDashboardWeb -Title 'Settings dashboard' -Refresh {
+            [pscustomobject]@{ Provider = 'GitHub'; Branches = @() }
+        } -ActionHandler {
+            param($action)
+            [void]$script:dashboardSettingsForwarded.Add($action)
+        }
+
+        $script:dashboardSettingsForwarded.Count | Should -Be 1
+        $script:dashboardSettingsForwarded[0].branch | Should -Be 'main'
+        $script:dashboardSettingsForwarded[0].environment | Should -Be 'DEV'
+        $script:dashboardSettingsForwarded[0].isDevelopment | Should -BeTrue
     }
 
     It 'falls back to direct execution without a host and keeps back navigation' {
