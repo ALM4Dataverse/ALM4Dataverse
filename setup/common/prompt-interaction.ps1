@@ -324,11 +324,18 @@ function Show-SetupPromptWithInterruptHandling {
         Escape requests back-navigation, or cancels when no parent menu or step exists.
     .PARAMETER ReturnNullAtNavigationMenuOnEscape
         Returns null for Escape on the root wizard menu so the wizard can cancel cleanly.
+    .PARAMETER PreserveResultObject
+        Wraps the prompt result as [pscustomobject]@{ Value = <result> } instead of
+        emitting it directly. Use this for prompts that can legitimately return an empty
+        collection: PowerShell enumerates an empty collection on output, so the raw
+        result would become null and be indistinguishable from Escape. Escape still
+        returns null or throws, so callers can treat null as cancellation.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]$Prompt,
-        [Parameter()][switch]$ReturnNullAtNavigationMenuOnEscape
+        [Parameter()][switch]$ReturnNullAtNavigationMenuOnEscape,
+        [Parameter()][switch]$PreserveResultObject
     )
 
     Initialize-SpectreConsole
@@ -350,10 +357,17 @@ function Show-SetupPromptWithInterruptHandling {
 
         return Invoke-SetupPromptWithEscapeNavigation `
             -ReturnNullAtNavigationMenuOnEscape:$ReturnNullAtNavigationMenuOnEscape `
-            -ArgumentList @($Prompt, $cancellationTokenSource.Token) `
+            -ArgumentList @($Prompt, $cancellationTokenSource.Token, [bool]$PreserveResultObject) `
             -ScriptBlock {
-                param($selectionPrompt, $promptToken)
-                $selectionPrompt.ShowAsync([Spectre.Console.AnsiConsole]::Console, $promptToken).GetAwaiter().GetResult()
+                param($selectionPrompt, $promptToken, $preserveResultObject)
+                # Assign before returning so an empty result is not enumerated away;
+                # the result object then survives as one pipeline item.
+                $promptValue = $selectionPrompt.ShowAsync([Spectre.Console.AnsiConsole]::Console, $promptToken).GetAwaiter().GetResult()
+                if ($preserveResultObject) {
+                    return [pscustomobject]@{ Value = $promptValue }
+                }
+
+                return $promptValue
             }
     }
     catch {

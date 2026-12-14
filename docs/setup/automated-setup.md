@@ -243,7 +243,8 @@ Open **Choose branches and environments**:
 
 Select a branch and choose **Assign environments** to set its deployment targets in
 one pass. Toggle each target with Space in the console or its checkbox in the browser,
-then press Enter or choose **Done**. A deployment environment can belong to only one
+then press Enter or choose **Done**. Clearing every checkbox and accepting removes all
+deployment targets from the branch. A deployment environment can belong to only one
 branch.
 
 ![Selecting multiple deployment environments for a branch](./screenshots/branch-environment-selection.png)

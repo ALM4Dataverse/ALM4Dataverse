@@ -890,8 +890,10 @@ function Select-MultipleFromMenu {
         Selects multiple choices with Spectre.Console or the browser checkbox prompt.
     .DESCRIPTION
         Returns an object with the selected item labels and a cancellation flag.
-        Enter accepts the current selection; Escape navigates back or cancels according
-        to the active setup context. Item labels must be unique.
+        Enter accepts the current selection, including an accepted empty selection that
+        clears every assignment. Escape navigates back or cancels according to the
+        active setup context and keeps the original selection with Cancelled set.
+        Item labels must be unique.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -939,15 +941,17 @@ function Select-MultipleFromMenu {
             }
         }
 
-        $selection = Show-SetupPromptWithInterruptHandling `
+        $promptResult = Show-SetupPromptWithInterruptHandling `
             -Prompt $prompt `
-            -ReturnNullAtNavigationMenuOnEscape
-        if ($null -eq $selection) {
+            -ReturnNullAtNavigationMenuOnEscape `
+            -PreserveResultObject
+        if ($null -eq $promptResult) {
             return [pscustomobject]@{ Items = @($choices.SelectedItems); Cancelled = $true }
         }
 
+        # The result object keeps an accepted empty selection distinct from Escape.
         return [pscustomobject]@{
-            Items     = @($selection | ForEach-Object { [string]$_ })
+            Items     = @($promptResult.Value | ForEach-Object { [string]$_ })
             Cancelled = $false
         }
     }
