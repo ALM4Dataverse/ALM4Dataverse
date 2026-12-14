@@ -153,15 +153,31 @@ function Get-AnalysisDeploymentHookImpact {
         $reason = 'The deployment runs this hook, but the report cannot determine its effects without executing it.'
         $change = ''
 
-        if ($null -eq $candidateHook) {
-            $change = 'Removed'
-        }
-        elseif ($null -eq $baselineHook) {
-            $change = 'Added'
-        }
-        elseif ($displayHook.Path -match '\[alm\]') {
+        if ($displayHook.Path -match '\[alm\]') {
             $change = 'Unassessed'
             $reason = 'The hook path uses the [alm] placeholder, which resolves outside the build artifact.'
+        }
+        elseif ($null -eq $candidateHook) {
+            $baselineFile = Get-AnalysisArtifactHookFile -ArtifactsPath $BaselineArtifactsPath -HookPath $displayHook.Path
+            if ($null -eq $baselineFile) {
+                $change = 'Unassessed'
+                $reason = 'The removed hook is not packaged in the last deployed build, so its file cannot be compared or read from the artifact.'
+            }
+            else {
+                $change = 'Removed'
+                $reason = 'The proposed build no longer runs this hook. The report cannot determine what its earlier executions changed.'
+            }
+        }
+        elseif ($null -eq $baselineHook) {
+            $candidateFile = Get-AnalysisArtifactHookFile -ArtifactsPath $CandidateArtifactsPath -HookPath $displayHook.Path
+            if ($null -eq $candidateFile) {
+                $change = 'Unassessed'
+                $reason = 'The added hook is not packaged in the proposed build, so its file cannot be compared or read from the artifact.'
+            }
+            else {
+                $change = 'Added'
+                $reason = 'The proposed build adds this hook, but the report cannot determine its effects without executing it.'
+            }
         }
         else {
             $baselineFile = Get-AnalysisArtifactHookFile -ArtifactsPath $BaselineArtifactsPath -HookPath $displayHook.Path

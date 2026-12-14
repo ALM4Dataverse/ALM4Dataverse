@@ -1711,6 +1711,24 @@ throw 'Hook code was executed.'
         $report.UnsupportedConfiguredComponents.Type | Should -Contain 'DeploymentHook'
     }
 
+    It 'keeps the aggregate assessment partial when a hook is removed without an inventory entry' {
+        $baselineRoot = Join-Path $TestDrive 'hook-only-baseline'
+        $candidateRoot = Join-Path $TestDrive 'hook-only-candidate'
+        New-Item -ItemType Directory -Path (Join-Path $baselineRoot 'hooks') -Force | Out-Null
+        New-Item -ItemType Directory -Path $candidateRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'hooks/removed.ps1') -Value 'Write-Output "removed hook"'
+        Set-Content -LiteralPath (Join-Path $baselineRoot 'alm-config.psd1') -Value "@{ solutions = @(); hooks = @{ postDeploy = @('hooks/removed.ps1') } }"
+        Set-Content -LiteralPath (Join-Path $candidateRoot 'alm-config.psd1') -Value "@{ solutions = @(); hooks = @{ postDeploy = @() } }"
+
+        & $script:analysisScript -BaselineArtifactsPath $baselineRoot -CandidateArtifactsPath $candidateRoot -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Hooks.Status | Should -Be 'PartiallyAssessed'
+        $report.DeploymentImpact.Hooks.Operations[0].Change | Should -Be 'Removed'
+        @($report.UnsupportedConfiguredComponents) | Should -BeNullOrEmpty
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+    }
+
     It 'reports configured sites as unassessed when read-only downloads are unavailable' {
         Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value @'
 @{
@@ -2249,6 +2267,7 @@ Describe 'Environment analysis hook and code app helpers' {
         @($impact.Operations.Change) | Should -Contain 'Unassessed'
         @($impact.Operations.Path) | Should -Not -Contain 'hooks/same.ps1'
         @($impact.Operations | Where-Object Path -eq '[alm]/hooks/shared.ps1').Reason | Should -Match '\[alm\] placeholder'
+        @($impact.Operations | Where-Object Path -eq '[alm]/hooks/outside.ps1').Change | Should -Be 'Unassessed'
     }
 }
 

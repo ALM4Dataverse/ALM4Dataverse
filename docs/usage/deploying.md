@@ -199,7 +199,7 @@ Assessment: **Partially assessed**. Configured hook files are compared by conten
 | Change | Hook point | Hook file | Effect |
 |---|---|---|---|
 | Changed | preDeploy | hooks/pre.ps1 | The deployment runs this hook, but the report cannot determine its effects without executing it. |
-| Added | postDeploy | hooks/post.ps1 | The deployment runs this hook, but the report cannot determine its effects without executing it. |
+| Added | postDeploy | hooks/post.ps1 | The proposed build adds this hook, but the report cannot determine its effects without executing it. |
 
 ### Package file changes and component updates
 

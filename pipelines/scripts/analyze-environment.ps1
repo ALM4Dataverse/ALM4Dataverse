@@ -370,6 +370,7 @@ try {
         $runtimeValueImpact.Status -eq 'PartiallyAssessed' -or
         $d365AppsAnalysis.DeploymentImpact.Status -eq 'PartiallyAssessed' -or
         $siteImpact.Status -eq 'PartiallyAssessed' -or
+        $hookImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
         $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
