@@ -4089,9 +4089,11 @@ Describe 'Shared setup prompt and rendering contracts' {
 
     It 'uses Spectre multi-selection and returns selected labels with cancellation state' {
         $script:capturedMultiSelectionPrompt = $null
+        $script:multiSelectionPreservedResult = $false
         Mock Show-SetupPromptWithInterruptHandling {
             $script:capturedMultiSelectionPrompt = $Prompt
-            [string[]]@('Second')
+            $script:multiSelectionPreservedResult = [bool]$PreserveResultObject
+            [pscustomobject]@{ Value = [string[]]@('Second') }
         }
 
         $selection = Select-MultipleFromMenu `
@@ -4101,6 +4103,7 @@ Describe 'Shared setup prompt and rendering contracts' {
 
         $selection.Items | Should -Be @('Second')
         $selection.Cancelled | Should -BeFalse
+        $script:multiSelectionPreservedResult | Should -BeTrue
         $script:capturedMultiSelectionPrompt.GetType().Name | Should -BeLike 'MultiSelectionPrompt*'
         $script:capturedMultiSelectionPrompt.Choices | Should -Be @('First', 'Second')
         $script:capturedMultiSelectionPrompt.SelectedChoices | Should -Be @('First')
@@ -4118,6 +4121,36 @@ Describe 'Shared setup prompt and rendering contracts' {
         $selection.Cancelled | Should -BeTrue
         { Resolve-SetupMultiSelectionChoice -Items @('Same', 'Same') } | Should -Throw '*labels must be unique*'
         { Resolve-SetupMultiSelectionChoice -Items @('First') -SelectedItems @('Unknown') } | Should -Throw '*not present*'
+    }
+
+    It 'clears assignments when an accepted multi-selection object holds an empty result' {
+        Mock Show-SetupPromptWithInterruptHandling {
+            [pscustomobject]@{ Value = [string[]]@() }
+        }
+
+        $selection = Select-MultipleFromMenu `
+            -Title 'Choose environments' `
+            -Items @('First', 'Second') `
+            -SelectedItems @('First')
+
+        @($selection.Items).Count | Should -Be 0
+        $selection.Cancelled | Should -BeFalse
+    }
+
+    It 'preserves an empty prompt result object instead of enumerating it to null' {
+        Mock Invoke-SetupPromptWithEscapeNavigation {
+            & $ScriptBlock @ArgumentList
+        }
+        # Stands in for a Spectre multi-selection prompt that accepted no choices.
+        $prompt = [pscustomobject]@{}
+        $prompt | Add-Member -MemberType ScriptMethod -Name ShowAsync -Value {
+            [System.Threading.Tasks.Task]::FromResult([System.Collections.Generic.List[string]]::new())
+        }
+
+        $result = Show-SetupPromptWithInterruptHandling -Prompt $prompt -PreserveResultObject
+
+        $null -ne $result | Should -BeTrue
+        @($result.Value).Count | Should -Be 0
     }
 
     It 'renders multiple ordered menu sections and preserves item indexes' {
