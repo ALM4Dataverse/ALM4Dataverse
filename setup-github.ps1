@@ -794,6 +794,41 @@ $dashboardAction = {
             -ExportCommitMessage $(if ($operation -eq 'export') { $actionParameter } else { $null }) `
             -SelectedCommit $(if ($operation -eq 'import') { $actionParameter } else { $null })
     }
+    elseif ($operation -eq 'deploy') {
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')) `
+            -Environment ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')) `
+            -Build ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'parameter')) `
+            -Ref $defaultBranch `
+            -Operation deploy
+    }
+    elseif ($operation -eq 'compare') {
+        Invoke-GitHubDashboardAction `
+            -Repository $repoFullName `
+            -Branch ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')) `
+            -Environment ([string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')) `
+            -Ref $defaultBranch `
+            -Operation compare
+    }
+    elseif ($operation -eq 'settings') {
+        $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
+        $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')
+        $target = if ([string]::IsNullOrWhiteSpace($environmentName)) {
+            [pscustomobject]@{ Kind = 'Branch'; BranchName = $branchName }
+        }
+        elseif ([bool](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'isDevelopment')) {
+            [pscustomobject]@{ Kind = 'DevEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        else {
+            [pscustomobject]@{ Kind = 'DeploymentEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        $settingsHandler = Get-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -eq $settingsHandler) {
+            throw 'Branch and environment settings are available from guided setup. Open the dashboard from the setup menu to edit them.'
+        }
+        & $settingsHandler $target
+    }
     elseif ($operation -eq 'approve') {
         $branchName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'branch')
         $environmentName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'environment')

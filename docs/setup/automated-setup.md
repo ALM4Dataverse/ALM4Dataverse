@@ -81,19 +81,38 @@ provider script with `-Dashboard`, for example `.\setup-github.ps1 -Dashboard` o
 `.\setup-azdo.ps1 -Dashboard`. The dashboard uses the configured branches in the
 repository's `alm-config.psd1` and shows their commit summaries, configured
 environments, running jobs, recent successful deployments, subsequent failures and
-pending deployment approvals. Each branch is shown as an operations lane: commits
-lead into environments in deployment order, with active jobs displayed beside the
-environment they affect. Development environments provide confirmed EXPORT and
-IMPORT actions that dispatch the configured provider pipeline. A pending
-deployment can be approved after confirmation when the dashboard can uniquely
-identify its run and environment; ambiguous Azure DevOps approvals remain
-unmapped rather than being attached to the wrong deployment. EXPORT opens a
-browser dialog for its commit message, while IMPORT opens a dialog with the branch
-commits and defaults to the most recent commit. Dashboard refreshes and actions keep the
-current board visible and show progress inline rather than covering the whole
-browser page. Choose **Refresh dashboard** to reload provider state or
-**Return to setup** to continue. The dashboard
-uses the browser setup by default; add `-Console` to use the terminal view.
+pending deployment approvals. Each branch is shown as an operations lane: recent
+commits, the development environment, then deployment environments in promotion
+order, with active jobs displayed beside the environment they affect. The board uses
+the full browser width so wide screens can show every environment without squeezing
+the cards. Development environments provide confirmed EXPORT and IMPORT actions that
+dispatch the configured provider pipeline. A pending deployment can be approved after
+confirmation when the dashboard can uniquely identify its run and environment;
+ambiguous Azure DevOps approvals remain unmapped rather than being attached to the
+wrong deployment. EXPORT opens a browser dialog for its commit message, while IMPORT
+opens a dialog with the branch commits and defaults to the most recent commit.
+Development and deployment environment cards also offer a read-only **Compare** action
+that starts the configured `COMPARE` workflow or pipeline for that branch and
+environment. Environment analysis is a **PREVIEW** feature: it never deploys and may
+report incomplete results. A **Daily** marker shows when that environment is also
+included in scheduled analysis. The **Last** label shows the most recent analysis
+run; a failed run means the confirmed-drift check failed, so open the run to review the
+report. Use the **View by** switch to change the board from **Environment** to
+**Release**. Release view shows one row per build and one column per deployment
+environment, so you can see which environments have that build, which are waiting for
+approval, and which still run an earlier build. Older builds are kept when they are an
+environment's last attempted build. Builds omitted from the compact view appear as
+expandable groups in their chronological position; select a group to reveal its builds.
+A build that was deployed before but is no longer current stays marked **Deployed** and
+says which newer build superseded it. Pending cells can be approved, and cells on another
+build can deploy that build for promotion or rollback. When the dashboard is opened from the
+setup menu, every branch and environment has a settings button that opens the matching
+branch and environment editor in guided setup. A direct `-Dashboard` run remains
+read-only. Dashboard
+refreshes and actions keep the current board visible and show progress in a stable
+status line rather than covering or shifting the page. Choose **Refresh dashboard** to
+reload provider state or **Return to setup** to continue. The dashboard uses the browser
+setup by default; add `-Console` to use the terminal view.
 Opening the Azure DevOps dashboard directly reads an existing repository without
 installing extensions or updating the shared workflow repository.
 For a disconnected preview, run `.\setup-github.ps1 -DashboardDemo`; it shows a
@@ -105,6 +124,8 @@ port forwarding for access from another machine; these keep the local listener b
 the platform's authenticated encrypted tunnel.
 
 ![PREVIEW project dashboard showing branch, commit and environment status](./screenshots/github-dashboard.png)
+
+![Release coverage showing each build against the branch's deployment environments](./screenshots/github-dashboard-builds.png)
 
 ### Run in Azure Cloud Shell
 

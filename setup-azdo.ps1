@@ -889,6 +889,51 @@ $dashboardAction = {
             -ApprovalId $approvalId `
             -RunId $runId
     }
+    if ([string]$action.operation -eq 'settings') {
+        $target = if ([string]::IsNullOrWhiteSpace($environmentName)) {
+            [pscustomobject]@{ Kind = 'Branch'; BranchName = $branchName }
+        }
+        elseif ([bool](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'isDevelopment')) {
+            [pscustomobject]@{ Kind = 'DevEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        else {
+            [pscustomobject]@{ Kind = 'DeploymentEnvironment'; BranchName = $branchName; EnvironmentName = $environmentName }
+        }
+        $settingsHandler = Get-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        if ($null -eq $settingsHandler) {
+            throw 'Branch and environment settings are available from guided setup. Open the dashboard from the setup menu to edit them.'
+        }
+        & $settingsHandler $target
+        return
+    }
+    if ([string]$action.operation -eq 'deploy') {
+        $branchSnapshot = @($snapshot.Branches | Where-Object { [string]$_.Name -eq $branchName }) | Select-Object -First 1
+        if ($null -eq $branchSnapshot) {
+            throw "The dashboard no longer has branch '$branchName'. Refresh the dashboard and try again."
+        }
+        $stagesToSkip = @(
+            @(Get-OptionalObjectPropertyValue -InputObject $branchSnapshot -PropertyName 'Environments') |
+                Where-Object {
+                    $environment = $_
+                    -not [bool](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'IsDevelopment') -and
+                    [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'Name') -ne $environmentName
+                } |
+                ForEach-Object {
+                    Get-AzDoDashboardEnvironmentStageName -EnvironmentName ([string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'Name'))
+                }
+        )
+        Invoke-AzDoDashboardAction `
+            -Organization $orgName `
+            -Project ([string]$selectedProject.Name) `
+            -RepositoryName ([string]$mainRepo.Name) `
+            -Branch $branchName `
+            -AccessToken $azDevOpsAccessToken `
+            -Operation deploy `
+            -Environment $environmentName `
+            -BuildRunId $actionParameter `
+            -StagesToSkip $stagesToSkip
+        return
+    }
     Invoke-AzDoDashboardAction `
         -Organization $orgName `
         -Project ([string]$selectedProject.Name) `
@@ -898,7 +943,8 @@ $dashboardAction = {
         -Operation ([string]$action.operation) `
         -CommitMessage $(if ([string]$action.operation -eq 'export') { $actionParameter } else { $null }) `
         -SelectedCommit $(if ([string]$action.operation -eq 'import') { $actionParameter } else { $null }) `
-        -ApprovalId $approvalId
+        -ApprovalId $approvalId `
+        -Environment $environmentName
 }
 if ($Dashboard) {
     try {

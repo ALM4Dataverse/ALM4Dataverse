@@ -128,6 +128,69 @@ Every new or changed setup screen also needs a generated screenshot scene:
   rather than an unrelated parameter name, and provider variants (`github-*`, `azdo-*`)
   must stay in sync with their source scene.
 
+## Icon Set
+
+The setup website uses [Lucide](https://lucide.dev) icons, pinned to `lucide-static`
+v1.91.0. Lucide is released under the ISC license; keep the attribution comment above
+the embedded symbols.
+
+The icons are embedded as SVG `<symbol>` elements in
+`setup/common/web-setup-assets.ps1`. Do not load Lucide from a CDN at runtime: setup
+must work offline, inside the loopback browser, and under its content security policy.
+Each symbol keeps Lucide's 24×24 view box and stroke contract
+(`fill="none"`, `stroke="currentColor"`, `stroke-width="2"`, round caps and joins).
+
+Setup JavaScript refers to the symbols through semantic IDs such as `icon('branch')`.
+Keep those IDs stable. The semantic IDs and their Lucide source names are:
+
+| Setup ID | Lucide icon |
+| --- | --- |
+| `check` | `check` |
+| `dismiss` | `x` |
+| `info` | `info` |
+| `sun` / `moon` | `sun` / `moon` |
+| `repo` | `folder-git-2` |
+| `search` | `search` |
+| `activity` | `activity` |
+| `warning` | `triangle-alert` |
+| `clock` | `clock` |
+| `branch` | `git-branch` |
+| `pull-request` | `git-pull-request` |
+| `commit` | `git-commit-horizontal` |
+| `tag` | `tag` |
+| `environment` | `server` |
+| `settings` | `settings` |
+| `solution` | `package` |
+| `data` | `database` |
+| `runtimevalues` | `sliders-horizontal` |
+| `asset` | `paperclip` |
+| `hook` | `zap` |
+| `plus` | `plus` |
+| `blocked` | `circle-slash-2` |
+| `folder` / `file` | `folder` / `file` |
+| `identity` | `user-round` |
+| `key` | `key-round` |
+| `shield` | `shield-check` |
+| `project` | `folder-kanban` |
+| `mapping` | `map` |
+| `export` / `import` | `upload` / `download` |
+| `codeapp` | `app-window` |
+| `codesite` | `globe` |
+| `chevron` | `chevron-right` |
+| `refresh` | `refresh-cw` |
+| `arrow-left` / `arrow-up` | `arrow-left` / `arrow-up` |
+| `dashboard` | `layout-dashboard` |
+
+To update the icon set:
+
+1. Pin a new `lucide-static` version and take the matching file from the package's
+   `icons/<name>.svg` folder.
+2. Replace the inner SVG markup for the semantic ID in `web-setup-assets.ps1`, keeping
+   the 24×24 view box and Lucide stroke attributes.
+3. Update the version in the HTML comment, this section, and the screenshot set.
+4. Run `./scripts/Test-PowerShell.ps1`. The web asset test verifies that every required
+   semantic ID is present and that embedded symbols use the Lucide stroke contract.
+
 ## Shared Template Version
 
 Application caller pipelines and workflows embed the shared template version their

@@ -1556,6 +1556,16 @@ function Invoke-AzDoBranchAwareSetup {
         $setupSteps = @($PrerequisiteSteps) + @($publicationPlanStep)
     }
 
+    # The dashboard's settings actions reuse the branch editor so they update the same
+    # wizard state as the normal "Choose branches and environments" step.
+    $branchSettingsStep = @($branchSetupSteps | Where-Object { $_.Name -eq 'Choose branches and environments' }) | Select-Object -First 1
+    if ($null -ne $branchSettingsStep) {
+        $script:SetupDashboardOpenSettings = {
+            param($Target)
+            & $branchSettingsStep.Action $Target | Out-Null
+        }.GetNewClosure()
+    }
+
     if ($PreviewOnly) {
         $previewResult = & $previewStep.Action
         if ($previewResult -is [bool] -and -not $previewResult) {
@@ -1657,5 +1667,6 @@ function Invoke-AzDoBranchAwareSetup {
         }
         return $applyResult
     } -IsNewRepository:$IsNewRepository
+    Remove-Variable -Name 'SetupDashboardOpenSettings' -Scope Script -ErrorAction SilentlyContinue
     return $setupResult
 }

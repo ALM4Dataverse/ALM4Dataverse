@@ -19,6 +19,16 @@ function Invoke-AzDoDashboardApi {
     Invoke-RestMethod @parameters
 }
 
+function Get-AzDoDashboardEnvironmentStageName {
+    # Mirrors the identifier expression in the generated deploy-environment stage.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$EnvironmentName)
+
+    $identifier = $EnvironmentName.Replace(' ', '_').Replace('-', '_').Replace('.', '_').Replace('(', '_').Replace(')', '_').Replace('/', '_')
+    return "Deploy_$identifier"
+}
+
 function Get-AzDoDashboardPipelineDefinition {
     [CmdletBinding()]
     [OutputType([System.Array])]
@@ -394,39 +404,126 @@ function Get-AzDoDashboardEnvironment {
                 } else { $false }
             })
 
+        $toDeploymentItem = {
+            param($Record, $Status)
+            $owner = Get-OptionalObjectPropertyValue -InputObject $Record -PropertyName 'owner'
+            $buildNumber = [string](Get-OptionalObjectPropertyValue -InputObject $Record -PropertyName 'buildNumber')
+            $sourceVersion = [string](Get-OptionalObjectPropertyValue -InputObject $Record -PropertyName 'sourceVersion')
+            $timestamp = Get-OptionalObjectPropertyValue -InputObject $Record -PropertyName 'finishTime'
+            if ([string]::IsNullOrWhiteSpace([string]$timestamp)) {
+                $timestamp = Get-OptionalObjectPropertyValue -InputObject $Record -PropertyName 'startTime'
+            }
+            [pscustomobject]@{
+                Status = $Status
+                DisplayName = if ($buildNumber) { $buildNumber } else { [string](Get-OptionalObjectPropertyValue -InputObject $owner -PropertyName 'name') }
+                Tag = $buildNumber
+                SourceCommit = $sourceVersion
+                CreatedAt = [string]$timestamp
+                Branch = $BranchName
+                Url = $null
+            }
+        }
+        $isDevelopment = ([string]$name -eq [string]$development)
         [pscustomobject]@{
             Name = $name
-            IsDevelopment = ([string]$name -eq [string]$development)
-            LatestDeployment = if ($latest) {
-                $owner = Get-OptionalObjectPropertyValue -InputObject $latest -PropertyName 'owner'
-                [pscustomobject]@{
-                    Status = 'success'
-                    DisplayName = [string](Get-OptionalObjectPropertyValue -InputObject $owner -PropertyName 'name')
-                    Tag = ''
-                    CreatedAt = $latestTimestamp
-                    Branch = $BranchName
-                    Url = $null
-                }
-            } else { $null }
-            SubsequentFailures = @($failures | ForEach-Object {
-                    $owner = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'owner'
-                    $timestamp = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'finishTime'
-                    if ([string]::IsNullOrWhiteSpace([string]$timestamp)) {
-                        $timestamp = Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'startTime'
-                    }
-                    [pscustomobject]@{
-                        Status = 'failure'
-                        DisplayName = [string](Get-OptionalObjectPropertyValue -InputObject $owner -PropertyName 'name')
-                        CreatedAt = [string]$timestamp
-                        Branch = $BranchName
-                        Url = $null
-                    }
-                })
+            IsDevelopment = $isDevelopment
+            CompareAvailable = -not $isDevelopment
+            ScheduledAnalysis = (Test-SetupDashboardScheduledAnalysis -BranchConfiguration $BranchConfiguration -EnvironmentName $name)
+            LatestDeployment = if ($latest) { & $toDeploymentItem $latest 'success' } else { $null }
+            DeploymentHistory = @($successfulRecords | ForEach-Object { & $toDeploymentItem $_ 'success' })
+            SubsequentFailures = @($failures | ForEach-Object { & $toDeploymentItem $_ 'failure' })
             PendingApproval = $false
             ApprovalId = $null
-                PendingDeployments = @()
+            PendingDeployments = @()
         }
     }
+}
+
+function Get-AzDoDashboardAnalysisStatusMap {
+    <#
+    .SYNOPSIS
+        Finds the latest COMPARE stage result for each branch/environment target.
+    .DESCRIPTION
+        The generated analysis template names each stage 'Analyze <branch> / <environment>'.
+        Recent COMPARE builds are inspected newest first through their timelines, which
+        covers both scheduled runs with several stages and manual runs with one target.
+        Missing pipelines and provider errors leave targets unassessed.
+    .OUTPUTS
+        System.Collections.Hashtable keyed by '<branch> / <environment>'.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Hashtable])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][string]$Project,
+        [Parameter(Mandatory)][string]$RepositoryName,
+        [Parameter(Mandatory)][string]$AccessToken,
+        [Parameter()][AllowEmptyCollection()][string[]]$Targets = @()
+    )
+
+    $statusByTarget = @{}
+    if (@($Targets).Count -eq 0) { return $statusByTarget }
+    $comparePipelineName = "$RepositoryName-COMPARE"
+    $definition = @(Get-AzDoDashboardPipelineDefinition `
+            -Organization $Organization -Project $Project -PipelineName $comparePipelineName -AccessToken $AccessToken) | Select-Object -First 1
+    $definitionId = [string](Get-OptionalObjectPropertyValue -InputObject $definition -PropertyName 'id')
+    if ([string]::IsNullOrWhiteSpace($definitionId)) { return $statusByTarget }
+
+    $buildsUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/build/builds?definitions=$definitionId&`$top=8&queryOrder=finishTimeDescending&api-version=7.1"
+    $buildsResponse = Invoke-AzDoDashboardApi -Uri $buildsUri -AccessToken $AccessToken
+    $remainingTargets = @($Targets)
+    $checkedBuilds = 0
+    foreach ($build in @((Get-OptionalObjectPropertyValue -InputObject $buildsResponse -PropertyName 'value') | Where-Object { $null -ne $_ })) {
+        if ($checkedBuilds -ge 6 -or $remainingTargets.Count -eq 0) { break }
+        $buildId = [string](Get-OptionalObjectPropertyValue -InputObject $build -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($buildId)) { continue }
+        $checkedBuilds++
+        try {
+            $timelineUri = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis/build/builds/$buildId/timeline?api-version=7.1"
+            $timelineResponse = Invoke-AzDoDashboardApi -Uri $timelineUri -AccessToken $AccessToken
+        }
+        catch {
+            Write-Verbose "Could not read COMPARE timeline for build '$buildId': $($_.Exception.Message)"
+            continue
+        }
+        $buildUrl = Get-AzDoDashboardBuildUrl -Organization $Organization -Project $Project -Build $build
+        foreach ($stage in @((Get-OptionalObjectPropertyValue -InputObject $timelineResponse -PropertyName 'records') | Where-Object { $null -ne $_ })) {
+            if ([string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'type') -ne 'Stage') { continue }
+            $stageName = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'name')
+            $displayName = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'displayName')
+            $targetMatch = [regex]::Match($stageName, '^Analyze (?<target>.+)$')
+            if (-not $targetMatch.Success) {
+                $targetMatch = [regex]::Match($displayName, '^Analyze (?<target>.+)$')
+            }
+            if (-not $targetMatch.Success) { continue }
+            $target = $targetMatch.Groups['target'].Value
+            if ($statusByTarget.ContainsKey($target)) { continue }
+
+            $state = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'state')
+            $result = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'result')
+            $normalizedStatus = if ($state -in @('inProgress', 'notStarted')) {
+                'running'
+            }
+            elseif ($result -eq 'succeeded') {
+                'succeeded'
+            }
+            elseif ($result -in @('failed', 'partiallySucceeded', 'canceled')) {
+                'failed'
+            }
+            else {
+                'unknown'
+            }
+            $statusByTarget[$target] = [pscustomobject]@{
+                Status      = $normalizedStatus
+                Detail      = if ($result) { $result } else { $state }
+                CompletedAt = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'finishTime')
+                StartedAt   = [string](Get-OptionalObjectPropertyValue -InputObject $stage -PropertyName 'startTime')
+                Url         = $buildUrl
+            }
+            $remainingTargets = @($remainingTargets | Where-Object { $_ -ne $target })
+        }
+    }
+    return $statusByTarget
 }
 
 function Get-AzDoDashboardSnapshot {
@@ -489,6 +586,7 @@ function Get-AzDoDashboardSnapshot {
                 $buildNumber = [string](Get-OptionalObjectPropertyValue -InputObject $build -PropertyName 'buildNumber')
                 [pscustomobject]@{
                     Id = $commitId
+                    Sha = $commitId
                     Message = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'comment')
                     CreatedAt = [string]$commitDate
                     Url = if ($commitId) { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_git/$([uri]::EscapeDataString($repositoryName))/commit/$commitId" } else { $null }
@@ -497,6 +595,7 @@ function Get-AzDoDashboardSnapshot {
                             Status = $buildStatus
                             Name = $buildNumber
                             Tag = if ($buildStatus -eq 'success') { $buildNumber } else { '' }
+                            RunId = [string](Get-OptionalObjectPropertyValue -InputObject $build -PropertyName 'id')
                             Url = [string](Get-OptionalObjectPropertyValue -InputObject $webLink -PropertyName 'href')
                         }
                     } else { $null }
@@ -649,6 +748,28 @@ function Get-AzDoDashboardSnapshot {
             })
     }
 
+    $analysisTargets = @(foreach ($branch in $branches) {
+            foreach ($environment in $branch.Environments) {
+                if (-not $environment.IsDevelopment) { "$($branch.Name) / $($environment.Name)" }
+            }
+        })
+    $analysisStatusByTarget = Get-AzDoDashboardAnalysisStatusMap `
+        -Organization $Organization `
+        -Project $Project `
+        -RepositoryName $repositoryName `
+        -AccessToken $AccessToken `
+        -Targets $analysisTargets
+    foreach ($branch in $branches) {
+        foreach ($environment in $branch.Environments) {
+            $target = "$($branch.Name) / $($environment.Name)"
+            $analysisStatus = if ($analysisStatusByTarget.ContainsKey($target)) { $analysisStatusByTarget[$target] } else { $null }
+            $environment | Add-Member -NotePropertyName 'CompareStatus' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Status } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareDetail' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Detail } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareAt' -NotePropertyValue $(if ($analysisStatus) { if (-not [string]::IsNullOrWhiteSpace($analysisStatus.CompletedAt)) { [string]$analysisStatus.CompletedAt } else { [string]$analysisStatus.StartedAt } } else { '' }) -Force
+            $environment | Add-Member -NotePropertyName 'CompareUrl' -NotePropertyValue $(if ($analysisStatus) { [string]$analysisStatus.Url } else { '' }) -Force
+        }
+    }
+
     $approvals = @($approvalValues | ForEach-Object {
             $approvalId = [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'id')
             if (-not [string]::IsNullOrWhiteSpace($approvalId)) {
@@ -727,13 +848,70 @@ function Invoke-AzDoDashboardAction {
         [Parameter(Mandatory)][string]$RepositoryName,
         [Parameter(Mandatory)][string]$Branch,
         [Parameter(Mandatory)][string]$AccessToken,
-        [Parameter(Mandatory)][ValidateSet('export', 'import', 'approve')][string]$Operation,
+        [Parameter(Mandatory)][ValidateSet('export', 'import', 'approve', 'compare', 'deploy')][string]$Operation,
         [Parameter()][string]$ApprovalId,
         [Parameter()][string]$SelectedCommit,
-        [Parameter()][string]$CommitMessage
+        [Parameter()][string]$CommitMessage,
+        [Parameter()][string]$Environment,
+        [Parameter()][string]$BuildRunId,
+        [Parameter()][AllowEmptyCollection()][string[]]$StagesToSkip = @()
     )
 
     $base = "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))"
+    if ($Operation -eq 'deploy') {
+        if ([string]::IsNullOrWhiteSpace($Environment) -or $BuildRunId -notmatch '^\d+$') {
+            throw 'Choose a build and deployment environment before starting a deployment.'
+        }
+        $deployPipelineName = "$RepositoryName-DEPLOY-$Branch"
+        $deployDefinition = @(Get-AzDoDashboardPipelineDefinition `
+                -Organization $Organization -Project $Project -PipelineName $deployPipelineName -AccessToken $AccessToken) | Select-Object -First 1
+        $deployDefinitionId = [string](Get-OptionalObjectPropertyValue -InputObject $deployDefinition -PropertyName 'id')
+        if ([string]::IsNullOrWhiteSpace($deployDefinitionId)) {
+            throw "Could not find the Azure DevOps deployment pipeline '$deployPipelineName'."
+        }
+        # Run Pipeline resolves the BUILD pipeline resource to the selected run and skips
+        # every other environment stage. The target stage keeps its environment approval.
+        $deployBody = @{
+            resources = @{
+                repositories = @{ self = @{ refName = "refs/heads/$Branch" } }
+                pipelines    = @{ build = @{ runId = [int]$BuildRunId } }
+            }
+        }
+        $stagesToSkip = @($StagesToSkip | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($stagesToSkip.Count -gt 0) {
+            $deployBody.stagesToSkip = @($stagesToSkip)
+        }
+        Invoke-AzDoDashboardApi `
+            -Uri "$base/_apis/pipelines/$([uri]::EscapeDataString($deployDefinitionId))/runs?api-version=7.1" `
+            -AccessToken $AccessToken `
+            -Method Post `
+            -Body $deployBody | Out-Null
+        return
+    }
+    if ($Operation -eq 'compare') {
+        if ([string]::IsNullOrWhiteSpace($Environment)) {
+            throw 'Choose a deployment environment before starting environment analysis.'
+        }
+        $comparePipelineName = "$RepositoryName-COMPARE"
+        $compareDefinition = @(Get-AzDoDashboardPipelineDefinition `
+                -Organization $Organization -Project $Project -PipelineName $comparePipelineName -AccessToken $AccessToken) | Select-Object -First 1
+        $compareDefinitionId = Get-OptionalObjectPropertyValue -InputObject $compareDefinition -PropertyName 'id'
+        if ($null -eq $compareDefinitionId) {
+            throw "Could not find the Azure DevOps environment analysis pipeline '$comparePipelineName'."
+        }
+        # The generated COMPARE pipeline selects its stage from the branch|environment
+        # key, matching the manual run parameter instead of relying on the source branch.
+        Invoke-AzDoDashboardApi `
+            -Uri "$base/_apis/build/builds?api-version=7.1" `
+            -AccessToken $AccessToken `
+            -Method Post `
+            -Body @{
+                definition         = @{ id = [int]$compareDefinitionId }
+                sourceBranch       = "refs/heads/$Branch"
+                templateParameters = @{ analysisTarget = "$Branch|$Environment" }
+            } | Out-Null
+        return
+    }
     if ($Operation -eq 'approve') {
         if ([string]::IsNullOrWhiteSpace($ApprovalId)) {
             throw 'The pending Azure DevOps approval did not include an approval ID.'
