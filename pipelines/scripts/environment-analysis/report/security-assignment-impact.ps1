@@ -15,7 +15,7 @@ function Add-AnalysisSecurityAssignmentReportSection {
 
     if ([string]$impact.Status -eq 'Excluded') {
         $lines.Add('Assessment: **Excluded**.')
-        $lines.Add("These assignments are skipped in this environment by pattern \`$($impact.ExcludedBy)\`.")
+        $lines.Add("These assignments are skipped in this environment by pattern ``$($impact.ExcludedBy)``.")
         return
     }
 
