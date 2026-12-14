@@ -349,6 +349,7 @@ function Get-AzDoDashboardEnvironment {
         [Parameter(Mandatory)][string]$AccessToken
     )
 
+    $branchName = $BranchName
     $names = @()
     $development = Get-OptionalObjectPropertyValue -InputObject $BranchConfiguration -PropertyName 'developmentEnvironment'
     if (-not [string]::IsNullOrWhiteSpace([string]$development)) { $names += [string]$development }
@@ -419,7 +420,7 @@ function Get-AzDoDashboardEnvironment {
                 Tag = $buildNumber
                 SourceCommit = $sourceVersion
                 CreatedAt = [string]$timestamp
-                Branch = $BranchName
+                Branch = $branchName
                 Url = $null
             }
         }
