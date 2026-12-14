@@ -65,15 +65,36 @@ Not sure which platform? Read
 > rollback. Read [responsibilities and limits](docs/concepts/responsibilities.md) before
 > production depends on it.
 
+## Project Dashboard
+
+**PREVIEW:** Open the dashboard from guided setup, or run
+`.\setup-github.ps1 -Dashboard` or `.\setup-azdo.ps1 -Dashboard`. Each configured
+branch appears as an operations lane with recent commits, development and deployment
+environments, running jobs, deployment results, and pending approvals. Start EXPORT
+and IMPORT from development cards, approve pending deployments, start a read-only
+environment comparison, and switch **View by: Release** for a build-by-environment
+coverage matrix. Open the dashboard from setup to jump to the matching branch or
+environment editor; a direct `-Dashboard` run is read-only. For a disconnected
+sample, run `.\setup-github.ps1 -DashboardDemo`. See
+[project dashboard setup](docs/setup/automated-setup.md#project-dashboard-preview) for
+the full walkthrough.
+
+![PREVIEW project dashboard showing branch lanes, recent commits, environment health, deployment approvals and release actions](docs/setup/screenshots/github-dashboard.png)
+
 ## Features
 
 - Zero, one, or multiple solutions per application, ordered by dependency; managed deployment by default with per-solution unmanaged options.
 - Version-aware solution installation, updates, and upgrades, plus connection references, Dataverse environment values, process ownership/activation, and declarative security role, column security profile, and owner-team membership assignments.
+- Dynamics 365 app minimum-version requirements enforced before deployment.
+- Dataverse plug-in managed identities with per-environment application IDs, federated identity credential metadata, and deployment verification.
+- **PREVIEW** Environment Analysis that compares an environment with the proposed and last-deployed builds, reports drift and deployment impact, and can run daily on a schedule; results may be incomplete or incorrect.
+- **PREVIEW** project dashboard with branch lanes, recent commits, environments, jobs, deployments, approvals, and release coverage.
 - Configuration-data export and deployment with optional FetchXML queries, plus PowerShell hooks for custom data moves, schema migrations, organization settings, and other build/export/deployment tasks.
 - Optional Bicep or Terraform modules and SharePoint PnP template sets, packaged and deployed with the application.
 - Classic Power Pages sites with per-environment deployment profiles, Power Pages code sites built from source, and configurable self-hosted runners or job containers.
 - Pinned module/PAC dependencies, cache-aware installation, and a per-build dependency lock.
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
+- Cloud selection for public, test, preproduction, US Government, and China endpoints (public cloud tested so far), plus experimental Copilot Managed Runtime (CMR) app support on the test cloud.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
 
 ## How It Compares
