@@ -1601,7 +1601,12 @@ function Invoke-SetupManagedIdentitySettingsEditor {
 
         $rowAction = Get-SetupMenuRowAction -Selection $selection
         if ($null -ne $rowAction) {
-            $removedIdentity = $identities[$rowAction.Index]
+            # A row-action index addresses the whole menu, where item 0 is the Add
+            # action, so resolve the identity from the matching menu action.
+            $removedIdentity = Get-OptionalObjectPropertyValue -InputObject $menuActions[$rowAction.Index] -PropertyName 'Identity'
+            if ($null -eq $removedIdentity) {
+                throw 'A managed identity table action did not target a configured identity.'
+            }
             $removedName = [string](Get-OptionalObjectPropertyValue -InputObject $removedIdentity -PropertyName 'name')
             if ([string]::IsNullOrWhiteSpace($removedName)) { $removedName = 'unnamed' }
             if ($rowAction.Action -eq 'Remove' -and (Read-YesNo -Prompt "Remove managed identity '$removedName'?" -DefaultNo)) {
