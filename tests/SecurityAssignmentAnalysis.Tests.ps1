@@ -124,6 +124,15 @@ Describe 'Security assignment analysis integration' {
         $text | Should -Not -Match '\| Change \|'
     }
 
+    It 'wraps the exclusion pattern in a Markdown code span' {
+        $plan = [pscustomobject]@{ Status = 'Excluded'; ExcludedBy = 'BUILD-*'; ChangeCounts = [pscustomobject]@{ Add = 0; Remove = 0; NoChange = 0 }; Rules = @() }
+        $report = [pscustomobject]@{ DeploymentImpact = [pscustomobject]@{ SecurityAssignments = $plan } }
+        $lines = [System.Collections.Generic.List[string]]::new()
+        Add-AnalysisSecurityAssignmentReportSection -Lines $lines -Report $report
+        $lines | Should -Contain 'These assignments are skipped in this environment by pattern `BUILD-*`.'
+        ($lines -join "`n") | Should -Not -Match 'ExcludedBy'
+    }
+
     It 'reports an excluded plan in the deployment impact summary' {
         $report = [pscustomobject]@{
             Builds = [pscustomobject]@{ Baseline = [pscustomobject]@{ Id = '' }; Candidate = [pscustomobject]@{ Id = '' } }
