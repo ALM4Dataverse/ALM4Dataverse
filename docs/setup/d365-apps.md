@@ -38,8 +38,9 @@ run EXPORT from its DEV environment before BUILD; BUILD requires every configure
 app to have a concrete minimum version.
 
 Setup resolves the selected DEV environment through the Power Platform admin API
-and reads installed packages through the Power Platform app-management API. The
-signed-in setup user needs permission to view environments in the Power Platform
+and reads installed packages through the Power Platform app-management API. Both
+APIs use the endpoints of the configured [`cloud`](../config/alm-config.md#cloud-selection).
+The signed-in setup user needs permission to view environments in the Power Platform
 admin center and read app packages in that DEV environment. If setup cannot read
 the package list, verify those permissions and the selected branch's DEV
 environment, then retry.

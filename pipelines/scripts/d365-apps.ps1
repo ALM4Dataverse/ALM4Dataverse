@@ -140,6 +140,25 @@ function Get-AlmD365AppConfiguration {
     return $apps.ToArray()
 }
 
+function Get-AlmD365AppApiUrl {
+    <#
+    .SYNOPSIS
+        Returns the Power Platform API base URL for the cloud that owns this run.
+    .DESCRIPTION
+        Prefers the cloud resolved when the pipeline connected so app package calls
+        reach the same sovereign endpoint as Get-PowerPlatformApiAccessToken. Falls
+        back to the configured or public cloud, and removes a trailing slash so
+        callers can append an absolute path. The result is data-only so package
+        helpers stay testable without network access.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param()
+
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    return ([string]$cloud.PowerPlatformApiUrl).TrimEnd('/')
+}
+
 function Get-AlmD365AppPackageList {
     <#
     .SYNOPSIS
@@ -156,7 +175,8 @@ function Get-AlmD365AppPackageList {
     )
 
     $escapedEnvironmentId = [System.Uri]::EscapeDataString($EnvironmentId)
-    $uri = "https://api.powerplatform.com/appmanagement/environments/$escapedEnvironmentId/applicationPackages?appInstallState=$State&api-version=2024-10-01"
+    $apiUrl = Get-AlmD365AppApiUrl
+    $uri = "$apiUrl/appmanagement/environments/$escapedEnvironmentId/applicationPackages?appInstallState=$State&api-version=2024-10-01"
     $response = Invoke-RestMethod -Uri $uri -Method Get -Headers @{
         Authorization = "Bearer $AccessToken"
     } -ErrorAction Stop
@@ -366,7 +386,7 @@ function Invoke-AlmD365AppPackageInstall {
 
     $escapedEnvironmentId = [System.Uri]::EscapeDataString($EnvironmentId)
     $escapedUniqueName = [System.Uri]::EscapeDataString($UniqueName)
-    $baseUri = "https://api.powerplatform.com/appmanagement/environments/$escapedEnvironmentId"
+    $baseUri = "$(Get-AlmD365AppApiUrl)/appmanagement/environments/$escapedEnvironmentId"
     $headers = @{ Authorization = "Bearer $AccessToken" }
     $installResponse = Invoke-RestMethod `
         -Uri "$baseUri/applicationPackages/$escapedUniqueName/install?api-version=2024-10-01" `

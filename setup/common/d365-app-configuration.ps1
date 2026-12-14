@@ -121,8 +121,10 @@ function Resolve-SetupD365AppEnvironmentId {
         Queries the Power Platform admin API first because the delegated setup token
         can read that environment list. The tenant-scoped Power Platform environment
         list needs a delegated permission the setup client does not hold, so it is
-        only a fallback. The admin API match prefers the Dataverse organization ID and
-        then the environment host, because both are stable for the selected DEV URL.
+        only a fallback. Both lookups and their token resources use the admin and
+        Power Platform API endpoints of the configured cloud. The admin API match
+        prefers the Dataverse organization ID and then the environment host, because
+        both are stable for the selected DEV URL.
     .PARAMETER EnvironmentUrl
         Selected DEV Dataverse URL.
     .PARAMETER OrganizationId
@@ -141,16 +143,17 @@ function Resolve-SetupD365AppEnvironmentId {
         [Parameter()][string]$TenantId
     )
 
+    $cloud = Get-SetupCloudConfiguration
     $adminApiError = $null
     try {
-        $adminAuthentication = @{ ResourceUrl = 'https://api.bap.microsoft.com' }
+        $adminAuthentication = @{ ResourceUrl = $cloud.BapApiUrl }
         if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
             $adminAuthentication.TenantId = $TenantId
         }
         $adminAccessTokenCallback = Get-SetupAccessTokenCallback @adminAuthentication
-        $adminAccessToken = & $adminAccessTokenCallback 'https://api.bap.microsoft.com'
+        $adminAccessToken = & $adminAccessTokenCallback $cloud.BapApiUrl
         $adminResponse = Invoke-RestMethod `
-            -Uri 'https://api.bap.microsoft.com/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01' `
+            -Uri "$($cloud.BapApiUrl)/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01" `
             -Method Get `
             -Headers @{ Authorization = "Bearer $adminAccessToken" } `
             -ErrorAction Stop
@@ -200,7 +203,7 @@ function Resolve-SetupD365AppEnvironmentId {
     try {
         $encodedFilter = [System.Uri]::EscapeDataString("dataverseId eq '$OrganizationId'")
         $environmentResponse = Invoke-RestMethod `
-            -Uri "https://api.powerplatform.com/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
+            -Uri "$($cloud.PowerPlatformApiUrl)/environmentmanagement/environments?%24filter=$encodedFilter&%24select=id,dataverseId&%24top=2&api-version=2024-10-01" `
             -Method Get `
             -Headers @{ Authorization = "Bearer $PowerPlatformAccessToken" } `
             -ErrorAction Stop
@@ -229,7 +232,8 @@ function Get-SetupD365AppInventory {
     .DESCRIPTION
         Resolves the environment through Dataverse WhoAmI and the Power Platform
         admin API, then reads installed packages through the Power Platform
-        app-management API. The admin API is used because delegated setup tokens
+        app-management API. Token resources and both API endpoints follow the
+        configured cloud. The admin API is used because delegated setup tokens
         cannot list environments through the tenant-scoped Power Platform endpoint.
     .PARAMETER EnvironmentUrl
         Selected DEV Dataverse URL.
@@ -263,12 +267,13 @@ function Get-SetupD365AppInventory {
             throw 'Dataverse WhoAmI returned no organization ID.'
         }
 
-        $powerPlatformAuthentication = @{ ResourceUrl = 'https://api.powerplatform.com' }
+        $cloud = Get-SetupCloudConfiguration
+        $powerPlatformAuthentication = @{ ResourceUrl = $cloud.PowerPlatformApiUrl }
         if (-not [string]::IsNullOrWhiteSpace($TenantId)) {
             $powerPlatformAuthentication.TenantId = $TenantId
         }
         $powerPlatformAccessTokenCallback = Get-SetupAccessTokenCallback @powerPlatformAuthentication
-        $powerPlatformAccessToken = & $powerPlatformAccessTokenCallback 'https://api.powerplatform.com'
+        $powerPlatformAccessToken = & $powerPlatformAccessTokenCallback $cloud.PowerPlatformApiUrl
 
         $environmentId = Resolve-SetupD365AppEnvironmentId `
             -EnvironmentUrl $normalizedUrl `
@@ -278,7 +283,7 @@ function Get-SetupD365AppInventory {
 
         $escapedEnvironmentId = [System.Uri]::EscapeDataString($environmentId)
         $packageResponse = Invoke-RestMethod `
-            -Uri "https://api.powerplatform.com/appmanagement/environments/$escapedEnvironmentId/applicationPackages?appInstallState=Installed&api-version=2024-10-01" `
+            -Uri "$($cloud.PowerPlatformApiUrl)/appmanagement/environments/$escapedEnvironmentId/applicationPackages?appInstallState=Installed&api-version=2024-10-01" `
             -Method Get `
             -Headers @{ Authorization = "Bearer $powerPlatformAccessToken" } `
             -ErrorAction Stop

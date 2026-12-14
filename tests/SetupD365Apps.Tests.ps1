@@ -258,6 +258,68 @@ Describe 'Dynamics 365 app setup configuration' {
             Should -Be 'url-env-id'
     }
 
+    It 'uses the configured cloud admin and Power Platform API endpoints' {
+        $savedCloud = $script:SetupCloudConfiguration
+        $script:SetupCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+        try {
+            Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
+            Mock Invoke-WithSpectreStatus {
+                param($Status, $ScriptBlock)
+                Write-Verbose $Status
+                & $ScriptBlock
+            }
+            Mock Get-DataverseConnection { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+            Mock Get-DataverseWhoAmI { return [pscustomobject]@{ OrganizationId = 'example-org-id' } }
+            Mock Invoke-RestMethod {
+                param($Uri, $Method, $Headers)
+                if ($Method -ne 'Get') {
+                    throw 'Unexpected write to the Power Platform API.'
+                }
+                if ($Uri -eq 'https://gov.api.bap.microsoft.us/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2020-10-01') {
+                    if ($Headers.Authorization -ne 'Bearer example-token:https://gov.api.bap.microsoft.us') {
+                        throw 'The admin API request did not use the gov admin token.'
+                    }
+                    return [pscustomobject]@{
+                        value = @(
+                            [pscustomobject]@{
+                                name = 'gov-env-id'
+                                properties = [pscustomobject]@{
+                                    linkedEnvironmentMetadata = [pscustomobject]@{
+                                        resourceId = 'example-org-id'
+                                        instanceUrl = 'https://contoso.crm9.dynamics.com/'
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+                if ($Uri -eq 'https://api.gov.powerplatform.microsoft.us/appmanagement/environments/gov-env-id/applicationPackages?appInstallState=Installed&api-version=2024-10-01') {
+                    if ($Headers.Authorization -ne 'Bearer example-token:https://api.gov.powerplatform.microsoft.us') {
+                        throw 'The app-management request did not use the gov Power Platform token.'
+                    }
+                    return [pscustomobject]@{
+                        value = @([pscustomobject]@{ uniqueName = 'SalesApp'; version = '1.0.0.0' })
+                    }
+                }
+                throw "Unexpected request to '$Uri'."
+            }
+
+            $inventory = Get-SetupD365AppInventory -EnvironmentUrl 'https://contoso.crm9.dynamics.com'
+
+            $inventory.EnvironmentId | Should -Be 'gov-env-id'
+            $inventory.Packages[0].UniqueName | Should -Be 'SalesApp'
+            Should -Invoke Get-SetupAccessTokenCallback -Times 1 -Exactly -ParameterFilter {
+                $ResourceUrl -eq 'https://api.gov.powerplatform.microsoft.us'
+            }
+            Should -Invoke Get-SetupAccessTokenCallback -Times 1 -Exactly -ParameterFilter {
+                $ResourceUrl -eq 'https://gov.api.bap.microsoft.us'
+            }
+        }
+        finally {
+            $script:SetupCloudConfiguration = $savedCloud
+        }
+    }
+
     It 'reports both environment lookup failures' {
         Mock Get-SetupAccessTokenCallback { return { param($resourceUrl) "example-token:$resourceUrl" } }
         Mock Invoke-WithSpectreStatus {
