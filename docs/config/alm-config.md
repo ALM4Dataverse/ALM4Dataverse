@@ -139,6 +139,7 @@ modules = @(
 | `build` | Hashtable | Parallel build commands and packing (two at a time); version collision guard enabled. |
 | `data` | Array of table-name strings or hashtables | Empty in the template; configuration data entries. See [Version configuration data](../usage/versioning-configuration-data.md). |
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
+| `securityAssignments` | Hashtable | Absent in the template; optional role, column security profile, and owner-team membership rules applied after data and the `postDeploy` hook. See [Security assignments](#security-assignments). |
 | `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. |
 | `hooks` | Hashtable of script-path arrays | Empty in the template. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
@@ -1214,6 +1215,102 @@ mapping `buildCommand` entries, so make sure version changes for generated
 solution content are made in source or are otherwise visible to EXPORT.
 
 ### Configuration Data
+
+### Security assignments
+
+`securityAssignments` applies environment-specific Dataverse security after configured
+data and the `postDeploy` hook, and before post-deployment organization and Power Platform
+settings. It never creates users, teams, roles, or profiles. Those must already exist in
+the target.
+
+```powershell
+securityAssignments = @{
+    maxParallel = 2
+    excludeEnvironments = @('BUILD-*', 'DEV-*')
+    securityRoles = @(
+        @{
+            mode             = 'Add'
+            roleBusinessUnit = 'Contoso'
+            roles            = @('Contoso App User')
+            principal        = @{ type = 'Team'; name = 'Contoso App Team' }
+        }
+        @{
+            mode             = 'Replace'
+            roleBusinessUnit = 'Contoso'
+            roles            = @('Contoso App User', 'Contoso Reader', 'Basic User')
+            principal        = @{ type = 'User'; name = 'maker@contoso.com' }
+        }
+    )
+    columnSecurityProfiles = @(
+        @{
+            name      = 'Contoso Field Security'
+            principal = @{ type = 'Team'; name = 'Contoso App Team' }
+        }
+    )
+    teamMemberships = @(
+        @{
+            team      = @{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
+            principal = @{ type = 'User'; name = 'maker@contoso.com' }
+        }
+    )
+}
+```
+
+| Setting | Type | Meaning |
+| --- | --- | --- |
+| `maxParallel` | Integer 1 to 8 | Maximum principals changed at once. Default `1`. Rules for one principal always run sequentially. |
+| `excludeEnvironments` | Array of wildcard strings | Case-insensitive `-like` patterns matched against `ALM_ENVIRONMENT_NAME`. Matching environments skip assignment planning and writes. Default `@()`. |
+| `securityRoles` | Array of rule hashtables | Role rules. Each rule targets exactly one principal. |
+| `securityRoles[].mode` | `Add`, `Replace`, or `Remove` | `Add` grants; `Remove` removes listed direct roles; `Replace` makes the listed roles the only direct roles in `roleBusinessUnit`. Default `Add`. |
+| `securityRoles[].roleBusinessUnit` | String | The business unit whose role copy is managed. Required for `Replace` and `Remove` with a user principal. Optional for `Add` (root unit) and for team principals (the team's unit). |
+| `securityRoles[].roles` | Array of role names | Non-empty. Names resolve in the selected business unit. |
+| `securityRoles[].principal` | Principal object | The user or team to change. |
+| `columnSecurityProfiles` | Array of rule hashtables | Additive column security profile assignments. |
+| `columnSecurityProfiles[].name` | String | Profile name, resolved in each target. |
+| `columnSecurityProfiles[].principal` | Principal object | The user or team to change. |
+| `teamMemberships` | Array of rule hashtables | Additive owner-team membership rules. |
+| `teamMemberships[].team` | String or hashtable | Owner team name, optionally with `businessUnit`. |
+| `teamMemberships[].principal` | Principal object | One user. `type` must be `User`. |
+
+The configuration shape is validated before exclusions are evaluated, so a malformed
+rule fails in every environment, including an excluded one.
+
+A principal is exactly one user or team:
+
+```powershell
+principal = @{ type = 'User'; name = 'maker@contoso.com' }
+principal = @{ type = 'Team'; name = 'Contoso App Team' }
+principal = @{ type = 'Team'; name = 'Contoso'; businessUnit = 'Contoso'; systemManaged = $true }
+```
+
+- A team name must identify one team. Use `businessUnit` when names repeat.
+- A system-managed/default team requires `systemManaged = $true`. A plain name that
+  resolves to a default team fails rather than granting broad access by accident.
+- Access teams cannot receive roles or profiles. Owner-team membership allows only a
+  regular owner team; default, access, and Microsoft Entra group teams are rejected.
+
+`Add`, `Replace`, and `Remove` run in listed order for one principal. The last rule that
+mentions a role in the same business unit decides its final state. `Replace` is scoped to
+one business unit: it leaves roles from other business units and roles inherited through
+team membership untouched.
+
+`Replace` removes `Basic User` unless it is listed in `roles`. Include it when it should
+stay. A warning is logged when a rule removes an auto-assigned role.
+
+`excludeEnvironments` is how a shared BUILD validation environment or developer
+environment is skipped. If exclusions are configured and `ALM_ENVIRONMENT_NAME` is
+missing, deployment fails instead of guessing. Set the pattern to `*` only to disable
+assignments everywhere.
+
+Assignments run in DEPLOY, IMPORT, and BUILD validation when the target is not excluded.
+The deployment identity needs permission to assign roles, column security profiles, and
+owner-team membership. Setup's application user normally has System Administrator, but
+manually selected identities need the roles assigned separately.
+
+Teams created by `data` are visible to these rules because data runs first. Do not manage
+the same team membership in both `data` and `securityAssignments`. See
+[Security assignments](../usage/security-assignments.md) for the operating guide and
+[Configure security assignments in guided setup](../setup/security-assignments.md).
 
 ### Organization and Power Platform settings
 

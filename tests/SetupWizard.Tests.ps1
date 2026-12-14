@@ -152,7 +152,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                 }
             }
             foreach ($step in $Steps) {
-                if ($step.Name -in @('Configure job runners', 'Configure Dynamics 365 apps')) {
+                if ($step.Name -in @('Configure job runners', 'Configure Dynamics 365 apps', 'Security assignments')) {
                     continue
                 }
                 try {

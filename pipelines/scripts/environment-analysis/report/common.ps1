@@ -28,6 +28,7 @@ function Get-AnalysisReportStatusLabel {
         'PartiallyAssessed' { return 'Partially assessed' }
         { $_ -in 'NotAssessed', 'Unassessed' } { return 'Not assessed' }
         'NotConfigured' { return 'Not configured' }
+        'Excluded' { return 'Excluded' }
         { $_ -in 'NotCompared', 'NotComparedByIdentity', 'NotComparedInLive', 'NotComparedInManagedLive', 'UpdatesNotCompared' } { return 'Not compared' }
         'NotEvaluated' { return 'Not checked' }
         default {
@@ -74,6 +75,9 @@ function Get-AnalysisConfiguredItemTypeLabel {
         'CodeSite' { return 'Power Pages code site' }
         'ClassicPowerPagesSite' { return 'Classic Power Pages site' }
         'SharePointPnPTemplate' { return 'SharePoint template' }
+        'SecurityRoleAssignment' { return 'Security role assignment' }
+        'ColumnSecurityProfileAssignment' { return 'Column security profile assignment' }
+        'TeamMembershipAssignment' { return 'Team membership assignment' }
         default {
             if ([string]::IsNullOrWhiteSpace($Type)) { return 'Other' }
             return [regex]::Replace($Type, '(?<!^)([A-Z])', ' $1')

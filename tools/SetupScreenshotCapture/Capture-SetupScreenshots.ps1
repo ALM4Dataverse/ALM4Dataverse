@@ -1720,6 +1720,13 @@ function Get-CaptureScene {
             WebWaitText = 'Maximum parallel exports'
         },
         [pscustomobject]@{
+            Name = 'security-assignments-menu'
+            Provider = 'common'
+            ExpectedText = 'Configure security assignments'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'github-oidc-identity'
             Provider = 'github'
             ExpectedText = 'Immutable subjects (recommended)'
@@ -4425,6 +4432,43 @@ IsOptional = $true
         Invoke-SetupModuleEditor `
             -Configuration $captureModules `
             -HelpDocRelativePath 'docs/setup/infrastructure-modules.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'security-assignments-menu' {
+        $captureSecurityAssignments = [ordered]@{
+            maxParallel = 2
+            excludeEnvironments = @('BUILD-*')
+            securityRoles = @(
+                [ordered]@{
+                    mode = 'Add'
+                    roleBusinessUnit = 'Contoso'
+                    roles = @('Contoso App User')
+                    principal = [ordered]@{ type = 'Team'; name = 'Contoso App Team' }
+                }
+                [ordered]@{
+                    mode = 'Replace'
+                    roleBusinessUnit = 'Contoso'
+                    roles = @('Contoso App User', 'Basic User')
+                    principal = [ordered]@{ type = 'User'; name = 'maker@contoso.com' }
+                }
+            )
+            columnSecurityProfiles = @(
+                [ordered]@{
+                    name = 'Contoso Field Security'
+                    principal = [ordered]@{ type = 'Team'; name = 'Contoso App Team' }
+                }
+            )
+            teamMemberships = @(
+                [ordered]@{
+                    team = [ordered]@{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
+                    principal = [ordered]@{ type = 'User'; name = 'maker@contoso.com' }
+                }
+            )
+        }
+        Invoke-SetupSecurityAssignmentEditor `
+            -Configuration $captureSecurityAssignments `
+            -EnvironmentUrl '' `
+            -HelpDocRelativePath 'docs/setup/security-assignments.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'module-advanced-menu' {

@@ -7,6 +7,9 @@ The setup map's **Advanced** step provides:
 - Version base, branch overrides, export and build concurrency, collision guard,
   import timeout and the legacy BUILD validation baseline; see
   [build, export and deployment tuning](build-export-tuning.md).
+- **Security assignments**, which edits environment-specific role, column security
+  profile, and owner-team membership rules. See
+  [Configure security assignments](security-assignments.md).
 - **Configuration ownership**, which reports preserved and unsupported keys. Preview
   includes the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).

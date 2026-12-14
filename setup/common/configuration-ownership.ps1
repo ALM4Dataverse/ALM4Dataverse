@@ -32,6 +32,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'd365Apps'                         = 'Managed'
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
+        'securityAssignments'              = 'Managed'
         'assets'                           = 'Managed'
         'classicPowerPagesSites'           = 'Managed'
         'hooks'                            = 'Managed'
@@ -77,6 +78,14 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
+        'securityAssignments'         = @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments', 'maxParallel')
+        'securityAssignments.securityRoles' = @('mode', 'roleBusinessUnit', 'roles', 'principal')
+        'securityAssignments.securityRoles.principal' = @('type', 'name', 'businessUnit', 'systemManaged')
+        'securityAssignments.columnSecurityProfiles' = @('name', 'principal')
+        'securityAssignments.columnSecurityProfiles.principal' = @('type', 'name', 'businessUnit', 'systemManaged')
+        'securityAssignments.teamMemberships' = @('team', 'principal')
+        'securityAssignments.teamMemberships.team' = @('name', 'businessUnit')
+        'securityAssignments.teamMemberships.principal' = @('type', 'name')
         'modules'                     = @('type', 'source', 'path', 'parameters')
         'solutions.solutionCheck'     = @('enabled', 'geo', 'failThreshold', 'ruleSet', 'excludedFiles', 'ruleLevelOverride', 'maxParallel')
         'solutions.managedIdentities' = @('name', 'applicationId', 'tenantId', 'certificatePath', 'certificateType', 'component', 'version', 'federatedCredentialCheck')
@@ -298,6 +307,57 @@ function Get-SetupConfigurationOwnership {
                             -Path "data[$entryName].$property" `
                             -Status 'Preserved' `
                             -Description 'Unknown data entry property. Setup reports it and preserves it.'))
+            }
+        }
+    }
+
+    if ($Configuration.Contains('securityAssignments') -and $Configuration.securityAssignments -is [System.Collections.IDictionary]) {
+        $securityAssignments = $Configuration.securityAssignments
+        foreach ($property in @($securityAssignments.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['securityAssignments']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "securityAssignments.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown security assignment setting. Setup reports it and preserves it.'))
+        }
+        foreach ($collectionName in @('securityRoles', 'columnSecurityProfiles', 'teamMemberships')) {
+            if (-not $securityAssignments.Contains($collectionName) -or
+                $securityAssignments[$collectionName] -isnot [System.Collections.IEnumerable] -or
+                $securityAssignments[$collectionName] -is [System.Collections.IDictionary] -or
+                $securityAssignments[$collectionName] -is [string]) {
+                continue
+            }
+            $ruleIndex = 0
+            foreach ($rule in @($securityAssignments[$collectionName])) {
+                $ruleIndex++
+                if ($rule -isnot [System.Collections.IDictionary]) { continue }
+                $rulePath = "securityAssignments.$collectionName[$ruleIndex]"
+                $knownRuleProperties = @($nested["securityAssignments.$collectionName"])
+                foreach ($property in @($rule.Keys | Sort-Object)) {
+                    if ([string]$property -in $knownRuleProperties) { continue }
+                    $records.Add((Get-SetupConfigurationOwnershipMember `
+                                -Path "$rulePath.$property" `
+                                -Status 'Preserved' `
+                                -Description 'Unknown security assignment rule property. Setup reports it and preserves it.'))
+                }
+                if ($rule.Contains('principal') -and $rule.principal -is [System.Collections.IDictionary]) {
+                    foreach ($property in @($rule.principal.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested["securityAssignments.$collectionName.principal"]) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "$rulePath.principal.$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Unknown security assignment principal property. Setup reports it and preserves it.'))
+                    }
+                }
+                if ($rule.Contains('team') -and $rule.team -is [System.Collections.IDictionary]) {
+                    foreach ($property in @($rule.team.Keys | Sort-Object)) {
+                        if ([string]$property -in $nested['securityAssignments.teamMemberships.team']) { continue }
+                        $records.Add((Get-SetupConfigurationOwnershipMember `
+                                    -Path "$rulePath.team.$property" `
+                                    -Status 'Preserved' `
+                                    -Description 'Unknown security assignment team property. Setup reports it and preserves it.'))
+                    }
+                }
             }
         }
     }

@@ -85,13 +85,19 @@ function Get-SetupConfigurationWriteSetting {
         Selected app package entries.
     .PARAMETER PersistD365Apps
         Writes d365Apps even when the selected list is empty.
+    .PARAMETER SecurityAssignments
+        Edited securityAssignments value, or null when unchanged.
+    .PARAMETER PersistSecurityAssignments
+        Writes securityAssignments even when every rule was cleared.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
     param(
         [Parameter()][System.Collections.IDictionary]$Settings = [ordered]@{},
         [Parameter()][AllowEmptyCollection()][object[]]$D365Apps = @(),
-        [Parameter()][switch]$PersistD365Apps
+        [Parameter()][switch]$PersistD365Apps,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$SecurityAssignments,
+        [Parameter()][switch]$PersistSecurityAssignments
     )
 
     $result = [ordered]@{}
@@ -100,6 +106,9 @@ function Get-SetupConfigurationWriteSetting {
     }
     if ($PersistD365Apps -or @($D365Apps).Count -gt 0) {
         $result['d365Apps'] = @($D365Apps)
+    }
+    if ($PersistSecurityAssignments -or $null -ne $SecurityAssignments) {
+        $result['securityAssignments'] = if ($null -ne $SecurityAssignments) { $SecurityAssignments } else { [ordered]@{} }
     }
     return $result
 }

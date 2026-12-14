@@ -37,6 +37,13 @@ See the detailed [organization settings configuration](../config/alm-config.md#o
 before applying environment-wide changes. Power Platform API setting names have no
 complete public catalog; inspect the PPAC request in your browser's Network tab.
 
+## Security Assignments
+
+Security role and column security profile definitions usually ship inside a solution, but
+their environment-specific assignments do not. Use `securityAssignments` to assign roles,
+column security profiles, or owner-team membership after deployment. See
+[Security assignments](security-assignments.md).
+
 ## Configuration Data
 
 Configuration and reference records that are not solution components can be versioned
