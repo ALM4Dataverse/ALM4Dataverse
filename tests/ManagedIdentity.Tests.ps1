@@ -662,6 +662,28 @@ Describe 'Managed identity deployment preparation' {
         $solutions = @(@{ Name = 'ContosoPlugins'; File = $script:packagePath })
         Invoke-AlmManagedIdentityDeployment -Config $config -ArtifactsPath $TestDrive -Solutions $solutions | Should -BeNullOrEmpty
     }
+
+    It 'accepts an empty solution list without managed identity configuration' {
+        $state = Invoke-AlmManagedIdentityDeployment -Config @{} -ArtifactsPath $TestDrive -Solutions @()
+        $state | Should -BeNullOrEmpty
+    }
+
+    It 'returns a managed identity state with no solutions for an empty solution list' {
+        $config = @{
+            solutions = @(@{
+                    name              = 'ContosoPlugins'
+                    managedIdentities = @(@{
+                            name                     = 'contoso-keyvault'
+                            applicationId            = '$(TEST_MI_APP_ID)'
+                            federatedCredentialCheck = 'off'
+                        })
+                })
+        }
+        $state = Invoke-AlmManagedIdentityDeployment -Config $config -ArtifactsPath $TestDrive -Solutions @()
+
+        @($state.Solutions).Count | Should -Be 0
+        $state.ArtifactsPath | Should -Be $TestDrive
+    }
 }
 
 Describe 'Managed identity environment and PAC checks' {

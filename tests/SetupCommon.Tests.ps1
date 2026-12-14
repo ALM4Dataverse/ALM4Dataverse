@@ -6124,12 +6124,17 @@ Describe 'Setup configuration and validation helpers' {
     }
 
     It 'removes a managed identity through the table row action' {
-        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{ name = 'old'; applicationId = '$(OLD)' }) } }
+        $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(
+                    @{ name = 'old'; applicationId = '$(OLD)' }
+                    @{ name = 'keep'; applicationId = '$(KEEP)' }
+                ) } }
         $script:managedIdentityRemoveMenuCalls = 0
         Mock Select-FromMenu {
             $script:managedIdentityRemoveMenuCalls++
             if ($script:managedIdentityRemoveMenuCalls -eq 1) {
-                return [pscustomobject]@{ Kind = 'RowAction'; Index = 0; Action = 'Remove' }
+                # Row-action indexes address the full menu, where item 0 is the Add
+                # action, so index 1 is the first configured identity.
+                return [pscustomobject]@{ Kind = 'RowAction'; Index = 1; Action = 'Remove' }
             }
             if ($script:managedIdentityRemoveMenuCalls -eq 2) {
                 return [array]::IndexOf(@($Items), 'Done')
@@ -6143,7 +6148,9 @@ Describe 'Setup configuration and validation helpers' {
             -SolutionSettings $settings `
             -RepositoryRoot $TestDrive
 
-        @($settings['Example'].managedIdentities).Count | Should -Be 0
+        $remaining = @($settings['Example'].managedIdentities)
+        $remaining.Count | Should -Be 1
+        $remaining[0].name | Should -Be 'keep'
     }
 
     Describe 'Managed identity setup diagnostics' {

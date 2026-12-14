@@ -1117,7 +1117,9 @@ function Invoke-AlmManagedIdentityDeployment {
     .PARAMETER ArtifactsPath
         Deployment artifact root.
     .PARAMETER Solutions
-        Deployment solution descriptors with Name and File.
+        Deployment solution descriptors with Name and File. An empty list is
+        accepted so a branch with no solutions still returns the normal state, or
+        null when no solution configures managed identities.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Applies the managed identity deployment plan for all configured solutions.')]
     [CmdletBinding()]
@@ -1125,7 +1127,7 @@ function Invoke-AlmManagedIdentityDeployment {
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][string]$ArtifactsPath,
-        [Parameter(Mandatory)][array]$Solutions
+        [Parameter(Mandatory)][AllowEmptyCollection()][array]$Solutions
     )
 
     $configuration = Get-AlmManagedIdentityConfiguration -Config $Config
