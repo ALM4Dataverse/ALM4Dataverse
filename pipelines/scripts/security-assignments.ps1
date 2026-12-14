@@ -844,12 +844,16 @@ function Get-AlmSecurityAssignmentPlan {
         and simulates rules in configuration order so Replace/Add/Remove results
         match sequential deployment. The result is suitable for both DEPLOY and
         Environment Analysis. It never writes.
+
+        EnvironmentName is only needed to evaluate excludeEnvironments, so an empty
+        name is accepted when no exclusions are configured. When exclusions are
+        configured the exclusion test still fails closed instead of guessing.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
         [Parameter(Mandatory)][AllowNull()]$Connection,
-        [Parameter(Mandatory)][string]$EnvironmentName
+        [Parameter(Mandatory)][AllowEmptyString()][string]$EnvironmentName
     )
 
     $configuration = Get-AlmSecurityAssignmentConfiguration -Config $Config

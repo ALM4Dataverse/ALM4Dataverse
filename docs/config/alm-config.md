@@ -1300,7 +1300,8 @@ stay. A warning is logged when a rule removes an auto-assigned role.
 `excludeEnvironments` is how a shared BUILD validation environment or developer
 environment is skipped. If exclusions are configured and `ALM_ENVIRONMENT_NAME` is
 missing, deployment fails instead of guessing. Set the pattern to `*` only to disable
-assignments everywhere.
+assignments everywhere. When no exclusions are configured, the environment name is
+optional and a direct deployment runs without it.
 
 Assignments run in DEPLOY, IMPORT, and BUILD validation when the target is not excluded.
 The deployment identity needs permission to assign roles, column security profiles, and

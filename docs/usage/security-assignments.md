@@ -141,7 +141,8 @@ name. An empty list means no environment is excluded. Setting `*` disables assig
 everywhere.
 
 If exclusions are configured and the environment name is empty, deployment fails instead
-of guessing. This protects direct script runs.
+of guessing. This protects direct script runs. When no exclusions are configured, the
+environment name is optional, so a direct deployment without it still runs.
 
 ## Teams Created By Data
 

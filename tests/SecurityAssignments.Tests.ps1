@@ -198,6 +198,23 @@ Describe 'Security assignment planning' {
         Should -Invoke Get-DataverseRecord -Times 0 -Exactly
     }
 
+    It 'plans an empty environment name when no exclusions are configured' {
+        $plan = Get-AlmSecurityAssignmentPlan -Config @{} -Connection $null -EnvironmentName ''
+        $plan.Status | Should -Be 'NotConfigured'
+        $plan.Excluded | Should -BeFalse
+        Should -Invoke Get-DataverseRecord -Times 0 -Exactly
+    }
+
+    It 'fails closed for an empty environment name when exclusions are configured' {
+        $config = Get-PlanConfig @{
+            excludeEnvironments = @('BUILD-*')
+            securityRoles = @(
+                @{ mode = 'Add'; roleBusinessUnit = 'BU1'; roles = @('Role A'); principal = @{ type = 'User'; name = 'maker@example.com' } }
+            )
+        }
+        { Get-AlmSecurityAssignmentPlan -Config $config -Connection $null -EnvironmentName '' } | Should -Throw '*ALM_ENVIRONMENT_NAME*'
+    }
+
     It 'rejects a string reference to a system-managed team but accepts explicit opt-in' {
         $config = Get-PlanConfig @{
             securityRoles = @(
