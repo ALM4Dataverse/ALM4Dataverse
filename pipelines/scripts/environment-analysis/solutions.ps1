@@ -662,17 +662,19 @@ function Get-AnalysisMsdynComponentRow {
         [Parameter()][AllowEmptyString()][string]$SolutionId = ''
     )
 
+    # msdyn_solutionid is a lookup and is not used for matching. Leaving it out
+    # avoids resolving a lookup target from summary metadata that can be incomplete.
     $columns = if ($TableName -eq 'msdyn_solutioncomponentsummary') {
         @(
             'msdyn_componenttype', 'msdyn_componenttypename', 'msdyn_componentlogicalname',
             'msdyn_primaryentityname', 'msdyn_primaryidattribute', 'msdyn_objectid',
-            'msdyn_displayname', 'msdyn_name', 'msdyn_solutionid', 'msdyn_uniquename'
+            'msdyn_displayname', 'msdyn_name', 'msdyn_uniquename'
         )
     }
     else {
         @(
             'msdyn_componenttype', 'msdyn_componentlogicalname', 'msdyn_primaryentityname',
-            'msdyn_solutionid', 'msdyn_subtype', 'msdyn_total'
+            'msdyn_subtype', 'msdyn_total'
         )
     }
     $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
