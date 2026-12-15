@@ -85,6 +85,11 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmFloatingVersionRef -Ref 'main') | Should -BeTrue
             (Test-AlmFloatingVersionRef -Ref ('a' * 40)) | Should -BeFalse
             (Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '6').ProfileId | Should -Be 'v1.28.0'
+            (Resolve-AlmVersionProfile -Ref ('a' * 40) -CallerTemplateVersion '6').Floating | Should -BeFalse
+            $unknownTagProfile = Resolve-AlmVersionProfile -Ref 'mystery-release' -CallerTemplateVersion '6'
+            $unknownTagProfile.Supported | Should -BeFalse
+            @($unknownTagProfile.Capabilities).Count | Should -Be 0
+            (Resolve-AlmSetupVersionState -Ref 'mystery-release' -CallerTemplateVersion '6').Supported | Should -BeFalse
             $unsupported = Resolve-AlmVersionProfile -Ref 'v0.0.1'
             $unsupported.Supported | Should -BeFalse
             (Test-AlmVersionProfileCapability -ProfileId 'v1.26.1' -Capability 'd365-apps') | Should -BeFalse

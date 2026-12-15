@@ -106,13 +106,16 @@ function Resolve-AlmVersionProfile {
             }
         }
     }
-    if (-not [string]::IsNullOrWhiteSpace($CallerTemplateVersion)) {
+    # Caller template versions can identify the profile of a full commit SHA, which is
+    # intrinsically fixed. Never infer a profile for an arbitrary tag or branch name:
+    # an unrecognized ref must fail closed so setup asks the user to upgrade or pin.
+    if ($normalized -match '^[a-fA-F0-9]{40}$' -and -not [string]::IsNullOrWhiteSpace($CallerTemplateVersion)) {
         foreach ($profileId in @($catalog.Keys | Where-Object { $_ -ne 'current' })) {
             $versionProfile = $catalog[$profileId]
             if ([string]$versionProfile.TemplateVersion -eq $CallerTemplateVersion) {
                 return @{
                     Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
-                    Capabilities = @($versionProfile.Capabilities); Floating = $floating; Ref = $Ref; PinOptions = @($versionProfile.Label)
+                    Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($versionProfile.Label)
                 }
             }
         }
