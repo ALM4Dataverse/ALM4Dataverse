@@ -366,14 +366,24 @@ function Get-Alm4dActionPlan {
         $branches = Get-Alm4dConfigMap -Config $config -Key 'branches'
         $branchEntry = $null
         if ($branches) {
-            foreach ($key in $branches.Keys) { if ([string]$key -ieq $branch) { $branchEntry = $branches[$key]; break } }
+            foreach ($key in $branches.Keys) {
+                if ([string]$key -ieq $branch) {
+                    # Use the configured spelling so generated callers and pipeline
+                    # parameters match the committed branch and environment names.
+                    $branch = [string]$key
+                    $branchEntry = $branches[$key]
+                    break
+                }
+            }
         }
         if ($null -eq $branchEntry) { $blockers.Add("Branch '$branch' is not configured in alm-config.psd1.") }
         if ($operation -in @('compare', 'deploy')) {
             if (-not $environment) { $blockers.Add("$type requires --environment.") }
             elseif ($branchEntry) {
                 $deployments = @(Get-Alm4dMapValue -Map $branchEntry -Key 'deploymentEnvironments' -Default @())
-                if ($deployments -notcontains $environment) { $blockers.Add("Environment '$environment' is not a deployment target of branch '$branch'.") }
+                $configuredEnvironment = @($deployments | Where-Object { [string]$_ -ieq $environment } | Select-Object -First 1)
+                if ($configuredEnvironment.Count -eq 0) { $blockers.Add("Environment '$environment' is not a deployment target of branch '$branch'.") }
+                else { $environment = [string]$configuredEnvironment[0] }
             }
         }
         $title = switch ($operation) {
@@ -513,17 +523,57 @@ function Invoke-Alm4dPipelineDispatch {
         return [pscustomobject]@{ Summary = "Dispatched $($operation.ToUpperInvariant()) for branch '$branch'."; Workflow = [string]$workflow.path; Ref = $branch; Inputs = $inputs }
     }
     if ($p.Provider -eq 'azDO') {
-        $definitionName = "$($p.RepoName)-$($operation.ToUpperInvariant())"
+        $environment = [string]$Payload['environment']
+        $definitionName = if ($operation -eq 'deploy') {
+            "$($p.RepoName)-DEPLOY-$branch"
+        }
+        else {
+            "$($p.RepoName)-$($operation.ToUpperInvariant())"
+        }
         $response = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/definitions?name=$([uri]::EscapeDataString($definitionName))&api-version=7.1"
         $definition = @($response.value | Where-Object { [string]$_.name -ieq $definitionName }) | Select-Object -First 1
         if ($null -eq $definition) { Stop-Alm4d -ExitCode 4 -Code 'pipeline_not_found' -Message "Azure DevOps pipeline '$definitionName' was not found." }
-        $parameters = @{}
+
         if ($operation -eq 'deploy') {
-            $parameters['target-environment'] = [string]$Payload['environment']
-            if ($Payload['buildId']) { $parameters['build-run-name'] = [string]$Payload['buildId'] }
+            $buildId = [string]$Payload['buildId']
+            if ($buildId -notmatch '^\d+$') {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Azure DevOps deploy request requires --build with a numeric BUILD run ID.' -Hint 'Use the BUILD pipeline run ID from alm4d run list.'
+            }
+            $branches = Get-Alm4dConfigMap -Config $p.Config -Key 'branches'
+            $branchEntry = $null
+            if ($branches) {
+                foreach ($key in $branches.Keys) {
+                    if ([string]$key -ieq $branch) { $branchEntry = $branches[$key]; break }
+                }
+            }
+            $environments = @(if ($null -ne $branchEntry) { Get-Alm4dMapValue -Map $branchEntry -Key 'deploymentEnvironments' -Default @() } else { @() })
+            $stagesToSkip = @($environments | Where-Object { [string]$_ -ine $environment } | ForEach-Object {
+                    $identifier = ([string]$_).Replace(' ', '_').Replace('-', '_').Replace('.', '_').Replace('(', '_').Replace(')', '_').Replace('/', '_')
+                    "Deploy_$identifier"
+                })
+            $deployBody = @{
+                resources = @{
+                    repositories = @{ self = @{ refName = "refs/heads/$branch" } }
+                    pipelines    = @{ build = @{ runId = [int]$buildId } }
+                }
+            }
+            if ($stagesToSkip.Count -gt 0) { $deployBody['stagesToSkip'] = @($stagesToSkip) }
+            $run = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "pipelines/$([uri]::EscapeDataString([string]$definition.id))/runs?api-version=7.1" -Method 'POST' -Body $deployBody
+            return [pscustomobject]@{ Summary = "Queued DEPLOY to '$environment' as Azure DevOps pipeline run $($run.id)."; RunId = [string]$run.id; Definition = $definitionName; Environment = $environment; StagesToSkip = @($stagesToSkip) }
         }
-        elseif ($operation -eq 'compare') { $parameters['target'] = "$branch / $($Payload['environment'])" }
-        $buildBody = @{ definition = @{ id = $definition.id }; sourceBranch = "refs/heads/$branch"; parameters = (ConvertTo-Json -InputObject $parameters -Compress) }
+
+        # YAML template parameters must use templateParameters rather than the classic
+        # parameters JSON string. Generated callers define analysisTarget for COMPARE
+        # and commitMessage for EXPORT.
+        $templateParameters = @{}
+        if ($operation -eq 'export') {
+            $templateParameters['commitMessage'] = "ALM4Dataverse export for branch '$branch'"
+        }
+        elseif ($operation -eq 'compare') {
+            $templateParameters['analysisTarget'] = "$branch|$environment"
+        }
+        $buildBody = @{ definition = @{ id = $definition.id }; sourceBranch = "refs/heads/$branch" }
+        if ($templateParameters.Count -gt 0) { $buildBody['templateParameters'] = $templateParameters }
         $run = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'build/builds?api-version=7.1' -Method 'POST' -Body $buildBody
         return [pscustomobject]@{ Summary = "Queued $($operation.ToUpperInvariant()) as Azure DevOps build $($run.id)."; RunId = [string]$run.id; Definition = $definitionName }
     }
@@ -798,8 +848,20 @@ function Get-Alm4dProviderRunRows {
     }
     elseif ($Target.Provider -eq 'azDO') {
         $response = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path 'build/builds?$top=30&queryOrder=finishTimeDescending&api-version=7.1'
-        foreach ($build in @($response.value)) {
-            $rows += [ordered]@{ Id = [string]$build.id; Name = [string](Get-Alm4dMapValue -Map $build.definition -Key 'name'); Provider = 'Azure DevOps'; Branch = ([string]$build.sourceBranch -replace '^refs/heads/', ''); Status = [string]$build.status; Result = [string]$build.result; Url = [string](Get-Alm4dMapValue -Map (Get-Alm4dMapValue -Map $build._links -Key 'web' -Default @{}) -Key 'href'); CreatedAt = [string]$build.queueTime }
+        foreach ($build in @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @())) {
+            $definition = Get-Alm4dMapValue -Map $build -Key 'definition' -Default @{}
+            $links = Get-Alm4dMapValue -Map $build -Key '_links' -Default @{}
+            $web = Get-Alm4dMapValue -Map $links -Key 'web' -Default @{}
+            $rows += [ordered]@{
+                Id        = [string](Get-Alm4dMapValue -Map $build -Key 'id')
+                Name      = [string](Get-Alm4dMapValue -Map $definition -Key 'name')
+                Provider  = 'Azure DevOps'
+                Branch    = ([string](Get-Alm4dMapValue -Map $build -Key 'sourceBranch') -replace '^refs/heads/', '')
+                Status    = [string](Get-Alm4dMapValue -Map $build -Key 'status')
+                Result    = [string](Get-Alm4dMapValue -Map $build -Key 'result' -Default '')
+                Url       = [string](Get-Alm4dMapValue -Map $web -Key 'href')
+                CreatedAt = [string](Get-Alm4dMapValue -Map $build -Key 'queueTime')
+            }
         }
     }
     else { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Runs require a configured GitHub or Azure DevOps target.' }
@@ -1114,12 +1176,26 @@ function Invoke-Alm4dOperationsRead {
         }
         if ($target.Provider -eq 'azDO') {
             $build = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path "build/builds/$runId`?api-version=7.1"
-            $data = [ordered]@{ id = [string]$build.id; name = [string](Get-Alm4dMapValue -Map $build.definition -Key 'name'); branch = ([string]$build.sourceBranch -replace '^refs/heads/', ''); status = [string]$build.status; result = [string]$build.result; url = ''; logs = @() }
+            $definition = Get-Alm4dMapValue -Map $build -Key 'definition' -Default @{}
+            $links = Get-Alm4dMapValue -Map $build -Key '_links' -Default @{}
+            $web = Get-Alm4dMapValue -Map $links -Key 'web' -Default @{}
+            $data = [ordered]@{
+                id     = [string](Get-Alm4dMapValue -Map $build -Key 'id')
+                name   = [string](Get-Alm4dMapValue -Map $definition -Key 'name')
+                branch = ([string](Get-Alm4dMapValue -Map $build -Key 'sourceBranch') -replace '^refs/heads/', '')
+                status = [string](Get-Alm4dMapValue -Map $build -Key 'status')
+                result = [string](Get-Alm4dMapValue -Map $build -Key 'result' -Default '')
+                url    = [string](Get-Alm4dMapValue -Map $web -Key 'href')
+                logs   = @()
+            }
             if ($command -eq 'run logs') {
                 $timeline = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path "build/builds/$runId/timeline?api-version=7.1"
-                $data.logs = @(foreach ($record in @($timeline.records)) { if ($record.message) { "[$($record.type)] $($record.message)" } })
+                $data.logs = @(foreach ($record in @(Get-Alm4dMapValue -Map $timeline -Key 'records' -Default @())) {
+                        $message = [string](Get-Alm4dMapValue -Map $record -Key 'message' -Default '')
+                        if ($message) { "[$([string](Get-Alm4dMapValue -Map $record -Key 'type'))] $message" }
+                    })
             }
-            $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)") }
+            $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)", "URL: $($data.url)") }
             return New-Alm4dResult -Data $data -Human $human
         }
         Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run details require a configured GitHub or Azure DevOps target.'

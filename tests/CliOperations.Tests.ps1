@@ -97,6 +97,45 @@ Describe 'alm4d provider operations with mocked APIs' {
         }
     }
 
+    It 'dispatches Azure DevOps pipelines with template parameters and deployment stage skips' {
+        InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:AzRepo } {
+            param($StateDir, $RepoPath)
+            Mock Get-Alm4dAzDoToken { 'test-token' }
+            $script:azDispatchBodies = [System.Collections.Generic.List[object]]::new()
+            Mock Invoke-Alm4dAzDoApi {
+                param($Organization, $Project, $Path, $Method = 'GET', $Body, [switch]$Optional, [switch]$OrganizationLevel)
+                if ($Path -like 'build/definitions?*') {
+                    $name = if ($Path -match 'name=([^&]+)') { [uri]::UnescapeDataString($Matches[1]) } else { '' }
+                    $id = switch ($name) {
+                        'app-COMPARE' { 178 }
+                        'app-EXPORT' { 176 }
+                        'app-DEPLOY-main' { 179 }
+                        default { 180 }
+                    }
+                    return @{ value = @([pscustomobject]@{ id = $id; name = $name }) }
+                }
+                $script:azDispatchBodies.Add([pscustomobject]@{ Path = $Path; Body = $Body })
+                return @{ id = 501 }
+            }
+            $compare = Invoke-Alm4dCli -Arguments @('compare', 'request', '--branch', 'main', '--environment', 'test', '--local', $RepoPath, '--yes', '--output', 'json') -StateDir $StateDir
+            $compare.ExitCode | Should -Be 0 -Because $(if ($compare.Envelope.errors) { $compare.Envelope.errors[0].message } else { 'no error' })
+            $compareBody = $script:azDispatchBodies[0].Body
+            $compareBody.templateParameters.analysisTarget | Should -Be 'main|TEST'
+
+            $export = Invoke-Alm4dCli -Arguments @('export', 'request', '--branch', 'main', '--local', $RepoPath, '--yes', '--output', 'json') -StateDir $StateDir
+            $export.ExitCode | Should -Be 0 -Because $(if ($export.Envelope.errors) { $export.Envelope.errors[0].message } else { 'no error' })
+            $exportBody = $script:azDispatchBodies[1].Body
+            $exportBody.templateParameters.commitMessage | Should -Match 'main'
+
+            $deploy = Invoke-Alm4dCli -Arguments @('deploy', 'request', '--branch', 'main', '--environment', 'prod', '--build', '501', '--local', $RepoPath, '--yes', '--output', 'json') -StateDir $StateDir
+            $deploy.ExitCode | Should -Be 0 -Because $(if ($deploy.Envelope.errors) { $deploy.Envelope.errors[0].message } else { 'no error' })
+            $deployDispatch = $script:azDispatchBodies[2]
+            $deployDispatch.Path | Should -Be 'pipelines/179/runs?api-version=7.1'
+            $deployDispatch.Body.resources.pipelines.build.runId | Should -Be 501
+            $deployDispatch.Body.stagesToSkip | Should -Be @('Deploy_TEST')
+        }
+    }
+
     It 'lists, shows, logs and cancels GitHub runs' {
         InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:Repo } {
             param($StateDir, $RepoPath)
@@ -173,10 +212,13 @@ Describe 'alm4d provider operations with mocked APIs' {
                 if ($Path -like 'build/definitions*') { return @{ value = @([pscustomobject]@{ id = 42; name = 'app-EXPORT' }) } }
                 if ($Path -like 'build/builds?*' -and $Method -eq 'POST') { return [pscustomobject]@{ id = 501 } }
                 if ($Path -like 'build/builds?$top*') {
-                    return @{ value = @([pscustomobject]@{ id = 501; sourceBranch = 'refs/heads/main'; status = 'completed'; result = 'succeeded'; queueTime = '2026-01-01T00:00:00Z'; definition = [pscustomobject]@{ name = 'app-EXPORT' }; _links = [pscustomobject]@{ web = [pscustomobject]@{ href = 'https://example.invalid/build/501' } } }) }
+                    return @{ value = @(
+                            @{ id = 502; sourceBranch = 'refs/heads/main'; status = 'inProgress'; queueTime = '2026-01-02T00:00:00Z'; definition = @{ name = 'app-EXPORT' } }
+                            @{ id = 501; sourceBranch = 'refs/heads/main'; status = 'completed'; result = 'succeeded'; queueTime = '2026-01-01T00:00:00Z'; definition = @{ name = 'app-EXPORT' }; _links = @{ web = @{ href = 'https://example.invalid/build/501' } } }
+                        ) }
                 }
-                if ($Path -match 'build/builds/501\?') { return [pscustomobject]@{ id = 501; sourceBranch = 'refs/heads/main'; status = 'completed'; result = 'succeeded'; definition = [pscustomobject]@{ name = 'app-EXPORT' } } }
-                if ($Path -like 'build/builds/501/timeline*') { return @{ records = @([pscustomobject]@{ type = 'Task'; message = 'Deployment finished' }) } }
+                if ($Path -match 'build/builds/501\?') { return @{ id = 501; sourceBranch = 'refs/heads/main'; status = 'completed'; result = 'succeeded'; definition = @{ name = 'app-EXPORT' } } }
+                if ($Path -like 'build/builds/501/timeline*') { return @{ records = @(@{ type = 'Task'; message = 'Deployment finished' }) } }
                 if ($Path -like 'build/builds/501*' -and $Method -eq 'PATCH') { return @{} }
                 if ($Path -like 'pipelines/approvals?state=pending*') { return @{ value = @([pscustomobject]@{ id = 77; status = 'pending'; environmentName = 'TEST'; createdBy = [pscustomobject]@{ displayName = 'Alice' }; createdDate = '2026-01-01T00:00:00Z' }) } }
                 if ($Path -like 'pipelines/approvals?api-version*' -and $Method -eq 'PATCH') { return @{} }
@@ -210,6 +252,8 @@ Describe 'alm4d provider operations with mocked APIs' {
 
             $list = Invoke-Local @('run', 'list')
             $list.ExitCode | Should -Be 0
+            $list.Envelope.data.runs[0].Id | Should -Be '502'
+            $list.Envelope.data.runs[0].Result | Should -Be ''
             $show = Invoke-Local @('run', 'show', '501')
             $show.ExitCode | Should -Be 0
             $logs = Invoke-Local @('run', 'logs', '501')
