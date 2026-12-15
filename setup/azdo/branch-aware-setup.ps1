@@ -1484,14 +1484,25 @@ function Invoke-AzDoBranchAwareSetup {
 
                 $summaryAction = {
                     Write-Section -Message 'Review Dataverse environment configuration'
+                    # The same environment can serve as a deployment target and the
+                    # BUILD validation target, so show each short name once.
                     $allConfiguredEnvironments = @()
+                    $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                     foreach ($branchState in @($wizardState.BranchStates)) {
+                        $environmentCandidates = @()
                         if ($branchState.DevEnvironmentConfiguration) {
-                            $allConfiguredEnvironments += $branchState.DevEnvironmentConfiguration
+                            $environmentCandidates += $branchState.DevEnvironmentConfiguration
                         }
-                        $allConfiguredEnvironments += @($branchState.DeploymentEnvironments)
+                        $environmentCandidates += @($branchState.DeploymentEnvironments)
                         if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-                            $allConfiguredEnvironments += $branchState.BuildValidationEnvironmentConfiguration
+                            $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
+                        }
+                        foreach ($environmentCandidate in $environmentCandidates) {
+                            if ($null -eq $environmentCandidate) { continue }
+                            $candidateName = [string]$environmentCandidate.ShortName
+                            if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
+                                $allConfiguredEnvironments += $environmentCandidate
+                            }
                         }
                     }
 

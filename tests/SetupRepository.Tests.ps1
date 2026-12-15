@@ -3580,3 +3580,38 @@ Describe 'GitHub push failure diagnostics' {
         }
     }
 }
+
+Describe 'Headless apply-config entrypoint routing' {
+    It 'stays unattended for preview and commit with a configured shared source in <ScriptName>' -ForEach @(
+        @{ ScriptName = 'setup-github.ps1' }
+        @{ ScriptName = 'setup-azdo.ps1' }
+    ) {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $ScriptName), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+
+        $assignment = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$headlessMode'
+        }, $true)
+        $assignment | Should -Not -BeNullOrEmpty
+
+        $Commit = $false
+        $PreviewOnly = $true
+        $ApplyConfig = $true
+        $RepositoryFullName = 'owner/repository'
+        $missingResourceParameters = @()
+        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeTrue
+
+        $PreviewOnly = $false
+        $Commit = $true
+        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeTrue
+
+        $PreviewOnly = $true
+        $Commit = $false
+        $ApplyConfig = $false
+        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeFalse
+    }
+}

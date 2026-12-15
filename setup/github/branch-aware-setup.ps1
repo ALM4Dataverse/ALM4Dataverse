@@ -1779,22 +1779,36 @@ function Invoke-GitHubBranchAwareSetup {
 
                     $summaryAction = {
                         Write-Section -Message 'Review setup changes'
+                        # The same environment can serve as a deployment target and the
+                        # BUILD validation target, so show each short name once.
                         $allConfiguredEnvironments = @()
+                        $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                         foreach ($branchState in @($wizardState.BranchStates)) {
+                            $environmentCandidates = @()
                             if ($branchState.DevEnvironmentConfiguration) {
-                                $allConfiguredEnvironments += $branchState.DevEnvironmentConfiguration
+                                $environmentCandidates += $branchState.DevEnvironmentConfiguration
                             }
-                            $allConfiguredEnvironments += @($branchState.DeploymentEnvironments)
+                            $environmentCandidates += @($branchState.DeploymentEnvironments)
                             if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-                                $allConfiguredEnvironments += $branchState.BuildValidationEnvironmentConfiguration
+                                $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
+                            }
+                            foreach ($environmentCandidate in $environmentCandidates) {
+                                if ($null -eq $environmentCandidate) { continue }
+                                $candidateName = [string]$environmentCandidate.ShortName
+                                if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
+                                    $allConfiguredEnvironments += $environmentCandidate
+                                }
                             }
                         }
 
                         $branchMappingsForReview = @($wizardState.BranchStates | ForEach-Object {
                             [pscustomobject]@{
-                                BranchName                  = [string]$_.BranchName
-                                DevEnvironmentConfiguration = $_.DevEnvironmentConfiguration
-                                Environments                 = @($_.DeploymentEnvironments)
+                                BranchName                     = [string]$_.BranchName
+                                DevEnvironmentConfiguration    = $_.DevEnvironmentConfiguration
+                                Environments                   = @($_.DeploymentEnvironments)
+                                BuildValidationEnabled         = [bool]$_.BuildValidationEnabled
+                                BuildValidationEnvironmentName = [string]$_.BuildValidationEnvironmentName
+                                BuildValidationBaselineRelease = [string]$_.BuildValidationBaselineRelease
                             }
                         })
                         $buildValidationSummaries = @($wizardState.BranchStates | Where-Object { $_.BuildValidationEnabled } | ForEach-Object {

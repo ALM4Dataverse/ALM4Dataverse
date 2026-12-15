@@ -92,7 +92,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-BranchEnvironmentMappingTable {
             $script:previewBranchMappings = @($BranchMappings)
         }
-        Mock Show-EnvironmentConfigurationTable {}
+        $script:previewEnvironments = @()
+        Mock Show-EnvironmentConfigurationTable {
+            $script:previewEnvironments = @($EnvironmentConfigurations)
+        }
         Mock Show-SetupSolutionCheckerSettings {}
         Mock Show-SetupRuntimeDependencyTable {}
         Mock Show-SetupBuildExportTuningTable {}
@@ -612,6 +615,37 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $script:previewBranchMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-main'
         $script:previewBranchSummary.Keys | Should -Not -Contain 'Publish mode'
+    }
+
+    It 'shows BUILD validation in preview branch mappings and lists a shared environment once' {
+        $buildValidationEnvironment = [pscustomobject]@{
+            ShortName = 'Build-main'
+            FriendlyName = 'Build validation'
+            Url = 'https://build.example.com'
+            Credentials = $script:credential
+            ServiceAccountUPN = 'service@example.com'
+        }
+        $script:existingState.BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnvironmentName = 'Build-main'
+        $script:existingState.BranchStates[0].BuildValidationBaselineRelease = '@TEST'
+        $script:existingState.BranchStates[0].ExistingBuildValidationEnvironment = $buildValidationEnvironment
+        $script:mappings[0].BuildValidationEnabled = $true
+        $script:mappings[0].BuildValidationEnvironmentName = 'Build-main'
+        $script:mappings[0].BuildValidationBaselineRelease = '@TEST'
+        $script:mappings[0].ExistingBuildValidationEnvironment = $buildValidationEnvironment
+        $script:validationEnabled = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $previewMapping = $script:previewBranchMappings[0]
+        $previewMapping.BranchName | Should -Be 'main'
+        $previewMapping.BuildValidationEnabled | Should -BeTrue
+        $previewMapping.BuildValidationEnvironmentName | Should -Be 'Build-main'
+        $previewMapping.BuildValidationBaselineRelease | Should -Be '@TEST'
+        $previewEnvironmentNames = @($script:previewEnvironments | ForEach-Object { [string]$_.ShortName })
+        @($previewEnvironmentNames | Where-Object { $_ -ieq 'Build-main' }).Count | Should -Be 1
+        @($previewEnvironmentNames | Select-Object -Unique).Count | Should -Be $previewEnvironmentNames.Count
     }
 
     It 'skips Azure branch-policy lookup for a repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {

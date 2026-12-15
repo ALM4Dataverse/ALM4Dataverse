@@ -338,7 +338,7 @@ if ($guidedExistingRepository -and $providedTargetParameters.Count -ne 3) {
 
 # Fully supplied resource parameters make ApplyConfig run unattended for Commit
 # and PreviewOnly (the apply-config caller uses this); without them, setup stays interactive.
-$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
+$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
 
 # Release preparation embeds the ordered helper source into this installer.
 # Version numbers and the ALM4Dataverse ref are injected during release.

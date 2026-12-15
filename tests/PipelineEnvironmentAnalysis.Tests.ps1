@@ -497,6 +497,15 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($null -ne $FetchXml) {
+                throw 'Summary reads must use TableName and Columns rather than FetchXml with module 4.1.0.'
+            }
+            if ($null -ne $FilterValues) {
+                $nonEmptyFilters = @($FilterValues | Where-Object { $null -ne $_ -and $_.Keys.Count -gt 0 })
+                if ($nonEmptyFilters.Count -eq 0) {
+                    throw 'Get-DataverseRecord rejects an empty FilterValues hashtable.'
+                }
+            }
             if ($TableName -eq 'msdyn_solutioncomponentcountsummary' -and $null -eq $FetchXml) {
                 return @([pscustomobject]@{
                         msdyn_componenttype = [decimal]1
@@ -662,6 +671,15 @@ Describe 'Read-only Dataverse environment analysis' {
             )
         }
         Mock Get-DataverseRecord {
+            if ($null -ne $FetchXml) {
+                throw 'Summary reads must use TableName and Columns rather than FetchXml with module 4.1.0.'
+            }
+            if ($null -ne $FilterValues) {
+                $nonEmptyFilters = @($FilterValues | Where-Object { $null -ne $_ -and $_.Keys.Count -gt 0 })
+                if ($nonEmptyFilters.Count -eq 0) {
+                    throw 'Get-DataverseRecord rejects an empty FilterValues hashtable.'
+                }
+            }
             if ($TableName -eq 'solutioncomponentdefinition' -and $null -eq $FetchXml) {
                 return @([pscustomobject]@{
                         solutioncomponenttype = 10780

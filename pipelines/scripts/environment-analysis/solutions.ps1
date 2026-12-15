@@ -677,17 +677,20 @@ function Get-AnalysisMsdynComponentRow {
             'msdyn_subtype', 'msdyn_total'
         )
     }
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $filterXml = if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
+    # Use the simple query form because module 4.1.0's FetchXml path failed against
+    # the TEST environment. Only pass FilterValues when there is a condition to apply:
+    # an empty hashtable becomes an empty filter group that Dataverse rejects.
+    $queryParameters = @{
+        Connection = $Connection
+        TableName  = $TableName
+        Columns    = $columns
+        Top        = 5000
+    }
+    if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
         -not [string]::IsNullOrWhiteSpace($SolutionId)) {
-        $escapedSolutionId = [System.Security.SecurityElement]::Escape($SolutionId)
-        "<filter><condition attribute='msdyn_solutionid' operator='eq' value='$escapedSolutionId' /></filter>"
+        $queryParameters['FilterValues'] = @{ msdyn_solutionid = $SolutionId }
     }
-    else {
-        ''
-    }
-    $fetchXml = "<fetch top='5000'><entity name='$TableName'>$attributesXml$filterXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord @queryParameters)
 }
 
 function Get-AnalysisComponentDefinitionRow {
@@ -701,9 +704,11 @@ function Get-AnalysisComponentDefinitionRow {
         'groupparentcomponenttype', 'viewabledescendentcomponenttype',
         'componentxpath', 'isviewable', 'isdisplayable', 'ismetadata'
     )
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $fetchXml = "<fetch top='5000'><entity name='solutioncomponentdefinition'>$attributesXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord `
+            -Connection $Connection `
+            -TableName 'solutioncomponentdefinition' `
+            -Columns $columns `
+            -Top 5000)
 }
 
 function Get-AnalysisComponentMapping {

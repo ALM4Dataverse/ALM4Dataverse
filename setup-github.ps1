@@ -279,7 +279,7 @@ if ($guidedExistingRepository -and $RepositoryFullName -notmatch '^[^/\s]+/[^/\s
 
 # A supplied repository name makes ApplyConfig run unattended for Commit and
 # PreviewOnly (the apply-config caller uses this); without it, setup stays interactive.
-$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and -not [string]::IsNullOrWhiteSpace($RepositoryFullName)
+$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and -not [string]::IsNullOrWhiteSpace($RepositoryFullName)
 
 # Dot-sourced helper fragments share this script's state; release preparation embeds
 # the same source so the published installer remains a single file.
