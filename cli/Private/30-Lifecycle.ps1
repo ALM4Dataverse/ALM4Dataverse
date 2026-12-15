@@ -6,7 +6,7 @@ function Save-Alm4dSecretValue {
         [Parameter(Mandatory)][string]$Value
     )
     $id = 'sec_' + [guid]::NewGuid().ToString('n')
-    $path = Join-Path (Join-Path $StateDir 'secrets') "$id.json"
+    $path = Get-Alm4dStateFilePath -StateDir $StateDir -Folder 'secrets' -Id $id -Label 'secret'
     $secure = ConvertTo-SecureString -String $Value -AsPlainText -Force
     $protected = ConvertFrom-SecureString -SecureString $secure
     Write-Alm4dJsonFile -Path $path -Value @{ id = $id; value = $protected }
@@ -22,7 +22,7 @@ function Get-Alm4dSecretValue {
         [Parameter(Mandatory)][string]$StateDir,
         [Parameter(Mandatory)][string]$Id
     )
-    $path = Join-Path (Join-Path $StateDir 'secrets') "$Id.json"
+    $path = Get-Alm4dStateFilePath -StateDir $StateDir -Folder 'secrets' -Id $Id -Label 'secret'
     $record = Read-Alm4dJsonFile -Path $path
     if ($null -eq $record -or -not $record.ContainsKey('value')) {
         Stop-Alm4d -ExitCode 6 -Code 'secret_missing' -Message "Secret input '$Id' is no longer available." -Hint 'Re-run the command and provide the secret value again.'
@@ -36,7 +36,7 @@ function Remove-Alm4dSecretValue {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Removes an ephemeral secret slot after its owning plan or change set has completed.')]
     param([string]$StateDir, [string]$Id)
     if (-not $Id) { return }
-    $path = Join-Path (Join-Path $StateDir 'secrets') "$Id.json"
+    $path = Get-Alm4dStateFilePath -StateDir $StateDir -Folder 'secrets' -Id $Id -Label 'secret'
     if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
 }
 
@@ -52,6 +52,27 @@ function Compare-Alm4dSelector {
         elseif ($leftValue -ine $rightValue) { return $false }
     }
     return $true
+}
+
+function Assert-Alm4dImportedPlanTarget {
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][hashtable]$Plan)
+
+    if (-not $Plan.Contains('imported') -or -not [bool]$Plan['imported']) { return }
+    if ($Plan['target'] -isnot [System.Collections.IDictionary] -or $Plan['selector'] -isnot [System.Collections.IDictionary]) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_plan_bundle' -Message "Imported plan '$($Plan['id'])' is missing its target or selector."
+    }
+    if ([string]$Plan['target']['mode'] -ne 'Local') { return }
+    if (-not ($Context.Global.Local -or $Context.Global.Context)) {
+        Stop-Alm4d -ExitCode 2 -Code 'imported_plan_target_required' -Message "Applying imported local plan '$($Plan['id'])' requires an explicit target." -Hint 'Pass --local <path> or --context <name> matching the imported plan target.'
+    }
+    $descriptor = Get-Alm4dTargetDescriptor -Global $Context.Global -StateDir $Context.StateDir
+    $selector = @{
+        Mode = $descriptor.Mode; Path = $descriptor.Path; Repository = $descriptor.Repository; Ref = $descriptor.Ref
+        Organization = $descriptor.Organization; Project = $descriptor.Project; RepoName = $descriptor.RepoName; Owner = $descriptor.Owner
+    }
+    if (-not (Compare-Alm4dSelector -Left $Plan['selector'] -Right $selector)) {
+        Stop-Alm4d -ExitCode 4 -Code 'plan_target_mismatch' -Message "Imported plan $($Plan['id']) targets a different local repository." -Hint 'Pass the --local path or --context that matches the imported plan target.'
+    }
 }
 
 function Get-Alm4dChangeSetSelectorFromContext {
@@ -647,6 +668,10 @@ function Publish-Alm4dLocalFiles {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Publishes the complete set of planned files as one commit.')]
     param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Publication)
     $root = [string]$Plan['target']['path']
+    $plannedPaths = @($Plan['files'] | ForEach-Object { [string]$_['path'] })
+    if ($plannedPaths.Count -eq 0) {
+        return [pscustomobject]@{ Published = $false; Mode = [string]$Publication['mode']; Message = 'No planned files to publish.' }
+    }
     $branch = [string]$Publication['branchName']
     $currentBranch = (Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $root, 'rev-parse', '--abbrev-ref', 'HEAD')).StdOut.Trim()
     if ($Publication['mode'] -eq 'pull-request' -and $branch -ne $currentBranch) {
@@ -656,9 +681,12 @@ function Publish-Alm4dLocalFiles {
             if ($switched.ExitCode -ne 0) { Stop-Alm4d -ExitCode 4 -Code 'publish_failed' -Message "Could not switch to publication branch '$branch'." }
         }
     }
-    $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $root, 'add', '--', @($Plan['files'] | ForEach-Object { [string]$_['path'] }))
+    $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $root, 'add', '--', $plannedPaths)
     $message = "Apply ALM4Dataverse plan $($Plan['id'])"
-    $commit = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $root, 'commit', '--quiet', '-m', $message)
+    # Pass the planned paths as a pathspec so unrelated changes already in the index
+    # stay out of the publication commit.
+    $commitArguments = @('-C', $root, 'commit', '--quiet', '-m', $message, '--') + $plannedPaths
+    $commit = Invoke-Alm4dProcess -FilePath 'git' -Arguments $commitArguments
     if ($commit.ExitCode -ne 0 -and (($commit.StdOut + $commit.StdErr) -notmatch '(?i)nothing to commit')) {
         Stop-Alm4d -ExitCode 4 -Code 'publish_failed' -Message "Could not commit planned files: $(($commit.StdErr + $commit.StdOut).Trim())"
     }
@@ -762,6 +790,7 @@ function Invoke-Alm4dApplyPlan {
     if ([string]$plan['status'] -eq 'partial' -and -not $Resume) {
         Stop-Alm4d -ExitCode 5 -Code 'resume_required' -Message "Plan $PlanId has a partial result." -Hint 'Use --resume to continue only actions whose outcomes are known, or create a new plan.'
     }
+    Assert-Alm4dImportedPlanTarget -Context $Context -Plan $plan
     if (-not $Context.Global.Yes -and $Context.Global.NoInput) {
         Stop-Alm4d -ExitCode 6 -Code 'confirmation_required' -Message "Applying plan $PlanId requires --yes in non-interactive mode." -Hint 'Review the plan, then run the apply command with --yes.'
     }
@@ -890,11 +919,15 @@ function Invoke-Alm4dApplyPlan {
             Write-Verbose "Could not mark change set '$($plan['changeSetId'])' as applied: $($_.Exception.Message)"
         }
     }
-    foreach ($intent in @((Get-Alm4dStateItem -StateDir $Context.StateDir -Kind changeset -Id ([string]$plan['changeSetId']))['intents'])) {
-        # Secret slots are released only after the plan has run. A partial result keeps
-        # them until the user discards the change set or resolves the plan.
-        if ($status -eq 'succeeded' -and $intent['payload'] -is [System.Collections.IDictionary] -and $intent['payload'].Contains('secretId')) {
-            Remove-Alm4dSecretValue -StateDir $Context.StateDir -Id ([string]$intent['payload']['secretId'])
+    $sourceChangeSet = $null
+    try { $sourceChangeSet = Get-Alm4dStateItem -StateDir $Context.StateDir -Kind changeset -Id ([string]$plan['changeSetId']) } catch { Write-Verbose "Source change set for plan '$PlanId' is not available: $($_.Exception.Message)" }
+    if ($null -ne $sourceChangeSet) {
+        foreach ($intent in @($sourceChangeSet['intents'])) {
+            # Secret slots are released only after the plan has run. A partial result keeps
+            # them until the user discards the change set or resolves the plan.
+            if ($status -eq 'succeeded' -and $intent['payload'] -is [System.Collections.IDictionary] -and $intent['payload'].Contains('secretId')) {
+                Remove-Alm4dSecretValue -StateDir $Context.StateDir -Id ([string]$intent['payload']['secretId'])
+            }
         }
     }
     $human = Show-Alm4dApplyResult -Result $result
@@ -928,9 +961,13 @@ function Receive-Alm4dPlanBundle {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_plan_bundle' -Message "'$path' is not an alm4d plan bundle."
     }
     $plan = $bundle['plan']
+    if ($plan -isnot [System.Collections.IDictionary]) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_plan_bundle' -Message "'$path' does not contain a plan object."
+    }
     if ([int]$plan['schemaVersion'] -ne 1) {
         Stop-Alm4d -ExitCode 2 -Code 'unsupported_plan_bundle' -Message "Plan bundle schema version $($plan['schemaVersion']) is not supported."
     }
+    $plan['imported'] = $true
     Save-Alm4dStateItem -StateDir $Context.StateDir -Kind plan -Item $plan
     return New-Alm4dResult -Data @{ planId = [string]$plan['id']; file = $path } -Human @("Imported plan $($plan['id']) from $path.")
 }

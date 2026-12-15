@@ -325,7 +325,7 @@ function Invoke-Alm4dLifecycleCommand {
             $id = [string]$Context.Positionals[0]
             $item = Get-Alm4dStateItem -StateDir $Context.StateDir -Kind changeset -Id $id
             foreach ($intent in @($item['intents'])) { if ($intent['payload'] -is [System.Collections.IDictionary] -and $intent['payload'].Contains('secretId')) { Remove-Alm4dSecretValue -StateDir $Context.StateDir -Id ([string]$intent['payload']['secretId']) } }
-            Remove-Item -LiteralPath (Join-Path (Join-Path $Context.StateDir 'changesets') "$id.json") -Force
+            Remove-Item -LiteralPath (Get-Alm4dStateFilePath -StateDir $Context.StateDir -Folder 'changesets' -Id $id -Label 'change set') -Force
             return New-Alm4dResult -Data @{ changeSetId = $id } -Human @("Removed change set $id.")
         }
         'change-set plan' {

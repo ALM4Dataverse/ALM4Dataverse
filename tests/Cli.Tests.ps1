@@ -473,6 +473,9 @@ Describe 'alm4d configuration workflow' {
         $import.ExitCode | Should -Be 0
         $shown = Invoke-CliTest -Arguments @('plan', 'show', $plan.Data.planId) -StateDir $otherState -NoTarget
         $shown.ExitCode | Should -Be 0
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
+        $apply.ExitCode | Should -Be 0 -Because $(if ($apply.Envelope.errors) { $apply.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).branches.main.developmentEnvironment | Should -Be 'Dev-main'
     }
 
     It 'rejects imported plans that escape the target repository with file paths' {
@@ -487,10 +490,71 @@ Describe 'alm4d configuration workflow' {
         $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
         $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $otherState -NoTarget
         $import.ExitCode | Should -Be 0
-        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -StateDir $otherState -NoTarget
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
         $apply.ExitCode | Should -Be 4
         $apply.Envelope.errors[0].code | Should -Be 'invalid_plan_path'
         Test-Path -LiteralPath (Join-Path (Split-Path -Parent $script:Repo) 'escaped.psd1') | Should -BeFalse
+    }
+
+    It 'binds imported local plans to an explicit matching target' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'import-target-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'import-target-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $otherRepo = New-CliTestRepository
+        $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $null = Invoke-CliTest -Arguments @('plan', 'import', '--file', $bundle) -StateDir $otherState -NoTarget
+
+        $noTarget = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -StateDir $otherState -NoTarget
+        $noTarget.ExitCode | Should -Be 2
+        $noTarget.Envelope.errors[0].code | Should -Be 'imported_plan_target_required'
+        $mismatch = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $otherRepo) -StateDir $otherState -NoTarget
+        $mismatch.ExitCode | Should -Be 4
+        $mismatch.Envelope.errors[0].code | Should -Be 'plan_target_mismatch'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $otherRepo 'alm-config.psd1')).branches.Count | Should -Be 0
+
+        $tampered = Join-Path $TestDrive ("tampered-target-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.selector.path = [System.IO.Path]::GetFullPath($otherRepo)
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $tamperedState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $null = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $tamperedState -NoTarget
+        $tamperedApply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $tamperedState -NoTarget
+        $tamperedApply.ExitCode | Should -Be 4
+        $tamperedApply.Envelope.errors[0].code | Should -Be 'plan_target_mismatch'
+
+        $matching = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
+        $matching.ExitCode | Should -Be 0 -Because $(if ($matching.Envelope.errors) { $matching.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).branches.main.developmentEnvironment | Should -Be 'Dev-main'
+    }
+
+    It 'rejects unsafe state identifiers for reads, removals and imports' {
+        $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $outside = Join-Path $TestDrive ("outside-" + [guid]::NewGuid().ToString('n') + '.json')
+        Set-Content -LiteralPath $outside -Value '{"id":"outside"}' -NoNewline
+        $relativeId = [System.IO.Path]::GetRelativePath((Join-Path $state 'plans'), $outside) -replace '\.json$', ''
+        $show = Invoke-CliTest -Arguments @('plan', 'show', $relativeId) -StateDir $state -NoTarget
+        $show.ExitCode | Should -Be 2
+        $show.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        $relativeChangeSetId = [System.IO.Path]::GetRelativePath((Join-Path $state 'changesets'), $outside) -replace '\.json$', ''
+        $remove = Invoke-CliTest -Arguments @('change-set', 'remove', $relativeChangeSetId) -StateDir $state -NoTarget
+        $remove.ExitCode | Should -Be 2
+        $remove.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        Test-Path -LiteralPath $outside | Should -BeTrue
+
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'unsafe-import-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'unsafe-import-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $tampered = Join-Path $TestDrive ("unsafe-id-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.id = '../../escaped-plan'
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $importState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $importState -NoTarget
+        $import.ExitCode | Should -Be 2
+        $import.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'escaped-plan.json') | Should -BeFalse
     }
 }
 

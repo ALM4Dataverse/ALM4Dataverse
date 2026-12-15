@@ -130,6 +130,9 @@ Each action result has one of:
   target before doing anything else. Apply never retries this action automatically and
   returns exit code `5`.
 
+When applying an imported local plan, pass an explicit `--local <path>` or
+`--context <name>` that matches the plan target.
+
 A plan with any failed, not-run or unconfirmed action is `partial`. Successful
 actions are not rolled back. `--resume` skips successful actions, retries safe failed
 actions and leaves unconfirmed actions alone. If the target changed, create a new

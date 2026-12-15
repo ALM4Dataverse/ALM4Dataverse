@@ -212,6 +212,8 @@ target snapshot are unchanged. `change-set apply` applies that valid plan and
 computes a new one when needed; a successful apply closes the change set name.
 `plan show`, `plan diff`, `plan export` and `plan import` inspect or move immutable
 plans. `apply <plan-id>` remains available for imported plans and explicit resume.
+Applying an imported local plan requires an explicit matching `--local <path>` or
+`--context <name>` target so a bundle cannot redirect writes to another directory.
 
 Plans expire after seven days and are tied to the CLI version, source snapshot and
 configuration digest. `plan export` and `plan import` move a plan bundle between state

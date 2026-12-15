@@ -77,6 +77,30 @@ function New-Alm4dId {
     return '{0}_{1}_{2}' -f $Prefix, [DateTime]::UtcNow.ToString('yyyyMMddHHmmss'), ([guid]::NewGuid().ToString('n').Substring(0, 8))
 }
 
+function Get-Alm4dStateFilePath {
+    <#
+    .SYNOPSIS
+        Builds a validated state-file path from a state identifier.
+    .DESCRIPTION
+        Identifiers can come from positional arguments or imported bundles. Reject
+        path separators and non-filename characters before joining the state folder
+        so reads, writes and removals stay inside the selected state directory.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$StateDir,
+        [Parameter(Mandatory)][string]$Folder,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Id,
+        [string]$Label = 'state'
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Id) -or $Id -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_state_id' -Message "The $Label identifier '$Id' is not valid." -Hint 'Use letters, digits, dots, underscores or hyphens, starting with a letter or digit, without path separators.'
+    }
+    return (Join-Path (Join-Path $StateDir $Folder) "$Id.json")
+}
+
 function Get-Alm4dStateItem {
     [CmdletBinding()]
     param(
@@ -86,9 +110,9 @@ function Get-Alm4dStateItem {
     )
 
     $folder = switch ($Kind) { 'changeset' { 'changesets' } 'plan' { 'plans' } default { 'results' } }
-    $item = Read-Alm4dJsonFile -Path (Join-Path (Join-Path $StateDir $folder) "$Id.json")
+    $label = if ($Kind -eq 'changeset') { 'change set' } else { $Kind }
+    $item = Read-Alm4dJsonFile -Path (Get-Alm4dStateFilePath -StateDir $StateDir -Folder $folder -Id $Id -Label $label)
     if ($null -eq $item) {
-        $label = if ($Kind -eq 'changeset') { 'change set' } else { $Kind }
         Stop-Alm4d -ExitCode 4 -Code "$($Kind)_not_found" -Message "The $label '$Id' was not found in '$StateDir'." -Hint 'Run the list command in the same state directory to see available names.'
     }
     return $item
@@ -103,7 +127,9 @@ function Save-Alm4dStateItem {
     )
 
     $folder = switch ($Kind) { 'changeset' { 'changesets' } 'plan' { 'plans' } default { 'results' } }
-    Write-Alm4dJsonFile -Path (Join-Path (Join-Path $StateDir $folder) "$($Item['id']).json") -Value $Item
+    $label = if ($Kind -eq 'changeset') { 'change set' } else { $Kind }
+    $path = Get-Alm4dStateFilePath -StateDir $StateDir -Folder $folder -Id ([string]$Item['id']) -Label $label
+    Write-Alm4dJsonFile -Path $path -Value $Item
 }
 
 function Get-Alm4dStateItems {

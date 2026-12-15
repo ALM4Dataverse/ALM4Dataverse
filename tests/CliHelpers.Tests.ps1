@@ -483,6 +483,44 @@ Describe 'alm4d provider adapters in isolation' {
             $urlForm.RepoName | Should -Be 'app'
             (Get-Alm4dProviderFromGitUrl -Url 'https://github.com/acme/app.git').Provider | Should -Be 'GitHub'
             (Get-Alm4dProviderFromGitUrl -Url 'git@example.invalid:acme/app.git').Count | Should -Be 0
+            { Get-Alm4dSecretValue -StateDir $root -Id '../../outside' } | Should -Throw '*not valid*'
+        }
+
+        It 'commits only planned files when publishing a local checkout' {
+            $root = Join-Path $TestDrive ("publish-repo-" + [guid]::NewGuid().ToString('n'))
+            $origin = Join-Path $TestDrive ("publish-origin-" + [guid]::NewGuid().ToString('n') + '.git')
+            $null = New-Item -ItemType Directory -Path $root -Force
+            $null = & git init --quiet -b main $root 2>&1
+            $null = & git init --quiet --bare $origin 2>&1
+            $null = & git -C $root config user.name 'Fixture'
+            $null = & git -C $root config user.email 'fixture@example.invalid'
+            $null = & git -C $root remote add origin $origin
+            $initial = "@{`n    provider = 'GitHub'`n    repository = 'acme/shared'`n    ref = 'main'`n    branches = @{}`n    solutions = @()`n}`n"
+            Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value $initial -NoNewline
+            $null = & git -C $root add -- alm-config.psd1
+            $null = & git -C $root commit --quiet -m 'Initial'
+            Set-Content -LiteralPath (Join-Path $root 'unrelated.txt') -Value 'unrelated' -NoNewline
+            $null = & git -C $root add -- unrelated.txt
+            $updated = $initial.Replace("branches = @{}", "branches = @{ main = @{ developmentEnvironment = 'Dev-main' } }")
+            $publication = @{ mode = 'commit'; targetBranch = 'main'; branchName = 'main'; provider = 'GitHub'; repository = 'acme/app'; remoteUrl = '' }
+            $plan = @{
+                id = 'pln_publish_pathspec'
+                target = @{ mode = 'Local'; path = $root }
+                files = @(@{
+                        path = 'alm-config.psd1'; content = $updated; oldContent = $initial
+                        oldHash = (Get-Alm4dConfigFileHash -Text $initial); newHash = (Get-Alm4dConfigFileHash -Text $updated); existed = $true
+                    })
+                actions = @(@{ type = 'repository.publish'; payload = @{ publication = $publication } })
+            }
+            $result = Write-Alm4dPublishedFiles -Plan $plan -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.Published | Should -BeTrue
+            $committedNames = @(& git -C $root show --pretty=format: --name-only HEAD)
+            $committedNames | Should -Contain 'alm-config.psd1'
+            $committedNames | Should -Not -Contain 'unrelated.txt'
+            (& git -C $root status --porcelain | Out-String) | Should -Match 'A  unrelated\.txt'
+            $originFiles = @(& git -C $origin ls-tree -r --name-only refs/heads/main)
+            $originFiles | Should -Contain 'alm-config.psd1'
+            $originFiles | Should -Not -Contain 'unrelated.txt'
         }
 
         It 'covers completion and authentication session command branches' {
