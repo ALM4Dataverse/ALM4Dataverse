@@ -41,6 +41,10 @@ BeforeAll {
         [System.IO.File]::WriteAllText((Join-Path $path 'alm-config.psd1'), $config)
         $remoteUrl = if ($Provider -eq 'GitHub') { 'https://github.com/acme/app.git' } else { 'https://dev.azure.com/acme/MyProject/_git/app' }
         & git -C $path init --quiet | Out-Null
+        & git -C $path config user.name 'Fixture'
+        & git -C $path config user.email 'fixture@example.invalid'
+        & git -C $path add -- alm-config.psd1 | Out-Null
+        & git -C $path commit --quiet -m 'Initial configuration' | Out-Null
         & git -C $path remote add origin $remoteUrl | Out-Null
         return $path
     }

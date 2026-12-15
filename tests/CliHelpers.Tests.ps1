@@ -543,6 +543,48 @@ Describe 'alm4d provider adapters in isolation' {
             Remove-Item -LiteralPath $snapshot -Recurse -Force -ErrorAction SilentlyContinue
         }
 
+        It 'authenticates remote publication fetches before downloading' {
+            $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+            $script:publishGitCalls = [System.Collections.Generic.List[object]]::new()
+            Mock Get-Alm4dGitHubToken { 'publish-token-value' }
+            Mock Invoke-Alm4dProcess {
+                param($FilePath, $Arguments, $WorkingDirectory, $InputText, $TimeoutMilliseconds)
+                $null = $WorkingDirectory
+                $null = $InputText
+                $null = $TimeoutMilliseconds
+                $script:publishGitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = @($Arguments) })
+                if (@($Arguments) -contains 'rev-parse' -and @($Arguments) -contains 'HEAD') {
+                    return [pscustomobject]@{ ExitCode = 0; StdOut = ('b' * 40); StdErr = ''; Available = $true }
+                }
+                return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = ''; Available = $true }
+            }
+            $publication = @{ mode = 'commit'; targetBranch = 'main'; branchName = 'main'; provider = 'GitHub'; repository = 'acme/app'; remoteUrl = 'https://github.com/acme/app.git' }
+            $plan = @{
+                id = 'pln_remote_publish_auth'
+                target = @{ mode = 'GitHub'; provider = 'GitHub'; repository = 'acme/app'; owner = 'acme'; repoName = 'app'; organization = 'acme'; project = ''; branch = 'main'; defaultBranch = 'main'; commit = ('a' * 40); path = '' }
+                files = @(@{ path = 'alm-config.psd1'; content = '@{}'; oldContent = ''; oldHash = ''; newHash = ''; existed = $false })
+                actions = @(@{ type = 'repository.publish'; payload = @{ publication = $publication } })
+            }
+            $result = Publish-Alm4dRemoteFiles -Plan $plan -Publication $publication -StateDir $state
+            $result.Published | Should -BeTrue
+            $configIndex = -1
+            $fetchIndex = -1
+            $authValue = ''
+            for ($index = 0; $index -lt $script:publishGitCalls.Count; $index++) {
+                $arguments = @($script:publishGitCalls[$index].Arguments)
+                if ($arguments -contains 'config' -and ($arguments -join ' ') -match 'extraheader') {
+                    $configIndex = $index
+                    $headerIndex = [Array]::IndexOf([string[]]$arguments, 'http.https://github.com/.extraheader')
+                    if ($headerIndex -ge 0 -and $headerIndex + 1 -lt $arguments.Count) { $authValue = [string]$arguments[$headerIndex + 1] }
+                }
+                if ($arguments -contains 'fetch' -and $fetchIndex -lt 0) { $fetchIndex = $index }
+            }
+            $configIndex | Should -BeGreaterOrEqual 0
+            $fetchIndex | Should -BeGreaterThan $configIndex
+            [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authValue.Substring('AUTHORIZATION: basic '.Length))) | Should -Be 'x-access-token:publish-token-value'
+            @($script:publishGitCalls | Where-Object { (@($_.Arguments) -join ' ') -match '^\s*clone\b' }).Count | Should -Be 0
+        }
+
         It 'rejects publish none for remote targets' {
             $target = @{ Mode = 'GitHub'; Provider = 'GitHub'; Repository = 'acme/app'; Branch = 'main'; DefaultBranch = 'main'; RemoteUrl = 'https://github.com/acme/app.git' }
             { Get-Alm4dPublicationForPlan -Context @{ Global = @{ Publish = 'none' } } -Target $target } | Should -Throw '*--publish none*'

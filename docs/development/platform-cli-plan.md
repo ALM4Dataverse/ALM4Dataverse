@@ -127,10 +127,10 @@ the other fails. For example, a local config can be written while an Entra app
 creation fails.
 
 Runtime operations (`export`, `build`, `deploy`, `compare`, approvals and run controls)
-use the configuration committed at the provider branch's resolved commit, never
-uncommitted local files. With `--local`, the CLI resolves the branch's remote and
-requires its committed configuration to match the ref being used. If the branch exists
-only locally, the command explains that it must be pushed first.
+use committed configuration, never uncommitted local files. Remote targets read the
+committed snapshot at the configured ref. With `--local`, the CLI reads
+`alm-config.psd1` from the selected commit (`HEAD`); commit and push configuration
+changes before dispatching runtime operations.
 
 ### Change sets, Plans And Apply
 

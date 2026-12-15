@@ -264,6 +264,39 @@ function Set-Alm4dProviderValue {
     Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Provider variables require a GitHub or Azure DevOps target.'
 }
 
+function Get-Alm4dRuntimeConfig {
+    <#
+    .SYNOPSIS
+        Reads the committed configuration used by runtime operations.
+    .DESCRIPTION
+        Remote targets already resolve a committed snapshot. Local targets read
+        alm-config.psd1 from the selected commit rather than the working tree so
+        uncommitted configuration edits cannot validate or dispatch runtime actions.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$Target)
+
+    $configSource = if ($Target.ContainsKey('ConfigSource')) { [string]$Target.ConfigSource } else { '' }
+    if ([string]$Target.Mode -ne 'Local' -or -not [string]::IsNullOrWhiteSpace($configSource)) {
+        return $Target.Config
+    }
+    $commit = [string]$Target.Commit
+    if ([string]::IsNullOrWhiteSpace($commit)) {
+        Stop-Alm4d -ExitCode 4 -Code 'committed_config_required' -Message 'Runtime operations require alm-config.psd1 committed on the selected branch.' -Hint 'Commit and push alm-config.psd1, then retry.'
+    }
+    $show = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', [string]$Target.Path, 'show', "${commit}:alm-config.psd1")
+    if ($show.ExitCode -ne 0) {
+        Stop-Alm4d -ExitCode 4 -Code 'committed_config_missing' -Message "Committed alm-config.psd1 was not found at $commit." -Hint 'Commit alm-config.psd1 on the selected branch, then retry.'
+    }
+    try {
+        return ConvertFrom-AlmConfigContentForSetup -ConfigContent ([string]$show.StdOut)
+    }
+    catch {
+        Stop-Alm4d -ExitCode 2 -Code 'config_invalid' -Message $_.Exception.Message -Hint 'Fix committed alm-config.psd1, then retry.'
+    }
+}
+
 function Get-Alm4dActionPlan {
     <#
     .SYNOPSIS
@@ -281,7 +314,12 @@ function Get-Alm4dActionPlan {
     $type = [string]$Intent['type']
     $p = @($Intent['positionals'])
     $o = if ($Intent['options'] -is [System.Collections.IDictionary]) { $Intent['options'] } else { @{} }
-    $config = $Target.Config
+    $config = if ($type -in @('export request', 'build request', 'compare request', 'deploy request')) {
+        Get-Alm4dRuntimeConfig -Target $Target
+    }
+    else {
+        $Target.Config
+    }
 
     if ($type -in @('export request', 'build request', 'compare request', 'deploy request')) {
         $operation = ($type -split ' ')[0]

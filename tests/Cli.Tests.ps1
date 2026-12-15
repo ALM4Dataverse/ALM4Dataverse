@@ -24,6 +24,11 @@ $Extra
 "@
         if ($Extra -match 'branches\s*=') { $config = $config -replace '(?m)^\s*branches = @\{\}\r?\n', '' }
         [System.IO.File]::WriteAllText((Join-Path $path 'alm-config.psd1'), $config)
+        & git -C $path init --quiet | Out-Null
+        & git -C $path config user.name 'Fixture'
+        & git -C $path config user.email 'fixture@example.invalid'
+        & git -C $path add -- alm-config.psd1 | Out-Null
+        & git -C $path commit --quiet -m 'Initial configuration' | Out-Null
         return $path
     }
 
@@ -369,6 +374,26 @@ Describe 'alm4d configuration workflow' {
         $stale = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
         $stale.ExitCode | Should -Be 4
         $stale.Envelope.errors[0].code | Should -Be 'plan_stale'
+    }
+
+    It 'ignores uncommitted configuration edits when planning runtime actions' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }"
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace(
+            "branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }",
+            "branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') }; develop = @{ developmentEnvironment = 'Dev-develop' } }"
+        ) | Set-Content -LiteralPath $path -NoNewline
+        $stageDevelop = Invoke-CliTest -Arguments @('build', 'request', '--branch', 'develop', '--change-set', 'uncommitted-runtime') -TargetPath $repo
+        $stageDevelop.ExitCode | Should -Be 0
+        $planDevelop = Invoke-CliTest -Arguments @('change-set', 'plan', 'uncommitted-runtime') -TargetPath $repo
+        $planDevelop.ExitCode | Should -Be 0
+        $planDevelop.Data.status | Should -Be 'blocked'
+        ($planDevelop.Data.blockers -join '; ') | Should -Match "Branch 'develop' is not configured"
+        $stageMain = Invoke-CliTest -Arguments @('export', 'request', '--branch', 'main', '--change-set', 'committed-runtime') -TargetPath $repo
+        $stageMain.ExitCode | Should -Be 0
+        $planMain = Invoke-CliTest -Arguments @('change-set', 'plan', 'committed-runtime') -TargetPath $repo
+        $planMain.ExitCode | Should -Be 0
+        $planMain.Data.status | Should -Be 'ready'
     }
 
     It 'reads local target configuration from an explicit config source without changing the write target' {

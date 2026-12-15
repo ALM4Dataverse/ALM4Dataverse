@@ -713,16 +713,29 @@ function Publish-Alm4dRemoteFiles {
     )
     $url = if ($Publication['remoteUrl']) { [string]$Publication['remoteUrl'] } else { Get-Alm4dRepositoryUrl -Descriptor @{ Mode = $Plan['target']['mode']; Owner = $Plan['target']['owner']; RepoName = $Plan['target']['repoName']; Organization = $Plan['target']['organization']; Project = $Plan['target']['project'] } }
     $cloneRoot = Join-Path (Join-Path $StateDir 'snapshots') ("apply-" + [guid]::NewGuid().ToString('n'))
-    $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('clone', '--quiet', '--no-checkout', $url, $cloneRoot)
-    if (-not (Test-Path -LiteralPath (Join-Path $cloneRoot '.git'))) {
-        Stop-Alm4d -ExitCode 3 -Code 'publish_failed' -Message "Could not clone $($Plan['target']['repository']) for publication."
-    }
     try {
-        $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'checkout', '--quiet', '--detach', [string]$Plan['target']['commit'])
+        $null = New-Item -ItemType Directory -Path $cloneRoot -Force
+        $init = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('init', '--quiet', $cloneRoot)
+        $remote = if ($init.ExitCode -eq 0) { Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'remote', 'add', 'origin', $url) } else { $init }
+        if ($init.ExitCode -ne 0 -or $remote.ExitCode -ne 0) {
+            Stop-Alm4d -ExitCode 3 -Code 'publish_failed' -Message "Could not prepare publication clone for $($Plan['target']['repository'])."
+        }
+        # Configure the provider credential before fetching so private remote targets
+        # can publish without a local Git credential helper.
+        Set-Alm4dGitAuthentication -RepositoryPath $cloneRoot -Provider ([string]$Plan['target']['provider'])
+        $plannedCommit = [string]$Plan['target']['commit']
+        $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'fetch', '--quiet', '--depth', '1', 'origin', $plannedCommit)
+        if ($fetch.ExitCode -ne 0) {
+            $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'fetch', '--quiet', 'origin')
+        }
+        if ($fetch.ExitCode -ne 0) {
+            $message = ($fetch.StdErr + "`n" + $fetch.StdOut).Trim()
+            Stop-Alm4d -ExitCode 3 -Code 'publish_failed' -Message "Could not fetch $($Plan['target']['repository']) for publication: $message"
+        }
+        $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'checkout', '--quiet', '--detach', $plannedCommit)
         if ($checkout.ExitCode -ne 0) {
             Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "The planned base commit '$($Plan['target']['commit'])' is no longer available in $($Plan['target']['repository'])." -Hint 'Create a new plan.'
         }
-        Set-Alm4dGitAuthentication -RepositoryPath $cloneRoot -Provider ([string]$Plan['target']['provider'])
         $headRef = "refs/heads/$($Publication['targetBranch'])"
         $remoteHead = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'ls-remote', 'origin', $headRef)
         $remoteSha = if ($remoteHead.ExitCode -eq 0 -and $remoteHead.StdOut.Trim()) { ($remoteHead.StdOut.Trim() -split '\s+')[0] } else { '' }
