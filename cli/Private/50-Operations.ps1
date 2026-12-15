@@ -910,6 +910,9 @@ function Get-Alm4dSetupInvocation {
         $parameters['OrganizationName'] = [string]$Target.Organization
         $parameters['ProjectName'] = [string]$Target.Project
         $parameters['RepositoryName'] = [string]$Target.RepoName
+        # setup-azdo requires an access token to stay unattended because its
+        # authentication step otherwise opens an interactive sign-in flow.
+        $parameters['AccessToken'] = Get-Alm4dAzDoToken
     }
     if ([bool](Get-Alm4dMapValue -Map $Options -Key 'console' -Default $false)) { $parameters['Console'] = $true }
     if ([bool](Get-Alm4dMapValue -Map $Options -Key 'apply-config' -Default $false)) { $parameters['ApplyConfig'] = $true }
@@ -1075,7 +1078,13 @@ function Invoke-Alm4dSetupCommand {
     finally {
         if ($workingDirectory) { Pop-Location }
     }
-    $scriptData = [ordered]@{ provider = [string]$target.Provider; script = [string]$invocation.ScriptName; parameters = $invocation.Parameters }
+    # Never echo the provider access token passed to setup-azdo in structured
+    # output; callers only need the non-secret setup routing parameters.
+    $reportedParameters = [ordered]@{}
+    foreach ($key in $invocation.Parameters.Keys) {
+        if ($key -ne 'AccessToken') { $reportedParameters[$key] = $invocation.Parameters[$key] }
+    }
+    $scriptData = [ordered]@{ provider = [string]$target.Provider; script = [string]$invocation.ScriptName; parameters = $reportedParameters }
     return New-Alm4dResult -Data $scriptData -Human @("Guided setup finished for $(Get-Alm4dTargetDisplay -Target $target).")
 }
 

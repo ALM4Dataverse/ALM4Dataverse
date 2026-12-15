@@ -175,6 +175,31 @@ function Save-Alm4dContexts {
     Write-Alm4dJsonFile -Path (Get-Alm4dContextsPath -StateDir $StateDir) -Value $Contexts
 }
 
+function Resolve-Alm4dProcessFilePath {
+    <#
+    .SYNOPSIS
+        Resolves a provider CLI name to the full executable or shim path.
+    .DESCRIPTION
+        Process.Start with UseShellExecute disabled does not resolve Windows command
+        shims such as az.cmd from PATH, so callers would otherwise miss Azure CLI
+        tokens and commands installed as .cmd files. Bare command names are resolved
+        through Get-Command; paths and already-rooted values are returned unchanged.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$FilePath)
+
+    if ([string]::IsNullOrWhiteSpace($FilePath)) { return $FilePath }
+    if ([System.IO.Path]::IsPathRooted($FilePath) -or $FilePath.IndexOfAny([char[]]@('/', '\')) -ge 0) {
+        return $FilePath
+    }
+    $command = Get-Command -Name $FilePath -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -ne $command -and -not [string]::IsNullOrWhiteSpace([string]$command.Source)) {
+        return [string]$command.Source
+    }
+    return $FilePath
+}
+
 function Invoke-Alm4dProcess {
     [CmdletBinding()]
     param(
@@ -186,7 +211,7 @@ function Invoke-Alm4dProcess {
     )
 
     $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = $FilePath
+    $startInfo.FileName = Resolve-Alm4dProcessFilePath -FilePath $FilePath
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true

@@ -237,6 +237,13 @@ Describe 'alm4d provider adapters in isolation' {
             { Get-Alm4dGitHubToken } | Should -Throw '*GitHub token*'
         }
 
+        It 'resolves command shims before starting a provider CLI process' {
+            Mock Get-Command { [pscustomobject]@{ Source = 'C:\Tools\az.cmd' } } -ParameterFilter { $Name -eq 'az' -and ($CommandType -contains 'Application') }
+            Resolve-Alm4dProcessFilePath -FilePath 'az' | Should -Be 'C:\Tools\az.cmd'
+            Resolve-Alm4dProcessFilePath -FilePath 'C:\Tools\az.cmd' | Should -Be 'C:\Tools\az.cmd'
+            Resolve-Alm4dProcessFilePath -FilePath './az' | Should -Be './az'
+        }
+
         It 'creates pull requests for both providers' {
             Mock Invoke-Alm4dGitHubApi { return @{ number = 12; html_url = 'https://example.invalid/pr/12' } }
             Mock Invoke-Alm4dAzDoApi { return @{ pullRequestId = 9; _links = @{ web = @{ href = 'https://example.invalid/pr/9' } } } }
@@ -360,6 +367,7 @@ Describe 'alm4d provider adapters in isolation' {
             $remoteUrl = if ($Provider -eq 'GitHub') { 'https://github.com/acme/app.git' } else { 'https://dev.azure.com/acme/MyProject/_git/app' }
             & git -C $shared remote add origin $remoteUrl | Out-Null
             $script:setupCapture = $null
+            Mock Get-Alm4dAzDoToken { 'test-azdo-token' }
             Mock Invoke-Alm4dSetupScript {
                 param($ScriptPath, $Parameters)
                 $script:setupCapture = @{ ScriptPath = $ScriptPath; Parameters = $Parameters; WorkingDirectory = (Get-Location).Path }
@@ -383,6 +391,12 @@ Describe 'alm4d provider adapters in isolation' {
                 $script:setupCapture.Parameters.OrganizationName | Should -Be 'acme'
                 $script:setupCapture.Parameters.ProjectName | Should -Be 'MyProject'
                 $script:setupCapture.Parameters.RepositoryName | Should -Be 'app'
+                $script:setupCapture.Parameters.AccessToken | Should -Be 'test-azdo-token'
+            }
+            $reportedParameters = $result.Envelope.data.parameters
+            if ($Provider -eq 'azDO') {
+                $reportedParameters.PSObject.Properties.Name | Should -Not -Contain 'AccessToken'
+                ($result.Output -join "`n") | Should -Not -Match 'test-azdo-token'
             }
 
             $bad = Invoke-Alm4dCli -Arguments @('setup', '--preview', '--keep-floating', '--local', $shared, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
