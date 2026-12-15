@@ -357,14 +357,17 @@ Describe 'alm4d provider adapters in isolation' {
             $script:setupCapture = $null
             Mock Invoke-Alm4dSetupScript {
                 param($ScriptPath, $Parameters)
-                $script:setupCapture = @{ ScriptPath = $ScriptPath; Parameters = $Parameters }
+                $script:setupCapture = @{ ScriptPath = $ScriptPath; Parameters = $Parameters; WorkingDirectory = (Get-Location).Path }
             }
+            $originalLocation = (Get-Location).Path
             $noChoice = Invoke-Alm4dCli -Arguments @('setup', '--local', $shared, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $noChoice.ExitCode | Should -Be 6
             $noChoice.Envelope.errors[0].code | Should -Be 'floating_ref_choice_required'
             $result = Invoke-Alm4dCli -Arguments @('setup', '--apply-config', '--preview', '--console', '--keep-floating', '--local', $shared, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
             $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
             $script:setupCapture.ScriptPath | Should -BeLike "*$($ProviderScript)"
+            $script:setupCapture.WorkingDirectory | Should -Be ([System.IO.Path]::GetFullPath($shared))
+            (Get-Location).Path | Should -Be $originalLocation
             $script:setupCapture.Parameters.ConfiguredSharedRepository | Should -Be 'acme/shared'
             $script:setupCapture.Parameters.ALM4DataverseRef | Should -Be 'stable'
             $script:setupCapture.Parameters.ApplyConfig | Should -BeTrue

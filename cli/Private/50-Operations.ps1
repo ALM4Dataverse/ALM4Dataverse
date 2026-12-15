@@ -893,7 +893,16 @@ function Invoke-Alm4dSetupCommand {
         }
     }
     $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options
-    $null = Invoke-Alm4dSetupScript -ScriptPath $invocation.ScriptPath -Parameters $invocation.Parameters
+    $workingDirectory = if ($target.Path -and (Test-Path -LiteralPath $target.Path -PathType Container)) { [string]$target.Path } else { '' }
+    try {
+        # Setup scripts resolve local configuration and relative paths from the current
+        # directory, so run them from the selected application checkout or snapshot.
+        if ($workingDirectory) { Push-Location -LiteralPath $workingDirectory }
+        $null = Invoke-Alm4dSetupScript -ScriptPath $invocation.ScriptPath -Parameters $invocation.Parameters
+    }
+    finally {
+        if ($workingDirectory) { Pop-Location }
+    }
     $scriptData = [ordered]@{ provider = [string]$target.Provider; script = [string]$invocation.ScriptName; parameters = $invocation.Parameters }
     return New-Alm4dResult -Data $scriptData -Human @("Guided setup finished for $(Get-Alm4dTargetDisplay -Target $target).")
 }
