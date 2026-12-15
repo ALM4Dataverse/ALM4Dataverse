@@ -1209,6 +1209,24 @@ Describe 'Browser setup wizard' {
         $script:entryTarget | Should -Be 'main-target'
     }
 
+    It 'blocks unavailable steps when selecting a row entry' {
+        $script:unavailableEntryRuns = 0
+        $steps = @(
+            [pscustomobject]@{
+                Name = 'Configure data'
+                UnavailableReason = 'Requires v1.37.1 or later.'
+                SubItems = {
+                    [pscustomobject]@{ Label = 'Contoso'; Depth = 1; Target = 'data-target' }
+                }
+                Action = { param($target) $script:unavailableEntryRuns++ }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectEntry'; index = 0; entryId = '0:0' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'cancel' })
+        Invoke-SetupWebWizard -Title 'Unavailable entry' -Steps $steps -ApplyAction { 'applied' } -ReturnToCaller | Should -BeNullOrEmpty
+        $script:unavailableEntryRuns | Should -Be 0
+    }
+
     It 'invalidates later steps when their input signature changes' {
         $script:signatureValue = 'one'
         $steps = @(

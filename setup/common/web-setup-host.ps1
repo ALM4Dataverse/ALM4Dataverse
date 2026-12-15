@@ -4156,6 +4156,12 @@ function Invoke-SetupWebWizard {
                         $notice = 'Choose a setup step card to continue.'
                         break
                     }
+                    $selectedUnavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$selectedStepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($selectedUnavailableReason)) {
+                        $notice = $selectedUnavailableReason
+                        $noticeTone = 'info'
+                        break
+                    }
                     if ($requireSequential -and $selectedStepIndex -gt ($furthestStepIndex + 1)) {
                         $notice = 'Complete the earlier setup steps before moving forward.'
                         break
