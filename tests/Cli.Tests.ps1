@@ -257,12 +257,22 @@ Describe 'alm4d configuration workflow' {
         $status.Data.label | Should -Be 'v1.37.1'
         ($status.Envelope.warnings -join "`n") | Should -Match 'moving branch'
 
+        $rejectedPin = Invoke-CliTest -Arguments @('version', 'pin', 'main', '--yes') -TargetPath $script:Repo
+        $rejectedPin.ExitCode | Should -Be 2
+        $rejectedPin.Envelope.errors[0].code | Should -Be 'invalid_value'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be 'main'
+
         $pin = Invoke-CliTest -Arguments @('version', 'pin', 'v1.37.1', '--yes') -TargetPath $script:Repo
         $pin.ExitCode | Should -Be 0
         (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
         $pinned = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $script:Repo
         $pinned.Data.floating | Should -BeFalse
         ($pinned.Envelope.warnings -join "`n") | Should -Not -Match 'moving branch'
+
+        $commitSha = 'a' * 40
+        $shaPin = Invoke-CliTest -Arguments @('version', 'pin', $commitSha, '--yes') -TargetPath $script:Repo
+        $shaPin.ExitCode | Should -Be 0 -Because $(if ($shaPin.Envelope.errors) { $shaPin.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be $commitSha
     }
 
     It 'prevents access to features and config keys unsupported by an older profile' {
@@ -463,6 +473,24 @@ Describe 'alm4d configuration workflow' {
         $import.ExitCode | Should -Be 0
         $shown = Invoke-CliTest -Arguments @('plan', 'show', $plan.Data.planId) -StateDir $otherState -NoTarget
         $shown.ExitCode | Should -Be 0
+    }
+
+    It 'rejects imported plans that escape the target repository with file paths' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'traversal-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'traversal-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $tampered = Join-Path $TestDrive ("tampered-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.files[0].path = '../escaped.psd1'
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $otherState -NoTarget
+        $import.ExitCode | Should -Be 0
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -StateDir $otherState -NoTarget
+        $apply.ExitCode | Should -Be 4
+        $apply.Envelope.errors[0].code | Should -Be 'invalid_plan_path'
+        Test-Path -LiteralPath (Join-Path (Split-Path -Parent $script:Repo) 'escaped.psd1') | Should -BeFalse
     }
 }
 

@@ -77,6 +77,13 @@ function Get-Alm4dProviderFromGitUrl {
     if ($match.Success) {
         return @{ Provider = 'azDO'; Owner = ''; Repository = "$($match.Groups['org'].Value)/$($match.Groups['project'].Value)/$($match.Groups['repo'].Value)"; RepoName = $match.Groups['repo'].Value; Organization = $match.Groups['org'].Value; Project = $match.Groups['project'].Value }
     }
+    $match = [regex]::Match($Url, '(?i)(?:ssh://)?(?:[^/@]+@)?ssh\.dev\.azure\.com(?::|/)v3/(?<org>[^/]+)/(?<project>[^/]+)/(?<repo>[^/]+?)(?:\.git)?/?$')
+    if ($match.Success) {
+        $organization = $match.Groups['org'].Value
+        $projectName = [uri]::UnescapeDataString($match.Groups['project'].Value)
+        $repositoryName = [uri]::UnescapeDataString($match.Groups['repo'].Value)
+        return @{ Provider = 'azDO'; Owner = ''; Repository = "$organization/$projectName/$repositoryName"; RepoName = $repositoryName; Organization = $organization; Project = $projectName }
+    }
     $match = [regex]::Match($Url, '(?i)(?<org>[^/@]+)@dev\.azure\.com[:/](?:v3/)?(?<project>[^/]+)/(?<repo>[^/]+?)(?:\.git)?/?$')
     if ($match.Success) {
         return @{ Provider = 'azDO'; Owner = ''; Repository = "$($match.Groups['org'].Value)/$($match.Groups['project'].Value)/$($match.Groups['repo'].Value)"; RepoName = $match.Groups['repo'].Value; Organization = $match.Groups['org'].Value; Project = $match.Groups['project'].Value }

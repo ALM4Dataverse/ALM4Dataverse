@@ -251,6 +251,37 @@ Describe 'alm4d provider operations with mocked APIs' {
         }
     }
 
+    It 'stops a plan after an action fails and resumes only the unfinished actions' {
+        InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:Repo } {
+            param($StateDir, $RepoPath)
+            $script:setValueAttempts = 0
+            Mock Set-Alm4dProviderValue {
+                $script:setValueAttempts++
+                if ($script:setValueAttempts -eq 1) { throw 'simulated provider failure' }
+            }
+            $stageOne = Invoke-Alm4dCli -Arguments @('value', 'set', 'FIRST', '--environment', 'TEST', '--value', 'one', '--change-set', 'stop-on-failure', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
+            $stageOne.ExitCode | Should -Be 0 -Because $(if ($stageOne.Envelope.errors) { $stageOne.Envelope.errors[0].message } else { 'no error' })
+            $stageTwo = Invoke-Alm4dCli -Arguments @('value', 'set', 'SECOND', '--environment', 'TEST', '--value', 'two', '--change-set', 'stop-on-failure', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
+            $stageTwo.ExitCode | Should -Be 0 -Because $(if ($stageTwo.Envelope.errors) { $stageTwo.Envelope.errors[0].message } else { 'no error' })
+            $plan = Invoke-Alm4dCli -Arguments @('change-set', 'plan', 'stop-on-failure', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
+            $plan.ExitCode | Should -Be 0 -Because $(if ($plan.Envelope.errors) { $plan.Envelope.errors[0].message } else { 'no error' })
+            @($plan.Envelope.data.actions).Count | Should -Be 2
+
+            $apply = Invoke-Alm4dCli -Arguments @('apply', $plan.Envelope.data.planId, '--yes', '--output', 'json') -StateDir $StateDir
+            $apply.ExitCode | Should -Be 5
+            $actions = @($apply.Envelope.data.actions)
+            $actions[0].status | Should -Be 'failed'
+            $actions[0].retryable | Should -BeTrue
+            $actions[1].status | Should -Be 'not_run'
+            $script:setValueAttempts | Should -Be 1
+
+            $resume = Invoke-Alm4dCli -Arguments @('apply', $plan.Envelope.data.planId, '--resume', '--yes', '--output', 'json') -StateDir $StateDir
+            $resume.ExitCode | Should -Be 0 -Because $(if ($resume.Envelope.errors) { $resume.Envelope.errors[0].message } else { 'no error' })
+            @($resume.Envelope.data.actions | Where-Object { $_.status -eq 'applied' }).Count | Should -Be 2
+            $script:setValueAttempts | Should -Be 3
+        }
+    }
+
     It 'reports auth status and diagnostics with mocked credentials' {
         InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:Repo } {
             param($StateDir, $RepoPath)

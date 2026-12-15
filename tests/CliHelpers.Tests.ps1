@@ -396,6 +396,11 @@ Describe 'alm4d provider adapters in isolation' {
             $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
             $script:pinSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+
+            $movingPin = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'main', '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $movingPin.ExitCode | Should -Be 2
+            $movingPin.Envelope.errors[0].code | Should -Be 'invalid_value'
+            (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
         }
 
         It 'requires an explicit --pin-to upgrade when the configured profile is unknown' {
@@ -455,6 +460,29 @@ Describe 'alm4d provider adapters in isolation' {
             $explicit.ExitCode | Should -Be 0 -Because $(if ($explicit.Envelope.errors) { $explicit.Envelope.errors[0].message } else { 'no error' })
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
             $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+        }
+
+        It 'resolves safe planned file paths and Azure DevOps SSH remote URLs' {
+            $root = Join-Path $TestDrive ("path-root-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $root -Force
+            $resolved = Resolve-Alm4dTargetFilePath -Root $root -RelativePath 'nested/alm-config.psd1'
+            $resolved | Should -Be ([System.IO.Path]::GetFullPath((Join-Path $root 'nested/alm-config.psd1')))
+            { Resolve-Alm4dTargetFilePath -Root $root -RelativePath '../escaped.psd1' } | Should -Throw '*parent-directory segment*'
+            { Resolve-Alm4dTargetFilePath -Root $root -RelativePath ([System.IO.Path]::GetFullPath((Join-Path $TestDrive 'absolute.psd1'))) } | Should -Throw '*must be relative*'
+            { Resolve-Alm4dTargetFilePath -Root $root -RelativePath '' } | Should -Throw '*must be relative*'
+
+            $ssh = Get-Alm4dProviderFromGitUrl -Url 'git@ssh.dev.azure.com:v3/acme/My%20Project/app'
+            $ssh.Provider | Should -Be 'azDO'
+            $ssh.Organization | Should -Be 'acme'
+            $ssh.Project | Should -Be 'My Project'
+            $ssh.RepoName | Should -Be 'app'
+            $ssh.Repository | Should -Be 'acme/My Project/app'
+            $urlForm = Get-Alm4dProviderFromGitUrl -Url 'ssh://git@ssh.dev.azure.com/v3/acme/Platform/app.git'
+            $urlForm.Provider | Should -Be 'azDO'
+            $urlForm.Project | Should -Be 'Platform'
+            $urlForm.RepoName | Should -Be 'app'
+            (Get-Alm4dProviderFromGitUrl -Url 'https://github.com/acme/app.git').Provider | Should -Be 'GitHub'
+            (Get-Alm4dProviderFromGitUrl -Url 'git@example.invalid:acme/app.git').Count | Should -Be 0
         }
 
         It 'covers completion and authentication session command branches' {

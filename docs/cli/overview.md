@@ -149,7 +149,8 @@ choices (the latest upgrade is highlighted). Non-interactive setup keeps a suppo
 older fixed version unless `--upgrade-to` is passed, and still requires an explicit
 choice when following a branch or using an unrecognized version.
 
-`version pin` changes only `alm-config.psd1`; regenerate and publish caller files with
+`version pin` accepts a supported release tag or a 40-character commit SHA and rejects
+moving branch names. It changes only `alm-config.psd1`; regenerate and publish caller files with
 `setup --apply-config`. Following a moving branch keeps automatic updates active: when
 the branch moves to a newer template version, outdated workflows and pipelines stop with
 an upgrade message, and `APPLY-CONFIG` using the new shared tooling regenerates them.

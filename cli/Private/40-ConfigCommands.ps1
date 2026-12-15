@@ -114,9 +114,13 @@ function Invoke-Alm4dConfigIntent {
         '^version pin$' {
             $pinRef = [string]$p[0]
             if ([string]::IsNullOrWhiteSpace($pinRef)) { Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message 'version pin requires a version tag or 40-character commit SHA.' }
+            $isCommitSha = $pinRef -match '^[a-fA-F0-9]{40}$'
             $resolvedProfile = Resolve-AlmVersionProfile -Ref $pinRef
-            if (-not $resolvedProfile.Supported -and $pinRef -notmatch '^[a-fA-F0-9]{40}$') {
+            if (-not $resolvedProfile.Supported -and -not $isCommitSha) {
                 Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$pinRef' is not supported." -Hint "Use a supported version tag ($(@($resolvedProfile.PinOptions) -join ', ')) or a 40-character commit SHA."
+            }
+            if ($resolvedProfile.Floating -and -not $isCommitSha) {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "ALM4Dataverse version '$pinRef' is a moving branch, not a fixed version." -Hint "Use a supported release tag ($(@($resolvedProfile.PinOptions) -join ', ')) or a 40-character commit SHA. Leave the ref unchanged to keep following the moving branch."
             }
             Set-Alm4dMapValue -Map $Config -Key 'ref' -Value $pinRef
             $warnings.Add("Pinning changes the configured ALM4Dataverse version to '$pinRef'. Run 'alm4d setup --apply-config' afterward to regenerate workflows and pipelines for that version.")

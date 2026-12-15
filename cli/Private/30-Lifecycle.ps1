@@ -160,9 +160,7 @@ function Get-Alm4dConfigRootChanges {
         $name = [string]$key
         $seen[$name.ToLowerInvariant()] = $true
         if (-not $Final.ContainsKey($key)) { $removed.Add($name); continue }
-        $before = ConvertTo-SetupPowerShellDataLiteral -Value $Original[$key]
-        $after = ConvertTo-SetupPowerShellDataLiteral -Value $Final[$key]
-        if ($before -cne $after) { $settings[$name] = $Final[$key] }
+        if (-not (Test-SetupConfigurationDataEqual -Left $Original[$key] -Right $Final[$key])) { $settings[$name] = $Final[$key] }
     }
     foreach ($key in @($Final.Keys)) {
         $name = [string]$key
@@ -189,6 +187,41 @@ function Get-Alm4dPlanTargetFingerprint {
             [string]$Target.Commit, [string]$Target.Branch, (Get-Alm4dConfigFileHash -Text ([string]$Target.ConfigText))
         ) -join "`n")
     return Get-Alm4dConfigFileHash -Text $text
+}
+
+function Resolve-Alm4dTargetFilePath {
+    <#
+    .SYNOPSIS
+        Resolves a planned repository-relative file path under a target root.
+    .DESCRIPTION
+        Imported plans are user-controlled data. Reject rooted paths, empty or
+        parent-directory segments, and any path whose normalized location leaves
+        the selected target root before reading or writing planned files.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Root,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$RelativePath
+    )
+
+    $relative = [string]$RelativePath
+    if ([string]::IsNullOrWhiteSpace($relative) -or [System.IO.Path]::IsPathRooted($relative)) {
+        Stop-Alm4d -ExitCode 4 -Code 'invalid_plan_path' -Message "Planned file path '$relative' must be relative to the target repository." -Hint 'Create or import a plan with repository-relative file paths.'
+    }
+    $segments = @($relative -split '[\\/]')
+    if (@($segments | Where-Object { $_ -in @('', '.', '..') }).Count -gt 0) {
+        Stop-Alm4d -ExitCode 4 -Code 'invalid_plan_path' -Message "Planned file path '$relative' contains an empty or parent-directory segment." -Hint 'Create or import a plan with repository-relative file paths.'
+    }
+    $rootFull = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($Root))
+    $fullPath = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($rootFull, $relative))
+    $separator = [System.IO.Path]::DirectorySeparatorChar
+    $prefix = if ($rootFull.EndsWith([string]$separator)) { $rootFull } else { "$rootFull$separator" }
+    $comparison = if ($separator -eq [char]'\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if (-not $fullPath.StartsWith($prefix, $comparison)) {
+        Stop-Alm4d -ExitCode 4 -Code 'invalid_plan_path' -Message "Planned file path '$relative' resolves outside the target repository." -Hint 'Create or import a plan with repository-relative file paths.'
+    }
+    return $fullPath
 }
 
 function Add-Alm4dPlanAction {
@@ -343,6 +376,11 @@ function New-Alm4dPlanForChangeSet {
         }
     }
 
+    # Each intent plans into its own action list, so assign plan-wide IDs after merging
+    # every intent. Duplicate IDs would collide in apply/resume result tracking.
+    for ($actionIndex = 0; $actionIndex -lt $actions.Count; $actionIndex++) {
+        $actions[$actionIndex]['id'] = 'act_{0:D3}' -f ($actionIndex + 1)
+    }
     $plan = [ordered]@{
         schemaVersion = 1
         id            = (New-Alm4dId -Prefix 'pln')
@@ -566,11 +604,14 @@ function Write-Alm4dPublishedFiles {
     $files = @($Plan['files'])
     if ($Plan['target']['mode'] -eq 'Local') {
         $root = [string]$Plan['target']['path']
-        foreach ($file in $files) {
-            $fullPath = Join-Path $root ([string]$file['path'])
+        $resolvedFiles = @(foreach ($file in $files) {
+                [pscustomobject]@{ File = $file; FullPath = (Resolve-Alm4dTargetFilePath -Root $root -RelativePath ([string]$file['path'])) }
+            })
+        foreach ($entry in $resolvedFiles) {
+            $fullPath = $entry.FullPath
             $parent = Split-Path -Parent $fullPath
             if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
-            [System.IO.File]::WriteAllText($fullPath, [string]$file['content'], [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText($fullPath, [string]$entry.File['content'], [System.Text.UTF8Encoding]::new($false))
         }
         if ($null -ne $publication -and $publication['mode'] -ne 'none') {
             return Publish-Alm4dLocalFiles -Plan $Plan -Publication $publication
@@ -657,11 +698,14 @@ function Publish-Alm4dRemoteFiles {
         if ($remoteSha -and $Plan['target']['commit'] -and $remoteSha -ne [string]$Plan['target']['commit'] -and $Plan['target']['branch'] -eq $Publication['targetBranch']) {
             Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "Branch '$($Publication['targetBranch'])' moved from $($Plan['target']['commit']) to $remoteSha after planning." -Hint 'Create a new plan against the current branch.'
         }
-        foreach ($file in @($Plan['files'])) {
-            $fullPath = Join-Path $cloneRoot ([string]$file['path'])
+        $resolvedFiles = @(foreach ($file in @($Plan['files'])) {
+                [pscustomobject]@{ File = $file; FullPath = (Resolve-Alm4dTargetFilePath -Root $cloneRoot -RelativePath ([string]$file['path'])) }
+            })
+        foreach ($entry in $resolvedFiles) {
+            $fullPath = $entry.FullPath
             $parent = Split-Path -Parent $fullPath
             if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
-            [System.IO.File]::WriteAllText($fullPath, [string]$file['content'], [System.Text.UTF8Encoding]::new($false))
+            [System.IO.File]::WriteAllText($fullPath, [string]$entry.File['content'], [System.Text.UTF8Encoding]::new($false))
         }
         $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $cloneRoot, 'add', '--', @($Plan['files'] | ForEach-Object { [string]$_['path'] }))
         $message = "Apply ALM4Dataverse plan $($Plan['id'])"
@@ -735,10 +779,13 @@ function Invoke-Alm4dApplyPlan {
             Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "The target changed after plan $PlanId was created." -Hint 'Create a new plan from the current target state.'
         }
     }
+    foreach ($file in @($plan['files'])) {
+        $null = Resolve-Alm4dTargetFilePath -Root ([string]$target.Path) -RelativePath ([string]$file['path'])
+    }
     # Verify local file preconditions before making any change.
     if ($plan['target']['mode'] -eq 'Local') {
         foreach ($file in @($plan['files'])) {
-            $fullPath = Join-Path ([string]$plan['target']['path']) ([string]$file['path'])
+            $fullPath = Resolve-Alm4dTargetFilePath -Root ([string]$plan['target']['path']) -RelativePath ([string]$file['path'])
             $current = if (Test-Path -LiteralPath $fullPath -PathType Leaf) { Get-Content -LiteralPath $fullPath -Raw } else { '' }
             if ((Get-Alm4dConfigFileHash -Text $current) -ne [string]$file['oldHash']) {
                 Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "File '$($file['path'])' changed after plan $PlanId was created." -Hint 'Create a new plan from the current files.'
@@ -764,7 +811,7 @@ function Invoke-Alm4dApplyPlan {
         if ($existing -and [string]$existing['status'] -in @('applied', 'skipped')) { continue }
         if ($existing -and [string]$existing['status'] -eq 'unconfirmed') {
             $byId[$id] = [ordered]@{ id = $id; type = [string]$action['type']; status = 'unconfirmed'; summary = 'Not retried because the previous outcome was not confirmed.'; finishedAt = [DateTime]::UtcNow.ToString('o') }
-            continue
+            break
         }
 
         $started = [DateTime]::UtcNow.ToString('o')
@@ -803,6 +850,9 @@ function Invoke-Alm4dApplyPlan {
             }
             $status = if ($isUnconfirmed) { 'unconfirmed' } else { 'failed' }
             $byId[$id] = [ordered]@{ id = $id; type = [string]$action['type']; status = $status; summary = [string]$exception.Message; retryable = (-not $isUnconfirmed); startedAt = $started; finishedAt = [DateTime]::UtcNow.ToString('o') }
+            # Later actions may depend on this one. Stop and mark them not_run so a
+            # failed or unconfirmed prerequisite is never followed by an unsafe write.
+            break
         }
     }
     foreach ($action in @($plan['actions'])) {
