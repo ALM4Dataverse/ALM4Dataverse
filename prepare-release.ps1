@@ -289,7 +289,43 @@ Invoke-ProcessSetupScript `
     -BootstrapLibraryPlaceholder $SetupGitHubBootstrapLibPlaceholder `
     -BootstrapLibraryContent $githubBootstrapLibraryContent
 
-# Step 4: Display summary
+# Step 4: Package the alm4d CLI with the shared setup and runtime sources it loads.
+Write-Host "Step 4: Packaging alm4d CLI ..." -ForegroundColor Yellow
+$cliPackagePath = Join-Path $OutputDir 'alm4d-cli.zip'
+$cliStagingPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-cli-" + [guid]::NewGuid().ToString('n'))
+try {
+    $null = New-Item -ItemType Directory -Path $cliStagingPath -Force
+    foreach ($relativeDirectory in @('cli', 'setup', 'pipelines/scripts', 'copy-to-your-repo')) {
+        $sourceDirectory = Join-Path $ScriptDir $relativeDirectory
+        if (-not (Test-Path -LiteralPath $sourceDirectory -PathType Container)) {
+            throw "CLI package source directory not found: $sourceDirectory"
+        }
+        $destinationDirectory = Join-Path $cliStagingPath $relativeDirectory
+        $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destinationDirectory) -Force
+        Copy-Item -LiteralPath $sourceDirectory -Destination $destinationDirectory -Recurse -Force
+    }
+    Copy-Item -LiteralPath (Join-Path $ScriptDir 'alm-config-defaults.psd1') -Destination (Join-Path $cliStagingPath 'alm-config-defaults.psd1') -Force
+    foreach ($generatedSetupName in @('setup-github.ps1', 'setup-azdo.ps1')) {
+        $generatedSetupPath = Join-Path $OutputDir $generatedSetupName
+        if (-not (Test-Path -LiteralPath $generatedSetupPath -PathType Leaf)) {
+            throw "Generated setup script not found for CLI packaging: $generatedSetupPath"
+        }
+        Copy-Item -LiteralPath $generatedSetupPath -Destination (Join-Path $cliStagingPath $generatedSetupName) -Force
+    }
+    if (Test-Path -LiteralPath $cliPackagePath) { Remove-Item -LiteralPath $cliPackagePath -Force }
+    Compress-Archive -Path (Join-Path $cliStagingPath '*') -DestinationPath $cliPackagePath -CompressionLevel Optimal
+    Write-Host "  Packaged $cliPackagePath" -ForegroundColor Green
+}
+catch {
+    Write-Host "ERROR: Could not package the alm4d CLI: $($_.Exception.Message)" -ForegroundColor Red
+    exit 1
+}
+finally {
+    if (Test-Path -LiteralPath $cliStagingPath) { Remove-Item -LiteralPath $cliStagingPath -Recurse -Force -ErrorAction SilentlyContinue }
+}
+Write-Host ""
+
+# Step 5: Display summary
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host "✓ Release preparation complete" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
@@ -297,6 +333,7 @@ Write-Host ""
 Write-Host "Output files:"
 Write-Host "  $(Join-Path $OutputDir 'setup-azdo.ps1')"
 Write-Host "  $(Join-Path $OutputDir 'setup-github.ps1')"
+Write-Host "  $cliPackagePath"
 Write-Host ""
 Write-Host "Next steps:"
 Write-Host "  1. Review the processed files"

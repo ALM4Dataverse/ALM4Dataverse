@@ -186,7 +186,7 @@ Describe 'Workflow and pipeline YAML validation' {
         $artifactCheck = $deploymentTemplate.IndexOf('Test-Path -LiteralPath $connectAzScript -PathType Leaf')
         $artifactCall = $deploymentTemplate.IndexOf('& $connectAzScript')
         $artifactCheck | Should -BeGreaterThan -1
-        $deploymentTemplate | Should -Match 'Rebuild the artifact using the updated ALM4Dataverse shared ref'
+        $deploymentTemplate | Should -Match 'Rebuild the artifact using the updated shared ALM4Dataverse version'
         $artifactCheck |
             Should -BeLessThan $artifactCall
         $artifactCall |

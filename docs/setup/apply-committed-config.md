@@ -10,13 +10,13 @@ edits. Both also package any configured data folders.
 From a clone of your application repository, preview the changes without publishing:
 
 ```powershell
-.\edit-alm-config.ps1 -ApplyConfig -PreviewOnly
+.\alm4d.ps1 setup --apply-config --preview
 ```
 
 When you're ready to publish, run:
 
 ```powershell
-.\edit-alm-config.ps1 -ApplyConfig
+.\alm4d.ps1 setup --apply-config
 ```
 
 Sign in and choose how to publish. A direct commit takes effect when setup pushes it
@@ -24,7 +24,8 @@ to the target branch. A pull request takes effect after you review and merge it.
 GitHub, if the PR contains `replace-github-workflows/`, follow the replacement steps
 below before merging.
 
-If the launcher is missing, use the matching [reviewed provider setup script](automated-setup.md#run-setup)
+If the launcher is missing, copy `alm4d.ps1` from the matching version's
+`copy-to-your-repo` folder, or use the matching [reviewed provider setup script](automated-setup.md#run-setup)
 with `-ApplyConfig`, adding `-PreviewOnly` for preview.
 
 ## Run On GitHub Actions

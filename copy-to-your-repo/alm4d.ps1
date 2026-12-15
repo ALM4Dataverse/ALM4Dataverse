@@ -1,31 +1,41 @@
 <#
 .SYNOPSIS
-Opens guided ALM4Dataverse setup for this application repository.
+Starts the ALM4Dataverse CLI for this application repository.
 .DESCRIPTION
-Reads the configuration on origin's default branch and runs setup from the shared
-repository and ref specified there. Git must be installed and able to read both
-repositories. Does not change the local working copy or fall back to a newer release.
-.PARAMETER ApplyConfig
-Regenerates caller files from committed configuration without provisioning resources.
-.PARAMETER PreviewOnly
-With ApplyConfig, reviews generated changes without publishing.
-.PARAMETER Console
-Uses the terminal menu instead of the browser wizard.
-.PARAMETER RepositoryPath
-Path to the application clone. Defaults to the directory containing this script.
+Reads alm-config.psd1 from origin's default branch, fetches the configured shared
+repository version, and runs the alm4d CLI from that exact shared checkout. The
+application checkout is supplied as the default local target, so commands such as
+`./alm4d.ps1 setup`, `./alm4d.ps1 change-set plan ...` and `./alm4d.ps1 help` work
+without repeating a target.
+With no arguments it prints the CLI help message. It does not change the local
+working copy or fall back to a newer shared release. Git must be installed and able
+to read both repositories.
+.EXAMPLE
+./alm4d.ps1
+Prints the CLI help message.
+.EXAMPLE
+./alm4d.ps1 setup
+Opens guided setup for the application's configured shared version.
+.EXAMPLE
+./alm4d.ps1 setup --apply-config --preview
+Reviews caller regeneration from committed configuration without publishing.
 #>
-[CmdletBinding()]
-param(
-    [switch]$ApplyConfig,
-    [switch]$PreviewOnly,
-    [switch]$Console,
-    [string]$RepositoryPath = $PSScriptRoot
-)
 
 $ErrorActionPreference = 'Stop'
-if ($PreviewOnly -and -not $ApplyConfig) {
-    throw 'PreviewOnly requires ApplyConfig.'
+$forwardedArguments = [System.Collections.Generic.List[string]]::new()
+$repositoryPath = $PSScriptRoot
+for ($argumentIndex = 0; $argumentIndex -lt @($args).Count; $argumentIndex++) {
+    $argument = [string]$args[$argumentIndex]
+    if ($argument -in @('-RepositoryPath', '--repository-path')) {
+        if ($argumentIndex + 1 -ge @($args).Count) {
+            throw 'RepositoryPath requires a path to the application clone.'
+        }
+        $repositoryPath = [string]$args[++$argumentIndex]
+        continue
+    }
+    $forwardedArguments.Add($argument)
 }
+
 $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $git) {
     throw 'Install Git and make it available on PATH, then run this script again.'
@@ -41,42 +51,38 @@ function Invoke-LauncherGit {
     }
 }
 
-$origin = Invoke-LauncherGit 'read the application origin' @('-C', $RepositoryPath, 'config', '--get', 'remote.origin.url')
-$target = @{}
+$origin = Invoke-LauncherGit 'read the application origin' @('-C', $repositoryPath, 'config', '--get', 'remote.origin.url')
 $gitHub = $origin -match '^(?<transport>https://|ssh://git@|git@)github\.com[:/](?<owner>[a-z0-9][a-z0-9-]*)/(?<repo>[\w.-]+?)(?:\.git)?/?$'
 if ($gitHub) {
     $transport = $Matches.transport
-    $target.RepositoryFullName = "$($Matches.owner)/$($Matches.repo)"
     $applicationUrl = $origin
-    $entrypoint = 'setup-github.ps1'
-}
-elseif (
+} elseif (
     $origin -match '^https://(?:[^@/:\s]+@)?(?<host>dev\.azure\.com)/(?<org>[\w-]+)/(?<project>[^/#?\s]+)/_git/(?<repo>[^/#?\s]+)/?$' -or
     $origin -match '^https://(?:[^@/:\s]+@)?(?<org>[\w-]+)\.(?<host>visualstudio\.com)/(?<project>[^/#?\s]+)/_git/(?<repo>[^/#?\s]+)/?$' -or
     $origin -match '^(?:ssh://)?git@(?<host>ssh\.dev\.azure\.com)[:/]v3/(?<org>[\w-]+)/(?<project>[^/#?\s]+)/(?<repo>[^/#?\s]+)/?$'
 ) {
-    $target.OrganizationName = $Matches.org
-    $target.ProjectName = [uri]::UnescapeDataString($Matches.project)
-    $target.RepositoryName = [uri]::UnescapeDataString($Matches.repo)
-    $projectPath = [uri]::EscapeDataString($target.ProjectName)
-    $applicationRepoPath = [uri]::EscapeDataString($target.RepositoryName)
+    $organization = $Matches.org
+    $projectName = [uri]::UnescapeDataString($Matches.project)
+    $repoName = [uri]::UnescapeDataString($Matches.repo)
+    $projectPath = [uri]::EscapeDataString($projectName)
+    $applicationRepoPath = [uri]::EscapeDataString($repoName)
     $remotePrefix = switch ($Matches.host) {
-        'dev.azure.com' { "https://dev.azure.com/$($target.OrganizationName)/$projectPath/_git/" }
-        'visualstudio.com' { "https://$($target.OrganizationName).visualstudio.com/$projectPath/_git/" }
-        'ssh.dev.azure.com' { "git@ssh.dev.azure.com:v3/$($target.OrganizationName)/$projectPath/" }
+        'dev.azure.com' { "https://dev.azure.com/$organization/$projectPath/_git/" }
+        'visualstudio.com' { "https://$organization.visualstudio.com/$projectPath/_git/" }
+        'ssh.dev.azure.com' { "git@ssh.dev.azure.com:v3/$organization/$projectPath/" }
     }
     $applicationUrl = "$remotePrefix$applicationRepoPath"
-    $entrypoint = 'setup-azdo.ps1'
-}
-else {
+} else {
     throw 'Run this script from a clone with a GitHub.com or Azure DevOps Services origin. Set origin to the application repository, then try again.'
 }
 
-$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm-edit-$([guid]::NewGuid().ToString('N'))"
-New-Item -ItemType Directory -Path $tempRoot | Out-Null
+$tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) "alm-cli-$([guid]::NewGuid().ToString('N'))"
+$null = New-Item -ItemType Directory -Path $tempRoot
+$exitCode = 0
 try {
-    # Setup reads the remote default branch too. A local edit or stale checkout must
-    # not select different executable setup code from the configuration it will edit.
+    # The CLI and the configuration it reads must come from the same committed shared
+    # source. Read the application default branch too, so a stale local checkout or
+    # uncommitted config cannot select different executable code.
     $application = Join-Path $tempRoot 'application'
     $shared = Join-Path $tempRoot 'shared'
     Invoke-LauncherGit 'initialize a temporary application repository' @('init', '--quiet', $application)
@@ -92,7 +98,7 @@ try {
     $ref = $config['ref']
     $provider = if ($gitHub) { 'GitHub' } else { 'azDO' }
     if ($config['provider'] -ne $provider -or $repository -isnot [string] -or $ref -isnot [string] -or [string]::IsNullOrWhiteSpace($ref)) {
-        throw "The committed alm-config.psd1 must specify provider '$provider', a shared repository and a ref. Use guided setup to finish configuring this repository."
+        throw "The committed alm-config.psd1 must specify provider '$provider', a shared repository and a ref. Use the released setup script once to finish configuring this repository."
     }
 
     if ($gitHub) {
@@ -116,9 +122,9 @@ try {
     if (-not $commitRef) {
         $branchRef = if ($ref.StartsWith('refs/')) { $ref } else { "refs/heads/$ref" }
         if ($branchRef -cnotmatch '^refs/(heads|tags)/' -or $ref.StartsWith('-')) {
-            throw "Invalid shared ref '$ref'. Use a Git branch, tag or full commit SHA."
+            throw "Invalid ALM4Dataverse version '$ref'. Use a branch, release tag or full commit SHA."
         }
-        Invoke-LauncherGit "validate shared ref '$ref'" @('check-ref-format', $branchRef)
+        Invoke-LauncherGit "validate ALM4Dataverse version '$ref'" @('check-ref-format', $branchRef)
         if ($gitHub -and -not $ref.StartsWith('refs/')) {
             # GitHub Actions resolves an unqualified tag before a same-named branch.
             $tagRef = "refs/tags/$ref"
@@ -127,41 +133,29 @@ try {
         }
     }
 
-    Write-Host "Loading $provider setup from $repository@$ref ..."
     Invoke-LauncherGit 'initialize a temporary shared repository' @('init', '--quiet', $shared)
     Invoke-LauncherGit 'record the shared repository origin' @('-C', $shared, 'remote', 'add', 'origin', $sharedUrl)
     $refspec = if ($commitRef) { $ref } else { "${branchRef}:$branchRef" }
     Invoke-LauncherGit "fetch '$ref' from '$repository'" @('-C', $shared, 'fetch', '--quiet', '--no-tags', '--update-head-ok', 'origin', $refspec)
     Invoke-LauncherGit "check out '$ref' from '$repository'" @('-C', $shared, 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
-    $commit = Invoke-LauncherGit 'identify the shared setup commit' @('-C', $shared, 'rev-parse', 'HEAD')
-    $setupPath = Join-Path $shared $entrypoint
-    if (-not (Test-Path -LiteralPath $setupPath -PathType Leaf)) {
-        throw "Shared repository '$repository' at '$ref' does not contain $entrypoint. Check the configured source."
+    $cliPath = Join-Path $shared 'cli/bin/alm4d.ps1'
+    if (-not (Test-Path -LiteralPath $cliPath -PathType Leaf)) {
+        throw "Shared repository '$repository' at '$ref' does not contain cli/bin/alm4d.ps1. Update the shared ALM4Dataverse version, then try again."
     }
 
-    Write-Host "Running $entrypoint from $repository@$ref ($commit)."
-    $setupArguments = @{ ALM4DataverseRef = $ref }
-    foreach ($name in @('ApplyConfig', 'PreviewOnly', 'Console')) {
-        if ($PSBoundParameters.ContainsKey($name)) {
-            $setupArguments[$name] = $PSBoundParameters[$name]
-        }
+    $cliArguments = [System.Collections.Generic.List[string]]::new()
+    foreach ($argument in $forwardedArguments) { $cliArguments.Add($argument) }
+    $hasExplicitTarget = @($forwardedArguments | Where-Object { $_ -in @('--local', '--github', '--azdo', '--context') -or $_ -like '--local=*' -or $_ -like '--github=*' -or $_ -like '--azdo=*' -or $_ -like '--context=*' }).Count -gt 0
+    if (-not $hasExplicitTarget) {
+        $cliArguments.Add('--local')
+        $cliArguments.Add($repositoryPath)
     }
-    $parseErrors = $null
-    $setupAst = [System.Management.Automation.Language.Parser]::ParseFile($setupPath, [ref]$null, [ref]$parseErrors)
-    if ($parseErrors) {
-        throw "Could not parse $entrypoint from '$repository' at '$ref': $($parseErrors[0].Message)"
-    }
-    if ($setupAst.ParamBlock.Parameters.Name.VariablePath.UserPath -contains 'ConfiguredSharedRepository') {
-        $setupArguments.ConfiguredSharedRepository = $repository
-        foreach ($name in $target.Keys) {
-            $setupArguments[$name] = $target[$name]
-        }
-    }
-    else {
-        Write-Warning 'This setup version cannot preselect the application. In the wizard, configure the existing application repository you cloned and leave the shared repository unchanged.'
-    }
-    & $setupPath @setupArguments
+
+    $cliArgumentArray = $cliArguments.ToArray()
+    & $cliPath @cliArgumentArray
+    if ($LASTEXITCODE) { $exitCode = $LASTEXITCODE }
 }
 finally {
-    Remove-Item -LiteralPath $tempRoot -Recurse -Force
+    Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
+if ($exitCode -ne 0) { exit $exitCode }

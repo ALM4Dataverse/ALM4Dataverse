@@ -20,6 +20,7 @@ Application teams should start with [updating and customizing](usage/updating.md
 | [Azure DevOps setup](../setup-azdo.ps1), [GitHub setup](../setup-github.ps1), [shared setup modules](../setup) | Interactive provisioning and caller generation. |
 | [Setup screenshot capture](../tools/SetupScreenshotCapture) | Capture setup screens as documentation PNGs. |
 | [Setup end-to-end harness](../tools/SetupE2e) | Drive and record the real setup scripts against disposable organizations; see [setup end-to-end harness](development/setup-e2e.md). |
+| [CLI module](../cli) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md) and [platform CLI plan](development/platform-cli-plan.md). |
 | [Dev Container](../.devcontainer) | Maintainer container with PowerShell, Git, GitHub CLI and screenshot dependencies; also mounts the Git common directory when the checkout is a linked worktree. |
 | [Release preparation](../prepare-release.ps1) | Generate standalone setup assets from a source checkout. |
 | [Maintainer workflows](../.github/workflows) and [scripts](../.github/scripts) | Release publication, dependency updates, cleanup, and regression checks. |

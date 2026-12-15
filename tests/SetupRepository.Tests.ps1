@@ -2986,12 +2986,12 @@ Describe '<Provider> scaffold re-sync' -ForEach @(
     }
 
     It 'installs the application launcher at the repository root' {
-        $launcherPath = Join-Path $repoRoot 'copy-to-your-repo/edit-alm-config.ps1'
+        $launcherPath = Join-Path $repoRoot 'copy-to-your-repo/alm4d.ps1'
         Copy-Item -LiteralPath $launcherPath -Destination $script:scaffoldSource
 
         & $script:invokeScaffoldSync
 
-        $installedPath = Join-Path $script:scaffoldTarget 'edit-alm-config.ps1'
+        $installedPath = Join-Path $script:scaffoldTarget 'alm4d.ps1'
         (Get-FileHash -LiteralPath $installedPath).Hash | Should -Be (Get-FileHash -LiteralPath $launcherPath).Hash
     }
 

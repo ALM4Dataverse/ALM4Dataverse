@@ -152,7 +152,7 @@ automation, so multiple applications can use the same tested code.
 
 > [!NOTE]
 > **Advanced: packaged automation.** Each build includes the shared deployment scripts
-> it used. Updating the shared reference affects future builds, not existing release
+> it used. Updating the shared version affects future builds, not existing release
 > artifacts. See [updating](usage/updating.md).
 
 ## Can I Use Multiple Solutions Or Only Data?

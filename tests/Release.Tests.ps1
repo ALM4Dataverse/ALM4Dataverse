@@ -37,6 +37,24 @@ Describe 'Release packaging' {
             }
         }
 
+        $cliPackage = Join-Path $releaseDirectory 'alm4d-cli.zip'
+        Test-Path -LiteralPath $cliPackage -PathType Leaf | Should -BeTrue
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $archive = [System.IO.Compression.ZipFile]::OpenRead($cliPackage)
+        try {
+            $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
+            $entries | Should -Contain 'cli/Alm4Dataverse.Cli.psd1'
+            $entries | Should -Contain 'cli/bin/alm4d.ps1'
+            $entries | Should -Contain 'setup/setup-common.ps1'
+            $entries | Should -Contain 'pipelines/scripts/common.ps1'
+            $entries | Should -Contain 'alm-config-defaults.psd1'
+            $entries | Should -Contain 'setup-github.ps1'
+            $entries | Should -Contain 'setup-azdo.ps1'
+        }
+        finally {
+            $archive.Dispose()
+        }
+
         Get-ChildItem -LiteralPath $releaseDirectory -Filter '*.wsb' -File | Should -BeNullOrEmpty
     }
 
@@ -49,6 +67,7 @@ Describe 'Release packaging' {
         $workflow | Should -Match 'git tag -f stable'
         $workflow.Contains("name: 'setup-azdo.ps1'") | Should -BeTrue
         $workflow.Contains("name: 'setup-github.ps1'") | Should -BeTrue
+        $workflow.Contains("name: 'alm4d-cli.zip'") | Should -BeTrue
         $workflow | Should -Not -Match '\.wsb|WSB'
         $universalBomTrim = "TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray())"
         $workflow.Contains($universalBomTrim) | Should -BeTrue

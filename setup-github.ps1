@@ -1078,6 +1078,26 @@ else {
 Write-Host "Shared workflow repository: $sharedWorkflowRepository" -ForegroundColor Green
 Write-Host "Shared workflow reference: $sharedWorkflowReference" -ForegroundColor Green
 
+$setupCallerTemplateVersionForRef = if ($cloneRoot) { Get-AlmCallerTemplateVersion -RepositoryRoot $cloneRoot } else { '' }
+if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
+    $versionPreflight = Invoke-SetupVersionPreflight `
+        -Ref $sharedWorkflowReference `
+        -CallerTemplateVersion $setupCallerTemplateVersionForRef `
+        -NonInteractive:([bool]$headlessMode)
+    if (-not $versionPreflight.VersionState.Supported -and $versionPreflight.Action -eq 'Keep') {
+        throw "The configured ALM4Dataverse version '$sharedWorkflowReference' is not supported. Upgrade and pin to a supported version to continue."
+    }
+    if ($versionPreflight.Changed) {
+        $sharedWorkflowReference = $versionPreflight.Ref
+        $ALM4DataverseRef = $versionPreflight.Ref
+        Write-Host "Selected shared workflow reference: $sharedWorkflowReference (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
+    }
+    $script:setupVersionState = $versionPreflight.VersionState
+}
+else {
+    $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
+}
+
 $script:sharedWorkflowRepositoryState = [ordered]@{
     Repository                      = $sharedWorkflowRepository
     Reference                       = $sharedWorkflowReference
@@ -1143,6 +1163,11 @@ $initialSetupSteps += [pscustomobject]@{
             "Unavailable: $($script:sharedWorkflowRepositoryState.ValidationError)"
         }
     }
+    Warning = {
+        if ($script:setupVersionState) {
+            @($script:setupVersionState.Warnings | ForEach-Object { "Version: $_" })
+        }
+    }
     Action = {
         [void](Select-GitHubSharedWorkflowRepositoryState `
             -RepositoryState $script:sharedWorkflowRepositoryState `
@@ -1167,7 +1192,7 @@ $initialSetupSteps += [pscustomobject]@{
             'Skipped by -ApplyConfig'
         }
         elseif ($useConfiguredSource) {
-            'Using the configured shared ref; no shared repository update.'
+            'Using the configured ALM4Dataverse version; no shared repository update.'
         }
         else {
             Get-GitHubSharedWorkflowRepositoryUpdateSummary `
@@ -1237,7 +1262,7 @@ $initialSetupSteps += [pscustomobject]@{
             -Title "Choose how to update shared workflow repository '$selectedRepository'" `
             -Items $menuItems `
             -PromptGuidanceLines @(
-                "The repository differs from the ALM4Dataverse ref '$ALM4DataverseRef'.",
+                "The repository differs from the ALM4Dataverse version '$ALM4DataverseRef'.",
                 'Rebase preserves local commits, reset force-aligns to the upstream ref, and leave keeps the current history.',
                 'The selected update runs when you choose Apply changes.'
             ) `

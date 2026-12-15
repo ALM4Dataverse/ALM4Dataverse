@@ -2701,6 +2701,50 @@ Describe 'Setup wizard navigation menu' {
         }
     }
 
+    It 'keeps version-gated steps unavailable and explains why' {
+        $script:gatedActionCalls = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Gated feature'
+                IsOptional = $true
+                UnavailableReason = { 'Requires a newer shared version.' }
+                Action = { $script:gatedActionCalls++ }
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:gatedActionCalls | Should -Be 0
+        $script:wizardMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        $script:wizardDimMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        ($script:wizardPromptGuidanceLines[0] -join ' ') | Should -Not -Match 'Requires a newer shared version\.'
+        ($script:wizardPromptGuidanceLines[1] -join ' ') | Should -Match 'Requires a newer shared version\.'
+    }
+
+    It 'warns about an unavailable feature only when it has custom configuration' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configured feature'
+                IsOptional = $true
+                UnavailableReason = 'Requires a newer shared version.'
+                UnavailableWarning = 'Configured feature has custom configuration in alm-config.psd1.'
+                Action = {}
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(1)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        ($script:wizardMenuItems[0] -join ' ') | Should -Match 'Configured feature - Configured feature has custom configuration in alm-config\.psd1\. - Unavailable - Not configured'
+        $script:wizardPromptGuidanceLines[0] -join ' ' | Should -Match 'Configured feature has custom configuration in alm-config.psd1\.'
+    }
+
     It 'shows the help of the next incomplete step in the console guidance' {
         $script:wizardSelections.Enqueue(0)
         $script:wizardSelections.Enqueue(0)

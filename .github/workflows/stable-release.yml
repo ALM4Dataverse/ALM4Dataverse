@@ -38,6 +38,7 @@ jobs:
           {
             echo "SETUP_AZDO_FILE=release/setup-azdo.ps1"
             echo "SETUP_GITHUB_FILE=release/setup-github.ps1"
+            echo "CLI_FILE=release/alm4d-cli.zip"
           } >> "$GITHUB_OUTPUT"
 
       - name: Update stable tag
@@ -156,6 +157,7 @@ jobs:
             const setupFiles = [
               { path: '${{ steps.prepare_setup.outputs.SETUP_AZDO_FILE }}',   name: 'setup-azdo.ps1' },
               { path: '${{ steps.prepare_setup.outputs.SETUP_GITHUB_FILE }}', name: 'setup-github.ps1' },
+              { path: '${{ steps.prepare_setup.outputs.CLI_FILE }}',         name: 'alm4d-cli.zip' },
             ];
 
             // Listing/deletion failures are warned; a later upload can still fail.

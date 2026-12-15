@@ -441,6 +441,32 @@ Describe 'Browser prompt readers' {
         $view.help | Should -Be 'Does a thing.'
     }
 
+    It 'marks version-gated steps unavailable as plain text unless configuration needs attention' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure'; Action = {} }
+            [pscustomobject]@{ Name = 'Configure Dynamics 365 apps'; IsOptional = $true; UnavailableReason = { 'Requires v1.37.1 or later.' }; Action = {} }
+            [pscustomobject]@{ Name = 'Configure Solution Checker'; IsOptional = $true; UnavailableReason = 'Requires v1.37.1 or later.'; UnavailableWarning = 'Solution Checker has custom configuration.'; Action = {} }
+        )
+        $view = Get-SetupWebWizardView `
+            -Title 'Version gated' `
+            -Steps $steps `
+            -CompletedSteps ([bool[]]@($false, $false, $false)) `
+            -LockedSteps ([bool[]]@($false, $false, $false)) `
+            -FurthestStepIndex 0 `
+            -CurrentStepIndex 0 `
+            -RequireSequentialSteps $false
+        $view.steps[1].status | Should -Be 'blocked'
+        $view.steps[1].statusLabel | Should -Be 'Unavailable'
+        $view.steps[1].available | Should -BeFalse
+        $view.steps[1].note | Should -Be 'Requires v1.37.1 or later.'
+        $view.steps[1].warning | Should -Be ''
+        $view.steps[2].status | Should -Be 'warning'
+        $view.steps[2].statusLabel | Should -Be 'Warning'
+        $view.steps[2].warning | Should -Be 'Solution Checker has custom configuration.'
+        $view.steps[2].note | Should -Be ''
+        $view.warnings | Should -Be @('Configure Solution Checker: Solution Checker has custom configuration.')
+    }
+
     It 'returns the selected menu index and records the choice' {
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'choose'; value = 1 })
         Read-SetupWebMenu -Title 'Choose' -Items @('One', 'Two', 'Three') -PromptGuidanceLines @('Warning: First issue.', 'Warning: Second issue.') | Should -Be 1
@@ -892,6 +918,25 @@ Describe 'Browser setup wizard' {
         $result | Should -Be 'done'
         $script:secondStepRuns | Should -Be 1
         $script:firstStepRuns | Should -Be 1
+    }
+
+    It 'keeps a version-gated browser step from running and explains the reason' {
+        $script:gatedBrowserActionRuns = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'Configure'; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Dynamics 365 apps'
+                IsOptional = $true
+                UnavailableReason = { 'Requires v1.37.1 or later.' }
+                Action = { $script:gatedBrowserActionRuns++ }
+            }
+        )
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 1 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectStep'; index = 0 })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'apply' })
+
+        Invoke-SetupWebWizard -Title 'Gated' -Steps $steps -ApplyAction { 'applied' } | Should -Be 'applied'
+        $script:gatedBrowserActionRuns | Should -Be 0
     }
 
     It 'runs an available web menu action through its underlying optional step' {

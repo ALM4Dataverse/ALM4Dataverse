@@ -361,6 +361,50 @@ function Get-SetupWizardStepInputSignature {
     return [string]$signature
 }
 
+function Get-SetupWizardStepUnavailableReason {
+    <#
+    .SYNOPSIS
+        Returns the reason a setup step is unavailable, evaluating scriptblocks.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$Step)
+
+    if (@($Step.PSObject.Properties.Name) -notcontains 'UnavailableReason') {
+        return ''
+    }
+    $reason = $Step.UnavailableReason
+    if ($reason -is [scriptblock]) {
+        $reason = & $reason
+    }
+    if ($null -eq $reason) {
+        return ''
+    }
+    return (([string]$reason -replace '\s+', ' ').Trim())
+}
+
+function Get-SetupWizardStepUnavailableWarning {
+    <#
+    .SYNOPSIS
+        Returns the warning for an unavailable step that has configured data, evaluating scriptblocks.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][object]$Step)
+
+    if (@($Step.PSObject.Properties.Name) -notcontains 'UnavailableWarning') {
+        return ''
+    }
+    $warning = $Step.UnavailableWarning
+    if ($warning -is [scriptblock]) {
+        $warning = & $warning
+    }
+    if ($null -eq $warning) {
+        return ''
+    }
+    return (([string]$warning -replace '\s+', ' ').Trim())
+}
+
 function Get-SetupWizardStepBooleanValue {
     <#
     .SYNOPSIS
@@ -750,6 +794,11 @@ function Invoke-SetupWizard {
                             }
                         )
                     }
+                    $unavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$stepIndex]
+                    $unavailableWarning = Get-SetupWizardStepUnavailableWarning -Step $Steps[$stepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($unavailableWarning)) {
+                        $warningTexts += $unavailableWarning
+                    }
                     $warningText = $warningTexts -join ' '
                     if ($warningTexts.Count -gt 0) {
                         $warningNotices += @($warningTexts | ForEach-Object { "$($stepNames[$stepIndex]): $_" })
@@ -766,11 +815,15 @@ function Invoke-SetupWizard {
                     $isStepUnavailable = (
                         $lockedSteps[$stepIndex] -or
                         $lockedAfterCompletion -or
+                        -not [string]::IsNullOrWhiteSpace($unavailableReason) -or
                         ($requireSequentialSteps -and $stepIndex -gt ($furthestStepIndex + 1))
                     )
                     $stepMenuTitle = [string]$stepNames[$stepIndex]
                     if (-not [string]::IsNullOrWhiteSpace($warningText)) {
                         $stepMenuTitle += " - $warningText"
+                    }
+                    if (-not [string]::IsNullOrWhiteSpace($unavailableReason)) {
+                        $stepMenuTitle += ' - Unavailable'
                     }
                     $stepMenuItem = if ($subItems.Count -gt 0) {
                         "$statusPrefix$stepMenuTitle"
@@ -1122,6 +1175,12 @@ function Invoke-SetupWizard {
                 }
 
                 $selectedStepProperties = @($Steps[$selectedStepIndex].PSObject.Properties.Name)
+                $selectedUnavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$selectedStepIndex]
+                if (-not [string]::IsNullOrWhiteSpace($selectedUnavailableReason)) {
+                    $selectedUnavailableWarning = Get-SetupWizardStepUnavailableWarning -Step $Steps[$selectedStepIndex]
+                    $promptNotice = if ([string]::IsNullOrWhiteSpace($selectedUnavailableWarning)) { $selectedUnavailableReason } else { "$selectedUnavailableReason $selectedUnavailableWarning" }
+                    continue
+                }
                 $lockedAfterCompletion = (
                     $selectedStepProperties -contains 'LockAfterCompletion' -and
                     [bool]$Steps[$selectedStepIndex].LockAfterCompletion -and

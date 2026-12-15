@@ -3429,7 +3429,10 @@ function Get-SetupWebWizardStepView {
     )
     $isBlocked = $RequireSequentialSteps -and $Index -gt ($FurthestStepIndex + 1)
     $isLocked = $Locked -or $lockedAfterCompletion
-    $isAvailable = -not $isLocked -and -not $isBlocked
+    $unavailableReason = Get-SetupWizardStepUnavailableReason -Step $Step
+    $unavailableWarning = Get-SetupWizardStepUnavailableWarning -Step $Step
+    $isUnavailable = -not [string]::IsNullOrWhiteSpace($unavailableReason)
+    $isAvailable = -not $isLocked -and -not $isBlocked -and -not $isUnavailable
 
     $subItems = @()
     if ($properties -contains 'SubItems') {
@@ -3517,10 +3520,19 @@ function Get-SetupWebWizardStepView {
         ) -join ' '
     }
 
+    $noteText = ''
+    if ($isUnavailable) {
+        if (-not [string]::IsNullOrWhiteSpace($unavailableWarning)) {
+            $warningText = if ([string]::IsNullOrWhiteSpace($warningText)) { $unavailableWarning } else { "$warningText $unavailableWarning" }
+        }
+        else {
+            $noteText = $unavailableReason
+        }
+    }
     $status = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
         'warning'
     }
-    elseif ($isLocked -or $isBlocked) {
+    elseif ($isUnavailable -or $isLocked -or $isBlocked) {
         'blocked'
     }
     elseif ($showComplete) {
@@ -3532,7 +3544,10 @@ function Get-SetupWebWizardStepView {
     else {
         'pending'
     }
-    $statusLabel = if (-not [string]::IsNullOrWhiteSpace($warningText)) {
+    $statusLabel = if ($isUnavailable) {
+        if (-not [string]::IsNullOrWhiteSpace($warningText)) { 'Warning' } else { 'Unavailable' }
+    }
+    elseif (-not [string]::IsNullOrWhiteSpace($warningText)) {
         if ($warningText -match '^Recommended') { 'Recommended' } else { 'Warning' }
     }
     elseif ($isLocked) {
@@ -3573,6 +3588,7 @@ function Get-SetupWebWizardStepView {
         available   = $isAvailable
         status      = $status
         statusLabel = $statusLabel
+        note        = $noteText
         warning     = $warningText
         subItems    = @($subItemViews)
     }
@@ -3619,6 +3635,9 @@ function Get-SetupWebWizardView {
                 if ($stepProperties -contains 'WebMenuActionDisabledReason' -and
                     -not [string]::IsNullOrWhiteSpace([string]$Steps[$stepIndex].WebMenuActionDisabledReason)) {
                     $disabledReason = [string]$Steps[$stepIndex].WebMenuActionDisabledReason
+                }
+                elseif (-not [string]::IsNullOrWhiteSpace([string]$stepView.warning) -and [string]$stepView.statusLabel -eq 'Unavailable') {
+                    $disabledReason = [string]$stepView.warning
                 }
                 elseif ($stepView.status -eq 'blocked') {
                     $disabledReason = 'Complete earlier setup steps before choosing this action.'
@@ -4023,6 +4042,12 @@ function Invoke-SetupWebWizard {
                     }
 
                     $selectedStepProperties = @($Steps[$selectedStepIndex].PSObject.Properties.Name)
+                    $selectedUnavailableReason = Get-SetupWizardStepUnavailableReason -Step $Steps[$selectedStepIndex]
+                    if (-not [string]::IsNullOrWhiteSpace($selectedUnavailableReason)) {
+                        $notice = $selectedUnavailableReason
+                        $noticeTone = 'info'
+                        break
+                    }
                     $lockedAfterCompletion = (
                         $selectedStepProperties -contains 'LockAfterCompletion' -and
                         [bool]$Steps[$selectedStepIndex].LockAfterCompletion -and

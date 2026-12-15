@@ -131,7 +131,7 @@ stages:
 
                     $connectAzScript = "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect-az.ps1"
                     if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
-                      throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated ALM4Dataverse shared ref, then deploy that new artifact."
+                      throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."
                     }
                     & $connectAzScript
                     & "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl

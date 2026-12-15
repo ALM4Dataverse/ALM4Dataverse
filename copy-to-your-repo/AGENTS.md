@@ -38,7 +38,7 @@ To read a page for a ref, replace `blob/main` with `blob/<ref>` in its link.
   configured `data` folders.
 - Supported `alm-config.psd1` settings that guided setup exposes should be changed
   through setup so validation, ownership reporting and both provider flows stay aligned.
-  Run `./edit-alm-config.ps1` to open setup at the application's configured shared ref.
+  Run `./alm4d.ps1` for CLI help or `./alm4d.ps1 setup` to open setup for the application's configured shared version.
   Values that setup reports as preserved are still supported; edit them manually and
   keep the comments that explain their contract. If a fork adds a new configuration key,
   expose and classify it in the fork's setup source as described in the shared

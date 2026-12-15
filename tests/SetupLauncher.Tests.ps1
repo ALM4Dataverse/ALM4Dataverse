@@ -1,5 +1,5 @@
 BeforeAll {
-    $script:launcher = Join-Path (Split-Path $PSScriptRoot -Parent) 'copy-to-your-repo/edit-alm-config.ps1'
+    $script:launcher = Join-Path (Split-Path $PSScriptRoot -Parent) 'copy-to-your-repo/alm4d.ps1'
 
     function Invoke-FixtureGit {
         param([string[]]$Arguments)
@@ -19,13 +19,11 @@ BeforeAll {
             $appUrl = 'https://github.com/example/app.git'
             $sharedUrl = 'https://github.com/example/shared.git'
             $sharedName = 'example/shared'
-            $entrypoint = 'setup-github.ps1'
         }
         else {
             $appUrl = 'git@ssh.dev.azure.com:v3/example/Example%20Project/App'
             $sharedUrl = 'git@ssh.dev.azure.com:v3/example/Example%20Project/Shared%20Repo'
             $sharedName = 'Shared Repo'
-            $entrypoint = 'setup-azdo.ps1'
         }
 
         Invoke-FixtureGit @('config', '--file', $env:GIT_CONFIG_GLOBAL, '--add', "url.$application.insteadOf", $appUrl)
@@ -35,18 +33,15 @@ BeforeAll {
         Invoke-FixtureGit @('-C', $application, 'add', 'alm-config.psd1')
         Invoke-FixtureGit @('-C', $application, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Application config')
 
-        Set-Content -LiteralPath (Join-Path $shared $entrypoint) @'
-[CmdletBinding()]
-param(
-    [string]$ALM4DataverseRef, [string]$ConfiguredSharedRepository,
-    [string]$RepositoryFullName, [string]$OrganizationName, [string]$ProjectName,
-    [string]$RepositoryName, [switch]$ApplyConfig, [switch]$PreviewOnly, [switch]$Console
-)
+        $cliBin = Join-Path $shared 'cli/bin'
+        $null = New-Item -ItemType Directory -Path $cliBin -Force
+        Set-Content -LiteralPath (Join-Path $cliBin 'alm4d.ps1') @'
+$sharedRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 [pscustomobject]@{
-    Source = Split-Path $PSScriptRoot -Parent
-    EntryPoint = Split-Path $PSCommandPath -Leaf
-    Arguments = $PSBoundParameters
-    Marker = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'marker.txt') -Raw
+    Source = $sharedRoot
+    EntryPoint = 'cli/bin/alm4d.ps1'
+    Arguments = @($args)
+    Marker = Get-Content -LiteralPath (Join-Path $sharedRoot 'marker.txt') -Raw
 }
 '@
         Set-Content -LiteralPath (Join-Path $shared 'marker.txt') -NoNewline 'configured source'
@@ -61,11 +56,11 @@ param(
     }
 }
 
-Describe 'Application setup launcher' {
+Describe 'Application CLI launcher' {
     BeforeEach {
         $script:previousGitConfig = $env:GIT_CONFIG_GLOBAL
         $script:fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
-        New-Item -ItemType Directory -Path $script:fixtureRoot | Out-Null
+        $null = New-Item -ItemType Directory -Path $script:fixtureRoot -Force
         $env:GIT_CONFIG_GLOBAL = Join-Path $script:fixtureRoot 'gitconfig'
     }
 
@@ -73,42 +68,50 @@ Describe 'Application setup launcher' {
         $env:GIT_CONFIG_GLOBAL = $script:previousGitConfig
     }
 
-    It 'runs a GitHub fork tag ahead of a same-named branch and ignores an uncommitted ref' {
+    It 'runs the committed shared CLI for a GitHub fork tag ahead of a same-named branch and targets the application clone' {
         $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'v1.2.3'
         Invoke-FixtureGit @('-C', $fixture.Shared, 'tag', 'v1.2.3')
         Set-Content -LiteralPath (Join-Path $fixture.Shared 'marker.txt') -NoNewline 'newer source'
         Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Newer source')
         Invoke-FixtureGit @('-C', $fixture.Shared, 'branch', 'v1.2.3')
         Set-Content -LiteralPath $fixture.Config "@{ provider = 'GitHub'; repository = 'example/shared'; ref = 'main' }"
+        $before = Get-Content -LiteralPath $fixture.Config -Raw
 
-        $result = & $script:launcher -RepositoryPath $fixture.Application -ApplyConfig -PreviewOnly -Console
+        $result = & $script:launcher -RepositoryPath $fixture.Application setup --console
 
         $result.Marker | Should -Be 'configured source'
-        $result.EntryPoint | Should -Be 'setup-github.ps1'
-        $result.Arguments.ALM4DataverseRef | Should -Be 'v1.2.3'
-        $result.Arguments.ConfiguredSharedRepository | Should -Be 'example/shared'
-        $result.Arguments.RepositoryFullName | Should -Be 'example/app'
-        $result.Arguments.ApplyConfig | Should -BeTrue
-        $result.Arguments.PreviewOnly | Should -BeTrue
-        $result.Arguments.Console | Should -BeTrue
-        $fixture.Config | Should -FileContentMatch "ref = 'main'"
+        $result.EntryPoint | Should -Be 'cli/bin/alm4d.ps1'
+        $result.Arguments | Should -Contain 'setup'
+        $result.Arguments | Should -Contain '--console'
+        $result.Arguments | Should -Contain '--local'
+        $result.Arguments | Should -Contain $fixture.Application
         $result.Source | Should -Not -Exist
+        (Get-Content -LiteralPath $fixture.Config -Raw) | Should -Be $before
     }
 
-    It 'runs the Azure DevOps branch using the application project from its SSH origin' {
+    It 'runs the shared CLI for an Azure DevOps branch and supplies the local target without arguments' {
         $fixture = Initialize-LauncherFixture -Provider azDO -Reference 'releases/production'
         Invoke-FixtureGit @('-C', $fixture.Shared, 'branch', 'releases/production')
 
         $result = & $script:launcher -RepositoryPath $fixture.Application
 
         $result.Marker | Should -Be 'configured source'
-        $result.EntryPoint | Should -Be 'setup-azdo.ps1'
-        $result.Arguments.ConfiguredSharedRepository | Should -Be 'Shared Repo'
-        $result.Arguments.OrganizationName | Should -Be 'example'
-        $result.Arguments.ProjectName | Should -Be 'Example Project'
-        $result.Arguments.RepositoryName | Should -Be 'App'
-        $result.Arguments.ALM4DataverseRef | Should -Be 'releases/production'
-        $result.Arguments.ContainsKey('ApplyConfig') | Should -BeFalse
+        $result.EntryPoint | Should -Be 'cli/bin/alm4d.ps1'
+        $result.Arguments.Count | Should -Be 2
+        $result.Arguments[0] | Should -Be '--local'
+        $result.Arguments[1] | Should -Be $fixture.Application
+        $result.Source | Should -Not -Exist
+    }
+
+    It 'does not override an explicit target supplied to the CLI' {
+        $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'main'
+
+        $result = & $script:launcher -RepositoryPath $fixture.Application help branch --local 'C:\src\other-app'
+
+        $result.Arguments | Should -Contain 'help'
+        $result.Arguments | Should -Contain 'branch'
+        $result.Arguments | Should -Contain 'C:\src\other-app'
+        $result.Arguments | Should -Not -Contain $fixture.Application
     }
 
     It 'fails rather than running the shared default branch when the configured ref is missing' {
@@ -117,17 +120,12 @@ Describe 'Application setup launcher' {
         { & $script:launcher -RepositoryPath $fixture.Application } | Should -Throw "*fetch 'missing-ref' from 'example/shared'*"
     }
 
-    It 'runs matching older GitHub setup without passing unsupported repository options' {
+    It 'fails clearly when the configured shared ref does not include the CLI' {
         $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'main'
-        Set-Content -LiteralPath (Join-Path $fixture.Shared 'setup-github.ps1') @'
-param([string]$ALM4DataverseRef, [switch]$Console)
-"$ALM4DataverseRef console=$Console"
-'@
-        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qam', 'Older entrypoint')
+        Remove-Item -LiteralPath (Join-Path $fixture.Shared 'cli') -Recurse -Force
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'add', '-A')
+        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Remove CLI')
 
-        $result = & $script:launcher -RepositoryPath $fixture.Application -Console -WarningVariable launcherWarning
-
-        $result | Should -Be 'main console=True'
-        $launcherWarning | Should -Match 'cannot preselect'
+        { & $script:launcher -RepositoryPath $fixture.Application } | Should -Throw "*does not contain cli/bin/alm4d.ps1*"
     }
 }

@@ -162,7 +162,7 @@ stages:
 
                     $connectAzScript = Join-Path $scriptRoot 'connect-az.ps1'
                     if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
-                      throw 'The selected BUILD artifact does not include connect-az.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+                      throw 'The selected BUILD artifact does not include connect-az.ps1. Rebuild with the current shared ALM4Dataverse version.'
                     }
                     & $connectAzScript
                     & (Join-Path $scriptRoot 'connect.ps1') -Url $environmentUrl
@@ -170,7 +170,7 @@ stages:
                     $reportPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'environment-analysis-report.json'
                     $analyzerScript = Join-Path $scriptRoot 'analyze-environment.ps1'
                     if (-not (Test-Path -LiteralPath $analyzerScript -PathType Leaf)) {
-                      throw 'The selected BUILD artifact does not include analyze-environment.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+                      throw 'The selected BUILD artifact does not include analyze-environment.ps1. Rebuild with the current shared ALM4Dataverse version.'
                     }
                     & $analyzerScript `
                       -BaselineArtifactsPath '$(AnalysisBaselinePath)' `
@@ -218,7 +218,7 @@ stages:
                     $ErrorActionPreference = 'Stop'
                     $scriptPath = Join-Path '$(AnalysisCandidatePath)' 'alm/pipelines/scripts/assert-environment-analysis-drift.ps1'
                     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-                      throw 'The selected BUILD artifact does not include assert-environment-analysis-drift.ps1. Rebuild with the current ALM4Dataverse shared ref.'
+                      throw 'The selected BUILD artifact does not include assert-environment-analysis-drift.ps1. Rebuild with the current shared ALM4Dataverse version.'
                     }
                     & $scriptPath -ReportPath '$(Build.ArtifactStagingDirectory)/environment-analysis-report.json'
                   displayName: 'Fail when confirmed environment drift is detected'
