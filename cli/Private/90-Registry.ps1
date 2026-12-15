@@ -260,10 +260,17 @@ function Invoke-Alm4dDoctor {
     $want = if ($scope -eq 'all') { @('tools', 'auth', 'config', 'provider', 'dataverse') } else { @($scope.Split(',') | ForEach-Object { $_.Trim().ToLowerInvariant() }) }
     $findings = [System.Collections.Generic.List[object]]::new()
     if ('tools' -in $want) {
-        foreach ($tool in @(@('pwsh', @('--version')), @('git', @('--version')), @('gh', @('--version')), @('az', @('--version')), @('pac', @('--version')))) {
+        # PAC CLI rejects --version as an unknown argument, so ask for help instead
+        # and read its version line from the banner.
+        foreach ($tool in @(@('pwsh', @('--version')), @('git', @('--version')), @('gh', @('--version')), @('az', @('--version')), @('pac', @('help')))) {
             $result = Invoke-Alm4dProcess -FilePath $tool[0] -Arguments $tool[1] -TimeoutMilliseconds 15000
             $ok = $result.ExitCode -eq 0
-            $version = if ($ok) { (($result.StdOut -split "`r?`n") | Where-Object { $_.Trim() } | Select-Object -First 1) } else { 'not found' }
+            $version = if ($ok) {
+                $lines = @(($result.StdOut -split "`r?`n") | Where-Object { $_.Trim() })
+                $versionLine = @($lines | Where-Object { $_ -match '^\s*Version:\s*\S+' } | Select-Object -First 1)
+                if ($versionLine.Count -gt 0) { ($versionLine[0] -replace '^\s*Version:\s*', '').Trim() } else { [string]$lines[0] }
+            }
+            else { 'not found' }
             $findings.Add([ordered]@{ Area = 'tools'; Check = [string]$tool[0]; Status = if ($ok) { 'ok' } else { 'missing' }; Detail = [string]$version; Remedy = if ($ok) { '' } else { "Install $($tool[0]) and ensure it is on PATH." } })
         }
     }
@@ -289,7 +296,7 @@ function Invoke-Alm4dDoctor {
         $findings.Add([ordered]@{ Area = 'provider'; Check = 'target'; Status = if ($ready) { 'ok' } else { 'warning' }; Detail = if ($target.Provider) { "$($target.Provider) $($target.Repository)" } else { 'provider not resolved' }; Remedy = if ($ready) { '' } else { 'Save a target with a provider remote or sign in.' } })
     }
     if ('dataverse' -in $want -and $target) {
-        $hasPac = (Invoke-Alm4dProcess -FilePath 'pac' -Arguments @('--version') -TimeoutMilliseconds 15000).ExitCode -eq 0
+        $hasPac = (Invoke-Alm4dProcess -FilePath 'pac' -Arguments @('help') -TimeoutMilliseconds 15000).ExitCode -eq 0
         $findings.Add([ordered]@{ Area = 'dataverse'; Check = 'pac'; Status = if ($hasPac) { 'ok' } else { 'warning' }; Detail = if ($hasPac) { 'PAC CLI available' } else { 'PAC CLI not found' }; Remedy = if ($hasPac) { '' } else { 'Install Power Platform CLI to create Dataverse users and roles.' } })
     }
     $errors = @($findings | Where-Object { $_.Status -in @('error', 'missing') })

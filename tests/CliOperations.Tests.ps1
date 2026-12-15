@@ -335,15 +335,24 @@ Describe 'alm4d provider operations with mocked APIs' {
             param($StateDir, $RepoPath)
             Mock Get-Alm4dGitHubToken { 'token' }
             Mock Get-Alm4dAzDoToken { 'token' }
-            Mock Invoke-Alm4dProcess { param($FilePath,$Arguments,$WorkingDirectory,$InputText,$TimeoutMilliseconds) return [pscustomobject]@{ ExitCode=0; StdOut='version 1.0'; StdErr=''; Available=$true } }
+            Mock Invoke-Alm4dProcess {
+                param($FilePath,$Arguments,$WorkingDirectory,$InputText,$TimeoutMilliseconds)
+                if ($FilePath -eq 'pac') { return [pscustomobject]@{ ExitCode=0; StdOut="Microsoft PowerPlatform CLI`nVersion: 2.17.1+test"; StdErr=''; Available=$true } }
+                return [pscustomobject]@{ ExitCode=0; StdOut='version 1.0'; StdErr=''; Available=$true }
+            }
             $auth = Invoke-Alm4dCli -Arguments @('auth', 'status', '--output', 'json') -StateDir $StateDir
             $auth.ExitCode | Should -Be 0
             $auth.Envelope.data.providers.Count | Should -Be 2
             $doctor = Invoke-Alm4dCli -Arguments @('doctor', '--output', 'json') -StateDir $StateDir
             $doctor.ExitCode | Should -Be 0
             $doctor.Envelope.data.findings.Count | Should -BeGreaterThan 2
+            $pacFinding = @($doctor.Envelope.data.findings | Where-Object { $_.Area -eq 'tools' -and $_.Check -eq 'pac' }) | Select-Object -First 1
+            $pacFinding.Status | Should -Be 'ok'
+            $pacFinding.Detail | Should -Be '2.17.1+test'
+            Should -Invoke Invoke-Alm4dProcess -Times 1 -Exactly -ParameterFilter { $FilePath -eq 'pac' -and ($Arguments -contains 'help') }
             $doctorTarget = Invoke-Alm4dCli -Arguments @('doctor', '--scope', 'config,provider,dataverse', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
             $doctorTarget.ExitCode | Should -Be 0
+            Should -Invoke Invoke-Alm4dProcess -Times 2 -Exactly -ParameterFilter { $FilePath -eq 'pac' -and ($Arguments -contains 'help') }
         }
     }
 }
