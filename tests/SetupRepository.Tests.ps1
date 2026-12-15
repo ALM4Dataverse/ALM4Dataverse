@@ -3598,20 +3598,11 @@ Describe 'Headless apply-config entrypoint routing' {
         }, $true)
         $assignment | Should -Not -BeNullOrEmpty
 
-        $Commit = $false
-        $PreviewOnly = $true
-        $ApplyConfig = $true
-        $RepositoryFullName = 'owner/repository'
-        $missingResourceParameters = @()
-        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeTrue
-
-        $PreviewOnly = $false
-        $Commit = $true
-        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeTrue
-
-        $PreviewOnly = $true
-        $Commit = $false
-        $ApplyConfig = $false
-        (& ([scriptblock]::Create($assignment.Right.Extent.Text))) | Should -BeFalse
+        $expression = [scriptblock]::Create(
+            "param(`$Commit, `$PreviewOnly, `$ApplyConfig, `$RepositoryFullName, `$missingResourceParameters)`n" +
+            $assignment.Right.Extent.Text)
+        (& $expression $false $true $true 'owner/repository' @()) | Should -BeTrue
+        (& $expression $true $false $true 'owner/repository' @()) | Should -BeTrue
+        (& $expression $false $true $false 'owner/repository' @()) | Should -BeFalse
     }
 }
