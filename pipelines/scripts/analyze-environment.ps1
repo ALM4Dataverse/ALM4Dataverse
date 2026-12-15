@@ -259,7 +259,7 @@ if ($availableEntityNames.Contains('solutioncomponentdefinition')) {
 }
 if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
     $componentTypeCountRows = @(
-        Get-AnalysisMsdynComponentRow -Connection $connection -TableName 'msdyn_solutioncomponentcountsummary'
+        Get-AnalysisOptionalMsdynComponentRow -Connection $connection -TableName 'msdyn_solutioncomponentcountsummary'
     )
     foreach ($row in $componentTypeCountRows) {
         Register-AnalysisComponentType `

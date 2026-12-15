@@ -693,6 +693,31 @@ function Get-AnalysisMsdynComponentRow {
     return @(Get-DataverseRecord @queryParameters)
 }
 
+function Get-AnalysisOptionalMsdynComponentRow {
+    <#
+    .SYNOPSIS
+        Reads optional summary rows, warning and continuing when unavailable.
+    .DESCRIPTION
+        Summary tables only enrich component mappings; missing or unreadable rows must
+        not stop the generic identity comparison from running.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][ValidateSet('msdyn_solutioncomponentsummary', 'msdyn_solutioncomponentcountsummary')][string]$TableName,
+        [Parameter()][AllowEmptyString()][string]$SolutionId = ''
+    )
+
+    try {
+        return @(Get-AnalysisMsdynComponentRow -Connection $Connection -TableName $TableName -SolutionId $SolutionId)
+    }
+    catch {
+        Write-Warning "Optional component summary table '$TableName' could not be read ($($_.Exception.Message)); continuing without summary enrichment."
+        return @()
+    }
+}
+
 function Get-AnalysisComponentDefinitionRow {
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -1028,7 +1053,7 @@ function Get-AnalysisSolutionImpact {
             $componentSummaryRows = @()
             if ($availableEntityNames.Contains('msdyn_solutioncomponentsummary')) {
                 $componentSummaryRows = @(
-                    Get-AnalysisMsdynComponentRow `
+                    Get-AnalysisOptionalMsdynComponentRow `
                         -Connection $connection `
                         -TableName 'msdyn_solutioncomponentsummary' `
                         -SolutionId ([string]$liveSolution.solutionid)

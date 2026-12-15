@@ -626,6 +626,39 @@ Describe 'Read-only Dataverse environment analysis' {
         $workflowMapping.MappingSource | Should -Be 'msdyn_solutioncomponentcountsummary + EntityMetadata'
     }
 
+    It 'continues when optional component summary tables cannot be read' {
+        Mock Get-DataverseEntityMetadata {
+            return @(
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentcountsummary' }
+                [pscustomobject]@{ LogicalName = 'msdyn_solutioncomponentsummary' }
+            )
+        }
+        Mock Get-DataverseRecord {
+            if ($TableName -in @('msdyn_solutioncomponentcountsummary', 'msdyn_solutioncomponentsummary')) {
+                throw 'LogicalName is required when entity id is not specified'
+            }
+            switch ($TableName) {
+                'solution' {
+                    return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false }
+                }
+                'solutioncomponent' {
+                    return @([pscustomobject]@{ componenttype = 29; objectid = 'component-id' })
+                }
+                'msdyn_componentlayer' { return @() }
+                default { throw "Unexpected read query: $TableName" }
+            }
+        }
+        Mock Write-Warning {}
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.ComponentTypeCoverage.CountSummaryRows | Should -Be 0
+        $report.ComponentTypeCoverage.InstanceSummaryRows | Should -Be 0
+        $report.Solutions[0].PossibleRisks.Kind | Should -Contain 'ComponentAddedInCandidate'
+        Should -Invoke Write-Warning -Times 2 -Exactly -ParameterFilter { $Message -match 'Optional component summary table' }
+    }
+
     It 'maps canvas apps by ObjectTypeCode and other component types from solution definitions' {
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components @(
             [pscustomobject]@{ Type = '29'; Name = 'contoso_workflow'; Id = '77777777-7777-7777-7777-777777777777' }

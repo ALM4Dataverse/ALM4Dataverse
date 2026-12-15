@@ -491,7 +491,8 @@ the target rather than implying full coverage. The component mapping inventory
 shows per-entry identity, table/name-column enrichment, and target comparison
 status. Optional `msdyn_solutioncomponentsummary` and
 `msdyn_solutioncomponentcountsummary` rows enrich mappings when available, but
-missing rows do not prevent generic identity comparison. The analyzer also reads
+missing rows do not prevent generic identity comparison. If one of those optional
+reads fails, the analyzer warns and continues without that enrichment. The analyzer also reads
 `solutioncomponentdefinition` for its component-type-to-table definitions and
 matches a component type to entity metadata when both its label and
 `ObjectTypeCode` identify the same table. For example, component type 300
