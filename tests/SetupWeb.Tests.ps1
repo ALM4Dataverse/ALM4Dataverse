@@ -1218,7 +1218,7 @@ Describe 'Browser setup wizard' {
                 SubItems = {
                     [pscustomobject]@{ Label = 'Contoso'; Depth = 1; Target = 'data-target' }
                 }
-                Action = { param($target) $script:unavailableEntryRuns++ }
+                Action = { param($target) $script:unavailableEntryTarget = $target; $script:unavailableEntryRuns++ }
             }
         )
         [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'wizard'; operation = 'selectEntry'; index = 0; entryId = '0:0' })
