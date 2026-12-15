@@ -183,8 +183,9 @@ function Get-Alm4dChangeSetHash {
 
 function Get-Alm4dPlanTargetFingerprint {
     param([Parameter(Mandatory)][hashtable]$Target)
+    $localPath = if ([string]$Target.Mode -eq 'Local') { [string]$Target.Path } else { '' }
     $text = (@(
-            [string]$Target.Mode, [string]$Target.Provider, [string]$Target.Repository, [string]$Target.Path,
+            [string]$Target.Mode, [string]$Target.Provider, [string]$Target.Repository, $localPath,
             [string]$Target.Commit, [string]$Target.Branch, (Get-Alm4dConfigFileHash -Text ([string]$Target.ConfigText))
         ) -join "`n")
     return Get-Alm4dConfigFileHash -Text $text
@@ -224,9 +225,12 @@ function New-Alm4dPlanForChangeSet {
     if ([string]$changeSet['status'] -eq 'applied') {
         Stop-Alm4d -ExitCode 4 -Code 'changeset_closed' -Message "Change set '$ChangeSetId' has already been applied." -Hint 'Choose a new change set name for another multi-step change.'
     }
-    $descriptor = @{}
+    $descriptor = @{ ConfigSource = '' }
     foreach ($key in @('Mode', 'Provider', 'Path', 'Repository', 'Owner', 'RepoName', 'Organization', 'Project', 'Ref', 'ContextName')) {
         $descriptor[$key] = if ($changeSet['selector'].ContainsKey($key)) { [string]$changeSet['selector'][$key] } else { '' }
+    }
+    if ($descriptor.Mode -eq 'Local' -and $Context.Global.ContainsKey('ConfigSource') -and -not [string]::IsNullOrWhiteSpace([string]$Context.Global.ConfigSource)) {
+        $descriptor.ConfigSource = [string]$Context.Global.ConfigSource
     }
     $creationIntents = @('repo create', 'provider project create', 'provider extension ensure')
     $intentTypes = @($changeSet['intents'] | ForEach-Object { [string]$_['type'] })
@@ -469,7 +473,7 @@ function Get-Alm4dChangeSetPlan {
                 }
             }
             if ($notExpired -and (Get-Alm4dChangeSetHash -ChangeSet $changeSet) -eq [string]$latestPlan['changeSetHash']) {
-                $currentTarget = Get-Alm4dTargetForPlan -Plan $latestPlan -StateDir $Context.StateDir
+                $currentTarget = Get-Alm4dTargetForPlan -Plan $latestPlan -StateDir $Context.StateDir -ConfigSource ([string]$Context.Global.ConfigSource)
                 if ((Get-Alm4dPlanTargetFingerprint -Target $currentTarget) -eq [string]$latestPlan['targetFingerprint']) {
                     return $latestPlan
                 }
@@ -529,11 +533,16 @@ function Show-Alm4dPlan {
 }
 
 function Get-Alm4dTargetForPlan {
-    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][string]$StateDir)
+    param(
+        [Parameter(Mandatory)][hashtable]$Plan,
+        [Parameter(Mandatory)][string]$StateDir,
+        [Parameter()][AllowEmptyString()][string]$ConfigSource = ''
+    )
     $descriptor = @{}
     foreach ($key in @('Mode', 'Provider', 'Path', 'Repository', 'Owner', 'RepoName', 'Organization', 'Project', 'Ref', 'ContextName')) {
         $descriptor[$key] = if ($Plan['selector'].ContainsKey($key)) { [string]$Plan['selector'][$key] } else { '' }
     }
+    $descriptor.ConfigSource = if ($descriptor.Mode -eq 'Local') { $ConfigSource } else { '' }
     $creationActions = @('provider.repo.create', 'provider.project.create', 'provider.extension.ensure')
     $planActions = @($Plan['actions'] | ForEach-Object { [string]$_['type'] })
     if ($Plan['kind'] -eq 'Action' -and @($planActions | Where-Object { $_ -notin $creationActions }).Count -eq 0) {
@@ -719,7 +728,13 @@ function Invoke-Alm4dApplyPlan {
         }
     }
 
-    $target = Get-Alm4dTargetForPlan -Plan $plan -StateDir $Context.StateDir
+    $target = Get-Alm4dTargetForPlan -Plan $plan -StateDir $Context.StateDir -ConfigSource ([string]$Context.Global.ConfigSource)
+    if ($plan.Contains('targetFingerprint') -and -not [string]::IsNullOrWhiteSpace([string]$plan['targetFingerprint'])) {
+        $currentFingerprint = Get-Alm4dPlanTargetFingerprint -Target $target
+        if ($currentFingerprint -ne [string]$plan['targetFingerprint']) {
+            Stop-Alm4d -ExitCode 4 -Code 'plan_stale' -Message "The target changed after plan $PlanId was created." -Hint 'Create a new plan from the current target state.'
+        }
+    }
     # Verify local file preconditions before making any change.
     if ($plan['target']['mode'] -eq 'Local') {
         foreach ($file in @($plan['files'])) {

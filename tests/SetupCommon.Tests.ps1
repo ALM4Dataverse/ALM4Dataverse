@@ -6173,6 +6173,28 @@ Describe 'Setup configuration and validation helpers' {
         @($settings['Example'].managedIdentities).Count | Should -Be 0
     }
 
+    It 'hides managed identity setup controls when the target version does not support them' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.28.0'
+            $items = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) } -ManagedIdentityWarningCount 2)
+            @($items | Where-Object { $_ -like 'Managed identities:*' }).Count | Should -Be 0
+            $summary = Get-SetupSolutionAdvancedSettingsSummary -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) }
+            $summary | Should -Not -Match 'managed identities'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeFalse
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeTrue
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
     It 'renders configured managed identities as a table with row actions' {
         $settings = @{ Example = @{ name = 'Example'; managedIdentities = @(@{
                         name                     = 'contoso-keyvault'

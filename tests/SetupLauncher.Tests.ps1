@@ -37,11 +37,19 @@ BeforeAll {
         $null = New-Item -ItemType Directory -Path $cliBin -Force
         Set-Content -LiteralPath (Join-Path $cliBin 'alm4d.ps1') @'
 $sharedRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$configText = ''
+$argumentList = @($args)
+for ($index = 0; $index -lt $argumentList.Count; $index++) {
+    if ($argumentList[$index] -eq '--config-source' -and $index + 1 -lt $argumentList.Count) {
+        $configText = Get-Content -LiteralPath $argumentList[$index + 1] -Raw
+    }
+}
 [pscustomobject]@{
     Source = $sharedRoot
     EntryPoint = 'cli/bin/alm4d.ps1'
-    Arguments = @($args)
+    Arguments = $argumentList
     Marker = Get-Content -LiteralPath (Join-Path $sharedRoot 'marker.txt') -Raw
+    ConfigText = $configText
 }
 '@
         Set-Content -LiteralPath (Join-Path $shared 'marker.txt') -NoNewline 'configured source'
@@ -85,6 +93,11 @@ Describe 'Application CLI launcher' {
         $result.Arguments | Should -Contain '--console'
         $result.Arguments | Should -Contain '--local'
         $result.Arguments | Should -Contain $fixture.Application
+        $result.Arguments | Should -Contain '--config-source'
+        $configSourceIndex = [Array]::IndexOf([string[]]$result.Arguments, '--config-source')
+        $result.Arguments[$configSourceIndex + 1] | Should -Not -Be (Join-Path $fixture.Application 'alm-config.psd1')
+        $result.ConfigText | Should -Match "ref = 'v1\.2\.3'"
+        $result.ConfigText | Should -Not -Match "ref = 'main'"
         $result.Source | Should -Not -Exist
         (Get-Content -LiteralPath $fixture.Config -Raw) | Should -Be $before
     }
@@ -97,9 +110,12 @@ Describe 'Application CLI launcher' {
 
         $result.Marker | Should -Be 'configured source'
         $result.EntryPoint | Should -Be 'cli/bin/alm4d.ps1'
-        $result.Arguments.Count | Should -Be 2
+        $result.Arguments.Count | Should -Be 4
         $result.Arguments[0] | Should -Be '--local'
         $result.Arguments[1] | Should -Be $fixture.Application
+        $result.Arguments[2] | Should -Be '--config-source'
+        $result.Arguments[3] | Should -BeLike '*alm-config.psd1'
+        $result.ConfigText | Should -Match "ref = 'releases/production'"
         $result.Source | Should -Not -Exist
     }
 
@@ -112,6 +128,7 @@ Describe 'Application CLI launcher' {
         $result.Arguments | Should -Contain 'branch'
         $result.Arguments | Should -Contain 'C:\src\other-app'
         $result.Arguments | Should -Not -Contain $fixture.Application
+        $result.Arguments | Should -Not -Contain '--config-source'
     }
 
     It 'fails rather than running the shared default branch when the configured ref is missing' {

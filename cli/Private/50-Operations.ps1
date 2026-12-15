@@ -814,6 +814,9 @@ function Set-Alm4dPinnedRefForSetup {
     }
     $changeSet = Add-Alm4dChangeSetIntent -Context $pinContext -Kind Configuration -IntentType 'version pin' -CommandName 'version pin' -Positionals @($RefTo) -Options @{}
     $null = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
+    # The pin just wrote the updated configuration locally. Read that new version for
+    # the rest of setup instead of the committed snapshot that selected the old one.
+    $Context.Global.ConfigSource = $null
     $Context.Remove('ResolvedTarget')
 }
 

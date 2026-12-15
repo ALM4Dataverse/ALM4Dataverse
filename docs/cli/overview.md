@@ -85,7 +85,10 @@ successful plan is not executed twice; repeating apply returns `already_applied`
 Pass exactly one target selector on repository commands:
 
 - `--local <path>` reads and writes a local checkout. File changes stay uncommitted
-  unless `--publish commit` or `--publish pull-request` is passed when planning.
+  unless `--publish commit` or `--publish pull-request` is passed when planning. The
+  application launcher adds `--config-source <path>` so version and configuration
+  checks use the committed default-branch configuration it validated; the working
+  checkout remains the write target.
 - `--github <owner>/<repo>` reads a temporary snapshot of the repository. Apply
   publishes by pull request by default; `--publish commit` pushes to the configured
   branch.

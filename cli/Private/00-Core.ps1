@@ -239,13 +239,13 @@ function ConvertFrom-Alm4dGlobalArguments {
 
     $global = @{
         Output = $null; StateDir = $null; Local = $null; GitHub = $null; AzDo = $null; Context = $null
-        Ref = $null; ChangeSet = $null; Publish = $null; SourceLocal = $null; SourceGitHub = $null
+        Ref = $null; ChangeSet = $null; Publish = $null; ConfigSource = $null; SourceLocal = $null; SourceGitHub = $null
         SourceAzDo = $null; SourceRef = $null; Yes = $false; NoInput = $false; Verbose = $false
         Quiet = $false; Help = $false
     }
     $remaining = [System.Collections.Generic.List[string]]::new()
     $valueOptions = @(
-        'output', 'state-dir', 'local', 'github', 'azdo', 'context', 'ref', 'change-set', 'publish',
+        'output', 'state-dir', 'local', 'github', 'azdo', 'context', 'ref', 'change-set', 'publish', 'config-source',
         'source-local', 'source-github', 'source-azdo', 'source-ref'
     )
     $flagOptions = @('yes', 'no-input', 'verbose', 'quiet', 'json', 'ndjson', 'help')
@@ -297,6 +297,7 @@ function ConvertFrom-Alm4dGlobalArguments {
             'ref' { $global.Ref = $value }
             'change-set' { $global.ChangeSet = $value }
             'publish' { $global.Publish = $value }
+            'config-source' { $global.ConfigSource = $value }
             'source-local' { $global.SourceLocal = $value }
             'source-github' { $global.SourceGitHub = $value }
             'source-azdo' { $global.SourceAzDo = $value }

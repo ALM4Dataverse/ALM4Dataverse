@@ -115,6 +115,7 @@ function Get-SetupSolutionAdvancedSettingsSummary {
     $checkText = Get-SetupSolutionCheckOverrideText -SolutionCheck (Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'solutionCheck')
     $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
             Where-Object { $null -ne $_ }).Count
+    $managedIdentitiesSupported = Test-SetupVersionCapabilitySupported -Capability 'managed-identities'
 
     if ($Compact) {
         $parts = @()
@@ -133,7 +134,7 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         if ($publishMethod -ne 'solution') {
             $parts += "publish: $publishMethod"
         }
-        if ($managedIdentityCount -gt 0) {
+        if ($managedIdentitiesSupported -and $managedIdentityCount -gt 0) {
             $parts += "managed identities: $managedIdentityCount"
         }
         if ($checkText -ne 'default') {
@@ -142,15 +143,18 @@ function Get-SetupSolutionAdvancedSettingsSummary {
         return $parts -join '; '
     }
 
-    return @(
+    $parts = @(
         $(if ($deployUnmanaged) { 'unmanaged' } else { 'managed' })
         "service account: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
         "code apps: $($codeApps.Count)"
         "code sites: $($codeSites.Count)"
         "publish: $publishMethod"
-        "managed identities: $managedIdentityCount"
-        "check: $checkText"
-    ) -join '; '
+    )
+    if ($managedIdentitiesSupported) {
+        $parts += "managed identities: $managedIdentityCount"
+    }
+    $parts += "check: $checkText"
+    return $parts -join '; '
 }
 
 function Get-SetupSolutionAdvancedSettingsSummaryForSolution {
@@ -211,15 +215,18 @@ function Get-SetupSolutionAdvancedSettingsMenuItems {
     $managedIdentityCount = @((Get-OptionalObjectPropertyValue -InputObject $Entry -PropertyName 'managedIdentities') |
             Where-Object { $null -ne $_ }).Count
 
-    return @(
+    $items = @(
         "Deploy unmanaged package: $(if ($deployUnmanaged) { 'true' } else { 'false' })"
         "Service account config key: $(if ([string]::IsNullOrWhiteSpace($serviceAccountKey)) { 'default' } else { $serviceAccountKey })"
         "Code app paths: $(if ($codeApps.Count -eq 0) { 'none' } else { $codeApps -join ', ' })"
         "Code app publish method: $publishMethod"
         "Code site paths: $(if ($codeSites.Count -eq 0) { 'none' } else { $codeSites -join ', ' })"
-        "Managed identities: $managedIdentityCount$(if ($ManagedIdentityWarningCount -gt 0) { " ($ManagedIdentityWarningCount warning(s))" })"
-        "Solution check override: $checkText"
     )
+    if (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') {
+        $items += "Managed identities: $managedIdentityCount$(if ($ManagedIdentityWarningCount -gt 0) { " ($ManagedIdentityWarningCount warning(s))" })"
+    }
+    $items += "Solution check override: $checkText"
+    return @($items)
 }
 
 function Select-OrderedSolution {
@@ -1716,15 +1723,26 @@ function Invoke-SetupSolutionAdvancedSettings {
                 Where-Object { $_.Severity -eq 'Warning' }
         ).Count
 
-        $advancedSettingLabels = @(
-            'Deploy unmanaged package'
-            'Service account config key'
-            'Code app paths'
-            'Code app publish method'
-            'Code site paths'
-            'Managed identities'
-            'Solution check override'
-        )
+        $managedIdentitiesSupported = Test-SetupVersionCapabilitySupported -Capability 'managed-identities'
+        $advancedSettingLabels = [System.Collections.Generic.List[string]]::new()
+        $advancedMenuActions = [System.Collections.Generic.List[string]]::new()
+        foreach ($field in @(
+                @{ Label = 'Deploy unmanaged package'; Action = 'Deploy' }
+                @{ Label = 'Service account config key'; Action = 'ServiceAccount' }
+                @{ Label = 'Code app paths'; Action = 'CodeApps' }
+                @{ Label = 'Code app publish method'; Action = 'Publish' }
+                @{ Label = 'Code site paths'; Action = 'CodeSites' }
+            )) {
+            $advancedSettingLabels.Add([string]$field.Label)
+            $advancedMenuActions.Add([string]$field.Action)
+        }
+        if ($managedIdentitiesSupported) {
+            $advancedSettingLabels.Add('Managed identities')
+            $advancedMenuActions.Add('ManagedIdentities')
+        }
+        $advancedSettingLabels.Add('Solution check override')
+        $advancedMenuActions.Add('Check')
+        $advancedMenuActions.Add('Done')
         $advancedSettingItems = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry $entry -ManagedIdentityWarningCount $managedIdentityWarningCount)
         $advancedMenuItems = @($advancedSettingItems) + @('Done')
         $advancedMenuRows = @(
@@ -1737,7 +1755,6 @@ function Invoke-SetupSolutionAdvancedSettings {
                 }
             }
         )
-        $advancedMenuActions = @('Deploy', 'ServiceAccount', 'CodeApps', 'Publish', 'CodeSites', 'ManagedIdentities', 'Check', 'Done')
         $selection = Select-FromMenu `
             -Title "Advanced settings for '$solutionLabel'" `
             -Items $advancedMenuItems `
@@ -1924,12 +1941,14 @@ function Invoke-SetupSolutionAdvancedSettings {
                 }
             }
             'ManagedIdentities' {
-                Invoke-SetupManagedIdentitySettingsEditor `
-                    -Solution $Solution `
-                    -SolutionSettings $SolutionSettings `
-                    -RepositoryRoot $RepositoryRoot `
-                    -HelpDocRelativePath $HelpDocRelativePath `
-                    -HelpRef $HelpRef
+                if (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') {
+                    Invoke-SetupManagedIdentitySettingsEditor `
+                        -Solution $Solution `
+                        -SolutionSettings $SolutionSettings `
+                        -RepositoryRoot $RepositoryRoot `
+                        -HelpDocRelativePath $HelpDocRelativePath `
+                        -HelpRef $HelpRef
+                }
             }
             'Check' {
                 # The returned map holds explicit keys only, so an emptied map removes

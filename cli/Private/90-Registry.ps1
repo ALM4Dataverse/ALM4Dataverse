@@ -107,7 +107,7 @@ function Get-Alm4dHelpLines {
             $first = $script:Alm4dCommands | Where-Object { $_['Command'][0] -ieq $name } | Select-Object -First 1
             $lines += ('  {0,-24} {1}' -f $name, $first['Summary'])
         }
-        $lines += @('', 'Global options:', '  --local <path> | --github <owner>/<repo> | --azdo <org>/<project>/<repo> | --context <name>', '  --change-set <name> (stage multi-step changes)  --ref <ref>  --publish none|commit|pull-request', '  --output human|json|ndjson  --yes  --no-input  --state-dir <path>', '', "Run 'alm4d help <group>' or 'alm4d schema --json' for details.")
+        $lines += @('', 'Global options:', '  --local <path> | --github <owner>/<repo> | --azdo <org>/<project>/<repo> | --context <name>', '  --change-set <name> (stage multi-step changes)  --ref <ref>  --publish none|commit|pull-request', '  --output human|json|ndjson  --yes  --no-input  --state-dir <path>  --config-source <path>', '', "Run 'alm4d help <group>' or 'alm4d schema --json' for details.")
         return @($lines)
     }
     if (-not $Spec -and $Group) {

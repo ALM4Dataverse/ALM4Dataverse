@@ -160,6 +160,19 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ build = @{ versionCollisionGuard = $false } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'solution-mappings' -Configuration @{ solutions = @(@{ name = 'Core'; codeApps = @('code-apps/portal') }) }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'unknown' -Configuration @{}) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'managed-identities' -Configuration @{ solutions = @(@{ name = 'Core' }) }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'managed-identities' -Configuration @{ solutions = @(@{ name = 'Core'; managedIdentities = @(@{ name = 'vault' }) }) }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'managed-identities' -Configuration @{ solutions = @(@{ name = 'Core'; managedIdentities = @() }) }) | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.37.1' -Capability 'managed-identities') | Should -BeTrue
+            (Test-AlmVersionProfileCapability -ProfileId 'v1.28.0' -Capability 'managed-identities') | Should -BeFalse
+            $oldManagedConfig = @{ solutions = @(@{ name = 'Core'; managedIdentities = @(@{ name = 'vault' }) }) }
+            @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.28.0')) | Where-Object { $_.Key -eq 'solutions.managedIdentities' } | Should -Not -BeNullOrEmpty
+            @(Get-AlmUnsupportedConfigKey -Config $oldManagedConfig -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.37.1')).Count | Should -Be 0
+            (Get-AlmVersionProfileFeatureLabel -Capability 'managed-identities') | Should -Be 'managed identities'
+            $oldState.UnsupportedFeatures | Should -Contain 'managed identities'
+            (Resolve-AlmSetupVersionState -Ref 'v1.37.1').UnsupportedFeatures | Should -Not -Contain 'managed identities'
+            $oldState28 = Resolve-AlmSetupVersionState -Ref 'v1.28.0'
+            $oldState28.UnsupportedFeatures | Should -Contain 'managed identities'
             $plainGate = Get-AlmSetupVersionStepGate -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps' -Configuration @{ d365Apps = @() }
             $plainGate.Reason | Should -Match 'not supported by ALM4Dataverse v1.26.1'
             $plainGate.Warning | Should -Be ''

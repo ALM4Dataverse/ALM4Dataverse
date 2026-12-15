@@ -88,6 +88,10 @@ try {
     Invoke-LauncherGit 'initialize a temporary application repository' @('init', '--quiet', $application)
     Invoke-LauncherGit 'read the default branch of the application repository' @('-C', $application, 'fetch', '--quiet', '--depth=1', '--no-tags', '--', $applicationUrl, 'HEAD')
     Invoke-LauncherGit 'read alm-config.psd1 from the application default branch' @('-C', $application, 'checkout', 'FETCH_HEAD', '--', 'alm-config.psd1')
+    $templatePaths = @(& $git -C $application ls-tree -r --name-only FETCH_HEAD -- .github/workflows pipelines 2>$null | Where-Object { $_ -match '\.(yml|yaml)$' })
+    foreach ($templatePath in $templatePaths) {
+        Invoke-LauncherGit "read $templatePath from the application default branch" @('-C', $application, 'checkout', 'FETCH_HEAD', '--', [string]$templatePath)
+    }
     try {
         $config = Import-PowerShellDataFile -LiteralPath (Join-Path $application 'alm-config.psd1')
     }
@@ -149,6 +153,8 @@ try {
     if (-not $hasExplicitTarget) {
         $cliArguments.Add('--local')
         $cliArguments.Add($repositoryPath)
+        $cliArguments.Add('--config-source')
+        $cliArguments.Add((Join-Path $application 'alm-config.psd1'))
     }
 
     $cliArgumentArray = $cliArguments.ToArray()

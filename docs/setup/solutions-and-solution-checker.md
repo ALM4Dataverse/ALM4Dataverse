@@ -13,6 +13,11 @@ form with its own Edit action; Done remains below the fields. Existing mappings 
 unrelated checker settings are retained. Code App and Code Site paths are validated;
 [component mappings](component-mappings.md) can also discover and edit them.
 
+Managed identity records require ALM4Dataverse v1.37.1 or a moving branch that uses the
+same capabilities. When the configured version does not support them, setup hides this
+editor and version validation reports any configured `managedIdentities` entries as
+unsupported for that version.
+
 The **Managed identities** editor lists the identities configured for the solution. Each
 entry must match a `managedidentity` record that is already a component of the exported
 solution. Use `$(VARIABLE_NAME)` for the application and tenant IDs so deployment can

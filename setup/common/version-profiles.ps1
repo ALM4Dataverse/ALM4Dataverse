@@ -6,8 +6,8 @@ function Get-AlmVersionProfileCatalog {
         Profiles describe target shared releases without loading or executing code from
         those refs. Capabilities gate setup editors, CLI commands and plan compilation.
         Extend this catalog when a new release changes capabilities, schemas, templates
-        or provider resources. The current profile is the only one with the full feature
-        set in this release.
+        or provider resources. The newest pinned release and the floating current profile
+        share the full feature set in this release.
     #>
     [CmdletBinding()]
     [OutputType([System.Collections.Specialized.OrderedDictionary])]
@@ -32,11 +32,11 @@ function Get-AlmVersionProfileCatalog {
         }
         'v1.37.1' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $false
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -170,6 +170,7 @@ function Get-AlmConfigKeyCapability {
     param([Parameter(Mandatory)][string]$Key)
 
     switch -Regex ($Key) {
+        '^(solutions\.managedIdentities)$' { return 'managed-identities' }
         '^(classicPowerPagesSites)$' { return 'classic-pages' }
         '^(sharepointpnp)$' { return 'sharepoint-pnp' }
         '^(d365Apps)$' { return 'd365-apps' }
@@ -298,6 +299,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'assets' { return 'deployment assets' }
         'hooks' { return 'hooks' }
         'runner-configuration' { return 'job runner configuration' }
+        'managed-identities' { return 'managed identities' }
         'environments-identities' { return 'environments and identities' }
         'deployment' { return 'deployment strategy' }
         'solutions' { return 'solutions' }
@@ -320,7 +322,8 @@ function Get-AlmVersionProfileUnsupportedFeatures {
     foreach ($capability in @(
             'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
             'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
-            'assets', 'hooks', 'sharepoint-pnp', 'classic-pages', 'runner-configuration'
+            'assets', 'hooks', 'sharepoint-pnp', 'classic-pages', 'runner-configuration',
+            'managed-identities'
         )) {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
@@ -479,6 +482,15 @@ function Test-AlmSetupFeatureConfigured {
         }
         'assets' {
             return ($Configuration.Contains('assets') -and @($Configuration['assets']).Count -gt 0)
+        }
+        'managed-identities' {
+            if (-not $Configuration.Contains('solutions')) { return $false }
+            foreach ($solution in @($Configuration['solutions'])) {
+                if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('managedIdentities') -and $null -ne $solution['managedIdentities']) {
+                    return $true
+                }
+            }
+            return $false
         }
         'hooks' {
             if (-not $Configuration.Contains('hooks')) { return $false }
@@ -770,10 +782,34 @@ function Invoke-SetupVersionPreflight {
     return $resolved
 }
 
+function Test-SetupVersionCapabilitySupported {
+    <#
+    .SYNOPSIS
+        Reports whether the active setup compatibility profile supports a capability.
+    .DESCRIPTION
+        Setup stores the active profile in $script:SetupVersionProfile while guided setup
+        runs. Outside setup, the current profile is assumed so standalone helpers keep
+        their full feature set.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Capability)
+
+    $activeProfile = Get-Variable -Name 'SetupVersionProfile' -Scope Script -ErrorAction SilentlyContinue
+    if ($null -eq $activeProfile -or $null -eq $activeProfile.Value) {
+        $activeProfile = Resolve-AlmVersionProfile -Ref 'main'
+        $profileId = [string]$activeProfile.ProfileId
+    }
+    else {
+        $profileId = [string]$activeProfile.Value.ProfileId
+    }
+    return (Test-AlmVersionProfileCapability -ProfileId $profileId -Capability $Capability)
+}
+
 function Get-AlmUnsupportedConfigKey {
     <#
     .SYNOPSIS
-        Lists configured root keys that the selected version profile does not support.
+        Lists configured keys that the selected version profile does not support.
     #>
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -788,6 +824,11 @@ function Get-AlmUnsupportedConfigKey {
         if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
             $unsupported += [pscustomobject]@{ Key = [string]$key; Capability = $capability; Profile = [string]$VersionProfile.ProfileId }
         }
+    }
+    $managedIdentitiesCapability = Get-AlmConfigKeyCapability -Key 'solutions.managedIdentities'
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $managedIdentitiesCapability) -and
+        (Test-AlmSetupFeatureConfigured -Capability $managedIdentitiesCapability -Configuration $Config)) {
+        $unsupported += [pscustomobject]@{ Key = 'solutions.managedIdentities'; Capability = $managedIdentitiesCapability; Profile = [string]$VersionProfile.ProfileId }
     }
     return @($unsupported)
 }

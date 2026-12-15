@@ -361,6 +361,41 @@ Describe 'alm4d configuration workflow' {
         $stale.Envelope.errors[0].code | Should -Be 'plan_stale'
     }
 
+    It 'reads local target configuration from an explicit config source without changing the write target' {
+        $repo = New-CliTestRepository
+        $source = Join-Path $TestDrive ("config-source-" + [guid]::NewGuid().ToString('n') + '.psd1')
+        $sourceText = "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'v1.37.1'; branches = @{}; solutions = @() }"
+        Set-Content -LiteralPath $source $sourceText -NoNewline
+        Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') $sourceText -NoNewline
+        $status = Invoke-CliTest -Arguments @('version', 'status', '--local', $repo, '--config-source', $source) -NoTarget
+        $status.ExitCode | Should -Be 0
+        $status.Data.label | Should -Be 'v1.37.1'
+        $status.Data.floating | Should -BeFalse
+        $show = Invoke-CliTest -Arguments @('config', 'show', '--local', $repo, '--config-source', $source) -NoTarget
+        $show.ExitCode | Should -Be 0
+        $show.Data.ref | Should -Be 'v1.37.1'
+        $write = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--local', $repo, '--config-source', $source, '--yes') -NoTarget
+        $write.ExitCode | Should -Be 0 -Because $(if ($write.Envelope.errors) { $write.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
+        (Get-Content -LiteralPath $source -Raw) | Should -Be $sourceText
+        $bad = Invoke-CliTest -Arguments @('version', 'status', '--github', 'acme/app', '--config-source', $source) -NoTarget
+        $bad.ExitCode | Should -Be 2
+        $bad.Envelope.errors[0].code | Should -Be 'invalid_option'
+    }
+
+    It 'rejects an action plan when the target configuration changed after planning' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main' } }"
+        $action = Invoke-CliTest -Arguments @('export', 'request', '--branch', 'main', '--change-set', 'stale-action') -TargetPath $repo
+        $action.ExitCode | Should -Be 0
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'stale-action') -TargetPath $repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        Add-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Value "# changed after plan"
+        $stale = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $stale.ExitCode | Should -Be 4
+        $stale.Envelope.errors[0].code | Should -Be 'plan_stale'
+    }
+
     It 'rejects unknown options and conflicting change set targets' {
         $other = New-CliTestRepository
         $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'target-check') -TargetPath $script:Repo

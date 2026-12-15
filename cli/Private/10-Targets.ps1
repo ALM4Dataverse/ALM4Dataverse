@@ -36,27 +36,34 @@ function Get-Alm4dTargetDescriptor {
             Owner = [string]$match['owner']; RepoName = [string]$match['repoName']
             Organization = [string]$match['organization']; Project = [string]$match['project']
             Ref = if ($Global.Ref) { [string]$Global.Ref } else { [string]$match['ref'] }
+            ConfigSource = [string]$Global.ConfigSource
             ContextName = $name
         }
         return $descriptor
     }
 
     if ($Global.Local) {
-        return @{ Mode = 'Local'; Provider = ''; Path = [System.IO.Path]::GetFullPath([string]$Global.Local); Repository = ''; Owner = ''; RepoName = ''; Organization = ''; Project = ''; Ref = ''; ContextName = '' }
+        return @{ Mode = 'Local'; Provider = ''; Path = [System.IO.Path]::GetFullPath([string]$Global.Local); Repository = ''; Owner = ''; RepoName = ''; Organization = ''; Project = ''; Ref = ''; ConfigSource = [string]$Global.ConfigSource; ContextName = '' }
     }
     if ($Global.GitHub) {
         $full = [string]$Global.GitHub
         if ($full -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
             Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message "GitHub target '$full' must use owner/repository format."
         }
+        if ($Global.ConfigSource) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--config-source is supported only with local targets.'
+        }
         $parts = $full.Split('/', 2)
-        return @{ Mode = 'GitHub'; Provider = 'GitHub'; Path = ''; Repository = "$($parts[0])/$($parts[1])"; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = [string]$Global.Ref; ContextName = '' }
+        return @{ Mode = 'GitHub'; Provider = 'GitHub'; Path = ''; Repository = "$($parts[0])/$($parts[1])"; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = [string]$Global.Ref; ConfigSource = ''; ContextName = '' }
     }
     $parts = @(([string]$Global.AzDo).Split('/'))
     if ($parts.Count -ne 3 -or @($parts | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
         Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message "Azure DevOps target '$($Global.AzDo)' must use organization/project/repository format."
     }
-    return @{ Mode = 'AzDo'; Provider = 'azDO'; Path = ''; Repository = "$($parts[0])/$($parts[1])/$($parts[2])"; Owner = ''; RepoName = $parts[2]; Organization = $parts[0]; Project = $parts[1]; Ref = [string]$Global.Ref; ContextName = '' }
+    if ($Global.ConfigSource) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--config-source is supported only with local targets.'
+    }
+    return @{ Mode = 'AzDo'; Provider = 'azDO'; Path = ''; Repository = "$($parts[0])/$($parts[1])/$($parts[2])"; Owner = ''; RepoName = $parts[2]; Organization = $parts[0]; Project = $parts[1]; Ref = [string]$Global.Ref; ConfigSource = ''; ContextName = '' }
 }
 
 function Get-Alm4dProviderFromGitUrl {
@@ -158,7 +165,7 @@ function Resolve-Alm4dTarget {
         Mode = $Descriptor.Mode; Provider = $Descriptor.Provider; Path = $Descriptor.Path
         Repository = $Descriptor.Repository; Owner = $Descriptor.Owner; RepoName = $Descriptor.RepoName
         Organization = $Descriptor.Organization; Project = $Descriptor.Project
-        Ref = $Descriptor.Ref; Branch = ''; DefaultBranch = ''; Commit = ''
+        Ref = $Descriptor.Ref; ConfigSource = [string]$Descriptor.ConfigSource; Branch = ''; DefaultBranch = ''; Commit = ''
         ContextName = $Descriptor.ContextName; ConfigPath = ''; ConfigText = ''; Config = @{}
         Exists = $false; SnapshotDir = ''; RemoteUrl = ''; IsLocal = ($Descriptor.Mode -eq 'Local')
     }
@@ -195,6 +202,12 @@ function Resolve-Alm4dTarget {
     }
 
     $configPath = Join-Path $target.Path 'alm-config.psd1'
+    if ($Descriptor.Mode -eq 'Local' -and -not [string]::IsNullOrWhiteSpace([string]$Descriptor.ConfigSource)) {
+        $configPath = [System.IO.Path]::GetFullPath([string]$Descriptor.ConfigSource)
+        if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+            Stop-Alm4d -ExitCode 4 -Code 'config_not_found' -Message "Configuration source '$configPath' does not exist or is not a file."
+        }
+    }
     $target.ConfigPath = $configPath
     if (Test-Path -LiteralPath $configPath -PathType Leaf) {
         $target.Exists = $true
@@ -225,7 +238,7 @@ function New-Alm4dCreationTarget {
     return @{
         Mode = [string]$Descriptor['Mode']; Provider = [string]$Descriptor['Provider']; Path = ''; Repository = [string]$Descriptor['Repository']
         Owner = [string]$Descriptor['Owner']; RepoName = [string]$Descriptor['RepoName']; Organization = [string]$Descriptor['Organization']
-        Project = [string]$Descriptor['Project']; Ref = [string]$Descriptor['Ref']; Branch = ''; DefaultBranch = 'main'; Commit = ''
+        Project = [string]$Descriptor['Project']; Ref = [string]$Descriptor['Ref']; ConfigSource = ''; Branch = ''; DefaultBranch = 'main'; Commit = ''
         ContextName = [string]$Descriptor['ContextName']; ConfigPath = ''; ConfigText = ''; Config = @{}
         Exists = $false; SnapshotDir = ''; RemoteUrl = (Get-Alm4dRepositoryUrl -Descriptor ([hashtable]$Descriptor)); IsLocal = $false
     }
@@ -246,10 +259,14 @@ function Get-Alm4dTargetForContext {
 
 function Get-Alm4dCallerTemplateVersion {
     param([Parameter(Mandatory)][hashtable]$Target)
-    if (-not $Target.Path -or -not (Test-Path -LiteralPath $Target.Path -PathType Container)) { return '' }
+    $root = [string]$Target.Path
+    if ($Target.ContainsKey('ConfigSource') -and -not [string]::IsNullOrWhiteSpace([string]$Target.ConfigSource)) {
+        $root = Split-Path -Parent ([System.IO.Path]::GetFullPath([string]$Target.ConfigSource))
+    }
+    if (-not $root -or -not (Test-Path -LiteralPath $root -PathType Container)) { return '' }
     $files = @(
-        Get-ChildItem -LiteralPath (Join-Path $Target.Path '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
-        Get-ChildItem -LiteralPath (Join-Path $Target.Path 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $root '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $root 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
     )
     foreach ($file in $files) {
         $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
