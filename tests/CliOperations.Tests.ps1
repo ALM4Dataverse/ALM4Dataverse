@@ -173,9 +173,11 @@ Describe 'alm4d provider operations with mocked APIs' {
     It 'queries and applies GitHub environment values and settings' {
         InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:Repo; Drive = $TestDrive } {
             param($StateDir, $RepoPath, $Drive)
+            $script:githubApiCalls = [System.Collections.Generic.List[object]]::new()
             Mock Get-Alm4dGitHubToken { 'test-token' }
             Mock Invoke-Alm4dGitHubApi {
                 param($Endpoint, $Method = 'GET', $Body, [switch]$Optional)
+                $script:githubApiCalls.Add([pscustomobject]@{ Endpoint = $Endpoint; Method = $Method })
                 if ($Endpoint -like '*/environments/*/variables' -and $Method -eq 'GET') { return @{ variables = @([pscustomobject]@{ name = 'DATAVERSE_URL'; value = 'https://example.crm.dynamics.com' }) } }
                 if ($Endpoint -like '*/environments/*/secrets' -and $Method -eq 'GET') { return @{ secrets = @([pscustomobject]@{ name = 'CLIENT_SECRET' }) } }
                 if ($Endpoint -like '*/environments/*/variables/*' -and $Method -eq 'PATCH') { return @{} }
@@ -197,8 +199,11 @@ Describe 'alm4d provider operations with mocked APIs' {
             $null = Invoke-Alm4dCli -Arguments @('value', 'set', 'DATAVERSE_URL', '--environment', 'TEST', '--value', 'https://example.crm.dynamics.com', '--local', $RepoPath, '--change-set', $valueChangeSet, '--output', 'json') -StateDir $StateDir
             $null = Invoke-Alm4dCli -Arguments @('value', 'set', 'CLIENT_SECRET', '--environment', 'TEST', '--secret', '--secret-file', $secretFile, '--change-set', $valueChangeSet, '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
             $null = Invoke-Alm4dCli -Arguments @('value', 'unset', 'DATAVERSE_URL', '--environment', 'TEST', '--change-set', $valueChangeSet, '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
+            $null = Invoke-Alm4dCli -Arguments @('value', 'unset', 'CLIENT_SECRET', '--environment', 'TEST', '--change-set', $valueChangeSet, '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
             $apply = Invoke-Alm4dCli -Arguments @('change-set', 'apply', $valueChangeSet, '--yes', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
             $apply.ExitCode | Should -Be 0 -Because $(if ($apply.Envelope.errors) { $apply.Envelope.errors[0].message } elseif ($apply.Envelope.data.actions) { ($apply.Envelope.data.actions | ForEach-Object { $_.summary }) -join '; ' } else { 'no detail' })
+            @($script:githubApiCalls | Where-Object { $_.Method -eq 'DELETE' -and $_.Endpoint -like '*/environments/TEST/variables/DATAVERSE_URL' }).Count | Should -Be 1
+            @($script:githubApiCalls | Where-Object { $_.Method -eq 'DELETE' -and $_.Endpoint -like '*/environments/TEST/secrets/CLIENT_SECRET' }).Count | Should -Be 1
         }
     }
 
@@ -207,11 +212,16 @@ Describe 'alm4d provider operations with mocked APIs' {
             param($StateDir, $RepoPath)
             $script:approvalId = '11111111-1111-1111-1111-111111111111'
             $script:approvalPatchBodies = [System.Collections.Generic.List[object]]::new()
+            $script:cancelBodies = [System.Collections.Generic.List[object]]::new()
+            $script:variableGroupBodies = [System.Collections.Generic.List[object]]::new()
+            $script:projectBodies = [System.Collections.Generic.List[object]]::new()
+            $script:extensionPutCount = 0
             Mock Get-Alm4dAzDoToken { 'test-pat' }
             Mock Invoke-Alm4dAzDoApi {
                 param($Organization, $Project, $Path, $Method, $Body, [switch]$Optional, [switch]$OrganizationLevel)
                 if ($Path -like 'build/definitions*') { return @{ value = @([pscustomobject]@{ id = 42; name = 'app-EXPORT' }) } }
                 if ($Path -like 'build/builds?*' -and $Method -eq 'POST') { return [pscustomobject]@{ id = 501 } }
+                if ($Path -match 'build/builds/\d+\?' -and $Method -eq 'PATCH') { $script:cancelBodies.Add([pscustomobject]@{ Path = $Path; Body = $Body }); return @{} }
                 if ($Path -like 'build/builds?$top*') {
                     return @{ value = @(
                             @{ id = 502; sourceBranch = 'refs/heads/main'; status = 'inProgress'; queueTime = '2026-01-02T00:00:00Z'; definition = @{ name = 'app-EXPORT' } }
@@ -241,12 +251,28 @@ Describe 'alm4d provider operations with mocked APIs' {
                         ) }
                 }
                 if ($Path -like 'pipelines/approvals?api-version*' -and $Method -eq 'PATCH') { $script:approvalPatchBodies.Add($Body); return @{} }
-                if ($Path -like 'distributedtask/variablegroups?groupName*') { return @{ value = @(@{ id = 5; variables = @{ DATAVERSE_URL = @{ value = 'https://example.crm.dynamics.com' }; CLIENT_SECRET = @{ value = ''; isSecret = $true } } }) } }
-                if ($Path -like 'distributedtask/variablegroups*') { return @{} }
+                if ($Path -like 'distributedtask/variablegroups?groupName*') {
+                    if ($Path -match 'STAGE') { return @{ value = @() } }
+                    return @{ value = @(@{ id = 5; name = 'Environment-TEST'; variables = @{ DATAVERSE_URL = @{ value = 'https://example.crm.dynamics.com' }; CLIENT_SECRET = @{ value = ''; isSecret = $true } } }) }
+                }
+                if ($Path -like 'distributedtask/variablegroups/5?*' -and $Method -eq 'GET') {
+                    return @{ id = 5; name = 'Environment-TEST'; variableGroupProjectReferences = @(@{ name = 'Environment-TEST'; projectReference = @{ id = 'project-id' } }); variables = @{ DATAVERSE_URL = @{ value = 'https://example.crm.dynamics.com' }; CLIENT_SECRET = @{ value = ''; isSecret = $true } } }
+                }
+                if ($Path -like 'distributedtask/variablegroups*') { $script:variableGroupBodies.Add([pscustomobject]@{ Path = $Path; Method = $Method; Body = $Body }); return @{} }
                 if ($Path -like 'distributedtask/environments?*') { return @{ value = @([pscustomobject]@{ id = 9; name = 'TEST' }) } }
                 if ($Path -like 'distributedtask/environments*') { return @{} }
-                if ($Path -like 'projects?*') { return @{ id = 'project-id' } }
+                if ($Path -like 'process/processes?*') { return @{ value = @(@{ id = 'agile-process'; name = 'Agile' }, @{ id = 'scrum-process'; name = 'Scrum' }) } }
+                if ($Path -like 'projects?*') {
+                    if ($Method -eq 'POST') { $script:projectBodies.Add($Body) }
+                    return @{ id = 'project-id' }
+                }
+                if ($Path -like 'projects/*?api-version=*' -or $Path -like 'projects/*') { return @{ id = 'project-id' } }
                 if ($Path -like 'git/repositories*') { return @{} }
+                if ($Path -like 'https://extmgmt.dev.azure.com/*installedextensionsbyname*') {
+                    if ($Method -eq 'GET') { return @{ extensionId = 'alm4d' } }
+                    if ($Method -eq 'PUT') { $script:extensionPutCount++; return @{} }
+                    return @{}
+                }
                 return @{}
             }
             Mock Get-Alm4dGraphToken { 'graph-token' }
@@ -303,8 +329,16 @@ Describe 'alm4d provider operations with mocked APIs' {
             $null = Invoke-Local @('environment', 'set', 'TEST', '--branch', 'main', '--reviewer', 'alice', '--compare-schedule', 'on', '--change-set', $idChangeSet)
             $null = Invoke-Local @('environment', 'remove', 'PROD', '--branch', 'main', '--change-set', $idChangeSet)
             $idApply = Invoke-Alm4dCli -Arguments @('change-set', 'apply', $idChangeSet, '--yes', '--local', $RepoPath, '--output', 'json') -StateDir $StateDir
-            $idApply.ExitCode | Should -Be 0
+            $idApply.ExitCode | Should -Be 0 -Because $(if ($idApply.Envelope.errors) { $idApply.Envelope.errors[0].message } elseif ($idApply.Envelope.data.actions) { ($idApply.Envelope.data.actions | ForEach-Object { "$($_.type): $($_.summary)" }) -join '; ' } else { 'no detail' })
             @($idApply.Envelope.data.actions).Count | Should -BeGreaterThan 4
+            $variableGroupUpdates = @($script:variableGroupBodies | Where-Object { $_.Method -eq 'PUT' -and $_.Body.name -eq 'Environment-TEST' })
+            $variableGroupUpdates.Count | Should -BeGreaterThan 0
+            $variableGroupUpdates[0].Body.type | Should -Be 'Vsts'
+            $variableGroupUpdates[0].Body.variableGroupProjectReferences[0].projectReference.id | Should -Be 'project-id'
+            $variableGroupCreate = @($script:variableGroupBodies | Where-Object { $_.Method -eq 'POST' -and $_.Body.name -eq 'Environment-STAGE' })
+            $variableGroupCreate.Count | Should -Be 1
+            $variableGroupCreate[0].Body.type | Should -Be 'Vsts'
+            $variableGroupCreate[0].Body.variableGroupProjectReferences[0].projectReference.id | Should -Be 'project-id'
 
             foreach ($command in @(
                     @('run', 'cancel', '501'), @('approval', 'approve', $script:approvalId), @('approval', 'reject', $script:approvalId, '--reason', 'not ready')
@@ -316,13 +350,22 @@ Describe 'alm4d provider operations with mocked APIs' {
             $script:approvalPatchBodies.Count | Should -Be 2
             @($script:approvalPatchBodies | ForEach-Object { $_[0].approvalId }) | Should -Be @($script:approvalId, $script:approvalId)
             @($script:approvalPatchBodies | ForEach-Object { $_[0].status }) | Should -Be @('approved', 'rejected')
+            $script:cancelBodies.Count | Should -Be 1
+            $script:cancelBodies[0].Body.status | Should -Be 'cancelling'
 
             $repoStage = Invoke-Alm4dCli -Arguments @('repo', 'create', '--github', 'acme/new-app', '--visibility', 'private', '--change-set', 'repo-create', '--output', 'json') -StateDir $StateDir
             $repoStage.ExitCode | Should -Be 0
             $projectApply = Invoke-Alm4dCli -Arguments @('provider', 'project', 'create', 'acme/NewProject', '--azdo', 'acme/NewProject/app', '--process', 'Agile', '--yes', '--output', 'json') -StateDir $StateDir
             $projectApply.ExitCode | Should -Be 0
+            @($script:projectBodies)[0].capabilities.processTemplate.templateTypeId | Should -Be 'agile-process'
             $extensionApply = Invoke-Alm4dCli -Arguments @('provider', 'extension', 'ensure', '--organization', 'acme', '--extension', 'alm4d', '--azdo', 'acme/NewProject/app', '--yes', '--output', 'json') -StateDir $StateDir
             $extensionApply.ExitCode | Should -Be 0
+            @($extensionApply.Envelope.data.actions)[0].details.AlreadyInstalled | Should -BeTrue
+            $script:extensionPutCount | Should -Be 0
+            $unknownProcess = Invoke-Alm4dCli -Arguments @('provider', 'project', 'create', 'acme/OtherProject', '--azdo', 'acme/OtherProject/app', '--process', 'MissingProcess', '--yes', '--output', 'json') -StateDir $StateDir
+            $unknownProcess.ExitCode | Should -Be 5
+            @($unknownProcess.Envelope.data.actions)[0].status | Should -Be 'failed'
+            @($unknownProcess.Envelope.data.actions)[0].summary | Should -Match "MissingProcess' was not found"
         }
     }
 

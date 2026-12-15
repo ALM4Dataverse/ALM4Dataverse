@@ -202,10 +202,20 @@ function Set-Alm4dAzDoVariableGroupValue {
     )
     $groupName = "Environment-$Environment"
     $response = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups?groupName=$([uri]::EscapeDataString($groupName))&api-version=7.1"
-    $group = @($response.value) | Select-Object -First 1
+    $group = @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @()) | Select-Object -First 1
+    if ($group) {
+        $lookupId = [string](Get-Alm4dMapValue -Map $group -Key 'id')
+        if ($lookupId) {
+            # The filtered list omits project references; fetch the full group so an
+            # update can preserve references and secret metadata.
+            $detailedGroup = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups/$($lookupId)?api-version=7.1" -Optional
+            if ($detailedGroup) { $group = $detailedGroup }
+        }
+    }
     $variables = @{}
-    if ($group -and $group.variables) {
-        foreach ($key in @($group.variables.Keys)) { $variables[$key] = $group.variables[$key] }
+    $groupVariables = Get-Alm4dMapValue -Map $group -Key 'variables' -Default @{}
+    if ($groupVariables -is [System.Collections.IDictionary]) {
+        foreach ($key in @($groupVariables.Keys)) { $variables[$key] = $groupVariables[$key] }
     }
     if ($Remove) {
         foreach ($key in @($variables.Keys | Where-Object { [string]$_ -ieq $Name })) { $variables.Remove($key) }
@@ -213,10 +223,24 @@ function Set-Alm4dAzDoVariableGroupValue {
     else {
         $variables[$Name] = @{ value = $Value; isSecret = $Secret }
     }
-    $body = @{ name = $groupName; type = 'Vss'; variables = $variables }
+    # Azure DevOps variable group APIs expect the Vsts type and a project
+    # reference; Vss causes a server error on create and update.
+    $body = @{ name = $groupName; type = 'Vsts'; variables = $variables }
+    $references = if ($group) { Get-Alm4dMapValue -Map $group -Key 'variableGroupProjectReferences' -Default $null } else { $null }
+    if (-not $references) {
+        $project = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "projects/$([uri]::EscapeDataString($Target.Project))?api-version=7.1" -OrganizationLevel -Optional
+        $projectId = [string](Get-Alm4dMapValue -Map $project -Key 'id' -Default '')
+        if ($projectId) {
+            $references = @(@{ name = $groupName; projectReference = @{ id = $projectId } })
+        }
+    }
+    if ($references) { $body['variableGroupProjectReferences'] = @($references) }
     if ($group) {
-        $body['id'] = $group.id
-        $null = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups/$($group.id)?api-version=7.1" -Method 'PUT' -Body $body
+        $groupId = [string](Get-Alm4dMapValue -Map $group -Key 'id')
+        $body['id'] = $groupId
+        $description = [string](Get-Alm4dMapValue -Map $group -Key 'description' -Default '')
+        if ($description) { $body['description'] = $description }
+        $null = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups/$($groupId)?api-version=7.1" -Method 'PUT' -Body $body
     }
     else {
         $null = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path 'distributedtask/variablegroups?api-version=7.1' -Method 'POST' -Body $body
@@ -636,7 +660,9 @@ function Invoke-Alm4dPipelineCancel {
         return [pscustomobject]@{ Summary = "Requested cancellation of GitHub run $runId."; RunId = $runId }
     }
     if ($p.Provider -eq 'azDO') {
-        $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/builds/${runId}?api-version=7.1" -Method 'PATCH' -Body @{ status = 'cancelled' }
+        # Azure DevOps accepts the cancelling transition state; sending cancelled
+        # is acknowledged but leaves the build queued or running.
+        $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/builds/${runId}?api-version=7.1" -Method 'PATCH' -Body @{ status = 'cancelling' }
         return [pscustomobject]@{ Summary = "Requested cancellation of Azure DevOps build $runId."; RunId = $runId }
     }
     Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run cancellation requires a provider target.'
@@ -750,8 +776,15 @@ function Invoke-Alm4dPlanAction {
             return [pscustomobject]@{ Summary = "Set $(if ($payload['secret']) { 'secret' } else { 'value' }) '$($payload['name'])' in '$($payload['environment'])'." }
         }
         'provider.value.remove' {
-            Set-Alm4dProviderValue -Target $p -Environment ([string]$payload['environment']) -Name ([string]$payload['name']) -Remove
-            return [pscustomobject]@{ Summary = "Removed '$($payload['name'])' from '$($payload['environment'])'." }
+            $environment = [string]$payload['environment']
+            $name = [string]$payload['name']
+            Set-Alm4dProviderValue -Target $p -Environment $environment -Name $name -Remove
+            if ($p.Provider -eq 'GitHub') {
+                # GitHub stores variables and secrets in separate endpoints; unset
+                # removes both possible kinds for the requested name.
+                Set-Alm4dProviderValue -Target $p -Environment $environment -Name $name -Secret $true -Remove
+            }
+            return [pscustomobject]@{ Summary = "Removed '$name' from '$environment'." }
         }
         'provider.identity.ensure' {
             $identity = Invoke-Alm4dGraphEnsureIdentity -Name ([string]$payload['name']) -AppId ([string]$payload['appId'])
@@ -780,7 +813,20 @@ function Invoke-Alm4dPlanAction {
         }
         'provider.project.create' {
             $organization = [string]$payload['organization']
-            $body = @{ name = [string]$payload['project']; visibility = [string]$payload['visibility']; capabilities = @{ versioncontrol = @{ sourceControlType = 'Git' }; processTemplate = @{ templateTypeId = [string]$payload['process'] } } }
+            $process = [string]$payload['process']
+            $processTemplateId = $process
+            $isGuid = $process -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+            if (-not $isGuid) {
+                $processes = Invoke-Alm4dAzDoApi -Organization $organization -Path 'process/processes?api-version=7.1' -OrganizationLevel
+                $processValues = @(if ($processes -and $processes.value) { @($processes.value) } else { @() })
+                $matched = @($processValues | Where-Object { [string]$_.name -ieq $process } | Select-Object -First 1)
+                if ($matched.Count -eq 0) {
+                    $available = @($processValues | ForEach-Object { [string]$_.name } | Where-Object { $_ })
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Azure DevOps process '$process' was not found." -Hint "Use one of: $($available -join ', ') or a process template GUID."
+                }
+                $processTemplateId = [string]$matched[0].id
+            }
+            $body = @{ name = [string]$payload['project']; visibility = [string]$payload['visibility']; capabilities = @{ versioncontrol = @{ sourceControlType = 'Git' }; processTemplate = @{ templateTypeId = $processTemplateId } } }
             $response = Invoke-Alm4dAzDoApi -Organization $organization -Path 'projects?api-version=7.1' -Method 'POST' -Body $body -OrganizationLevel
             $response = Wait-Alm4dAzDoOperation -Organization $organization -Operation $response
             return [pscustomobject]@{ Summary = "Created Azure DevOps project '$($payload['project'])'."; Id = [string]$response.id }
@@ -788,6 +834,10 @@ function Invoke-Alm4dPlanAction {
         'provider.extension.ensure' {
             $org = [string]$payload['organization']; $publisher = [string]$payload['publisher']; $extension = [string]$payload['extension']
             $uri = "https://extmgmt.dev.azure.com/$org/_apis/extensionmanagement/installedextensionsbyname/$([uri]::EscapeDataString($publisher))/$([uri]::EscapeDataString($extension))?api-version=7.1-preview.1"
+            $existing = Invoke-Alm4dAzDoApi -Organization $org -Path $uri -Method 'GET' -Optional
+            if ($null -ne $existing) {
+                return [pscustomobject]@{ Summary = "Azure DevOps extension '$publisher.$extension' is already installed in '$org'."; AlreadyInstalled = $true }
+            }
             $null = Invoke-Alm4dAzDoApi -Organization $org -Path $uri -Method 'PUT' -Body @{} -Optional
             return [pscustomobject]@{ Summary = "Ensured Azure DevOps extension '$publisher.$extension' in '$org'." }
         }
