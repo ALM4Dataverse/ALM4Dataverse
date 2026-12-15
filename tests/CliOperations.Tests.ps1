@@ -206,6 +206,8 @@ Describe 'alm4d provider operations with mocked APIs' {
     It 'dispatches and manages Azure DevOps runs, approvals, values and identities' {
         InModuleScope $script:moduleName -Parameters @{ StateDir = $script:State; RepoPath = $script:AzRepo } {
             param($StateDir, $RepoPath)
+            $script:approvalId = '11111111-1111-1111-1111-111111111111'
+            $script:approvalPatchBodies = [System.Collections.Generic.List[object]]::new()
             Mock Get-Alm4dAzDoToken { 'test-pat' }
             Mock Invoke-Alm4dAzDoApi {
                 param($Organization, $Project, $Path, $Method, $Body, [switch]$Optional, [switch]$OrganizationLevel)
@@ -218,10 +220,28 @@ Describe 'alm4d provider operations with mocked APIs' {
                         ) }
                 }
                 if ($Path -match 'build/builds/501\?') { return @{ id = 501; sourceBranch = 'refs/heads/main'; status = 'completed'; result = 'succeeded'; definition = @{ name = 'app-EXPORT' } } }
-                if ($Path -like 'build/builds/501/timeline*') { return @{ records = @(@{ type = 'Task'; message = 'Deployment finished' }) } }
-                if ($Path -like 'build/builds/501*' -and $Method -eq 'PATCH') { return @{} }
-                if ($Path -like 'pipelines/approvals?state=pending*') { return @{ value = @([pscustomobject]@{ id = 77; status = 'pending'; environmentName = 'TEST'; createdBy = [pscustomobject]@{ displayName = 'Alice' }; createdDate = '2026-01-01T00:00:00Z' }) } }
-                if ($Path -like 'pipelines/approvals?api-version*' -and $Method -eq 'PATCH') { return @{} }
+                if ($Path -like 'build/builds/501/timeline*') {
+                    return @{ records = @(
+                            @{ id = 'stage-1'; type = 'Stage'; name = 'Analyze main / TEST' }
+                            @{ id = 'checkpoint-1'; type = 'Checkpoint'; parentId = 'stage-1' }
+                            @{ id = $script:approvalId; type = 'Checkpoint.Approval'; parentId = 'checkpoint-1' }
+                            @{ type = 'Task'; message = 'Deployment finished' }
+                        ) }
+                }
+                if ($Path -like 'build/builds/502/timeline*') {
+                    return @{ records = @(
+                            @{ id = 'stage-2'; type = 'Stage'; name = 'Deploy_TEST' }
+                            @{ id = 'checkpoint-2'; type = 'Checkpoint'; parentId = 'stage-2' }
+                            @{ id = '22222222-2222-2222-2222-222222222222'; type = 'Checkpoint.Approval'; parentId = 'checkpoint-2' }
+                        ) }
+                }
+                if ($Path -like 'pipelines/approvals?state=pending*') {
+                    return @{ value = @(
+                            @{ id = $script:approvalId; status = 'pending'; createdOn = '2026-01-02T00:00:00Z'; pipeline = @{ id = '178'; name = 'app-COMPARE'; owner = @{ id = 501 } } }
+                            @{ id = '22222222-2222-2222-2222-222222222222'; status = 'pending'; createdDate = '2026-01-01T00:00:00Z'; createdBy = @{ displayName = 'Alice' }; pipeline = @{ id = '179'; name = 'app-DEPLOY-main'; owner = @{ id = 502 } } }
+                        ) }
+                }
+                if ($Path -like 'pipelines/approvals?api-version*' -and $Method -eq 'PATCH') { $script:approvalPatchBodies.Add($Body); return @{} }
                 if ($Path -like 'distributedtask/variablegroups?groupName*') { return @{ value = @(@{ id = 5; variables = @{ DATAVERSE_URL = @{ value = 'https://example.crm.dynamics.com' }; CLIENT_SECRET = @{ value = ''; isSecret = $true } } }) } }
                 if ($Path -like 'distributedtask/variablegroups*') { return @{} }
                 if ($Path -like 'distributedtask/environments?*') { return @{ value = @([pscustomobject]@{ id = 9; name = 'TEST' }) } }
@@ -260,8 +280,13 @@ Describe 'alm4d provider operations with mocked APIs' {
             ($logs.Envelope.data.logs -join "`n") | Should -Match 'Deployment finished'
 
             $approvals = Invoke-Local @('approval', 'list')
-            $approvals.Envelope.data.approvals[0].Id | Should -Be '77'
-            $approvalShow = Invoke-Local @('approval', 'show', '77')
+            $approvals.Envelope.data.approvals[0].Id | Should -Be $script:approvalId
+            $approvals.Envelope.data.approvals[0].Environment | Should -Be 'TEST'
+            $approvals.Envelope.data.approvals[0].CreatedAt | Should -Be '2026-01-02T00:00:00Z'
+            $approvals.Envelope.data.approvals[1].Environment | Should -Be 'TEST'
+            $approvals.Envelope.data.approvals[1].CreatedBy | Should -Be 'Alice'
+            $approvals.Envelope.data.approvals[1].CreatedAt | Should -Be '2026-01-01T00:00:00Z'
+            $approvalShow = Invoke-Local @('approval', 'show', $script:approvalId)
             $approvalShow.ExitCode | Should -Be 0
 
             $values = Invoke-Local @('value', 'list', '--environment', 'TEST')
@@ -283,12 +308,15 @@ Describe 'alm4d provider operations with mocked APIs' {
             @($idApply.Envelope.data.actions).Count | Should -BeGreaterThan 4
 
             foreach ($command in @(
-                    @('run', 'cancel', '501'), @('approval', 'approve', '77'), @('approval', 'reject', '77', '--reason', 'not ready')
+                    @('run', 'cancel', '501'), @('approval', 'approve', $script:approvalId), @('approval', 'reject', $script:approvalId, '--reason', 'not ready')
                 )) {
                 $actionApply = Invoke-Local ($command + @('--yes'))
                 $detail = if ($actionApply.Envelope.errors) { $actionApply.Envelope.errors[0].message } elseif ($actionApply.Envelope.data.actions) { ($actionApply.Envelope.data.actions | ForEach-Object { $_.summary }) -join '; ' } else { 'no detail' }
                 $actionApply.ExitCode | Should -Be 0 -Because "$($command -join ' '): $detail"
             }
+            $script:approvalPatchBodies.Count | Should -Be 2
+            @($script:approvalPatchBodies | ForEach-Object { $_[0].approvalId }) | Should -Be @($script:approvalId, $script:approvalId)
+            @($script:approvalPatchBodies | ForEach-Object { $_[0].status }) | Should -Be @('approved', 'rejected')
 
             $repoStage = Invoke-Alm4dCli -Arguments @('repo', 'create', '--github', 'acme/new-app', '--visibility', 'private', '--change-set', 'repo-create', '--output', 'json') -StateDir $StateDir
             $repoStage.ExitCode | Should -Be 0

@@ -647,9 +647,10 @@ function Invoke-Alm4dApprovalDecision {
     $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
     $id = [string]$Payload['approvalId']; $decision = [string]$Payload['decision']; $reason = [string]$Payload['reason']
     if ($p.Provider -eq 'azDO') {
-        $approvalId = 0
-        if (-not [int]::TryParse($id, [ref]$approvalId)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message "Approval ID '$id' must be numeric." }
-        $body = @(@{ id = $approvalId; status = $decision; comment = $reason })
+        if ([string]::IsNullOrWhiteSpace($id)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message 'An Azure DevOps approval ID is required.' }
+        # Azure DevOps pipeline approvals are identified by GUID; the PATCH payload
+        # uses approvalId rather than the numeric id field from older release APIs.
+        $body = @(@{ approvalId = $id; status = $decision; comment = $reason })
         $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'pipelines/approvals?api-version=7.1' -Method 'PATCH' -Body $body
         return [pscustomobject]@{ Summary = "Submitted $decision for Azure DevOps approval $id." }
     }
@@ -1150,6 +1151,76 @@ function Invoke-Alm4dSetupCommand {
     return New-Alm4dResult -Data $scriptData -Human @("Guided setup finished for $(Get-Alm4dTargetDisplay -Target $target).")
 }
 
+function Get-Alm4dAzDoApprovalEnvironment {
+    <#
+    .SYNOPSIS
+        Resolves the environment name for a pending Azure DevOps pipeline approval.
+    .DESCRIPTION
+        Azure DevOps pipeline approval responses identify the pipeline and run but
+        can omit environment details from older approval shapes. Read the run
+        timeline and map the stage that owns the pending approval to a configured
+        environment, falling back to the analysis stage display name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][object]$Approval,
+        [Parameter(Mandatory)][hashtable]$TimelineCache
+    )
+    $environment = [string](Get-Alm4dMapValue -Map $Approval -Key 'environmentName' -Default '')
+    if ($environment) { return $environment }
+    $pipeline = Get-Alm4dMapValue -Map $Approval -Key 'pipeline' -Default @{}
+    $owner = Get-Alm4dMapValue -Map $pipeline -Key 'owner' -Default @{}
+    $buildId = [string](Get-Alm4dMapValue -Map $owner -Key 'id' -Default '')
+    if ($buildId -notmatch '^\d+$') { return '' }
+    if (-not $TimelineCache.ContainsKey($buildId)) {
+        try {
+            $TimelineCache[$buildId] = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "build/builds/$buildId/timeline?api-version=7.1"
+        }
+        catch {
+            Write-Verbose "Could not read timeline for Azure DevOps build '$buildId': $($_.Exception.Message)"
+            $TimelineCache[$buildId] = $null
+        }
+    }
+    $timeline = $TimelineCache[$buildId]
+    if ($null -eq $timeline) { return '' }
+    $byId = @{}
+    foreach ($record in @(Get-Alm4dMapValue -Map $timeline -Key 'records' -Default @())) {
+        $recordId = [string](Get-Alm4dMapValue -Map $record -Key 'id' -Default '')
+        if ($recordId) { $byId[$recordId] = $record }
+    }
+    $approvalId = [string](Get-Alm4dMapValue -Map $Approval -Key 'id' -Default '')
+    $record = if ($approvalId -and $byId.ContainsKey($approvalId)) { $byId[$approvalId] } else { $null }
+    $stageName = ''
+    while ($null -ne $record) {
+        if ([string](Get-Alm4dMapValue -Map $record -Key 'type' -Default '') -eq 'Stage') {
+            $stageName = [string](Get-Alm4dMapValue -Map $record -Key 'name' -Default '')
+            break
+        }
+        $parentId = [string](Get-Alm4dMapValue -Map $record -Key 'parentId' -Default '')
+        if (-not $parentId -or -not $byId.ContainsKey($parentId)) { break }
+        $record = $byId[$parentId]
+    }
+    if (-not $stageName) { return '' }
+    if ($stageName -match '^Analyze .+? / (.+)$') { return $Matches[1] }
+    if ($stageName -match '^Deploy_(.+)$') {
+        $identifier = $Matches[1]
+        $branches = Get-Alm4dConfigMap -Config $Target.Config -Key 'branches'
+        if ($branches) {
+            foreach ($branchKey in @($branches.Keys)) {
+                $deployments = @(Get-Alm4dMapValue -Map $branches[$branchKey] -Key 'deploymentEnvironments' -Default @())
+                foreach ($candidate in $deployments) {
+                    $candidateIdentifier = ([string]$candidate).Replace(' ', '_').Replace('-', '_').Replace('.', '_').Replace('(', '_').Replace(')', '_').Replace('/', '_')
+                    if ($candidateIdentifier -ceq $identifier) { return [string]$candidate }
+                }
+            }
+        }
+        return $identifier
+    }
+    return ''
+}
+
 function Invoke-Alm4dOperationsRead {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Context)
@@ -1205,8 +1276,19 @@ function Invoke-Alm4dOperationsRead {
         $rows = @()
         if ($target.Provider -eq 'azDO') {
             $response = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path 'pipelines/approvals?state=pending&api-version=7.1'
-            foreach ($approval in @($response.value)) {
-                $rows += [ordered]@{ Id = [string]$approval.id; Provider = 'Azure DevOps'; Status = [string]$approval.status; Environment = [string](Get-Alm4dMapValue -Map $approval -Key 'environmentName'); CreatedBy = [string](Get-Alm4dMapValue -Map (Get-Alm4dMapValue -Map $approval -Key 'createdBy' -Default @{}) -Key 'displayName'); CreatedAt = [string]$approval.createdDate }
+            $timelineCache = @{}
+            foreach ($approval in @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @())) {
+                $createdAt = [string](Get-Alm4dMapValue -Map $approval -Key 'createdOn' -Default '')
+                if (-not $createdAt) { $createdAt = [string](Get-Alm4dMapValue -Map $approval -Key 'createdDate' -Default '') }
+                $createdBy = Get-Alm4dMapValue -Map $approval -Key 'createdBy' -Default @{}
+                $rows += [ordered]@{
+                    Id          = [string](Get-Alm4dMapValue -Map $approval -Key 'id')
+                    Provider    = 'Azure DevOps'
+                    Status      = [string](Get-Alm4dMapValue -Map $approval -Key 'status')
+                    Environment = [string](Get-Alm4dAzDoApprovalEnvironment -Target $target -Approval $approval -TimelineCache $timelineCache)
+                    CreatedBy   = [string](Get-Alm4dMapValue -Map $createdBy -Key 'displayName' -Default '')
+                    CreatedAt   = $createdAt
+                }
             }
         }
         if ($command -eq 'approval show') {
