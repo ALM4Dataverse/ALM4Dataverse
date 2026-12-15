@@ -691,35 +691,88 @@ function Get-Alm4dProviderRunRows {
     return @($rows)
 }
 
+function Get-Alm4dSharedSetupSource {
+    <#
+    .SYNOPSIS
+        Fetches the configured shared repository at a destination ref for setup.
+    .DESCRIPTION
+        Used after a setup version upgrade when the running CLI checkout is older than
+        the destination version. Returns an ephemeral checkout containing that version's
+        setup entrypoints and helpers.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][string]$SharedRepository,
+        [Parameter(Mandatory)][string]$SharedRef,
+        [Parameter(Mandatory)][string]$StateDir
+    )
+
+    $provider = [string]$Target.Provider
+    if ($provider -eq 'GitHub') {
+        if ($SharedRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The shared GitHub repository '$SharedRepository' must use owner/repository format."
+        }
+        $parts = $SharedRepository.Split('/', 2)
+        $descriptor = @{ Mode = 'GitHub'; Provider = 'GitHub'; Repository = $SharedRepository; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = $SharedRef }
+    }
+    else {
+        if ($SharedRepository -match '[/\\]' -or $SharedRepository -in @('', '.', '..') -or [string]::IsNullOrWhiteSpace($SharedRepository)) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The shared Azure DevOps repository '$SharedRepository' must be a repository name in the application project."
+        }
+        $descriptor = @{ Mode = 'AzDo'; Provider = 'azDO'; Repository = "$($Target.Organization)/$($Target.Project)/$SharedRepository"; Owner = ''; RepoName = $SharedRepository; Organization = $Target.Organization; Project = $Target.Project; Ref = $SharedRef }
+    }
+    return (New-Alm4dRemoteSnapshot -Descriptor $descriptor -StateDir $StateDir)
+}
+
 function Get-Alm4dSetupInvocation {
     <#
     .SYNOPSIS
         Builds the guided setup script invocation for a resolved target.
     .DESCRIPTION
         Uses the configured shared repository and ref from committed configuration so
-        setup edits the same shared source the repository already uses. Returns the
-        script path and parameter map without executing setup.
+        setup edits the same shared source the repository already uses. If a version
+        upgrade moved the target to a newer template version than the running CLI
+        checkout, setup sources are fetched from that destination version instead of
+        running the older checkout's setup entrypoint. Returns the script path and
+        parameter map without executing setup.
     #>
     [CmdletBinding()]
     [OutputType([hashtable])]
     param(
         [Parameter(Mandatory)][hashtable]$Target,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Options
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
+        [Parameter()][AllowEmptyString()][string]$StateDir = '',
+        [Parameter()][hashtable]$VersionState = $null
     )
 
     $provider = [string]$Target.Provider
     $scriptName = if ($provider -eq 'GitHub') { 'setup-github.ps1' } elseif ($provider -eq 'azDO') { 'setup-azdo.ps1' } else {
         Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Guided setup requires a GitHub or Azure DevOps target.' -Hint 'Use --local from a clone with a provider origin, pass --github or --azdo, or select a saved context.'
     }
-    $scriptPath = Join-Path $script:Alm4dRepoRoot $scriptName
-    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-        Stop-Alm4d -ExitCode 3 -Code 'setup_script_missing' -Message "The setup entrypoint '$scriptName' is missing from the ALM4Dataverse source." -Hint 'Update the shared repository or extract the complete alm4d-cli.zip package.'
-    }
     $sharedRepository = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository')
     $sharedRef = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')
     if (-not $sharedRef) { $sharedRef = [string]$Target.Ref }
     if (-not $sharedRepository -or -not $sharedRef) {
         Stop-Alm4d -ExitCode 2 -Code 'config_incomplete' -Message 'Guided setup needs the committed alm-config.psd1 to specify the provider, shared repository and ref.' -Hint 'Run the released setup script once to finish initial repository configuration.'
+    }
+    $sourceRoot = $script:Alm4dRepoRoot
+    $currentTemplateVersion = 0
+    $null = [int]::TryParse([string](Get-AlmSharedTemplateVersion), [ref]$currentTemplateVersion)
+    $destinationTemplateVersion = 0
+    if ($null -ne $VersionState -and $VersionState.ContainsKey('TemplateVersion')) {
+        $null = [int]::TryParse([string]$VersionState.TemplateVersion, [ref]$destinationTemplateVersion)
+    }
+    if ($destinationTemplateVersion -gt $currentTemplateVersion) {
+        if ([string]::IsNullOrWhiteSpace($StateDir)) {
+            Stop-Alm4d -ExitCode 1 -Code 'setup_source_missing' -Message 'Cannot fetch the destination setup sources without a state directory.'
+        }
+        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $sharedRef -StateDir $StateDir
+    }
+    $scriptPath = Join-Path $sourceRoot $scriptName
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+        Stop-Alm4d -ExitCode 3 -Code 'setup_script_missing' -Message "The setup entrypoint '$scriptName' is missing from the ALM4Dataverse source." -Hint 'Update the shared repository or extract the complete alm4d-cli.zip package.'
     }
 
     $parameters = @{ ALM4DataverseRef = $sharedRef; ConfiguredSharedRepository = $sharedRepository }
@@ -892,7 +945,7 @@ function Invoke-Alm4dSetupCommand {
             Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Pinned version '$pinRef' is not supported by this tool." -Hint 'Pin a supported version tag or run alm4d version status to inspect supported versions.'
         }
     }
-    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options
+    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState
     $workingDirectory = if ($target.Path -and (Test-Path -LiteralPath $target.Path -PathType Container)) { [string]$target.Path } else { '' }
     try {
         # Setup scripts resolve local configuration and relative paths from the current

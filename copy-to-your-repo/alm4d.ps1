@@ -158,8 +158,24 @@ try {
     }
 
     $cliArgumentArray = $cliArguments.ToArray()
-    & $cliPath @cliArgumentArray
-    if ($LASTEXITCODE) { $exitCode = $LASTEXITCODE }
+    $previousNoExit = $env:ALM4D_LAUNCHER_NO_EXIT
+    $env:ALM4D_LAUNCHER_NO_EXIT = '1'
+    try {
+        $cliResult = @(& $cliPath @cliArgumentArray)
+        if ($cliResult.Count -gt 0 -and $cliResult[-1] -is [int]) {
+            $exitCode = [int]$cliResult[-1]
+            $cliLines = if ($cliResult.Count -gt 1) { @($cliResult[0..($cliResult.Count - 2)]) } else { @() }
+        }
+        else {
+            $cliLines = @($cliResult)
+            $exitCode = if ($LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        }
+        foreach ($line in $cliLines) { Write-Output $line }
+    }
+    finally {
+        if ($null -eq $previousNoExit) { Remove-Item Env:\ALM4D_LAUNCHER_NO_EXIT -ErrorAction SilentlyContinue }
+        else { $env:ALM4D_LAUNCHER_NO_EXIT = [string]$previousNoExit }
+    }
 }
 finally {
     Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue

@@ -112,17 +112,47 @@ function New-Alm4dRemoteSnapshot {
 
     $snapshotRoot = Join-Path $StateDir 'snapshots'
     $snapshot = Join-Path $snapshotRoot ("snapshot-" + [guid]::NewGuid().ToString('n'))
-    $url = Get-Alm4dRepositoryUrl -Descriptor $Descriptor
-    $clone = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('clone', '--quiet', '--no-checkout', $url, $snapshot)
-    if ($clone.ExitCode -ne 0) {
-        $message = ($clone.StdErr + "`n" + $clone.StdOut).Trim()
-        $exitCode = if ($message -match '(?i)auth|permission|denied|could not read username|not found') { 3 } else { 4 }
-        Stop-Alm4d -ExitCode $exitCode -Code 'remote_clone_failed' -Message "Could not clone $($Descriptor.Repository): $message" -Hint 'Sign in with git or alm4d auth login, then retry.'
-    }
+    $null = New-Item -ItemType Directory -Path $snapshot -Force
     $script:Alm4dEphemeralPaths.Add($snapshot)
+    $url = Get-Alm4dRepositoryUrl -Descriptor $Descriptor
+    $init = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('init', '--quiet', $snapshot)
+    if ($init.ExitCode -ne 0) {
+        $message = ($init.StdErr + "`n" + $init.StdOut).Trim()
+        Stop-Alm4d -ExitCode 4 -Code 'remote_clone_failed' -Message "Could not prepare snapshot for $($Descriptor.Repository): $message"
+    }
+    $remote = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'remote', 'add', 'origin', $url)
+    if ($remote.ExitCode -ne 0) {
+        Stop-Alm4d -ExitCode 4 -Code 'remote_clone_failed' -Message "Could not configure origin for $($Descriptor.Repository): $(($remote.StdErr + $remote.StdOut).Trim())"
+    }
+    # Configure the provider token in local git config before fetching so private
+    # repositories work even when no Git credential helper is installed.
+    Set-Alm4dGitAuthentication -RepositoryPath $snapshot -Provider ([string]$Descriptor.Provider)
+    $defaultBranch = ''
+    $symref = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'ls-remote', '--symref', 'origin', 'HEAD')
+    if ($symref.ExitCode -eq 0) {
+        $symrefMatch = [regex]::Match([string]$symref.StdOut, '(?m)^ref:\s+refs/heads/(?<branch>[^\s]+)\s+HEAD\s*$')
+        if ($symrefMatch.Success) {
+            $defaultBranch = $symrefMatch.Groups['branch'].Value
+            $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'symbolic-ref', 'refs/remotes/origin/HEAD', "refs/remotes/origin/$defaultBranch")
+        }
+    }
     $ref = [string]$Descriptor.Ref
     if ([string]::IsNullOrWhiteSpace($ref)) {
-        $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'checkout', '--quiet')
+        $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'fetch', '--quiet', '--depth', '1', 'origin', 'HEAD')
+        if ($fetch.ExitCode -ne 0) {
+            $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'fetch', '--quiet', 'origin', 'HEAD')
+        }
+        if ($fetch.ExitCode -ne 0) {
+            $message = ($fetch.StdErr + "`n" + $fetch.StdOut).Trim()
+            $exitCode = if ($message -match '(?i)auth|permission|denied|could not read username|not found') { 3 } else { 4 }
+            Stop-Alm4d -ExitCode $exitCode -Code 'remote_clone_failed' -Message "Could not fetch $($Descriptor.Repository): $message" -Hint 'Sign in with git or alm4d auth login, then retry.'
+        }
+        if ($defaultBranch) {
+            $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'checkout', '--quiet', '-B', $defaultBranch, 'FETCH_HEAD')
+        }
+        else {
+            $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
+        }
     }
     else {
         $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'fetch', '--quiet', '--depth', '1', 'origin', $ref)
@@ -130,7 +160,9 @@ function New-Alm4dRemoteSnapshot {
             $fetch = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'fetch', '--quiet', 'origin', $ref)
         }
         if ($fetch.ExitCode -ne 0) {
-            Stop-Alm4d -ExitCode 4 -Code 'remote_ref_not_found' -Message "Could not fetch ref '$ref' from $($Descriptor.Repository)." -Hint 'Check the branch, tag or commit and try again.'
+            $message = ($fetch.StdErr + "`n" + $fetch.StdOut).Trim()
+            $exitCode = if ($message -match '(?i)auth|permission|denied|could not read username|not found') { 3 } else { 4 }
+            Stop-Alm4d -ExitCode $exitCode -Code 'remote_ref_not_found' -Message "Could not fetch ref '$ref' from $($Descriptor.Repository): $message" -Hint 'Check the branch, tag or commit and sign in, then try again.'
         }
         $checkout = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $snapshot, 'checkout', '--quiet', '--detach', 'FETCH_HEAD')
     }

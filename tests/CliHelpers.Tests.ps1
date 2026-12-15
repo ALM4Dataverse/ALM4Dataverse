@@ -411,6 +411,38 @@ Describe 'alm4d provider adapters in isolation' {
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
         }
 
+        It 'fetches destination setup sources when an upgrade moves past the running checkout' {
+            $repo = Join-Path $TestDrive ("setup-destination-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $repo -Force
+            Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'v1.26.1'; branches = @{ main = @{ developmentEnvironment = 'Dev-main' } } }" -NoNewline
+            & git -C $repo init --quiet | Out-Null
+            & git -C $repo remote add origin 'https://github.com/acme/app.git' | Out-Null
+            $destinationSource = Join-Path $TestDrive ("destination-source-" + [guid]::NewGuid().ToString('n'))
+            $null = New-Item -ItemType Directory -Path $destinationSource -Force
+            Set-Content -LiteralPath (Join-Path $destinationSource 'setup-github.ps1') -Value '# destination setup'
+            $script:destinationSnapshot = $null
+            $script:destinationSetup = $null
+            Mock Get-AlmSharedTemplateVersion { '2' }
+            Mock New-Alm4dRemoteSnapshot {
+                param($Descriptor, $StateDir)
+                $null = $StateDir
+                $script:destinationSnapshot = $Descriptor
+                return $destinationSource
+            }
+            Mock Invoke-Alm4dSetupScript {
+                param($ScriptPath, $Parameters)
+                $script:destinationSetup = @{ ScriptPath = $ScriptPath; Parameters = $Parameters }
+            }
+            $result = Invoke-Alm4dCli -Arguments @('setup', '--pin-to', 'v1.37.1', '--yes', '--local', $repo, '--output', 'json') -StateDir (Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n')))
+            $result.ExitCode | Should -Be 0 -Because $(if ($result.Envelope.errors) { $result.Envelope.errors[0].message } else { 'no error' })
+            $script:destinationSetup.ScriptPath | Should -Be (Join-Path $destinationSource 'setup-github.ps1')
+            $script:destinationSetup.Parameters.ALM4DataverseRef | Should -Be 'v1.37.1'
+            $script:destinationSnapshot.Mode | Should -Be 'GitHub'
+            $script:destinationSnapshot.Owner | Should -Be 'acme'
+            $script:destinationSnapshot.RepoName | Should -Be 'shared'
+            $script:destinationSnapshot.Ref | Should -Be 'v1.37.1'
+        }
+
         It 'requires an explicit --pin-to upgrade when the configured profile is unknown' {
             $repo = Join-Path $TestDrive ("setup-unknown-" + [guid]::NewGuid().ToString('n'))
             $null = New-Item -ItemType Directory -Path $repo -Force
@@ -468,6 +500,54 @@ Describe 'alm4d provider adapters in isolation' {
             $explicit.ExitCode | Should -Be 0 -Because $(if ($explicit.Envelope.errors) { $explicit.Envelope.errors[0].message } else { 'no error' })
             (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
             $script:upgradeSetupCapture.ALM4DataverseRef | Should -Be 'v1.37.1'
+        }
+
+        It 'authenticates remote snapshot fetches with the provider token' {
+            $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+            $script:gitCalls = [System.Collections.Generic.List[object]]::new()
+            Mock Get-Alm4dGitHubToken { 'test-token-value' }
+            Mock Invoke-Alm4dProcess {
+                param($FilePath, $Arguments, $WorkingDirectory, $InputText, $TimeoutMilliseconds)
+                $null = $WorkingDirectory
+                $null = $InputText
+                $null = $TimeoutMilliseconds
+                $script:gitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = @($Arguments) })
+                if (@($Arguments) -contains 'ls-remote') {
+                    return [pscustomobject]@{ ExitCode = 0; StdOut = "ref: refs/heads/main`tHEAD`n"; StdErr = ''; Available = $true }
+                }
+                return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = ''; Available = $true }
+            }
+            $descriptor = @{
+                Mode = 'GitHub'; Provider = 'GitHub'; Repository = 'acme/private'; Owner = 'acme'; RepoName = 'private'
+                Organization = 'acme'; Project = ''; Ref = 'main'
+            }
+            $snapshot = New-Alm4dRemoteSnapshot -Descriptor $descriptor -StateDir $state
+            $configIndex = -1
+            $fetchIndex = -1
+            $authValue = ''
+            for ($index = 0; $index -lt $script:gitCalls.Count; $index++) {
+                $arguments = @($script:gitCalls[$index].Arguments)
+                if ($arguments -contains 'config' -and ($arguments -join ' ') -match 'extraheader') {
+                    $configIndex = $index
+                    $headerIndex = [Array]::IndexOf([string[]]$arguments, 'http.https://github.com/.extraheader')
+                    if ($headerIndex -ge 0 -and $headerIndex + 1 -lt $arguments.Count) { $authValue = [string]$arguments[$headerIndex + 1] }
+                }
+                if ($arguments -contains 'fetch' -and $fetchIndex -lt 0) { $fetchIndex = $index }
+            }
+            $configIndex | Should -BeGreaterOrEqual 0
+            $fetchIndex | Should -BeGreaterThan $configIndex
+            $authValue | Should -Match '^AUTHORIZATION: basic '
+            [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authValue.Substring('AUTHORIZATION: basic '.Length))) | Should -Be 'x-access-token:test-token-value'
+            @($script:gitCalls | Where-Object { (@($_.Arguments) -join ' ') -match 'test-token-value' }).Count | Should -Be 0
+            Test-Path -LiteralPath $snapshot | Should -BeTrue
+            Remove-Item -LiteralPath $snapshot -Recurse -Force -ErrorAction SilentlyContinue
+        }
+
+        It 'rejects publish none for remote targets' {
+            $target = @{ Mode = 'GitHub'; Provider = 'GitHub'; Repository = 'acme/app'; Branch = 'main'; DefaultBranch = 'main'; RemoteUrl = 'https://github.com/acme/app.git' }
+            { Get-Alm4dPublicationForPlan -Context @{ Global = @{ Publish = 'none' } } -Target $target } | Should -Throw '*--publish none*'
+            $local = Get-Alm4dPublicationForPlan -Context @{ Global = @{ Publish = 'none' } } -Target @{ Mode = 'Local'; Provider = 'GitHub'; Repository = 'acme/app'; Branch = 'main'; DefaultBranch = 'main'; RemoteUrl = '' }
+            $local.Mode | Should -Be 'none'
         }
 
         It 'resolves safe planned file paths and Azure DevOps SSH remote URLs' {

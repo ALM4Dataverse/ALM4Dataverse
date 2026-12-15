@@ -137,6 +137,35 @@ Describe 'Application CLI launcher' {
         { & $script:launcher -RepositoryPath $fixture.Application } | Should -Throw "*fetch 'missing-ref' from 'example/shared'*"
     }
 
+    It 'runs the shared CLI without terminating the host and cleans up when it fails' {
+        $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'main'
+        $marker = Join-Path $TestDrive ("launcher-nested-" + [guid]::NewGuid().ToString('n') + '.txt')
+        Set-Content -LiteralPath (Join-Path $fixture.Shared 'cli/bin/alm4d.ps1') @'
+if ($env:ALM4D_LAUNCHER_NO_EXIT -ne '1') { exit 9 }
+$sharedRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Set-Content -LiteralPath $env:ALM4D_LAUNCHER_TEST_OUTPUT -Value $sharedRoot -NoNewline
+Write-Output 'nested failure output'
+return 7
+'@
+        Invoke-FixtureGit @('-C', $fixture.Shared, 'add', '-A')
+        Invoke-FixtureGit @('-C', $fixture.Shared, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Nested exit scenario')
+        $previousMarker = $env:ALM4D_LAUNCHER_TEST_OUTPUT
+        $env:ALM4D_LAUNCHER_TEST_OUTPUT = $marker
+        try {
+            $output = @(& pwsh -NoProfile -File $script:launcher -RepositoryPath $fixture.Application 2>&1)
+            $nestedExitCode = $LASTEXITCODE
+            $nestedExitCode | Should -Be 7
+        }
+        finally {
+            if ($null -eq $previousMarker) { Remove-Item Env:\ALM4D_LAUNCHER_TEST_OUTPUT -ErrorAction SilentlyContinue }
+            else { $env:ALM4D_LAUNCHER_TEST_OUTPUT = $previousMarker }
+        }
+        ($output -join "`n") | Should -Match 'nested failure output'
+        @($output | Where-Object { ([string]$_).Trim() -eq '7' }).Count | Should -Be 0
+        $sharedPath = Get-Content -LiteralPath $marker -Raw
+        Test-Path -LiteralPath $sharedPath | Should -BeFalse
+    }
+
     It 'fails clearly when the configured shared ref does not include the CLI' {
         $fixture = Initialize-LauncherFixture -Provider GitHub -Reference 'main'
         Remove-Item -LiteralPath (Join-Path $fixture.Shared 'cli') -Recurse -Force

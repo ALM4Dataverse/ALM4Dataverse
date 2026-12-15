@@ -443,8 +443,11 @@ function Get-Alm4dPublicationForPlan {
     if ($Target.Mode -eq 'Local') {
         if (-not $requested) { $requested = 'none' }
     }
-    elseif (-not $requested) {
-        $requested = 'pull-request'
+    else {
+        if (-not $requested) { $requested = 'pull-request' }
+        if ($requested -eq 'none') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_publication' -Message 'Remote targets require --publish commit or --publish pull-request; --publish none is supported only for local checkouts.' -Hint 'Choose a publication mode or use --local <path>.'
+        }
     }
     $remoteUrl = $Target.RemoteUrl
     $targetBranch = if ($Target.DefaultBranch) { $Target.DefaultBranch } else { $Target.Branch }

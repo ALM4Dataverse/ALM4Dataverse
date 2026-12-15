@@ -91,7 +91,8 @@ Pass exactly one target selector on repository commands:
   checkout remains the write target.
 - `--github <owner>/<repo>` reads a temporary snapshot of the repository. Apply
   publishes by pull request by default; `--publish commit` pushes to the configured
-  branch.
+  branch. Remote targets require a publication mode, so `--publish none` is rejected
+  there and is meant for local checkouts.
 - `--azdo <organization>/<project>/<repository>` behaves the same way for Azure
   DevOps.
 - `--context <name>` resolves a target saved with `alm4d context use`.
@@ -151,7 +152,9 @@ choice when following a branch or using an unrecognized version.
 
 `version pin` accepts a supported release tag or a 40-character commit SHA and rejects
 moving branch names. It changes only `alm-config.psd1`; regenerate and publish caller files with
-`setup --apply-config`. Following a moving branch keeps automatic updates active: when
+`setup --apply-config`. When `setup --pin-to` or `--upgrade-to` moves to a newer
+template version than the running CLI checkout, guided setup fetches and runs the
+destination version's setup sources instead of the older entrypoint. Following a moving branch keeps automatic updates active: when
 the branch moves to a newer template version, outdated workflows and pipelines stop with
 an upgrade message, and `APPLY-CONFIG` using the new shared tooling regenerates them.
 Fixed versions receive upgrades only through an explicit version change.
