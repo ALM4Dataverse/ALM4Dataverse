@@ -1,4 +1,5 @@
 $script:Alm4dEphemeralPaths = [System.Collections.Generic.List[string]]::new()
+$script:Alm4dGitAuthPaths = [System.Collections.Generic.List[string]]::new()
 
 function Get-Alm4dTargetDescriptor {
     [CmdletBinding()]
@@ -390,6 +391,9 @@ function Remove-Alm4dEphemeralPaths {
     param()
     foreach ($path in @($script:Alm4dEphemeralPaths)) {
         if ($path -and (Test-Path -LiteralPath $path)) {
+            if ($script:Alm4dGitAuthPaths -contains $path) {
+                Clear-Alm4dGitAuthentication -RepositoryPath $path
+            }
             Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

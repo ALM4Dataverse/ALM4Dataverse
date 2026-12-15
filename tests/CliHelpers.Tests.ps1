@@ -511,8 +511,12 @@ Describe 'alm4d provider adapters in isolation' {
                 $null = $WorkingDirectory
                 $null = $InputText
                 $null = $TimeoutMilliseconds
-                $script:gitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = @($Arguments) })
-                if (@($Arguments) -contains 'ls-remote') {
+                $argumentList = @($Arguments)
+                $script:gitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = $argumentList })
+                if ($argumentList.Count -gt 1 -and $argumentList[0] -eq 'init') {
+                    $null = New-Item -ItemType Directory -Path (Join-Path ([string]$argumentList[-1]) '.git') -Force
+                }
+                if ($argumentList -contains 'ls-remote') {
                     return [pscustomobject]@{ ExitCode = 0; StdOut = "ref: refs/heads/main`tHEAD`n"; StdErr = ''; Available = $true }
                 }
                 return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = ''; Available = $true }
@@ -522,38 +526,43 @@ Describe 'alm4d provider adapters in isolation' {
                 Organization = 'acme'; Project = ''; Ref = 'main'
             }
             $snapshot = New-Alm4dRemoteSnapshot -Descriptor $descriptor -StateDir $state
-            $configIndex = -1
+            $expectedBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes('x-access-token:test-token-value'))
+            $configText = Get-Content -LiteralPath (Join-Path $snapshot '.git/config') -Raw
+            $configText | Should -Match ([regex]::Escape("AUTHORIZATION: basic $expectedBasic"))
+            @($script:gitCalls | Where-Object { (@($_.Arguments) -join ' ') -match ([regex]::Escape($expectedBasic)) -or (@($_.Arguments) -join ' ') -match 'test-token-value' }).Count | Should -Be 0
+            @($script:gitCalls | Where-Object { @($_.Arguments) -contains 'config' }).Count | Should -Be 0
             $fetchIndex = -1
-            $authValue = ''
             for ($index = 0; $index -lt $script:gitCalls.Count; $index++) {
-                $arguments = @($script:gitCalls[$index].Arguments)
-                if ($arguments -contains 'config' -and ($arguments -join ' ') -match 'extraheader') {
-                    $configIndex = $index
-                    $headerIndex = [Array]::IndexOf([string[]]$arguments, 'http.https://github.com/.extraheader')
-                    if ($headerIndex -ge 0 -and $headerIndex + 1 -lt $arguments.Count) { $authValue = [string]$arguments[$headerIndex + 1] }
-                }
-                if ($arguments -contains 'fetch' -and $fetchIndex -lt 0) { $fetchIndex = $index }
+                if (@($script:gitCalls[$index].Arguments) -contains 'fetch') { $fetchIndex = $index; break }
             }
-            $configIndex | Should -BeGreaterOrEqual 0
-            $fetchIndex | Should -BeGreaterThan $configIndex
-            $authValue | Should -Match '^AUTHORIZATION: basic '
-            [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authValue.Substring('AUTHORIZATION: basic '.Length))) | Should -Be 'x-access-token:test-token-value'
-            @($script:gitCalls | Where-Object { (@($_.Arguments) -join ' ') -match 'test-token-value' }).Count | Should -Be 0
-            Test-Path -LiteralPath $snapshot | Should -BeTrue
+            $fetchIndex | Should -BeGreaterThan 0
+            Clear-Alm4dGitAuthentication -RepositoryPath $snapshot
+            (Get-Content -LiteralPath (Join-Path $snapshot '.git/config') -Raw) | Should -Not -Match 'AUTHORIZATION: basic'
             Remove-Item -LiteralPath $snapshot -Recurse -Force -ErrorAction SilentlyContinue
         }
 
         It 'authenticates remote publication fetches before downloading' {
             $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
             $script:publishGitCalls = [System.Collections.Generic.List[object]]::new()
+            $script:publishAuthAtFetch = ''
+            $script:publishCloneRoot = ''
             Mock Get-Alm4dGitHubToken { 'publish-token-value' }
             Mock Invoke-Alm4dProcess {
                 param($FilePath, $Arguments, $WorkingDirectory, $InputText, $TimeoutMilliseconds)
                 $null = $WorkingDirectory
                 $null = $InputText
                 $null = $TimeoutMilliseconds
-                $script:publishGitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = @($Arguments) })
-                if (@($Arguments) -contains 'rev-parse' -and @($Arguments) -contains 'HEAD') {
+                $argumentList = @($Arguments)
+                $script:publishGitCalls.Add([pscustomobject]@{ FilePath = $FilePath; Arguments = $argumentList })
+                if ($argumentList.Count -gt 1 -and $argumentList[0] -eq 'init') {
+                    $script:publishCloneRoot = [string]$argumentList[-1]
+                    $null = New-Item -ItemType Directory -Path (Join-Path $script:publishCloneRoot '.git') -Force
+                }
+                if ($argumentList -contains 'fetch' -and $script:publishCloneRoot) {
+                    $configPath = Join-Path $script:publishCloneRoot '.git/config'
+                    if (Test-Path -LiteralPath $configPath) { $script:publishAuthAtFetch = Get-Content -LiteralPath $configPath -Raw }
+                }
+                if ($argumentList -contains 'rev-parse' -and $argumentList -contains 'HEAD') {
                     return [pscustomobject]@{ ExitCode = 0; StdOut = ('b' * 40); StdErr = ''; Available = $true }
                 }
                 return [pscustomobject]@{ ExitCode = 0; StdOut = ''; StdErr = ''; Available = $true }
@@ -567,22 +576,35 @@ Describe 'alm4d provider adapters in isolation' {
             }
             $result = Publish-Alm4dRemoteFiles -Plan $plan -Publication $publication -StateDir $state
             $result.Published | Should -BeTrue
-            $configIndex = -1
-            $fetchIndex = -1
-            $authValue = ''
-            for ($index = 0; $index -lt $script:publishGitCalls.Count; $index++) {
-                $arguments = @($script:publishGitCalls[$index].Arguments)
-                if ($arguments -contains 'config' -and ($arguments -join ' ') -match 'extraheader') {
-                    $configIndex = $index
-                    $headerIndex = [Array]::IndexOf([string[]]$arguments, 'http.https://github.com/.extraheader')
-                    if ($headerIndex -ge 0 -and $headerIndex + 1 -lt $arguments.Count) { $authValue = [string]$arguments[$headerIndex + 1] }
-                }
-                if ($arguments -contains 'fetch' -and $fetchIndex -lt 0) { $fetchIndex = $index }
+            $expectedBasic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes('x-access-token:publish-token-value'))
+            $script:publishAuthAtFetch | Should -Match ([regex]::Escape("AUTHORIZATION: basic $expectedBasic"))
+            @($script:publishGitCalls | Where-Object { (@($_.Arguments) -join ' ') -match ([regex]::Escape($expectedBasic)) -or (@($_.Arguments) -join ' ') -match 'publish-token-value' }).Count | Should -Be 0
+            @($script:publishGitCalls | Where-Object { @($_.Arguments) -contains 'config' }).Count | Should -Be 0
+            @($script:publishGitCalls | Where-Object { @($_.Arguments) -contains 'clone' }).Count | Should -Be 0
+            Test-Path -LiteralPath $script:publishCloneRoot | Should -BeFalse
+        }
+
+        It 'validates pipeline dispatch options and Azure DevOps operation polling' {
+            { Assert-Alm4dPipelineDispatchOptions -Operation 'build' -ContextLabel 'build request' -Commit '1a2b3c4d' } | Should -Throw '*--commit*'
+            { Assert-Alm4dPipelineDispatchOptions -Operation 'export' -ContextLabel 'export request' -Solutions @('Core') } | Should -Throw '*--solution*'
+            { Assert-Alm4dPipelineDispatchOptions -Operation 'build' -ContextLabel 'build request' -BuildId '123' } | Should -Throw '*only for deploy*'
+            { Assert-Alm4dPipelineDispatchOptions -Operation 'export' -ContextLabel 'export request' -Environment 'TEST' } | Should -Throw '*only for compare and deploy*'
+            { Assert-Alm4dPipelineDispatchOptions -Operation 'deploy' -ContextLabel 'deploy request' -BuildId '123' -Environment 'TEST' } | Should -Not -Throw
+
+            $script:operationPolls = 0
+            Mock Invoke-Alm4dAzDoApi {
+                param($Organization, $Project, $Path, $Method, $Body, [switch]$Optional, [switch]$OrganizationLevel)
+                $null = @($Organization, $Project, $Path, $Method, $Body, $Optional, $OrganizationLevel)
+                $script:operationPolls++
+                if ($script:operationPolls -eq 1) { return @{ id = 'op-1'; status = 'inProgress'; url = 'https://dev.azure.com/acme/_apis/operations/op-1' } }
+                return @{ id = 'op-1'; status = 'succeeded'; url = 'https://dev.azure.com/acme/_apis/operations/op-1' }
             }
-            $configIndex | Should -BeGreaterOrEqual 0
-            $fetchIndex | Should -BeGreaterThan $configIndex
-            [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authValue.Substring('AUTHORIZATION: basic '.Length))) | Should -Be 'x-access-token:publish-token-value'
-            @($script:publishGitCalls | Where-Object { (@($_.Arguments) -join ' ') -match '^\s*clone\b' }).Count | Should -Be 0
+            $completed = Wait-Alm4dAzDoOperation -Organization 'acme' -Operation @{ id = 'op-1'; status = 'queued'; url = 'https://dev.azure.com/acme/_apis/operations/op-1' } -PollIntervalMilliseconds 0
+            $completed.status | Should -Be 'succeeded'
+            $script:operationPolls | Should -Be 2
+            { Wait-Alm4dAzDoOperation -Organization 'acme' -Operation @{ id = 'op-2'; status = 'failed'; url = 'https://dev.azure.com/acme/_apis/operations/op-2' } -PollIntervalMilliseconds 0 } | Should -Throw '*failed*'
+            $immediate = Wait-Alm4dAzDoOperation -Organization 'acme' -Operation @{ id = 'project-id' } -PollIntervalMilliseconds 0
+            $immediate.id | Should -Be 'project-id'
         }
 
         It 'rejects publish none for remote targets' {

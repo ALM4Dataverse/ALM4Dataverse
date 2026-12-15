@@ -649,22 +649,49 @@ function Write-Alm4dPublishedFiles {
 }
 
 function Set-Alm4dGitAuthentication {
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Sets a temporary credential header only in the ephemeral publication clone created for one apply.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes a temporary credential header only into an ephemeral repository that is cleared before deletion.')]
     param([Parameter(Mandatory)][string]$RepositoryPath, [Parameter(Mandatory)][string]$Provider)
+    $token = ''
+    $urlPrefix = ''
+    $userName = ''
     if ($Provider -eq 'GitHub') {
         $token = Get-Alm4dGitHubToken -Optional
-        if ($token) {
-            $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("x-access-token:$token"))
-            $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $RepositoryPath, 'config', 'http.https://github.com/.extraheader', "AUTHORIZATION: basic $basic")
-        }
+        $urlPrefix = 'https://github.com/'
+        $userName = 'x-access-token'
     }
     elseif ($Provider -eq 'azDO') {
         $token = Get-Alm4dAzDoToken -Optional
-        if ($token) {
-            $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes(":$token"))
-            $null = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', $RepositoryPath, 'config', 'http.https://dev.azure.com/.extraheader', "AUTHORIZATION: basic $basic")
-        }
+        $urlPrefix = 'https://dev.azure.com/'
     }
+    if (-not $token) { return }
+    $basic = [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes("${userName}:$token"))
+    $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
+    $parent = Split-Path -Parent $gitConfigPath
+    if (-not (Test-Path -LiteralPath $parent -PathType Container)) { $null = New-Item -ItemType Directory -Path $parent -Force }
+    $existing = if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) { [System.IO.File]::ReadAllText($gitConfigPath) } else { '' }
+    $lines = @($existing -split "`r?`n" | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
+    $content = ($lines -join "`n").TrimEnd()
+    if ($content) { $content += "`n" }
+    $content += "[http `"$urlPrefix`"]`n`textraheader = AUTHORIZATION: basic $basic`n"
+    [System.IO.File]::WriteAllText($gitConfigPath, $content, [System.Text.UTF8Encoding]::new($false))
+    if (-not $script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $script:Alm4dGitAuthPaths.Add($RepositoryPath) }
+}
+
+function Clear-Alm4dGitAuthentication {
+    <#
+    .SYNOPSIS
+        Removes temporary provider extraheader credentials from an ephemeral repository.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Clears temporary credentials from an ephemeral repository before it is deleted.')]
+    param([Parameter(Mandatory)][string]$RepositoryPath)
+    $gitConfigPath = Join-Path (Join-Path $RepositoryPath '.git') 'config'
+    if (Test-Path -LiteralPath $gitConfigPath -PathType Leaf) {
+        $existing = [System.IO.File]::ReadAllText($gitConfigPath)
+        $lines = @($existing -split "`r?`n" | Where-Object { $_ -notmatch '^\s*extraheader\s*=\s*AUTHORIZATION:\s*basic\s' })
+        [System.IO.File]::WriteAllText($gitConfigPath, ($lines -join "`n").TrimEnd() + "`n", [System.Text.UTF8Encoding]::new($false))
+    }
+    while ($script:Alm4dGitAuthPaths.Contains($RepositoryPath)) { $null = $script:Alm4dGitAuthPaths.Remove($RepositoryPath) }
 }
 
 function Publish-Alm4dLocalFiles {
@@ -774,7 +801,10 @@ function Publish-Alm4dRemoteFiles {
         return [pscustomobject]@{ Published = $true; Mode = [string]$Publication['mode']; Branch = $localBranch; Commit = $head; PullRequest = $pullRequest; Message = "Published to $localBranch." }
     }
     finally {
-        if (Test-Path -LiteralPath $cloneRoot) { Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction SilentlyContinue }
+        if (Test-Path -LiteralPath $cloneRoot) {
+            Clear-Alm4dGitAuthentication -RepositoryPath $cloneRoot
+            Remove-Item -LiteralPath $cloneRoot -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

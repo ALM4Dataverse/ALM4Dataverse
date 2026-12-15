@@ -234,7 +234,7 @@ inside a named change set when `--change-set` is supplied:
 
 ```powershell
 ./cli/bin/alm4d.ps1 export request --branch develop --local $repo --yes
-./cli/bin/alm4d.ps1 build request --branch develop --commit 1a2b3c4d --local $repo --yes
+./cli/bin/alm4d.ps1 build request --branch develop --local $repo --yes
 ./cli/bin/alm4d.ps1 compare request --branch main --environment TEST --local $repo --yes
 ./cli/bin/alm4d.ps1 deploy request --branch main --environment TEST --local $repo --yes
 

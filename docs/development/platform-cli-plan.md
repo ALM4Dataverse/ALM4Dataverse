@@ -398,8 +398,8 @@ decisions are mutating and therefore stage intents too.
 
 ```text
 alm4d generate request TARGET [--branch <branch>] [--change-set <name>]
-alm4d export request TARGET --branch <branch> [--solution <name>] [--change-set <name>]
-alm4d build request TARGET --branch <branch> [--commit <sha>] [--change-set <name>]
+alm4d export request TARGET --branch <branch> [--change-set <name>]
+alm4d build request TARGET --branch <branch> [--change-set <name>]
 alm4d compare request TARGET --branch <branch> --environment <name> [--change-set <name>]
 alm4d deploy request TARGET --branch <branch> --environment <name> [--build <run-id>] [--change-set <name>]
 

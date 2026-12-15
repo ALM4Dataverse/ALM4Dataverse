@@ -297,6 +297,37 @@ function Get-Alm4dRuntimeConfig {
     }
 }
 
+function Assert-Alm4dPipelineDispatchOptions {
+    <#
+    .SYNOPSIS
+        Rejects pipeline dispatch inputs that the generated provider workflows cannot honor.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Validates dispatch options; it does not change state.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates the complete set of pipeline dispatch options.')]
+    param(
+        [Parameter(Mandatory)][string]$Operation,
+        [Parameter(Mandatory)][string]$ContextLabel,
+        [Parameter()][AllowEmptyString()][string]$Commit = '',
+        [Parameter()][AllowEmptyCollection()][string[]]$Solutions = @(),
+        [Parameter()][AllowEmptyString()][string]$BuildId = '',
+        [Parameter()][AllowEmptyString()][string]$Environment = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Commit)) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "Provider pipeline dispatch does not support --commit for '$ContextLabel'." -Hint 'Commit the source to the branch and dispatch without --commit.'
+    }
+    if (@($Solutions | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "Provider pipeline dispatch does not support --solution for '$ContextLabel'." -Hint 'Remove --solution; the configured pipeline selects its configured solutions.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($BuildId) -and $Operation -ne 'deploy') {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "--build is supported only for deploy request, not '$ContextLabel'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Environment) -and $Operation -notin @('compare', 'deploy')) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "--environment is supported only for compare and deploy requests, not '$ContextLabel'."
+    }
+}
+
 function Get-Alm4dActionPlan {
     <#
     .SYNOPSIS
@@ -326,13 +357,18 @@ function Get-Alm4dActionPlan {
         $branch = [string](Get-Alm4dIntentOption -Options $o -Name 'branch')
         if (-not $branch) { $branch = $Target.Branch }
         if (-not $branch) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message "$type requires --branch." }
+        $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
+        $buildId = [string](Get-Alm4dIntentOption -Options $o -Name 'build')
+        Assert-Alm4dPipelineDispatchOptions -Operation $operation -ContextLabel $type `
+            -Commit ([string](Get-Alm4dIntentOption -Options $o -Name 'commit')) `
+            -Solutions @(Get-Alm4dIntentArray -Options $o -Name 'solution') `
+            -BuildId $buildId -Environment $environment
         $branches = Get-Alm4dConfigMap -Config $config -Key 'branches'
         $branchEntry = $null
         if ($branches) {
             foreach ($key in $branches.Keys) { if ([string]$key -ieq $branch) { $branchEntry = $branches[$key]; break } }
         }
         if ($null -eq $branchEntry) { $blockers.Add("Branch '$branch' is not configured in alm-config.psd1.") }
-        $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
         if ($operation -in @('compare', 'deploy')) {
             if (-not $environment) { $blockers.Add("$type requires --environment.") }
             elseif ($branchEntry) {
@@ -348,9 +384,7 @@ function Get-Alm4dActionPlan {
         }
         $payload = @{
             operation = $operation; branch = $branch; environment = $environment
-            commit = [string](Get-Alm4dIntentOption -Options $o -Name 'commit')
-            buildId = [string](Get-Alm4dIntentOption -Options $o -Name 'build')
-            solutions = @(Get-Alm4dIntentArray -Options $o -Name 'solution')
+            buildId = $buildId
         }
         $null = Add-Alm4dPlanAction -Actions $actions -Type 'pipeline.dispatch' -Title $title -Summary "Dispatch the configured $($operation.ToUpperInvariant()) pipeline for branch '$branch'." -Payload $payload
     }
@@ -451,6 +485,11 @@ function Invoke-Alm4dPipelineDispatch {
     $operation = [string]$Payload['operation']
     $branch = [string]$Payload['branch']
     if ($branch -notmatch '^[A-Za-z0-9._/-]+$') { Stop-Alm4d -ExitCode 2 -Code 'invalid_branch' -Message "Branch '$branch' is not valid." }
+    Assert-Alm4dPipelineDispatchOptions -Operation $operation -ContextLabel "pipeline dispatch '$operation'" `
+        -Commit ([string]$Payload['commit']) `
+        -Solutions @(if ($Payload.Contains('solutions')) { @($Payload['solutions']) } else { @() }) `
+        -BuildId ([string]$Payload['buildId']) `
+        -Environment ([string]$Payload['environment'])
     if ($p.Provider -eq 'GitHub') {
         $repo = if ($p.Repository) { $p.Repository } else { "$($p.Owner)/$($p.RepoName)" }
         $suffix = switch ($operation) {
@@ -567,6 +606,46 @@ function Invoke-Alm4dApprovalDecision {
     Stop-Alm4d -ExitCode 4 -Code 'unsupported_provider_feature' -Message "Submitting deployment approvals is only implemented for Azure DevOps. Use the GitHub environment UI for '$id'."
 }
 
+function Wait-Alm4dAzDoOperation {
+    <#
+    .SYNOPSIS
+        Polls an Azure DevOps long-running operation until it succeeds or fails.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][object]$Operation,
+        [int]$PollIntervalMilliseconds = 2000,
+        [int]$TimeoutMilliseconds = 600000
+    )
+
+    $status = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'status')
+    $url = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'url')
+    if ([string]::IsNullOrWhiteSpace($status) -or $status -in @('succeeded', 'completed') -or [string]::IsNullOrWhiteSpace($url)) {
+        return $Operation
+    }
+    $operationId = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'id')
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+    $current = $Operation
+    while ($true) {
+        if ($status -in @('failed', 'cancelled', 'cancelledBySystem')) {
+            Stop-Alm4d -ExitCode 4 -Code 'provider_operation_failed' -Message "Azure DevOps operation '$operationId' failed with status '$status'." -Details @{ operationId = $operationId; status = $status }
+        }
+        if ($status -in @('succeeded', 'completed')) { return $current }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            Stop-Alm4d -ExitCode 4 -Code 'provider_operation_timeout' -Message "Azure DevOps operation '$operationId' did not finish within $([Math]::Ceiling($TimeoutMilliseconds / 1000)) seconds." -Details @{ operationId = $operationId; status = $status; unconfirmed = $true }
+        }
+        if ($PollIntervalMilliseconds -gt 0) { Start-Sleep -Milliseconds $PollIntervalMilliseconds }
+        $next = Invoke-Alm4dAzDoApi -Organization $Organization -Path $url
+        if ($null -eq $next) { $next = @{ id = $operationId; status = $status; url = $url } }
+        $current = $next
+        $status = [string](Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'status')
+        $nextUrl = [string](Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'url')
+        if (-not [string]::IsNullOrWhiteSpace($nextUrl)) { $url = $nextUrl }
+    }
+}
+
 function Invoke-Alm4dPlanAction {
     [CmdletBinding()]
     param(
@@ -649,8 +728,10 @@ function Invoke-Alm4dPlanAction {
             return [pscustomobject]@{ Summary = "Rotated the client secret for '$name' and stored it in environment '$environment'."; Environment = $environment }
         }
         'provider.project.create' {
+            $organization = [string]$payload['organization']
             $body = @{ name = [string]$payload['project']; visibility = [string]$payload['visibility']; capabilities = @{ versioncontrol = @{ sourceControlType = 'Git' }; processTemplate = @{ templateTypeId = [string]$payload['process'] } } }
-            $response = Invoke-Alm4dAzDoApi -Organization ([string]$payload['organization']) -Path 'projects?api-version=7.1' -Method 'POST' -Body $body -OrganizationLevel
+            $response = Invoke-Alm4dAzDoApi -Organization $organization -Path 'projects?api-version=7.1' -Method 'POST' -Body $body -OrganizationLevel
+            $response = Wait-Alm4dAzDoOperation -Organization $organization -Operation $response
             return [pscustomobject]@{ Summary = "Created Azure DevOps project '$($payload['project'])'."; Id = [string]$response.id }
         }
         'provider.extension.ensure' {

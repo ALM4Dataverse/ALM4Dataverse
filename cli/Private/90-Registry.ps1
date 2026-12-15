@@ -492,7 +492,8 @@ function Initialize-Alm4dCommandRegistry {
 
     foreach ($operation in @('generate', 'export', 'build', 'compare', 'deploy')) {
         $options = @{ branch = 'String' }
-        if ($operation -in @('export', 'build', 'compare', 'deploy')) { $options['environment'] = 'String'; $options['solution'] = 'StringArray'; $options['commit'] = 'String'; $options['build'] = 'String' }
+        if ($operation -in @('compare', 'deploy')) { $options['environment'] = 'String' }
+        if ($operation -eq 'deploy') { $options['build'] = 'String' }
         Register-Alm4dCommand -Command "$operation request" -Summary "Plan a $($operation.ToUpperInvariant()) operation." -Handler { param($c) Invoke-Alm4dStageActionCommand -Context $c } -Kind 'Action' -Options $options -Mutating $true
     }
 
