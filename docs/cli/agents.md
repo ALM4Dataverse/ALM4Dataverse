@@ -2,7 +2,9 @@
 
 `alm4d` is designed for tools that cannot answer prompts or interpret colored tables.
 This guide describes the stable automation contract. See the [CLI overview](overview.md)
-for the task-oriented guide.
+for the task-oriented guide, or open the matching page from the
+[command group reference](overview.md#command-group-reference) for a group's commands,
+arguments and options.
 
 ## Discover Commands
 

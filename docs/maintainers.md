@@ -20,7 +20,7 @@ Application teams should start with [updating and customizing](usage/updating.md
 | [Azure DevOps setup](../setup-azdo.ps1), [GitHub setup](../setup-github.ps1), [shared setup modules](../setup) | Interactive provisioning and caller generation. |
 | [Setup screenshot capture](../tools/SetupScreenshotCapture) | Capture setup screens as documentation PNGs. |
 | [Setup end-to-end harness](../tools/SetupE2e) | Drive and record the real setup scripts against disposable organizations; see [setup end-to-end harness](development/setup-e2e.md). |
-| [CLI module](../cli) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md) and [platform CLI plan](development/platform-cli-plan.md). |
+| [CLI module](../cli) and [CLI docs](cli/overview.md) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md), [command group reference](cli/overview.md#command-group-reference) and [platform CLI plan](development/platform-cli-plan.md). |
 | [Dev Container](../.devcontainer) | Maintainer container with PowerShell, Git, GitHub CLI and screenshot dependencies; also mounts the Git common directory when the checkout is a linked worktree. |
 | [Release preparation](../prepare-release.ps1) | Generate standalone setup assets from a source checkout. |
 | [Maintainer workflows](../.github/workflows) and [scripts](../.github/scripts) | Release publication, dependency updates, cleanup, and regression checks. |
@@ -64,23 +64,30 @@ following are true.
    as an Advanced submenu step or a dedicated step, and decide explicitly what
    `-ApplyConfig` does (usually read-only). Serialization must produce the same file from
    both providers and preserve unknown branch properties.
-5. **Ownership classification.** Add the root or nested path to
+5. **CLI exposure.** Expose the key through the corresponding `alm4d` commands,
+   configuration validation, ownership reporting and automatic schema/help entries,
+   and apply the applicable version capability gates. Add focused CLI tests so the
+   setup and CLI contracts validate and serialize the key consistently. Features
+   exposed in guided setup also require CLI coverage; do not ship a setup-only
+   capability without deciding its CLI contract.
+6. **Ownership classification.** Add the root or nested path to
    [configuration-ownership.ps1](../setup/common/configuration-ownership.ps1). A key that
-   is intentionally manual must be classified as preserved, not omitted, so Preview and
-   the Advanced **Configuration ownership** item report it. Unknown keys and unsupported
-   hook stages stay visible rather than being silently dropped.
-6. **Documentation.** Update the exhaustive reference in
-   [docs/config/alm-config.md](config/alm-config.md) and the relevant
+   is intentionally manual must be classified as preserved, not omitted, so Preview, the
+   CLI and the Advanced **Configuration ownership** item report it. Unknown keys and
+   unsupported hook stages stay visible rather than being silently dropped.
+7. **Documentation.** Update the exhaustive reference in
+   [docs/config/alm-config.md](config/alm-config.md), the matching
+   [CLI command group page](#cli-documentation) and the relevant
    [setup guide](setup/automated-setup.md) or linked focused guide. Keep advanced detail
    out of the basic first-run path. Maintain capture scenes and screenshots for every
    guided setup step with the [screenshot capture tool](#source-map), but include them
    in guides only when useful. Text-only output must be captured verbatim. See the
    [documentation guidelines](../AGENTS.md#documentation).
-7. **Tests and checks.** Cover the runtime parse/round-trip, setup validation and
-   serialization, ownership classification, the preview summary and both provider
-   flows. Run `./scripts/Test-PowerShell.ps1`,
+8. **Tests and checks.** Cover the runtime parse/round-trip, setup validation and
+   serialization, CLI commands and validation, ownership classification, the preview
+   summary and both provider flows. Run `./scripts/Test-PowerShell.ps1`,
    `./.github/scripts/test-documentation.ps1` and `git diff --check`.
-8. **Compatibility.** Prefer an optional key with a safe default. Renames and removals
+9. **Compatibility.** Prefer an optional key with a safe default. Renames and removals
    need a migration path and an entry in
    [upgrade notes](usage/upgrade-notes.md) only when they force action; otherwise use
    release notes. Keep the old reader working long enough for generated callers to be
@@ -89,6 +96,34 @@ following are true.
 Mappings are the documented exception: setup maps individual components, code apps and
 build commands, but it does not offer a raw mapping-table editor. Keep them classified as
 preserved/manual and documented as such.
+
+## CLI Documentation
+
+The [CLI guide](cli/overview.md) and [agent guide](cli/agents.md) are the entry points
+for `alm4d`. Every top-level command group reported by `alm4d schema --output json`
+also has one reference page at `docs/cli/<group>.md` (for example `branch.md`,
+`solution.md` and `change-set.md`). Follow the same structure on every group page:
+
+1. A `# <Group> commands` heading, a short purpose paragraph and any non-obvious
+   caveats.
+2. `## Commands` - a table covering every command in the group with its kind, target
+   and provider authentication requirements, whether it mutates, and a one-line
+   purpose.
+3. `## Arguments And Options` - a table listing positional argument limits and every
+   command option with its value type. Escape table pipe characters.
+4. `## Shared Options And Behavior` - the standard target selectors, output and
+   prompt behavior, plans and change sets, version compatibility and help discovery
+   links.
+5. `## Related Pages` - links back to the CLI overview and agent guide.
+
+When a command, positional argument, option, kind, target/auth requirement, option
+type or user-visible behavior changes, update its group page in the same change. When
+a new top-level command group is registered, add a page, link it from the
+[command group reference](cli/overview.md#command-group-reference), and update this
+pattern if the shared structure changes. Run
+`./.github/scripts/test-documentation.ps1`: it compares the pages with
+`alm4d schema --output json`, checks the required headings, requires every command and
+option to be documented and rejects stale group pages.
 
 ## Guided Setup UI and Screenshots
 

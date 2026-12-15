@@ -195,6 +195,31 @@ Use `alm4d config show`, `config validate`, `config explain <path>` and
 `config ownership` to inspect configuration without editing it. Unknown and preserved
 keys stay visible and are preserved when another key changes.
 
+## Command Group Reference
+
+Each top-level command group has a dedicated page with its commands, positional
+arguments, options and shared behavior. Keep these pages in sync with
+`alm4d schema --output json`.
+
+- **Session and setup:** [setup](setup.md), [version](version.md), [help](help.md),
+  [schema](schema.md), [completion](completion.md), [target](target.md),
+  [context](context.md), [auth](auth.md), [doctor](doctor.md)
+- **Repository:** [repo](repo.md), [provider](provider.md), [shared](shared.md),
+  [publication](publication.md), [cloud](cloud.md)
+- **Configuration:** [branch](branch.md), [environment](environment.md),
+  [identity](identity.md), [value](value.md), [solution](solution.md),
+  [solution-check](solution-check.md), [d365-app](d365-app.md),
+  [classic-pages](classic-pages.md), [data](data.md), [asset](asset.md),
+  [hook](hook.md), [sharepoint](sharepoint.md),
+  [infrastructure-module](infrastructure-module.md), [setting](setting.md),
+  [runner](runner.md), [tuning](tuning.md), [runtime](runtime.md),
+  [deployment](deployment.md), [config](config.md)
+- **Lifecycle:** [change-set](change-set.md), [plan](plan.md), [apply](apply.md),
+  [result](result.md)
+- **Operations:** [generate](generate.md), [export](export.md), [build](build.md),
+  [compare](compare.md), [deploy](deploy.md), [run](run.md),
+  [approval](approval.md), [dashboard](dashboard.md)
+
 ## Change Sets, Plans And Results
 
 ```powershell

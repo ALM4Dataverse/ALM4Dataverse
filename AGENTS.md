@@ -15,8 +15,18 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
 - A user-visible contract usually spans the runtime script under `pipelines/scripts`,
   the Azure DevOps template under `pipelines/templates`, the GitHub action under
   `.github/actions`, the setup entrypoints (`setup-azdo.ps1`, `setup-github.ps1`) and
-  shared helper modules under `setup/`, plus the reference in `docs/config`. Change
+  shared helper modules under `setup/`, the `alm4d` command module under `cli/`, the
+  reference in `docs/config` and the matching `docs/cli` command group page. Change
   them together.
+- **Features exposed in setup also require the CLI and CLI docs.** When a
+  configuration setting, provider operation or workflow capability is exposed in
+  guided setup, add or update the equivalent `alm4d` command, automatic schema/help
+  entries, validation and ownership handling, applicable version capability gates
+  and tests in the same change. Do not leave a setup capability without a deliberate
+  CLI contract. Keep one structured documentation page per top-level command group
+  in `docs/cli/` using the pattern in
+  [CLI documentation](docs/maintainers.md#cli-documentation), and update it whenever
+  commands, options, arguments, metadata or behavior change.
 - **Deployment analysis coverage.** Whenever deployment behavior is added or changed,
   consider whether Environment Analysis can compare its effects and deployment impact.
   Add or update the comparison and report when possible. If a surface cannot be
@@ -41,12 +51,15 @@ Application repositories receive the files in `copy-to-your-repo/`, whose
   instruction when a newer helper is missing.
 - Never put credentials, tokens or real tenant, environment or user identifiers in
   source, tests or examples.
-- **Configuration format changes require guided setup exposure.** A new, renamed or
-  removed `alm-config.psd1` key is not complete until setup can read, validate and
-  write it. Update the runtime reader, the template, a setup editor, the ownership
-  classification, both provider flows, the configuration reference and the focused
-  setup guide in the same change. When a key stays manual on purpose, classify it as
-  preserved in setup and explain why in the docs. See
+- **Configuration format changes require guided setup and CLI exposure.** A new,
+  renamed or removed `alm-config.psd1` key is not complete until setup can read,
+  validate and write it and the `alm4d` CLI exposes the matching read/edit commands,
+  schema and help entries, validation, ownership handling, applicable version gates
+  and tests. Update the runtime reader, the template, a setup editor, the ownership
+  classification, both provider flows, the CLI, the configuration reference, the
+  focused setup guide and the matching `docs/cli` command group page in the same
+  change. When a key stays manual on purpose, classify it as preserved in setup and
+  explain why in the docs. See
   [configuration format changes](docs/maintainers.md#configuration-format-changes).
 
 ## Checks
