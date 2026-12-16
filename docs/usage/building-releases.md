@@ -45,7 +45,12 @@ branches need distinct version lines. See
 
 ## Prerequisites And Outputs
 
-Run [EXPORT](exporting-changes.md) first if configured solution folders are not yet in source control. The `solutions` order must satisfy dependencies; configured asset paths must exist. BUILD validates configured local Bicep and Terraform modules and resolves their required environment variables, so those variables must be available even when BUILD is package-only. Package-only BUILD does not require a Dataverse target, but Solution Checker and connected hooks need a suitable authenticated identity.
+Before you build:
+
+- Run [EXPORT](exporting-changes.md) first if configured solution folders are not yet in source control.
+- Keep the `solutions` array in dependency order, and make sure every configured asset path exists.
+- Make the environment variables required by configured Bicep and Terraform modules available. BUILD validates local modules and resolves their required variables even when the build is package-only.
+- Provide a suitable authenticated identity for PAC Solution Checker and any connected hooks. A package-only BUILD without Solution Checker or connected hooks does not need a Dataverse target.
 
 | Platform | Build output | How DEPLOY selects it |
 | --- | --- | --- |
@@ -89,10 +94,13 @@ artifacts/
   solution-check/
 ```
 
-The `data` directory represents configured assets; it is not mandatory. `solution-check`
-exists only when checks generate reports. `managed-identities.json` exists only when a
-solution configures `managedIdentities`; it contains public certificate hash material used
-to report federated identity credential values.
+The artifact root contains `solutions/`, `alm/` and any configured `assets` or `data`
+folders at their repository-relative paths. The `data/` entry shown here is only an
+example of a configured folder; it appears only if the repository configures a `data`
+folder or includes one in `assets`. `solution-check/` exists only when checks generate
+reports. `managed-identities.json` exists only when a solution configures
+`managedIdentities`; it contains public certificate hash material used to report
+federated identity credential values.
 
 > [!NOTE]
 > **Advanced: packaged tooling.** The `alm` directory snapshots the shared repository,
@@ -108,7 +116,9 @@ Limit write access and never package secret values or sensitive data inadvertent
 
 BUILD validation has two optional parts: deploying the generated solution
 packages to a Dataverse environment, and statically analyzing those packages
-with PAC Solution Checker.
+with PAC Solution Checker. Successful builds also run the
+[Solution version collision guard](#solution-version-collision-guard), which is
+separate from validation.
 
 ### Dataverse validation environment
 
@@ -121,17 +131,15 @@ solutions using the configured deployment and upgrade behavior and runs
 configured deployment hooks. A failure to import, upgrade, or complete a hook
 fails the BUILD run.
 
-Before deploying either the baseline or candidate, BUILD copies the candidate to a
-separate publish directory. Published artifacts and checker reports come from that
-copy, not the deployment working directory, so Terraform state created during
-validation is not included. Failed builds can still publish partial diagnostics if
-the copy completed; interrupted or failed copies are not published. BUILD refuses
-to publish a staging tree containing symbolic links, Terraform state files, or
-`.terraform` directories rather than following or silently removing them. Inspect
-the staging inputs and remove sensitive files before retrying. This check does not
-detect secrets in arbitrary files; curate all configured assets and hook outputs.
-On self-hosted runners, protect and clean the working and temporary directories
-according to your retention policy: validation can leave local Terraform state there.
+Before deploying either the baseline or candidate, BUILD copies the publishable
+artifacts so deployment validation does not put Terraform state into what is published.
+Failed builds can still publish partial diagnostics when that copy completed; an
+interrupted or failed copy is not published. BUILD refuses to publish a staging tree
+containing symbolic links, Terraform state files or `.terraform` directories. Remove
+sensitive files from configured assets and hook outputs before retrying; this check does
+not detect secrets in arbitrary files. On self-hosted runners, protect and clean working
+and temporary directories according to your retention policy, because validation can
+leave Terraform state there.
 
 Setup can configure one shared validation environment for generated
 BUILD pipelines/workflows, so builds from different branches deploy to that
@@ -224,23 +232,23 @@ deployment validation environment is optional for PAC Solution Checker if that
 identity context is otherwise available. See [Solution Check configuration](../config/alm-config.md#solution-check-pac-solution-check)
 for configuration examples, settings, authentication behavior, and reports.
 
-To monitor:
+### Monitor A BUILD
 
-**Azure DevOps:**
+#### Azure DevOps
 
 1) Navigate to the **Pipelines** area of your AzDO project.
 2) Select the **All** tab and navigate to the folder with the same name as your repo. (If you only have one repo, this will be the same as your project name by default.)
 3) Select the `BUILD` pipeline and then select an instance of the job.
 4) The view will switch automatically to show progress. Wait until it is shown as successful.
 
-**GitHub Actions:**
+#### GitHub Actions
 
 1) Navigate to the **Actions** tab of your repository.
 2) Select the **BUILD** workflow from the left panel.
 3) Select the running workflow run. Wait until it is shown as successful (green checkmark).
 4) Open the repository's **Releases** page and find the Release for the build tag.
 
-What happens:
+### What Happens During BUILD
 
 - Solutions are packed from `solutions/<unique-name>` into both managed and unmanaged packages through the Dataverse PowerShell module/PAC tooling.
 - The optional PAC Solution Checker and Dataverse deployment validation run as described in [BUILD validation](#build-validation).
@@ -248,12 +256,14 @@ What happens:
 - Any additional paths configured in `assets` will be copied to the build assets.
 - The configuration, shared scripts/defaults, and dependency lock are copied to the build assets. Runner images, external services, and runtime environment settings are not frozen by this snapshot.
 
+### Use BUILD As A Merge Gate
+
 The BUILD result is useful as a merge gate: a failed build or enabled solution check marks that branch's build as failed. ALM4Dataverse does not automatically add branch protection or PR policies. Configure those in your source-control platform if a PR must not merge until validation succeeds:
 
 - **Azure DevOps**: add a **Build validation** branch policy for the target branch and select the BUILD pipeline.
 - **GitHub**: add the BUILD status check to the target branch's ruleset or branch protection required checks. The copied BUILD workflow is triggered by pushes, not by `pull_request`; it checks the pushed branch commit. If policy requires validation of the generated PR merge result, configure a PR-triggered workflow or merge-queue validation separately.
 
-Solution check report outputs:
+### Solution Check Report Outputs
 
 - In build artifacts under `solution-check/`
   - `summary.md`
@@ -263,13 +273,13 @@ Solution check report outputs:
 
 If checks fail, the logs clearly state which solution breached the configured threshold and what the highest severity was.
 
-What to do next:
+### What To Do Next
 
 - Check the run result, enabled validation results, and reports before promoting.
 - GitHub DEPLOY prefers Release assets with Actions-artifact fallback; Azure DevOps DEPLOY uses the selected pipeline artifact. See [Deploying](deploying.md).
 - Failed builds may publish partial artifacts for diagnosis. Do not use them as successful release packages.
 
-### Solution version collision guard
+## Solution version collision guard
 
 BUILD checks each solution package against its solution version to prevent
 different content from being published with the same version number. Identical

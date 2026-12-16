@@ -20,14 +20,20 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   `Dev-<branch>` by convention. See
   [branch and environment names](../usage/branching-strategies.md#branch-and-environment-names).
 - **BUILD validation environment**: an optional non-production Dataverse environment that
-  BUILD deploys every candidate package to. It is updated in place and shared by all branches.
+  BUILD deploys every candidate package to. It is updated in place and is not reset.
+  Branches can use separate validation environments or deliberately share one; serialize
+  builds that could update the same environment.
 
 ## Identities
 
 - **Setup identity**: your own account, used only while running the setup scripts.
-- **Entra app registration** (application identity, service principal): the identity
-  pipelines authenticate as, using a client secret or workload identity federation.
-- **Application user**: the Dataverse user record for the app registration in each
+- **Entra app registration** (application identity): the application definition you
+  register in Microsoft Entra ID. Pipelines authenticate as it using a client secret or
+  workload identity federation.
+- **Service principal**: the instance of an app registration in your Entra tenant that
+  receives permissions and signs in. Documentation usually says "application identity"
+  for the app registration and service principal together.
+- **Application user**: the Dataverse user record for the application identity in each
   environment. It needs a security role, normally System Administrator, to import solutions.
 - **Service account** (process owner): a real, licensed Dataverse user, identified by
   `DataverseServiceAccountUpn`, who owns and activates flows and workflows after
@@ -55,8 +61,10 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   dependency lock. On GitHub it is also attached to a prerelease as `artifacts.zip`.
 - **Build identity**: the exact build being deployed, such as an Azure DevOps run or a
   GitHub Release tag, BUILD name or run ID. Promote by build identity, not solution version.
-- **BUILD version**: the SemVer version of a build, such as `1.0.42-main`, made from the
-  branch's MAJOR.MINOR, the run number and the branch name. Every build keeps the suffix.
+- **BUILD version**: the SemVer version of a build, such as `1.0.42-main` for build 42
+  from `main`. It combines the branch's `MAJOR.MINOR` base, the CI run number as `PATCH`,
+  and the branch name as a suffix. The branch suffix is always kept, even when the build
+  is promoted to production.
 - **Solution version**: the four-part Dataverse version of one solution, such as
   `1.4.0.7`. EXPORT increments it; one build can contain solutions at different versions.
 - **Managed / unmanaged**: BUILD packs both. DEPLOY installs managed by default; IMPORT
@@ -67,6 +75,19 @@ Terms used throughout the ALM4Dataverse documentation. Several common words, suc
   deployment hooks that use it.
 - **Mapping**: a SolutionPackager rule that injects a file built from source, such as a
   plug-in assembly or web resource, into a solution when it is packed.
+
+## Tools And Acronyms
+
+- **SolutionPackager**: the Microsoft tool that unpacks a Dataverse solution into source
+  files and packs those files back into a solution package.
+- **PAC / Power Platform CLI**: the Microsoft command-line tool (`pac`) used to export
+  and import solutions, work with Power Pages sites and package solution projects.
+- **FetchXML**: the XML query language used by Dataverse to choose which records a
+  configuration data export reads and which records a deployment changes.
+- **UPN**: User Principal Name, the sign-in name of a Microsoft Entra ID user, such as
+  `svc-dataverse@contoso.com`.
+- **CMR**: Copilot Managed Runtime, an experimental Microsoft application runtime. CMR
+  app support is currently supported only on the test cloud.
 
 ## Tags And Promotion
 

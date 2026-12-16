@@ -18,13 +18,13 @@ and environment credentials for your own organization.
 | `develop` | `Dev-develop` | `Dev-develop` |
 | `feature/customer-import` | `Dev-feature/customer-import` | `Dev-customer-import` |
 
-GitHub uses `github.ref_name`, while Azure DevOps pipelines use the final component
-`Build.SourceBranchName`. Avoid duplicate leaf names across Azure DevOps branches.
-Names in the examples below use the GitHub full-branch convention; apply the table
-when configuring Azure DevOps.
+GitHub uses the full branch name for its environment names, while Azure DevOps
+pipelines use only the final path component. Avoid duplicate leaf names across Azure
+DevOps branches. Names in the examples below use the GitHub full-branch convention;
+apply the table when configuring Azure DevOps.
 
-For every development branch, configure credentials, target settings, and any WIF
-subject before using EXPORT/IMPORT. Feature environments are not created automatically
+For every development branch, configure credentials, target settings, and any workload
+identity federation (WIF) subject before using EXPORT/IMPORT. Feature environments are not created automatically
 when you create a branch. A deployment workflow or pipeline is only needed if that branch must also
 promote numbered builds to downstream targets.
 

@@ -59,10 +59,10 @@ The `IMPORT` pipeline for each repo is used:
 
 ## What Happens
 
-The script connects to the development target, runs the normal build process, then
-deploys every solution with `UseUnmanagedSolutions`. That switch overrides individual
-`deployUnmanaged` settings. Enabled checker rules and `preBuild`/`postBuild` hooks run,
-followed by `preDeploy`, `dataMigrations`, configured
+IMPORT connects to the development target, runs the normal build process, then
+deploys every solution as an unmanaged package. IMPORT always uses unmanaged packages,
+regardless of each solution's `deployUnmanaged` setting. Enabled checker rules and
+`preBuild`/`postBuild` hooks run, followed by `preDeploy`, `dataMigrations`, configured
 [`data`](versioning-configuration-data.md) deployment, and `postDeploy`. There
 are no separate `preImport` or `postImport` hooks.
 
@@ -80,7 +80,7 @@ needs a committed npm lock file and must already be in its solution. See
 
 Target settings come from the [Azure DevOps development variable group](../config/azdo-environment-variable-group.md)
 or [GitHub environment/prefixed configuration](../setup/github-variables.md). Secrets
-must be explicitly mapped into the script/action environment.
+must be explicitly mapped into the pipeline or workflow environment.
 
 IMPORT does not create a BUILD Release, change source versions, commit changes, or update
 the successful deployment pointer used for baseline validation. It does publish

@@ -39,17 +39,28 @@ Repository values do not remove the shipped jobs' dependency on GitHub environme
 
 ### Environment Values
 
-In **Settings > Environments > your environment**, add `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, `DATAVERSE_URL`, and `DATAVERSESERVICEACCOUNTUPN` as variables.
-Optionally add `DATAVERSESERVICEACCOUNTBUSINESSUNIT` with a Dataverse business unit name
-when the service account should be placed outside the root business unit; leave it empty
-or unset for root. Add individual `DataverseConnRef_<schema-name>` and non-sensitive
-`DataverseEnvVar_<schema-name>` variables as needed.
+In **Settings > Environments > your environment**, add these values as variables or
+secrets:
 
-Store `AZURE_CLIENT_SECRET` only for client-secret authentication. Store sensitive
-Dataverse values as individual secrets. Every secret must be named explicitly in
-the action's `secrets-json` mapping; use the
-[mapping example](../config/github-secrets.md#per-solution-environment-variable-values).
+| Name | Type | What it is and where to find it |
+| --- | --- | --- |
+| `AZURE_CLIENT_ID` | Variable | Application (client) ID of the Entra app registration for this target. Find it on the app registration's **Overview** page in Microsoft Entra ID. |
+| `AZURE_TENANT_ID` | Variable | Directory (tenant) ID of the Entra tenant. Find it on the app registration's **Overview** page. |
+| `DATAVERSE_URL` | Variable | URL of the target Dataverse environment, such as `https://contoso-test.crm.dynamics.com`. Find it in the Power Platform admin center on the environment's details page. |
+| `DATAVERSESERVICEACCOUNTUPN` | Variable | User Principal Name of the licensed service-account user who owns and activates processes in this target. |
+| `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Variable (optional) | Name of the Dataverse business unit for the service account when it should not be in the root business unit; leave empty or unset for root. |
+| `DataverseConnRef_<schema-name>` | Variable | Connection ID of the connection in the target environment for each connection reference. Find connection IDs in the Power Platform admin center under **Data > Connections**. Do not use the Dataverse connection-reference record ID. |
+| `DataverseEnvVar_<schema-name>` | Variable | Non-sensitive value for each Dataverse environment-variable definition. |
+| `AZURE_CLIENT_SECRET` | Secret (client-secret authentication only) | Secret value for the app registration. Do not add it when using WIF. |
+| Sensitive Dataverse environment values | Secret | Each sensitive environment-variable value, saved as an individual secret and mapped to its runtime name in `secrets-json`. |
+
+**Variables vs secrets:** variables hold non-sensitive settings that actions can read
+from the environment. Secrets hold sensitive values, and GitHub Actions does not pass
+them to workflows automatically: every secret an action needs must be named explicitly in
+the workflow's `secrets-json` mapping, which maps the stored secret to the runtime name.
+See the [mapping example](../config/github-secrets.md#per-solution-environment-variable-values).
+Existing secret values cannot be displayed or read back by setup or GitHub. When setup
+regenerates workflows, it preserves existing `secrets-json` mappings.
 
 ### Repository Values (Optional Environment Prefix)
 
@@ -67,8 +78,10 @@ environment or as prefixed repository secrets explicitly mapped to unprefixed ru
 ## 4. Configure Protection And Concurrency
 
 Where supported, configure required reviewers and deployment branch/tag restrictions.
-Otherwise, use manual gate-tag promotion and restrict who can edit or run the workflows.
-A manual trigger is not independent approval, and a gate tag is not an authorization boundary.
+Otherwise, use [manual gate-tag promotion](github-manual-setup.md#manual-gate-tag-promotion)
+and restrict who can edit or run the workflows. A manual trigger is not independent
+approval, and a [gate tag](../config/git-tags.md#deployment-pointers-and-gates) records
+promotion order rather than permission or approval.
 
 Use a shared concurrency group for jobs that can mutate the same Dataverse environment.
 Keep BUILD validation on a non-production environment without production approval rules.

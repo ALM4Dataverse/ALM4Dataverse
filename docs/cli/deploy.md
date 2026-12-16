@@ -14,15 +14,13 @@ A deploy request can finish with a run waiting for approval. Review and approve 
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d deploy request` | none | --branch <value>, --build <value>, --environment <value> |
+| `alm4d deploy request` | none | `--branch <branch>`: branch whose deployment workflow or pipeline to trigger; defaults to the target's checked-out branch. `--environment <environment>` (required): configured deployment environment for that branch. `--build <build>`: build identity to deploy. Azure DevOps requires a numeric BUILD run ID; GitHub Actions accepts a Release tag, BUILD name or run ID and defaults to the latest successful BUILD when omitted. |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

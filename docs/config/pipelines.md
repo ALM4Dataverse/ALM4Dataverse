@@ -372,6 +372,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | Parameter | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `Console` | Switch | Off | Use the console menu instead of the browser setup. A remote shell without a local browser and unattended `-Commit`/`-PreviewOnly` runs already use the console. In Azure Cloud Shell, setup keeps the browser wizard and prints the port to expose through the **Web preview** menu; development containers forward the setup port and print the address to open. Pass `Console` to use the terminal in either environment. |
+| `NoBrowser` | Switch | Off | Start the browser setup host without opening a browser window automatically. Use with `Port` when a launcher, remote session or automation controls the local setup page; setup prints the URL for manual entry. Environments that cannot show the browser page still fall back to the console. |
 | `Web` | Switch | Deprecated | Accepted so existing invocations keep working. Setup opens the browser setup by default; use `Console` to force the console menu. |
 | `Port` | Integer | `0` (automatic) | Optional fixed loopback port for the browser setup. Zero chooses a free port. Supply one when a launcher or firewall needs a predictable address. |
 | `TenantId` | String | Tenant returned by sign-in | Constrain setup's Microsoft sign-in to a tenant GUID or domain. Ignored by GitHub `-ApplyConfig`, which does not sign in to Azure. |
@@ -388,7 +389,7 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 | `PreviewOnly` | Switch | Off | With `ApplyConfig`, show the setup summary and select individual changed files to preview without publishing or modifying files. The selected file diff is written without paging. Requires `ApplyConfig`. Supplying the headless parameters below makes the run unattended; the APPLY-CONFIG workflow's preview option uses this. |
 | `Commit` | Switch | Off | With `ApplyConfig`, skip every prompt and commit the regenerated files for all configured branches directly to the default branch. Used by the APPLY-CONFIG workflow; it requires the headless parameters below. |
 | `RepositoryFullName` | String | Empty | GitHub only: owner/name of the application repository. Supplying it without an apply/commit mode targets that existing repository in guided setup and clones it into a temporary working tree. For unattended `-Commit` and `-PreviewOnly` runs it is resolved from the running workflow's repository by the APPLY-CONFIG action. |
-| `Dashboard` | Switch | Off | **PREVIEW:** Authenticate, select an existing application repository, and open the project dashboard. It shows each configured branch as an operations lane with recent commits, ordered environments, running jobs, deployment state and pending approvals. Confirmed EXPORT and IMPORT actions are available for DEV environments; a pending deployment can be approved when its run and environment are unambiguously identified. Each deployment environment can start a read-only COMPARE run for its branch and environment, with scheduled participation marked and the last analysis result linked. The **View by** switch changes between environment cards and a release-coverage matrix: one row per build and one column per deployment environment, including which environments are on that build, which are pending approval, and which are on an earlier build. Older builds are kept when they are an environment's last attempted build; omitted builds appear as expandable groups in their chronological position. A build deployed earlier but since replaced remains marked as deployed and identifies the newer build that superseded it. Pending deployments can be approved and other cells can deploy a build for promotion or rollback; provider approval gates still apply. Branch filtering is available in both views. Branch and environment settings actions open the matching guided setup editor when the dashboard is opened from the setup menu; a direct `Dashboard` run remains read-only. The dashboard uses the full browser width; normal setup prompts keep their content column. Browser refreshes and actions keep the board visible and use a stable status line. The browser dashboard is used by default; add `Console` for the terminal view. The dashboard can also be opened from the setup menu. |
+| `Dashboard` | Switch | Off | **PREVIEW:** Authenticate, select an existing application repository, and open the project dashboard. The browser dashboard is used by default; add `Console` for the terminal view. See [Project dashboard](../setup/automated-setup.md#project-dashboard-preview) for its branch lanes, deployment approvals, release-coverage matrix and settings actions. |
 | `DashboardDemo` | Switch | Off | **PREVIEW:** Open a disconnected browser dashboard example without provider authentication or repository access. The example contains realistic `main`, `develop` and `hotfix` branches, active jobs, deployment failures and an approval state. Use it to review the dashboard layout. |
 | `AllowRemoteConnections` | Switch | Off | Direct remote HTTP browser access is disabled because it exposes the setup token without encryption. Set this switch only if you need to see the explicit unsupported-access error; use Azure Cloud Shell Web preview or VS Code port forwarding instead. |
 | `RemoteAddress` | String | Automatic | Retained for compatibility, but direct remote browser access is disabled and this address is not advertised. |
@@ -400,20 +401,6 @@ Both [setup-azdo.ps1](../../setup-azdo.ps1) and [setup-github.ps1](../../setup-g
 Launchers can start setup and attach to the wizard without copying its tokenized URL. See
 [Launcher integration](../setup/launcher-integration.md) for the handshake, the fixed `Port`
 option and the embedded-wizard messages.
-
-Interactive setup opens a guided wizard in a local browser window. Pass `Console` to
-use the console menu instead. Azure Cloud Shell keeps the wizard and prints the port to
-expose through the **Web preview** menu; development containers forward the setup port
-and print the address to open. A remote shell without a local browser and unattended
-`-Commit`/`-PreviewOnly` runs use the console automatically, and setup falls back to it
-if the browser page cannot start.
-
-Setup first tries cached silent sign-in. If it needs an interactive sign-in, it uses
-browser sign-in when available. Pass `UseDeviceAuthentication` to use a device code
-instead of opening a separate sign-in browser. Hosts without a usable browser, such
-as a Dev Container, SSH session or CI, use device code automatically. A device code
-shows a verification URL and code to enter in a browser on any device; the token
-arrives over outbound polling.
 
 Download a released script to review it and pass parameters. For example, after reviewing the downloaded GitHub setup script:
 
@@ -428,9 +415,9 @@ Target an existing remote repository without a local checkout:
 .\setup-azdo.ps1 -OrganizationName 'contoso' -ProjectName 'Platform' -RepositoryName 'App' -NoBrowser
 ```
 
-Setup still clones the repository into a temporary working tree for review and publication; the
-The launcher only supplies a working folder for the setup script, log and handshake. The launcher modes
-return machine-readable results:
+Setup still clones the repository into a temporary working tree for review and
+publication; the launcher only supplies a working folder for the setup script, its log
+and the handshake. Launcher modes return machine-readable results:
 
 ```powershell
 .\setup-github.ps1 -LauncherMode ListRepositories -LauncherResultPath './repos.json' -NoBrowser

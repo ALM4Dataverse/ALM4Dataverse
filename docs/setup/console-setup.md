@@ -15,7 +15,11 @@ step; complete the required steps before applying. Use the displayed help and na
 choices to get guidance or return to an earlier prompt. Preview and Apply have the same
 effects and limitations as in browser mode.
 
-Setup also uses the console automatically for unattended `-Commit` and `-PreviewOnly`
-runs, for a remote shell without a local browser, or if the browser page cannot start.
-Azure Cloud Shell and Dev Containers can use the browser through a forwarded port; see
-[launch options](automated-setup.md#run-in-azure-cloud-shell).
+For unattended runs, `-PreviewOnly` shows the changes without publishing and `-Commit`
+publishes them without interactive prompts; both need the provider parameters described
+in [setup script parameters](../config/pipelines.md#setup-script-parameters). Setup also
+uses the console automatically for a remote shell without a local browser, or if the
+browser page cannot start. Azure Cloud Shell and Dev Containers can open the browser
+through a forwarded port; see [Cloud Shell and Dev Container instructions](automated-setup.md#run-in-azure-cloud-shell).
+To run a reviewed release without saving the script first, see
+[alternative launch options](alternative-launch-options.md).

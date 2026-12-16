@@ -46,6 +46,12 @@ committed configuration.
 
 ## Core Workflow
 
+Examples in this section run from an ALM4Dataverse source checkout and call
+`./cli/bin/alm4d.ps1`. In an application repository, run the root `./alm4d.ps1` launcher
+instead: it reads the application's committed configuration, uses the shared CLI version
+configured for the repository, and defaults to the application checkout as its local
+target. You can omit `--local` when running it from that checkout.
+
 Single changes apply immediately after the plan is computed and confirmed:
 
 ```powershell
@@ -76,9 +82,12 @@ applying the combined plan can happen in one command or in separate review steps
 ```
 
 A change set cannot mix configuration intents with day-2 actions. A plan is refused
-when local files or the remote branch change after planning. A successful apply
-closes the change set name; choose a new name for another multi-step change. A
-successful plan is not executed twice; repeating apply returns `already_applied`.
+when local files, configuration, or the remote branch change after planning. It becomes
+stale because a plan is tied to the CLI version, the target snapshot and a
+**configuration digest** (a fingerprint of the `alm-config.psd1` contents), and it
+expires after seven days. A successful apply closes the change set name; choose a new
+name for another multi-step change. A successful plan is not executed twice; repeating
+apply returns `already_applied`.
 
 ## Targets
 
@@ -114,7 +123,10 @@ Save common targets once:
 The CLI maps the application's configured ALM4Dataverse version to a **compatibility
 profile** using data shipped with the tool. It does not run setup code from the older
 shared version. Profiles currently cover `v1.26.1`, `v1.27.0`, `v1.28.0`, `v1.37.1` and
-the moving branch names `main`, `stable`, `latest` and `current`.
+the moving branch names `main`, `stable`, `latest` and `current`. In this guide, a
+**moving branch** (also called a floating ref, as in `--keep-floating` and the
+`floating_ref_choice_required` error code) is a branch that advances over time, as
+opposed to a fixed release tag or commit.
 
 ```powershell
 ./cli/bin/alm4d.ps1 version status --local $repo
@@ -172,6 +184,14 @@ groups are:
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
+`Mutating` in the command tables means the command can change configuration, caller
+files, provider resources or plan state, so it plans first and needs confirmation. `No`
+means the command does not change the target repository or provider resources. Some
+session and lifecycle commands marked `No` still change local CLI state: `context use`
+and `context remove` save or remove a target, `change-set remove` discards staged work,
+`plan import` writes an imported plan to local state, and `auth login`/`auth logout`
+change provider CLI sign-in sessions.
+
 Configuration commands use resource-group verbs consistently: `list`, `show`, `add`,
 `set`, `remove`, plus resource-specific verbs such as `solution move`, `hook set` and
 `environment set`. Component mappings are under the solution they belong to:
@@ -195,11 +215,34 @@ Use `alm4d config show`, `config validate`, `config explain <path>` and
 `config ownership` to inspect configuration without editing it. Unknown and preserved
 keys stay visible and are preserved when another key changes.
 
+## Shared Options And Behavior
+
+These options and rules apply across command groups unless a group page says otherwise.
+
+- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`,
+  `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or
+  `--context <name>`. See [Targets](#targets).
+- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`.
+  JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation.
+  Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
+- **On/off options.** Options shown as `<on|off>` accept `on`/`off` or `true`/`false`.
+  Options shown as switches take no value.
+- **Plans and change sets.** Mutating commands plan first and apply after confirmation.
+  Pass `--change-set <name>` to stage several configuration or action intents for review
+  with `change-set plan` and `change-set apply`.
+- **Version compatibility.** Commands on targets check the configured ALM4Dataverse
+  version profile and reject unsupported versions or features with
+  `version_profile_unsupported` or `feature_unsupported`. See
+  [version compatibility](#version-compatibility-and-version-pinning).
+- **Help and discovery.** Run `alm4d help <command>` for concise usage,
+  `alm4d schema --output json` for the complete catalog, or read
+  [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+
 ## Command Group Reference
 
 Each top-level command group has a dedicated page with its commands, positional
-arguments, options and shared behavior. Keep these pages in sync with
-`alm4d schema --output json`.
+arguments, options and shared behavior. The pages describe the same commands and
+options returned by `alm4d schema --output json`.
 
 - **Session and setup:** [setup](setup.md), [version](version.md), [help](help.md),
   [schema](schema.md), [completion](completion.md), [target](target.md),
@@ -243,10 +286,12 @@ plans. `apply <plan-id>` remains available for imported plans and explicit resum
 Applying an imported local plan requires an explicit matching `--local <path>` or
 `--context <name>` target so a bundle cannot redirect writes to another directory.
 
-Plans expire after seven days and are tied to the CLI version, source snapshot and
-configuration digest. `plan export` and `plan import` move a plan bundle between state
-directories or machines. A bundle contains plan input and output but no tokens or
-secret values.
+Plans expire after seven days and are tied to the CLI version, target snapshot and
+configuration digest. The digest is a fingerprint of the `alm-config.psd1` contents, so
+a plan becomes stale if the configuration, source snapshot, CLI version or branch state
+changes after planning; review and create a new plan instead of applying a stale one.
+`plan export` and `plan import` move a plan bundle between state directories or
+machines. A bundle contains plan input and output but no tokens or secret values.
 
 Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate change sets, plans and results
 for parallel jobs. By default they live under the current user's local application-data
@@ -319,6 +364,6 @@ With `--output json`, standard output is one JSON envelope with `status`, `data`
 `warnings`, `errors` and `exitCode`. Progress and warnings never mix into JSON output.
 `--output ndjson` emits action events followed by a final compressed result.
 
-For agent-specific guidance, see [Using the CLI from agents](agents.md). For the
-design and command-classification rules, see the
+For agent-specific guidance, see [Using the CLI from agents](agents.md). For
+contributor design and command-classification rules, see the maintainer document
 [platform CLI plan](../development/platform-cli-plan.md).

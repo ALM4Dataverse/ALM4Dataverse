@@ -16,14 +16,14 @@ post access tokens, client secrets, connection strings, or exported personal dat
 | GitHub environment unavailable or approval absent | Check repository visibility and plan support. Manual promotion does not remove the supplied jobs' dependence on GitHub environments. |
 
 References: [Azure DevOps permissions](../setup/azdo-manual-setup.md#9-pipeline-permissions),
-[GitHub prerequisites](../setup/automated-setup.md), and [timeouts](../config/alm-config.md).
+[GitHub prerequisites](../setup/automated-setup.md), and [import timeouts](../config/alm-config.md#import-timeout).
 
 ## Authentication And Target Settings
 
 1. Confirm the Dataverse URL and tenant/client IDs refer to the intended environment and app.
 2. Confirm the app has an enabled Dataverse application user with the required security roles.
 3. For a secret, verify expiry and that the **secret value**, not its identifier, is configured.
-4. For WIF/OIDC, compare the actual issuer, audience, and subject with the Entra credential. Environment names, casing, escaping, and branch/ref context matter.
+4. For workload identity federation (WIF) with OpenID Connect (OIDC), compare the actual issuer, audience, and subject with the Entra credential. Environment names, casing, escaping, and branch/ref context matter.
 5. Check value delivery separately from value storage: a configured secret is not automatically exposed to a script.
 
 > [!NOTE]
@@ -61,7 +61,7 @@ and [IMPORT](importing-changes.md).
 - A push using `GITHUB_TOKEN` does not normally trigger another push workflow. EXPORT sends a repository-dispatch event explicitly after it pushes changes.
 - Dispatch-driven workflows must be present on the default branch. Check the dispatch event token, payload branch/SHA, branch conditions, and action `trigger-branch` together.
 - In manual gate-tag mode, start each deployment stage manually with the **same exact build** and a named target. This is not an automatic chain.
-- A later manually selected job must use a status-aware condition such as the supplied `!cancelled()` guard; otherwise skipped dependencies can suppress it.
+- For a later deployment stage in `manual-gate-tag` mode, complete the predecessor stage for the same build first. If a manually triggered job is skipped because an earlier dependency did not run, regenerate the workflow from `alm-config.psd1` with setup so it uses the current condition instead of hand-editing job conditions.
 - A missing predecessor gate means that build has not completed the required prior target. Do not create a tag to bypass that check.
 
 Check job permissions against the [action reference](../config/pipelines.md). Regenerate
