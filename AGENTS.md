@@ -70,7 +70,8 @@ Run from the repository root in PowerShell 7.2 or newer, without platform creden
   suite (including workflow and pipeline schema validation), then the coverage gate:
   every added or modified PowerShell helper source file needs at least 65% command
   coverage across the whole file. The two root setup entrypoints are syntax- and
-  release-tested, but are excluded from command coverage.
+  release-tested, but are excluded from command coverage. CI enforces coverage on pull
+  requests only, excluding automated `upstream-release` pull requests.
 - `./.github/scripts/test-documentation.ps1` checks Markdown links and anchors, fenced
   PowerShell, YAML and JSON, and that every configuration key, hook, action input and
   template parameter is documented in `docs/config`.

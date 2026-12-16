@@ -138,6 +138,44 @@ Describe 'Validation orchestration and coverage enforcement' {
         @(Get-Content (Join-Path $TestDrive 'coverage-files.json') -Raw | ConvertFrom-Json).Count | Should -Be 0
     }
 
+    It 'skips coverage instrumentation, reports and the threshold when requested' {
+        # Run the copied validator in a fixture so cleanup does not touch TestResults of
+        # the repository hosting this test suite.
+        $fixtureRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        foreach ($relativePath in 'scripts/Test-PowerShell.ps1', 'scripts/coverage.ps1', 'scripts/analyzer.ps1', 'scripts/sharding.ps1', 'scripts/powershell-validation.psd1') {
+            $destination = Join-Path $fixtureRoot $relativePath
+            New-Item -ItemType Directory -Path (Split-Path $destination -Parent) -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repoRoot $relativePath) -Destination $destination -Force
+        }
+        $resultsRoot = Join-Path $fixtureRoot 'TestResults'
+        New-Item -ItemType Directory -Path $resultsRoot -Force | Out-Null
+        foreach ($staleName in 'coverage.xml', 'coverage-files.json', 'coverage-all-files.json', 'coverage-summary.md', 'shard-instrumented.txt', 'shard-1-coverage.json', 'shard-1-coverage.xml', 'keep.txt') {
+            [IO.File]::WriteAllText((Join-Path $resultsRoot $staleName), 'stale')
+        }
+        Mock git {
+            $global:LASTEXITCODE = 0
+            if ($args -contains 'ls-files' -and $args -notcontains '-z') { 'scripts/coverage.ps1' }
+        }
+        $coverageEnabledPath = Join-Path $TestDrive 'coverage-enabled.txt'
+        Remove-Item -LiteralPath $coverageEnabledPath -ErrorAction Ignore
+        Mock Invoke-Pester {
+            [IO.File]::WriteAllText($coverageEnabledPath, [string]$Configuration.CodeCoverage.Enabled.Value)
+            [pscustomobject]@{
+                TotalCount = 4; FailedCount = 0; FailedContainersCount = 0; PassedCount = 4
+                CodeCoverage = @{ CommandsExecuted = @(); CommandsMissed = @([pscustomobject]@{ File = (Join-Path $fixtureRoot 'scripts/coverage.ps1') }) }
+            }
+        }
+
+        $output = & (Join-Path $fixtureRoot 'scripts/Test-PowerShell.ps1') -AllFilesCoverage -SkipCoverage
+        $output | Should -Contain 'Passed 4 PowerShell tests.'
+        Get-Content -LiteralPath $coverageEnabledPath -Raw | Should -Be 'False'
+        foreach ($removed in 'coverage.xml', 'coverage-files.json', 'coverage-all-files.json', 'coverage-summary.md', 'shard-instrumented.txt', 'shard-1-coverage.json', 'shard-1-coverage.xml') {
+            Test-Path (Join-Path $resultsRoot $removed) | Should -BeFalse
+        }
+        Test-Path (Join-Path $resultsRoot 'keep.txt') | Should -BeTrue
+        Get-Content $env:GITHUB_STEP_SUMMARY -Raw | Should -Match 'skipped for this run'
+    }
+
     It 'writes coverage reports before failing under-covered changed files' {
         Mock Invoke-Pester {
             [pscustomobject]@{

@@ -42,10 +42,12 @@ foreach ($tool in $policy.Tools.GetEnumerator()) {
 git diff --check
 ```
 
-`Test-PowerShell.ps1` runs syntax and analyzer checks, every Pester suite, and the
-coverage gate: each `.ps1` or `.psm1` file you add or modify needs at least 65% command
-coverage across the whole file. See [PowerShell development](docs/development/powershell.md)
-for test organization, analyzer policy and coverage details.
+`Test-PowerShell.ps1` runs syntax and analyzer checks, every Pester suite, and (unless
+`-SkipCoverage` is passed) the coverage gate: each `.ps1` or `.psm1` file you add or
+modify needs at least 65% command coverage across the whole file. CI enforces that gate
+on pull requests, except pull requests labeled `upstream-release` opened by upstream
+release tracking. See [PowerShell development](docs/development/powershell.md) for test
+organization, analyzer policy and coverage details.
 
 Don't run setup, release or dependency-update scripts against real organizations as a
 test; they change real resources.

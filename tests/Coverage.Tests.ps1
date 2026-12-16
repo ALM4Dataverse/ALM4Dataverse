@@ -44,6 +44,81 @@ Describe 'Per-file coverage threshold' {
     }
 }
 
+Describe 'Validation coverage routing' {
+    It 'requires coverage for ordinary pull requests' {
+        $eventPath = Join-Path $TestDrive 'ordinary-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{ pull_request = @{ labels = @(@{ name = 'dependencies' }) } } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeTrue
+    }
+
+    It 'skips coverage for upstream-release labeled pull requests' {
+        $eventPath = Join-Path $TestDrive 'upstream-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{ pull_request = @{ labels = @(@{ name = 'upstream-release' }) } } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
+    }
+
+    It 'skips coverage for same-repository automated update branches before labels appear' {
+        $eventPath = Join-Path $TestDrive 'upstream-branch-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{
+                repository   = @{ full_name = 'acme/shared' }
+                pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3'; repo = @{ full_name = 'acme/shared' } } }
+            } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
+    }
+
+    It 'keeps coverage enforced for fork pull requests using an upstream release branch name' {
+        $eventPath = Join-Path $TestDrive 'fork-branch-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{
+                repository   = @{ full_name = 'acme/shared' }
+                pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3'; repo = @{ full_name = 'contributor/shared' } } }
+            } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeTrue
+    }
+
+    It 'skips coverage for non-pull-request events without reading a payload' -ForEach @(
+        @{ EventName = 'push' }
+        @{ EventName = 'workflow_dispatch' }
+    ) {
+        Test-CoverageEnforcementRequired -EventName $EventName -EventPath (Join-Path $TestDrive 'missing.json') | Should -BeFalse
+    }
+
+    It 'fails when a pull request event payload is missing' {
+        { Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath (Join-Path $TestDrive 'missing.json') } |
+            Should -Throw '*event payload is missing*'
+    }
+}
+
+Describe 'Stale coverage report cleanup' {
+    It 'lists merged and sharded reports while preserving unrelated test results' {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $results = Join-Path $root 'TestResults'
+        New-Item -ItemType Directory -Path $results -Force | Out-Null
+        foreach ($name in 'coverage.xml', 'coverage-files.json', 'coverage-all-files.json', 'coverage-summary.md', 'shard-instrumented.txt', 'shard-1-coverage.json', 'shard-2-coverage.xml', 'keep.txt', 'shard-1-summary.json') {
+            Set-Content -LiteralPath (Join-Path $results $name) -Value 'stale'
+        }
+
+        @(Get-StalePowerShellCoverageReportPath -RepositoryRoot $root | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) |
+            Should -Be @('coverage-all-files.json', 'coverage-files.json', 'coverage-summary.md', 'coverage.xml', 'shard-1-coverage.json', 'shard-2-coverage.xml', 'shard-instrumented.txt')
+    }
+
+    It 'lists only sharded reports when shard-only cleanup is requested' {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+        $results = Join-Path $root 'TestResults'
+        New-Item -ItemType Directory -Path $results -Force | Out-Null
+        foreach ($name in 'coverage.xml', 'coverage-files.json', 'shard-instrumented.txt', 'shard-1-coverage.json', 'shard-2-coverage.xml', 'keep.txt') {
+            Set-Content -LiteralPath (Join-Path $results $name) -Value 'stale'
+        }
+
+        @(Get-StalePowerShellCoverageReportPath -RepositoryRoot $root -ShardOnly | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) |
+            Should -Be @('shard-1-coverage.json', 'shard-2-coverage.xml', 'shard-instrumented.txt')
+        @(Get-StalePowerShellCoverageReportPath -RepositoryRoot (Join-Path $root 'missing')).Count | Should -Be 0
+    }
+}
+
 Describe 'Pester module coverage integration' {
     It 'records execution of an imported module' {
         $fixtureRoot = Join-Path $TestDrive 'module-coverage'
