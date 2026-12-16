@@ -310,6 +310,7 @@ Describe 'Browser state and prompt model' {
         $payload.ref | Should -Be 'feature/test'
         $payload.repository | Should -Be 'contoso/app-platform'
         $payload.repositoryUrl | Should -Be 'https://example.com/contoso/app-platform'
+        $payload.documentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
 
         $script:SetupWebPendingBlocks = @([ordered]@{ type = 'keyvalue'; heading = 'Queued'; values = @() })
         $prompt = Get-SetupWebPromptBase -Kind 'notice' -Title 'Queued blocks'
@@ -329,6 +330,55 @@ Describe 'Browser state and prompt model' {
         $payload = Get-SetupWebStatePayload
         $payload.prompt | Should -BeNullOrEmpty
         $payload.busy | Should -Be 'Working'
+    }
+
+    It 'publishes the shared documentation source with the browser identity and help links' {
+        $beforeApplicationRepository = (Get-SetupWebStatePayload).repository
+        try {
+            Publish-SetupWebIdentity -Reference 'feature/setup-guide' -Repository 'contoso/ALM4Dataverse'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'feature/setup-guide'
+            $payload.documentationRepository | Should -Be 'contoso/ALM4Dataverse'
+            $payload.repository | Should -Be $beforeApplicationRepository
+            $script:webHost.DocumentationRepository | Should -Be 'contoso/ALM4Dataverse'
+
+            Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' |
+                Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/setup-guide/docs/setup/automated-setup.md'
+
+            Publish-SetupWebIdentity -Reference 'release/2026.12' -Repository 'fabrikam/shared-alm'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'release/2026.12'
+            $payload.documentationRepository | Should -Be 'fabrikam/shared-alm'
+            Get-SetupPromptHelpUrl -DocRelativePath 'docs/usage/deploying.md' |
+                Should -Be 'https://github.com/fabrikam/shared-alm/tree/release/2026.12/docs/usage/deploying.md'
+
+            Write-SetupLauncherHandshake -Force
+            $handshake = Get-Content -LiteralPath (Join-Path $script:webHost.StateDirectory 'setup-host.json') -Raw | ConvertFrom-Json
+            $handshake.sharedRef | Should -Be 'release/2026.12'
+            $handshake.sharedRepository | Should -Be 'fabrikam/shared-alm'
+        }
+        finally {
+            Publish-SetupWebIdentity -Reference 'stable' -Repository 'ALM4Dataverse/ALM4Dataverse'
+        }
+    }
+
+    It 'synchronizes documentation source updates with the browser identity' {
+        $beforeApplicationRepository = (Get-SetupWebStatePayload).repository
+        try {
+            Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'feature/selected'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'feature/selected'
+            $payload.documentationRepository | Should -Be 'contoso/ALM4Dataverse'
+            $payload.repository | Should -Be $beforeApplicationRepository
+
+            Set-Alm4DataverseDocumentationSource -Repository 'fabrikam/updated' -Ref 'main'
+            $payload = Get-SetupWebStatePayload
+            $payload.ref | Should -Be 'main'
+            $payload.documentationRepository | Should -Be 'fabrikam/updated'
+        }
+        finally {
+            Publish-SetupWebIdentity -Reference 'stable' -Repository 'ALM4Dataverse/ALM4Dataverse'
+        }
     }
 
     It 'publishes device instructions beside the prompt state' {

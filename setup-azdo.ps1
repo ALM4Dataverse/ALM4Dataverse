@@ -509,8 +509,16 @@ if ($useGitHubSharedSource) {
     $sharedTemplateRef = $SharedSourceRef
 }
 
+$documentationRepository = if ($useGitHubSharedSource) {
+    $SharedSourceRepository
+}
+else {
+    Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $upstreamRepo -Fallback 'ALM4Dataverse/ALM4Dataverse'
+}
+$documentationRef = if ($useGitHubSharedSource) { $SharedSourceRef } else { $ALM4DataverseRef }
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
-    Publish-SetupWebIdentity -Reference $ALM4DataverseRef
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
 }
 
 $setupAzDoSourcePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot "setup/setup-azdo.ps1" } else { $null }
@@ -1078,6 +1086,9 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
         $sharedRepositoryRef = $versionPreflight.Ref
         $sharedTemplateRef = $versionPreflight.Ref
         $ALM4DataverseRef = $versionPreflight.Ref
+        if (-not $useGitHubSharedSource) {
+            $documentationRef = $ALM4DataverseRef
+        }
         $script:sharedRepositoryState.Ref = $sharedRepositoryRef
         Write-Host "Selected shared repository reference: $sharedRepositoryRef (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
     }
@@ -1085,6 +1096,11 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
 }
 else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
+}
+
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+if ($webMode) {
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
 }
 
 # The comparison runs automatically on entry for existing repositories and after the
@@ -1186,6 +1202,10 @@ $initialSetupSteps += [pscustomobject]@{
             -SharedSourceProvider $SharedSourceProvider `
             -SharedSourceRepository $SharedSourceRepository `
             -SharedSourceRef $SharedSourceRef)
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+        if ($webMode) {
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
+        }
         & $refreshSharedRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedRepositoryState.ValidationError)
@@ -1317,6 +1337,11 @@ $initialSetupSteps += [pscustomobject]@{
                 -SharedSourceProvider $SharedSourceProvider `
                 -SharedSourceRepository $SharedSourceRepository `
                 -SharedSourceRef $SharedSourceRef)
+        }
+
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+        if ($webMode) {
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
         }
 
         Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $sharedTemplateRef)." -ForegroundColor Green
@@ -1546,6 +1571,7 @@ if ($PreviewOnly) {
     return
 }
 
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'Azure DevOps setup completed successfully!' `
@@ -1568,9 +1594,9 @@ Show-SetupCompletionScreen `
         $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
             @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }
         }),
-        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/config/azdo-environment-variable-group.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Ref $ALM4DataverseRef) }
+        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md') },
+        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/config/azdo-environment-variable-group.md') },
+        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md') }
     )
 }
 catch {

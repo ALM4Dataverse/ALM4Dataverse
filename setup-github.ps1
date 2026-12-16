@@ -483,6 +483,13 @@ else {
     __SETUP_GITHUB_LIB__
 }
 
+$upstreamWorkflowRepoFullName = Resolve-GitHubRepoFullNameFromSource -Source $upstreamRepo -Fallback 'ALM4Dataverse/ALM4Dataverse'
+$upstreamGitSource = Resolve-UpstreamGitRemoteSource -ConfiguredSource $upstreamRepo -GitHubFullName $upstreamWorkflowRepoFullName
+Set-Alm4DataverseDocumentationSource -Repository $upstreamWorkflowRepoFullName -Ref $ALM4DataverseRef
+if ($webMode) {
+    Publish-SetupWebIdentity -ProductVersion $script:ALM4DataverseVersion -Reference $ALM4DataverseRef -Repository $upstreamWorkflowRepoFullName
+}
+
 
 
 
@@ -922,9 +929,6 @@ else {
 Write-Section `
     -Message "Preparing Shared Workflow Repository Selection"
 
-$upstreamWorkflowRepoFullName = Resolve-GitHubRepoFullNameFromSource -Source $upstreamRepo -Fallback 'ALM4Dataverse/ALM4Dataverse'
-$upstreamGitSource = Resolve-UpstreamGitRemoteSource -ConfiguredSource $upstreamRepo -GitHubFullName $upstreamWorkflowRepoFullName
-
 Write-Host "Upstream workflow source: $upstreamWorkflowRepoFullName" -ForegroundColor DarkGray
 Write-Host "Using ALM4Dataverse ref: $ALM4DataverseRef" -ForegroundColor DarkGray
 
@@ -1098,6 +1102,17 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
+$sharedDocumentationReference = if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowReference)) { $sharedWorkflowReference } else { $ALM4DataverseRef }
+if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowRepository)) {
+    Set-Alm4DataverseDocumentationSource -Repository $sharedWorkflowRepository -Ref $sharedDocumentationReference
+}
+else {
+    Set-Alm4DataverseDocumentationSource -Ref $sharedDocumentationReference
+}
+if ($webMode) {
+    Publish-SetupWebIdentity -Reference $sharedDocumentationReference -Repository $sharedWorkflowRepository
+}
+
 $script:sharedWorkflowRepositoryState = [ordered]@{
     Repository                      = $sharedWorkflowRepository
     Reference                       = $sharedWorkflowReference
@@ -1179,6 +1194,13 @@ $initialSetupSteps += [pscustomobject]@{
         $selectedReference = [string]$script:sharedWorkflowRepositoryState.Reference
         $script:sharedWorkflowRepository = $selectedRepository
         $script:sharedWorkflowReference = $selectedReference
+        if (-not [string]::IsNullOrWhiteSpace($selectedRepository)) {
+            $selectedDocumentationReference = if (-not [string]::IsNullOrWhiteSpace($selectedReference)) { $selectedReference } else { $ALM4DataverseRef }
+            Set-Alm4DataverseDocumentationSource -Repository $selectedRepository -Ref $selectedDocumentationReference
+            if ($webMode) {
+                Publish-SetupWebIdentity -Reference $selectedDocumentationReference -Repository $selectedRepository
+            }
+        }
         & $refreshSharedWorkflowRepositoryUpdateState
     }
     IsComplete = [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.ValidationError)
@@ -1258,6 +1280,7 @@ $initialSetupSteps += [pscustomobject]@{
             default { @('Rebase', 'Reset', 'LeaveUnchanged') }
         }
 
+        $strategyDocumentationReference = if (-not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Reference)) { [string]$script:sharedWorkflowRepositoryState.Reference } else { $ALM4DataverseRef }
         $selection = Select-FromMenu `
             -Title "Choose how to update shared workflow repository '$selectedRepository'" `
             -Items $menuItems `
@@ -1267,7 +1290,7 @@ $initialSetupSteps += [pscustomobject]@{
                 'The selected update runs when you choose Apply changes.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
+            -PromptGuidanceRef $strategyDocumentationReference
         if ($null -eq $selection) {
             Request-SetupWizardBack
         }
@@ -1610,6 +1633,28 @@ if ($PreviewOnly) {
     return
 }
 
+$completionDocumentationRepository = if ($script:sharedWorkflowRepositoryState -and -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Repository)) {
+    [string]$script:sharedWorkflowRepositoryState.Repository
+}
+else {
+    [string]$sharedWorkflowRepository
+}
+$completionDocumentationReference = if ($script:sharedWorkflowRepositoryState -and -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Reference)) {
+    [string]$script:sharedWorkflowRepositoryState.Reference
+}
+elseif (-not [string]::IsNullOrWhiteSpace($sharedWorkflowReference)) {
+    $sharedWorkflowReference
+}
+else {
+    $ALM4DataverseRef
+}
+if (-not [string]::IsNullOrWhiteSpace($completionDocumentationRepository)) {
+    Set-Alm4DataverseDocumentationSource -Repository $completionDocumentationRepository -Ref $completionDocumentationReference
+}
+else {
+    Set-Alm4DataverseDocumentationSource -Ref $completionDocumentationReference
+}
+
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'GitHub Actions setup completed successfully!' `
@@ -1633,9 +1678,9 @@ Show-SetupCompletionScreen `
         $(foreach ($repoPublishResult in @($repoPublishResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.PullRequestUrl) })) {
             @{ Label = "Review and merge the setup pull request for branch '$($repoPublishResult.TargetBranch)'"; Url = $repoPublishResult.PullRequestUrl }
         }),
-        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/github-variables.md' -Ref $ALM4DataverseRef) },
-        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Ref $ALM4DataverseRef) }
+        @{ Label = 'Run EXPORT for your DEV environment'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/exporting-changes.md') },
+        @{ Label = 'Configure EV and CR values for environments'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/github-variables.md') },
+        @{ Label = 'Run DEPLOY to promote the build'; Url = (Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md') }
     )
 }
 catch {
