@@ -153,19 +153,29 @@ The report includes separate environment drift and deployment impact sections,
 build IDs, observed differences (including installed solution versions and unmanaged
 customizations), possible changes, and component types that could not be fully
 compared with the environment. Package-file differences are advisory; they are not
-an import simulation and may include environment-specific metadata. Unmanaged
-solutions are exported for package comparison. Managed solutions cannot be
-exported, so their components are compared by ID when the packages provide one.
-Missing IDs and managed package-file changes remain unassessed. The connection
-needs read access to the solution inventory and configured data tables, plus export
-permission for unmanaged solutions. Failure to query or export stops analysis rather
-than returning a success-shaped report.
+an import simulation and may include environment-specific metadata. Each solution
+reports the package kind and path selected the same way DEPLOY selects it: managed
+(`<name>_managed.zip`) by default, or unmanaged (`<name>.zip`) when the solution sets
+`deployUnmanaged`. The generated COMPARE workflow does not pass the global
+`UseUnmanagedSolutions` switch because it compares DEPLOY outputs; direct analysis
+runs can pass it to force unmanaged packages. Unmanaged solutions are exported for
+package comparison. Managed solutions cannot be exported, so their components are
+compared by ID when the packages provide one. Missing IDs and managed package-file
+changes remain unassessed. The connection needs read access to the solution inventory
+and configured data tables, plus export permission for unmanaged solutions. Failure
+to query or export stops analysis rather than returning a success-shaped report.
+
+Candidate and baseline configurations are loaded through the same merged
+configuration path as DEPLOY, including the artifact's shared/fork defaults. Inherited
+solutions, hooks, settings, modules, data and other configured analysis therefore
+appear in the report even when the application configuration omits them.
 
 The report compares configured deployment hook files between the last deployed build
 and the proposed build by path and content hash. It lists added, changed and removed
 hook files with unknown effects; it never runs hook code, so it cannot say what those
 hooks will change. A hook path that is not packaged in both builds, or that resolves
-outside the build artifact, is listed as not compared.
+outside the build artifact, is listed as not compared. Inherited fork hooks appear in
+the configured-items inventory with the same unassessed reason.
 
 Every other step in the [deployment sequence](../usage/deploying.md#deployment-sequence)
 is covered by a report section or named in `UnsupportedConfiguredComponents` with a
@@ -316,7 +326,10 @@ List any sensitive proposed values, such as a secret
 `DataverseEnvVar_<schema-name>`, under that target's `secretVariables` parameter in
 the generated pipeline; setup preserves these lists when regenerating it. Runtime
 environment-variable values and connection IDs are compared with Dataverse, but
-their values are never written to either report. The analysis identity also needs
+their values are never written to either report. Connection-reference resolution is
+shared with DEPLOY: `DataverseConnRef_*` variables are applied first, then JSON values
+from `DATAVERSE_CONNECTION_REFS` (or `DATAVERSE_CONN_REFS` when the canonical variable
+is blank) override matching names. The analysis identity also needs
 `EnvironmentManagement.Settings.Read` to compare Power Platform settings; denied
 access is reported as unassessed.
 When `d365Apps` is configured, Environment Analysis also needs
@@ -470,7 +483,11 @@ $env:ALM_ENVIRONMENT_NAME = 'TEST'
 Omit `BaselineArtifactsPath` when no successful deployment baseline exists; the
 report then records `NoDeploymentRecorded` and does not claim that drift was assessed.
 `BaselineBuildId`, `CandidateBuildId`, and `BaselineState` identify resolved runs in
-generated workflows. The report has separate `Drift` and `DeploymentImpact` sections.
+generated workflows. Candidate and baseline `alm-config.psd1` files are merged with
+their artifact shared defaults before analysis, so inherited fork configuration,
+hooks and settings are included. Solution packages are selected like DEPLOY using
+each solution's `deployUnmanaged` setting; pass `-UseUnmanagedSolutions` to force
+unmanaged packages for direct analysis runs. The report has separate `Drift` and `DeploymentImpact` sections.
 Drift contains directly observed findings (installed solution versions, comparable
 root-component differences, and active unmanaged layers). Deployment impact lists
 exact comparable root-component additions/removals and declarative data record
@@ -527,7 +544,7 @@ success-shaped report.
 | [connect.ps1](../../pipelines/scripts/connect.ps1) | `Url` (required string) | Authenticates to the supplied Dataverse URL using the process's Azure identity. |
 | [build.ps1](../../pipelines/scripts/build.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; packs both solution types, builds configured Code Apps and CMR apps, runs checker/build hooks, copies assets, snapshots scripts, writes dependency lock. No validation-environment deployment on its own. |
 | [export.ps1](../../pipelines/scripts/export.ps1) | `SourceDirectory`, `ArtifactStagingDirectory`, `BranchName` (required); `TempDirectory`; `EnvironmentName` (default `Unknown`); `DefaultBranchName` (optional); `PassThru` (switch, off) | Application root; exports solutions and configured platform-managed CMR apps, and updates source and Dataverse versions. `BranchName` is the exact source branch; `DefaultBranchName` identifies the repository default branch for the default-version warning and otherwise resolves from `origin/HEAD`. Always pass a real writable temporary directory. `EnvironmentName` is a label, not authentication. `PassThru` additionally returns elapsed seconds and package timings; it does not disable source or version updates. |
-| [analyze-environment.ps1](../../pipelines/scripts/analyze-environment.ps1) | `CandidateArtifactsPath`, `EnvironmentName` (required); `BaselineArtifactsPath`, `BaselineBuildId`, `CandidateBuildId`, `BaselineState`, `ReportPath` (optional) | Read-only comparison of packaged solutions and configured data with a connected Dataverse environment, plus plan-only infrastructure assessment and SharePoint template inventory. The proposed build is required; the last deployed build is optional. Requires read access to solutions, components, component layers and configured data tables, permission to export configured solutions, and suitable Azure permissions for configured infrastructure scopes; writes JSON and Markdown reports beside the selected report path. |
+| [analyze-environment.ps1](../../pipelines/scripts/analyze-environment.ps1) | `CandidateArtifactsPath`, `EnvironmentName` (required); `BaselineArtifactsPath`, `BaselineBuildId`, `CandidateBuildId`, `BaselineState`, `ReportPath`, `UseUnmanagedSolutions` (switch, off by default) | Read-only comparison of packaged solutions and configured data with a connected Dataverse environment, plus plan-only infrastructure assessment and SharePoint template inventory. Uses merged candidate/baseline configuration and selects managed or unmanaged packages like DEPLOY (`UseUnmanagedSolutions` forces unmanaged for direct runs). The proposed build is required; the last deployed build is optional. Requires read access to solutions, components, component layers and configured data tables, permission to export configured solutions, and suitable Azure permissions for configured infrastructure scopes; writes JSON and Markdown reports beside the selected report path. |
 | [resolve-azdo-environment-analysis.ps1](../../pipelines/scripts/resolve-azdo-environment-analysis.ps1) | `BuildPipelineName`, `BranchName`, `EnvironmentName`, `OutputRoot`, `RepositoryPath` (required) | Azure DevOps comparison-workflow helper; uses read APIs and the checked-out repository's deployed pointer to download the proposed build and optional last deployed build artifacts. It does not change remote refs. |
 | [deploy.ps1](../../pipelines/scripts/deploy.ps1) | `ArtifactsPath` (required); `UseUnmanagedSolutions` (switch, off by default) | Artifact root; imports, upgrades, activates processes, publishes, deploys configured CMR apps in artifact or source mode, applies configured security assignments unless the environment is excluded, and runs deployment hooks. |
 | [import.ps1](../../pipelines/scripts/import.ps1) | `SourceDirectory`, `ArtifactStagingDirectory` (required strings) | Application root; builds and deploys unmanaged. Already requires a connection. |

@@ -859,12 +859,20 @@ function Copy-AlmBuildTree {
 }
 
 function Copy-AlmBuildAsset {
-    param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [switch]$AllowMissing)
+    param([hashtable]$Config, [string]$SourceRoot, [string]$DestinationRoot, [object[]]$Modules = $null, [switch]$AllowMissing)
+    $assetModules = @(
+        if ($PSBoundParameters.ContainsKey('Modules') -and $null -ne $Modules) {
+            $Modules
+        }
+        elseif ($Config.ContainsKey('modules') -and $null -ne $Config.modules) {
+            $Config.modules
+        }
+    )
     if ($Config.ContainsKey('assets') -and $Config.assets) {
-        $hasModules = $Config.ContainsKey('modules') -and $null -ne $Config.modules -and @($Config.modules).Count -gt 0
+        $hasModules = $assetModules.Count -gt 0
         $terraformPaths = [System.Collections.Generic.List[string]]::new()
         if ($hasModules) {
-            foreach ($module in @($Config.modules | Where-Object { $_.Type -eq 'terraform' })) {
+            foreach ($module in @($assetModules | Where-Object { $_.Type -eq 'terraform' })) {
                 $terraformPaths.Add([string]$module.Source)
             }
         }
@@ -949,11 +957,14 @@ $buildSettings = Get-AlmBuildSetting -Config $config
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)
 # Validate declarative data before packing so configuration mistakes fail early.
 $dataEntries = @(Get-AlmDataEntry -Config $config)
-$config['modules'] = @(Get-AlmModuleConfiguration -Config $config)
+# Resolved module parameters stay local to build validation. Build hooks receive the
+# merged configuration with unresolved module declarations and environment-variable
+# names, so secrets resolved from the environment never enter Context.Config or logs.
+$resolvedModules = @(Get-AlmModuleConfiguration -Config $config)
 $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
 New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
 $moduleIndex = 0
-foreach ($module in @($config.modules)) {
+foreach ($module in @($resolvedModules)) {
     $moduleIndex++
     if ($module.IsPath) {
         if ([System.IO.Path]::IsPathRooted($module.Source)) {
@@ -1106,10 +1117,10 @@ foreach ($classicSite in @(Get-AlmClassicPowerPagesSite -Config $config -BaseDir
     }
 }
 
-if (@($config.modules).Count -gt 0) {
+if (@($resolvedModules).Count -gt 0) {
     Write-Host "##[section]Validating infrastructure modules"
-    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
-    Invoke-AlmInfrastructureValidation -Modules @($config.modules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
+    Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -AllowMissing
+    Invoke-AlmInfrastructureValidation -Modules @($resolvedModules) -Config $config -ArtifactStagingDirectory $ArtifactStagingDirectory
 }
 Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
 
@@ -1385,13 +1396,13 @@ elseif (-not $SkipVersionCollisionGuard) {
 
 if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
     Write-Host "##[group]Copying extra asset files"
-    Copy-AlmBuildAsset -Config $config -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
+    Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
     Write-Host "##[endgroup]"
 }
 
 if ($sharePointPnpSets.Count -gt 0) {
     Write-Host "##[group]Copying SharePoint PnP template sets"
-    $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+    $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
     foreach ($set in $sharePointPnpSets) {
         Copy-AlmBuildTree `
             -SourceRoot $SourceDirectory `
@@ -1430,7 +1441,7 @@ if ($dataEntries.Count -gt 0) {
             throw "Configuration data '$($entry.Path)' must be a folder: $sourcePath"
         }
 
-        $terraformPaths = @($config.modules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
+        $terraformPaths = @($resolvedModules | Where-Object { $_.Type -eq 'terraform' } | ForEach-Object { $_.Source })
         if ($terraformPaths.Count -gt 0) {
             Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $entry.Path -ExcludeTerraformState -TerraformModulePaths $terraformPaths
         }
@@ -1544,7 +1555,7 @@ if ([string]::IsNullOrWhiteSpace($resolvedPacVersion)) {
 
 $lockConfig.pacCliVersion = $resolvedPacVersion
 
-if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
+if (@($resolvedModules).Count -gt 0) {
 foreach ($tool in @(
         @{ Key = 'azureCliVersion'; Command = 'az'; Arguments = @('version', '--output', 'json'); Pattern = '"azure-cli"\s*:\s*"([^"]+)"' }
         @{ Key = 'bicepCliVersion'; Command = 'bicep'; Arguments = @('--version'); Pattern = 'Bicep CLI version\s+v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)' }

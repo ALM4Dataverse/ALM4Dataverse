@@ -309,6 +309,13 @@ For each connection reference used in your solutions, add a GitHub environment *
 | --- | --- |
 | `DataverseConnRef_<schema_name>` | Connection ID for the named connection reference |
 
+Connection references can also be supplied as one JSON object in
+`DATAVERSE_CONNECTION_REFS` or its `DATAVERSE_CONN_REFS` alias. DEPLOY and Environment
+Analysis use the same resolver: individual `DataverseConnRef_*` values are applied first,
+then JSON values override matching names, and `DATAVERSE_CONNECTION_REFS` takes precedence
+over `DATAVERSE_CONN_REFS` when both are non-empty. Avoid conflicting values for the same
+connection reference.
+
 ### Per-solution environment variable values
 
 For each non-sensitive Dataverse environment variable, add a GitHub environment
@@ -544,13 +551,16 @@ For prefixed variables, `DATAVERSE_SERVICE_ACCOUNT_UPN` also populates
 
 > [!TIP]
 > Configure each connection reference in either JSON or an individual variable, not both.
-> The calling action expands JSON before deployment. This supplies connection IDs; it
-> does not create Power Platform connections or grant sharing permissions.
+> DEPLOY and Environment Analysis resolve both sources directly; the calling action also
+> expands JSON for compatibility. If both specify the same name, the JSON value wins. This
+> supplies connection IDs; it does not create Power Platform connections or grant sharing
+> permissions.
 
 The environment-analysis action compares any supplied `DataverseEnvVar_*`,
-`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS` proposed values with the current
-environment. It omits the values from the report. Solution-package defaults are not
-used as substitutes for target-specific runtime values.
+`DataverseConnRef_*`, or `DATAVERSE_CONNECTION_REFS`/`DATAVERSE_CONN_REFS` proposed values
+with the current environment, using the same connection-reference precedence as DEPLOY.
+It omits the values from the report. Solution-package defaults are not used as
+substitutes for target-specific runtime values.
 
 `WORKFLOW_DISPATCH_TOKEN` is the runtime name for the optional EXPORT dispatch token.
 The copied EXPORT mapping also accepts the stored secret name `GH_WORKFLOW_TOKEN` as

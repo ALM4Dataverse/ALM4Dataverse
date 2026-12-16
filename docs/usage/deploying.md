@@ -71,6 +71,15 @@ for the full JSON report. The report has two main sections:
   are not shown. Where the target record can be identified, the report links to it in
   Dataverse. New records do not have a target record to link to.
 
+Each solution entry reports the package kind and path selected like DEPLOY: managed
+(`<name>_managed.zip`) by default, or unmanaged (`<name>.zip`) when the solution sets
+`deployUnmanaged`. A direct analysis run can also pass `-UseUnmanagedSolutions` to
+force unmanaged packages. Candidate and baseline configurations use the same merged
+configuration path as DEPLOY, so inherited fork defaults, hooks, and settings appear in
+the report. Connection-reference inputs follow DEPLOY's precedence: `DataverseConnRef_*`
+variables are applied first, then values from `DATAVERSE_CONNECTION_REFS` (or its
+`DATAVERSE_CONN_REFS` fallback) override matching names.
+
 Check the status and the **Unsupported component types** and **Other configured items**
 sections. **Partially assessed** means some items could not be
 compared. **Not assessed** means the report could not compare that area. Neither means
@@ -128,6 +137,8 @@ Differences between the current environment and the last deployed build:
 Possible effects of deploying the proposed build to this environment:
 
 ### Example
+
+Deployment selects the **Managed** (`solutions/Example_managed.zip`) package.
 
 | Potential change | What this means |
 |---|---|

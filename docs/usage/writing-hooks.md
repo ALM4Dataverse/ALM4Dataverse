@@ -178,6 +178,9 @@ if ($targetName -eq 'PROD') {
    `connect.ps1` uses `DefaultAzureCredential`, so sign in first with `az login` or set
    the `AZURE_*` variables for a non-production application identity. The local
    `Config` is your unmerged file; the pipeline passes it merged with the shared defaults.
+   Infrastructure module entries remain unresolved in `$Context.Config`; read resolved
+   parameter values from their configured environment variables instead of expecting them
+   in the configuration object or hook logs.
 3. **Run it twice.** The second run should succeed and change nothing unexpected.
 4. **Exercise it through the pipeline.** Run IMPORT on a development branch, or BUILD with
    validation enabled, before deploying to a shared target.

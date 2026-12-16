@@ -34,6 +34,13 @@
 .PARAMETER ReportPath
     JSON report output path. A Markdown job-summary report is written beside it.
     Defaults to environment-analysis-report.json.
+.PARAMETER UseUnmanagedSolutions
+    Forces the unmanaged package for every analyzed solution, overriding per-solution
+    deployUnmanaged settings. The compared artifacts are otherwise selected like
+    DEPLOY: default managed name_managed.zip, or name.zip when deployUnmanaged is
+    true. Generated COMPARE workflows do not set this switch because they compare
+    DEPLOY outputs; use it only for a direct comparison that matches an unmanaged
+    deployment selection.
 .NOTES
     Requires a connected default Dataverse connection with read access to
     solution, solutioncomponent, component type/entity metadata and
@@ -50,10 +57,13 @@
     require EnvironmentManagement.Settings.Read permission. Configured Dynamics 365
     app versions require EnvironmentManagement.Environments.Read and
     AppManagement.ApplicationPackages.Read to resolve and read the target environment.
-    Candidate runtime
-    values must be supplied as DataverseEnvVar_* or DataverseConnRef_* process
-    environment variables, or as DATAVERSE_CONNECTION_REFS JSON; solution-package
-    defaults are not treated as target-specific runtime values.
+    Candidate and baseline configurations are loaded through the same merged
+    configuration path as DEPLOY, including fork defaults and inherited hooks.
+    Candidate runtime values must be supplied as DataverseEnvVar_* or
+    DataverseConnRef_* process environment variables, or as DATAVERSE_CONNECTION_REFS
+    (or legacy DATAVERSE_CONN_REFS) JSON; connection-reference resolution matches
+    DEPLOY, with JSON values overriding same-named prefixed variables.
+    Solution-package defaults are not treated as target-specific runtime values.
 .EXAMPLE
     .\analyze-environment.ps1 -BaselineArtifactsPath .\baseline -CandidateArtifactsPath .\candidate -EnvironmentName TEST
 #>
@@ -65,7 +75,8 @@ param(
     [Parameter()][AllowEmptyString()][string]$BaselineBuildId = '',
     [Parameter()][AllowEmptyString()][string]$CandidateBuildId = '',
     [Parameter()][ValidateSet('', 'Available', 'NoDeploymentRecorded')][string]$BaselineState = '',
-    [Parameter()][string]$ReportPath = (Join-Path (Get-Location).Path 'environment-analysis-report.json')
+    [Parameter()][string]$ReportPath = (Join-Path (Get-Location).Path 'environment-analysis-report.json'),
+    [Parameter()][switch]$UseUnmanagedSolutions
 )
 
 $ErrorActionPreference = 'Stop'
@@ -190,11 +201,18 @@ if (-not [string]::IsNullOrWhiteSpace($env:ALM_ENVIRONMENT_NAME) -and $env:ALM_E
     throw "EnvironmentName '$EnvironmentName' does not match ALM_ENVIRONMENT_NAME '$($env:ALM_ENVIRONMENT_NAME)'."
 }
 
+$candidateConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $CandidateArtifactsPath
+$baselineConfiguration = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
+    $null
+}
+else {
+    Get-AnalysisArtifactConfiguration -ArtifactsPath $BaselineArtifactsPath
+}
 $baselineSolutions = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
     @()
 }
 else {
-    @(Get-AnalysisSolutionName -ArtifactsPath $BaselineArtifactsPath)
+    @(Get-AnalysisSolutionName -ArtifactsPath $BaselineArtifactsPath -Config $baselineConfiguration)
 }
 $resolvedBaselineState = if (-not [string]::IsNullOrWhiteSpace($BaselineState)) {
     $BaselineState
@@ -205,7 +223,7 @@ elseif (-not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
 else {
     'NoDeploymentRecorded'
 }
-$candidateSolutions = @(Get-AnalysisSolutionName -ArtifactsPath $CandidateArtifactsPath)
+$candidateSolutions = @(Get-AnalysisSolutionName -ArtifactsPath $CandidateArtifactsPath -Config $candidateConfiguration)
 $solutionNames = @(
     @($baselineSolutions) + @($candidateSolutions) |
         Sort-Object -Unique |
@@ -267,21 +285,15 @@ if ($availableEntityNames.Contains('msdyn_solutioncomponentcountsummary')) {
             -Source 'msdyn_solutioncomponentcountsummary'
     }
 }
-$dataImpact = Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection
-$candidateConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $CandidateArtifactsPath 'alm-config.psd1')
-$securityAssignmentConfiguration = Get-AlmConfig -BaseDirectory $CandidateArtifactsPath -LogConfig $false
+$dataImpact = Get-AnalysisDataImpact -ArtifactsPath $CandidateArtifactsPath -Connection $connection -Config $candidateConfiguration
+$securityAssignmentConfiguration = $candidateConfiguration
 $securityAssignmentImpact = Get-AnalysisSecurityAssignmentImpact `
     -Config $securityAssignmentConfiguration `
     -Connection $connection `
     -EnvironmentName $EnvironmentName
 $securityAssignmentPlan = $securityAssignmentImpact.Plan
 $candidateD365Apps = @(Get-AlmD365AppConfiguration -Config $candidateConfiguration -RequireMinimumVersion)
-$baselineConfiguration = $null
-$hasD365AppBaseline = -not [string]::IsNullOrWhiteSpace($BaselineArtifactsPath) -and
-    (Test-Path -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1') -PathType Leaf)
-if ($hasD365AppBaseline) {
-    $baselineConfiguration = Import-PowerShellDataFile -LiteralPath (Join-Path $BaselineArtifactsPath 'alm-config.psd1')
-}
+$hasD365AppBaseline = $null -ne $baselineConfiguration
 $baselineD365Apps = @()
 if ($null -ne $baselineConfiguration) {
     $baselineD365Apps = @(Get-AlmD365AppConfiguration -Config $baselineConfiguration -RequireMinimumVersion)
@@ -319,6 +331,8 @@ try {
         -Connection $connection `
         -TemporaryDirectory $temporaryDirectory `
         -CandidateConfiguration $candidateConfiguration `
+        -BaselineConfiguration $baselineConfiguration `
+        -UseUnmanagedSolutions:$UseUnmanagedSolutions `
         -AvailableEntityNames $availableEntityNames `
         -EntityMetadata $entityMetadata `
         -ComponentTypeCountRows $componentTypeCountRows `
