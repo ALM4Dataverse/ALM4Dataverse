@@ -201,13 +201,16 @@ if (-not [string]::IsNullOrWhiteSpace($env:ALM_ENVIRONMENT_NAME) -and $env:ALM_E
     throw "EnvironmentName '$EnvironmentName' does not match ALM_ENVIRONMENT_NAME '$($env:ALM_ENVIRONMENT_NAME)'."
 }
 
-$candidateConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $CandidateArtifactsPath
 $baselineConfiguration = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
     $null
 }
 else {
     Get-AnalysisArtifactConfiguration -ArtifactsPath $BaselineArtifactsPath
 }
+$candidateConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $CandidateArtifactsPath
+# Get-AlmConfig updates the process-wide configured cloud; the candidate is the
+# deployment target, so keep its cloud active after loading the baseline.
+$script:AlmCloudConfiguration = Get-AlmConfiguredCloud -Config $candidateConfiguration
 $baselineSolutions = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
     @()
 }
