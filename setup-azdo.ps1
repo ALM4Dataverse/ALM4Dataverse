@@ -515,9 +515,10 @@ $documentationRepository = if ($useGitHubSharedSource) {
 else {
     Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $upstreamRepo -Fallback 'ALM4Dataverse/ALM4Dataverse'
 }
-Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $ALM4DataverseRef
+$documentationRef = if ($useGitHubSharedSource) { $SharedSourceRef } else { $ALM4DataverseRef }
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
-    Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $documentationRepository
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
 }
 
 $setupAzDoSourcePath = if ($script:SetupRepositoryRoot) { Join-Path $script:SetupRepositoryRoot "setup/setup-azdo.ps1" } else { $null }
@@ -1085,6 +1086,9 @@ if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
         $sharedRepositoryRef = $versionPreflight.Ref
         $sharedTemplateRef = $versionPreflight.Ref
         $ALM4DataverseRef = $versionPreflight.Ref
+        if (-not $useGitHubSharedSource) {
+            $documentationRef = $ALM4DataverseRef
+        }
         $script:sharedRepositoryState.Ref = $sharedRepositoryRef
         Write-Host "Selected shared repository reference: $sharedRepositoryRef (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
     }
@@ -1094,9 +1098,9 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
-Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $ALM4DataverseRef
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 if ($webMode) {
-    Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $documentationRepository
+    Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
 }
 
 # The comparison runs automatically on entry for existing repositories and after the
@@ -1198,9 +1202,9 @@ $initialSetupSteps += [pscustomobject]@{
             -SharedSourceProvider $SharedSourceProvider `
             -SharedSourceRepository $SharedSourceRepository `
             -SharedSourceRef $SharedSourceRef)
-        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $ALM4DataverseRef
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
         if ($webMode) {
-            Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $documentationRepository
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
         }
         & $refreshSharedRepositoryUpdateState
     }
@@ -1335,9 +1339,9 @@ $initialSetupSteps += [pscustomobject]@{
                 -SharedSourceRef $SharedSourceRef)
         }
 
-        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $ALM4DataverseRef
+        Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
         if ($webMode) {
-            Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $documentationRepository
+            Publish-SetupWebIdentity -Reference $documentationRef -Repository $documentationRepository
         }
 
         Write-Host "Shared repository update strategy: $(Get-AzDoSharedRepositoryUpdateSummary -RepositoryState $script:sharedRepositoryState -Reference $sharedTemplateRef)." -ForegroundColor Green
@@ -1567,7 +1571,7 @@ if ($PreviewOnly) {
     return
 }
 
-Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $ALM4DataverseRef
+Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'Azure DevOps setup completed successfully!' `

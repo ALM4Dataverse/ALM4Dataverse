@@ -1102,14 +1102,15 @@ else {
     $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedWorkflowReference -CallerTemplateVersion $setupCallerTemplateVersionForRef
 }
 
+$sharedDocumentationReference = if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowReference)) { $sharedWorkflowReference } else { $ALM4DataverseRef }
 if (-not [string]::IsNullOrWhiteSpace($sharedWorkflowRepository)) {
-    Set-Alm4DataverseDocumentationSource -Repository $sharedWorkflowRepository -Ref $ALM4DataverseRef
+    Set-Alm4DataverseDocumentationSource -Repository $sharedWorkflowRepository -Ref $sharedDocumentationReference
 }
 else {
-    Set-Alm4DataverseDocumentationSource -Ref $ALM4DataverseRef
+    Set-Alm4DataverseDocumentationSource -Ref $sharedDocumentationReference
 }
 if ($webMode) {
-    Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $sharedWorkflowRepository
+    Publish-SetupWebIdentity -Reference $sharedDocumentationReference -Repository $sharedWorkflowRepository
 }
 
 $script:sharedWorkflowRepositoryState = [ordered]@{
@@ -1194,9 +1195,10 @@ $initialSetupSteps += [pscustomobject]@{
         $script:sharedWorkflowRepository = $selectedRepository
         $script:sharedWorkflowReference = $selectedReference
         if (-not [string]::IsNullOrWhiteSpace($selectedRepository)) {
-            Set-Alm4DataverseDocumentationSource -Repository $selectedRepository -Ref $ALM4DataverseRef
+            $selectedDocumentationReference = if (-not [string]::IsNullOrWhiteSpace($selectedReference)) { $selectedReference } else { $ALM4DataverseRef }
+            Set-Alm4DataverseDocumentationSource -Repository $selectedRepository -Ref $selectedDocumentationReference
             if ($webMode) {
-                Publish-SetupWebIdentity -Reference $ALM4DataverseRef -Repository $selectedRepository
+                Publish-SetupWebIdentity -Reference $selectedDocumentationReference -Repository $selectedRepository
             }
         }
         & $refreshSharedWorkflowRepositoryUpdateState
@@ -1636,11 +1638,20 @@ $completionDocumentationRepository = if ($script:sharedWorkflowRepositoryState -
 else {
     [string]$sharedWorkflowRepository
 }
-if (-not [string]::IsNullOrWhiteSpace($completionDocumentationRepository)) {
-    Set-Alm4DataverseDocumentationSource -Repository $completionDocumentationRepository -Ref $ALM4DataverseRef
+$completionDocumentationReference = if ($script:sharedWorkflowRepositoryState -and -not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Reference)) {
+    [string]$script:sharedWorkflowRepositoryState.Reference
+}
+elseif (-not [string]::IsNullOrWhiteSpace($sharedWorkflowReference)) {
+    $sharedWorkflowReference
 }
 else {
-    Set-Alm4DataverseDocumentationSource -Ref $ALM4DataverseRef
+    $ALM4DataverseRef
+}
+if (-not [string]::IsNullOrWhiteSpace($completionDocumentationRepository)) {
+    Set-Alm4DataverseDocumentationSource -Repository $completionDocumentationRepository -Ref $completionDocumentationReference
+}
+else {
+    Set-Alm4DataverseDocumentationSource -Ref $completionDocumentationReference
 }
 
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
