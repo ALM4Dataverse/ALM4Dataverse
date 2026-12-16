@@ -1349,6 +1349,10 @@ imported. The operations use `Get-DataverseRecord`, `Set-DataverseRecordsFolder`
 `Get-DataverseRecordsFolder`, `Set-DataverseRecord` and `Remove-DataverseRecord`, so the
 folder format remains compatible with existing hook scripts.
 
+Guided setup can also convert an existing Configuration Migration Tool schema XML file
+into `data` entries without touching record files. See
+[Convert from a CMT schema](../usage/versioning-configuration-data.md#convert-from-a-cmt-schema).
+
 For a task-focused guide, including migration from hooks, see
 [Version configuration data](../usage/versioning-configuration-data.md).
 

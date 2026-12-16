@@ -455,6 +455,46 @@ function Invoke-Alm4dConfigIntent {
                 Set-Alm4dConfigArray -Config $Config -Key 'classicPowerPagesSites' -Value $list
             }
         }
+        '^data convert-cmt$' {
+            $list = [System.Collections.Generic.List[object]]::new()
+            foreach ($item in @(Get-Alm4dConfigArray -Config $Config -Key 'data')) { $list.Add($item) }
+            $existingTables = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($item in $list) {
+                if ($item -is [string]) {
+                    $null = $existingTables.Add($item.Trim())
+                }
+                elseif ($item -is [System.Collections.IDictionary]) {
+                    $null = $existingTables.Add((Get-SetupDataTableName -Entry $item))
+                }
+            }
+            $skippedTables = [System.Collections.Generic.List[string]]::new()
+            $addedCount = 0
+            foreach ($converted in @($payload['convertedEntries'])) {
+                if ($converted -isnot [System.Collections.IDictionary]) {
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'The CMT schema conversion produced an invalid data entry.'
+                }
+                $tableName = [string](Get-OptionalObjectPropertyValue -InputObject $converted -PropertyName 'tableName')
+                if (-not $existingTables.Add($tableName)) {
+                    $skippedTables.Add($tableName)
+                    continue
+                }
+                $entry = [ordered]@{}
+                foreach ($key in @($converted.Keys)) { $entry[[string]$key] = $converted[$key] }
+                $list.Add($entry)
+                $addedCount++
+            }
+            if ($addedCount -eq 0) {
+                Stop-Alm4d -ExitCode 4 -Code 'data_exists' -Message 'Every table in the CMT schema is already configured.' -Hint 'Use data set to edit an existing entry or remove it before converting the schema again.'
+            }
+            Set-Alm4dConfigArray -Config $Config -Key 'data' -Value $list.ToArray()
+            $schemaDisplay = [string]$payload['schemaPath']
+            foreach ($warning in @($payload['schemaWarnings'])) {
+                if (-not [string]::IsNullOrWhiteSpace([string]$warning)) { $warnings.Add("CMT schema '$schemaDisplay': $warning") }
+            }
+            if ($skippedTables.Count -gt 0) {
+                $warnings.Add("Skipped CMT schema tables already configured: $((@($skippedTables) | Sort-Object -Unique) -join ', ').")
+            }
+        }
         '^data add$|^data set$|^data remove$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'data')
             $name = [string]$p[0]
@@ -682,6 +722,30 @@ function Invoke-Alm4dStageConfigCommand {
         foreach ($pair in @(@('source-local', 'SourceLocal'), @('source-github', 'SourceGitHub'), @('source-azdo', 'SourceAzDo'), @('source-ref', 'SourceRef'))) {
             if ($Context.Global[$pair[1]]) { $options[$pair[0]] = $Context.Global[$pair[1]] }
         }
+    }
+    if ($Context.Command -eq 'data convert-cmt') {
+        $schemaDisplay = [string]$Context.Positionals[0]
+        if ([string]::IsNullOrWhiteSpace($schemaDisplay)) {
+            Stop-Alm4d -ExitCode 2 -Code 'missing_argument' -Message 'data convert-cmt requires a CMT schema XML file path.' -Hint 'Pass the path to a Configuration Migration Tool schema XML file.'
+        }
+        $schemaPath = if ([System.IO.Path]::IsPathRooted($schemaDisplay)) {
+            [System.IO.Path]::GetFullPath($schemaDisplay)
+        }
+        else {
+            [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $schemaDisplay))
+        }
+        if (-not (Test-Path -LiteralPath $schemaPath -PathType Leaf)) {
+            Stop-Alm4d -ExitCode 2 -Code 'file_not_found' -Message "CMT schema file '$schemaDisplay' does not exist." -Hint 'Pass the path to a Configuration Migration Tool schema XML file.'
+        }
+        try {
+            $conversion = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+        }
+        catch {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_schema' -Message $_.Exception.Message -Hint 'Choose a Configuration Migration Tool schema XML file with <entities> and <entity> elements.'
+        }
+        $intentPayload['convertedEntries'] = @($conversion.Entries)
+        $intentPayload['schemaWarnings'] = @($conversion.Warnings)
+        $intentPayload['schemaPath'] = $schemaDisplay
     }
     if ($Context.Command -eq 'value set') {
         $secret = [bool](Get-Alm4dOption -Context $Context -Name 'secret' -Default $false)

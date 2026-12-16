@@ -330,6 +330,11 @@ namespace ALM4Dataverse
                     }
 
                     byte[] body = ReadRequestBody(stream, headers);
+                    if (body == null)
+                    {
+                        WriteResponse(stream, 413, "Payload Too Large", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Request body is too large."));
+                        return;
+                    }
                     HandleRequest(method, rawTarget, headers, body, stream);
                 }
             }
@@ -440,7 +445,7 @@ namespace ALM4Dataverse
                     WriteResponse(stream, 403, "Forbidden", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Invalid setup token."));
                     return;
                 }
-                if (requestBody.Length > 1048576)
+                if (requestBody.Length > 16777216)
                 {
                     WriteResponse(stream, 413, "Payload Too Large", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Action too large."));
                     return;
@@ -595,9 +600,9 @@ namespace ALM4Dataverse
             {
                 return new byte[0];
             }
-            if (contentLength > 1048576)
+            if (contentLength > 16777216)
             {
-                return new byte[0];
+                return null;
             }
 
             byte[] buffer = new byte[contentLength];
@@ -2590,6 +2595,9 @@ function Read-SetupWebRepositoryPath {
         Prompt heading.
     .PARAMETER AllowFiles
         Whether files can be selected in addition to folders.
+    .PARAMETER UploadExtensions
+        Optional extensions accepted by the browser's upload action, such as
+        '.xml'. An empty list accepts any file extension.
     .PARAMETER RepositoryBranch
         Branch used by the remote refresh action.
     .OUTPUTS
@@ -2602,12 +2610,18 @@ function Read-SetupWebRepositoryPath {
         [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][switch]$AllowFiles,
+        [Parameter()][string[]]$UploadExtensions = @(),
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
     )
 
     $currentPath = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $InitialRelativePath
+    $normalizedUploadExtensions = @($UploadExtensions | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | ForEach-Object {
+            $extension = $_.Trim().ToLowerInvariant()
+            if (-not $extension.StartsWith('.')) { $extension = ".$extension" }
+            $extension
+        } | Select-Object -Unique)
     $navigation = Get-SetupWebPromptNavigation
     Write-SetupWebPromptFrame `
         -PromptText $Title `
@@ -2643,6 +2657,11 @@ function Read-SetupWebRepositoryPath {
         $promptState['breadcrumbs'] = @($breadcrumbs)
         $promptState['entries'] = @($displayEntries)
         $promptState['allowFiles'] = [bool]$AllowFiles
+        $promptState['allowUpload'] = [bool]$AllowFiles
+        if ($AllowFiles) {
+            $promptState['uploadAccept'] = ($normalizedUploadExtensions -join ',')
+            $promptState['uploadLabel'] = 'Upload file'
+        }
         $promptState['repositoryBranch'] = [string]$RepositoryBranch
         $promptState['error'] = $errorMessage
         $promptStateId = Publish-SetupWebPrompt -Prompt $promptState
@@ -2712,6 +2731,54 @@ function Read-SetupWebRepositoryPath {
                         }
                         $currentPath = $targetPath
                         $navigationAction = 'refresh'
+                    }
+                    catch {
+                        $errorMessage = $_.Exception.Message
+                        $navigationAction = 'refresh'
+                    }
+                }
+                'upload' {
+                    try {
+                        if (-not $AllowFiles) {
+                            throw 'Upload is only available when selecting files.'
+                        }
+                        $uploadedName = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'name')
+                        $safeName = (($uploadedName -replace '\\', '/') -split '/')[-1].Trim()
+                        if (
+                            [string]::IsNullOrWhiteSpace($safeName) -or
+                            $safeName -in @('.', '..') -or
+                            $safeName.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0
+                        ) {
+                            throw "The uploaded file name '$uploadedName' is not valid."
+                        }
+                        if ($normalizedUploadExtensions.Count -gt 0) {
+                            $extension = [System.IO.Path]::GetExtension($safeName).ToLowerInvariant()
+                            if ($extension -notin $normalizedUploadExtensions) {
+                                throw "Uploaded file '$safeName' must end in: $($normalizedUploadExtensions -join ', ')."
+                            }
+                        }
+                        $contentProperty = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'contentBase64'
+                        if ($null -eq $contentProperty) {
+                            throw "The uploaded file '$safeName' is missing its content."
+                        }
+                        $encodedContent = [string]$contentProperty
+                        try {
+                            $uploadedBytes = [System.Convert]::FromBase64String($encodedContent)
+                        }
+                        catch {
+                            throw "The uploaded file '$safeName' could not be decoded."
+                        }
+                        if ($uploadedBytes.Length -gt 8388608) {
+                            throw "The uploaded file '$safeName' is too large (maximum 8 MB)."
+                        }
+                        $relativeTarget = if ([string]::IsNullOrWhiteSpace($currentPath)) { $safeName } else { "$currentPath/$safeName" }
+                        $writtenPath = Save-SetupRepositoryUploadedFile `
+                            -RepositoryRoot $RepositoryRoot `
+                            -RelativePath $relativeTarget `
+                            -Content $uploadedBytes
+                        Add-SetupWebActivity -Text "Uploaded '$writtenPath'." -Tone 'success'
+                        Complete-SetupWebPrompt -Message "Uploaded and selected $writtenPath."
+                        return $writtenPath
                     }
                     catch {
                         $errorMessage = $_.Exception.Message

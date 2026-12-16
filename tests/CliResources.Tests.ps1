@@ -227,4 +227,70 @@ Describe 'alm4d configuration mutations' {
         $plan.ExitCode | Should -Not -Be 0
         $plan.Envelope.errors[0].code | Should -Be 'solution_exists'
     }
+
+    It 'converts a CMT schema into data entries and skips configured tables' {
+        $schemaPath = Join-Path $TestDrive 'cli-cmt-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities>
+  <entityImportOrder>
+    <entityName>contoso_widget</entityName>
+    <entityName>contoso_product</entityName>
+    <entityName>contoso_category</entityName>
+  </entityImportOrder>
+  <entity name="contoso_widget" disableplugins="true" skipupdate="true">
+    <fields>
+      <field name="contoso_widgetid" type="guid" />
+      <field name="contoso_name" type="string" updateCompare="true" />
+    </fields>
+  </entity>
+  <entity name="contoso_product">
+    <fields><field name="contoso_productid" type="guid" /></fields>
+  </entity>
+  <entity name="contoso_category">
+    <fields>
+      <field name="contoso_categoryid" type="guid" updateCompare="true" />
+      <field name="contoso_name" type="string" />
+    </fields>
+    <filter><condition attribute="statecode" operator="eq" value="0" /></filter>
+  </entity>
+</entities>
+'@
+        $before = Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw
+        $changeSetName = 'cmt-conversion'
+        $stage = Invoke-RichCli -Arguments @('data', 'convert-cmt', $schemaPath, '--change-set', $changeSetName) -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 0
+        (Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw) | Should -Be $before
+
+        $plan = Invoke-RichCli -Arguments @('change-set', 'plan', $changeSetName) -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0 -Because $(if ($plan.Envelope.errors) { $plan.Envelope.errors[0].message } else { 'no error' })
+        $plan.Data.status | Should -Be 'ready'
+        $planWarnings = @($plan.Envelope.warnings) -join "`n"
+        $planWarnings | Should -Match 'disableplugins'
+        $planWarnings | Should -Match 'contoso_product'
+
+        $apply = Invoke-RichCli -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $apply.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        @($config.data | ForEach-Object { $_.tableName }) | Should -Be @('contoso_product', 'contoso_widget', 'contoso_category')
+        $config.data[0].name | Should -Be 'products'
+        $widget = @($config.data | Where-Object { $_.tableName -eq 'contoso_widget' })[0]
+        $widget.columns | Should -Be @('contoso_widgetid', 'contoso_name')
+        $widget.matchOn | Should -Be @('contoso_name')
+        $widget.noUpdate | Should -BeTrue
+        $widget.onDelete | Should -Be 'none'
+        $category = @($config.data | Where-Object { $_.tableName -eq 'contoso_category' })[0]
+        $category.fetchXml | Should -Match 'attribute name="contoso_name"'
+        $categoryFetch = [xml]$category.fetchXml
+        $categoryFetch.fetch.entity.filter.condition.attribute | Should -Be 'statecode'
+        $category.onDelete | Should -Be 'none'
+
+        $missing = Invoke-RichCli -Arguments @('data', 'convert-cmt', (Join-Path $TestDrive 'missing-cmt.xml')) -TargetPath $script:Repo
+        $missing.ExitCode | Should -Be 2
+        $missing.Envelope.errors[0].code | Should -Be 'file_not_found'
+        $invalidPath = Join-Path $TestDrive 'invalid-cmt.xml'
+        Set-Content -LiteralPath $invalidPath -Value '<schema />'
+        $invalid = Invoke-RichCli -Arguments @('data', 'convert-cmt', $invalidPath) -TargetPath $script:Repo
+        $invalid.ExitCode | Should -Be 2
+        $invalid.Envelope.errors[0].code | Should -Be 'invalid_schema'
+    }
 }

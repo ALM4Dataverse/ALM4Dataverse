@@ -1508,6 +1508,17 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'data-cmt-schema'
+            Provider = 'common'
+            ExpectedText = 'Choose a CMT schema XML file'
+            Rows = 40
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Configure data' }
+            )
+            WebWaitText = 'Choose a CMT schema XML file'
+        },
+        [pscustomobject]@{
             Name = 'data-advanced-settings'
             Provider = 'common'
             ExpectedText = 'Data scheduling settings'
@@ -4203,6 +4214,22 @@ switch ($scene) {
             Read-SetupDataDeletionMode `
                 -ExistingEntry @{ tableName = 'contoso_setting'; onDelete = 'delete' } `
                 -Name 'contoso_setting' `
+                -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+                -HelpRef $script:ALM4DataverseRef | Out-Null
+        }
+        if ($captureMode -eq 'Web') { Invoke-CaptureEditorPrompt $action } else { & $action }
+    }
+    'data-cmt-schema' {
+        $captureCmtRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'alm4dataverse-capture-cmt'
+        New-Item -ItemType Directory -Path (Join-Path $captureCmtRoot 'config') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $captureCmtRoot 'config/contoso-settings-schema.xml') -Value '<entities />'
+        Set-Content -LiteralPath (Join-Path $captureCmtRoot 'contoso-schema.xml') -Value '<entities />'
+        $action = {
+            Invoke-SetupDataConfigurationEditor `
+                -Entries @(@{ name = 'categories'; tableName = 'contoso_category'; dependsOn = @() }) `
+                -RepositoryRoot $captureCmtRoot `
+                -RepositoryBranch 'main' `
+                -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' }) `
                 -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                 -HelpRef $script:ALM4DataverseRef | Out-Null
         }

@@ -261,6 +261,37 @@ The folder format is unchanged, so existing JSON files continue to work. Direct
 `Remove-DataverseRecord -IfExists` deletion matches the default `onDelete = 'delete'`;
 add `onDelete = 'deactivate'` with `deleteState` for deactivation.
 
+## Convert From A CMT Schema
+
+If an existing Configuration Migration Tool (CMT) schema XML file describes configuration
+you want to move to `data`, use **Convert a CMT schema** in the guided setup
+[Configure data](../setup/data-configuration.md#convert-a-cmt-schema) step. Setup converts
+the schema into `data` entries in `alm-config.psd1` only. It does not import the CMT data
+package or create, change or delete files under the configured data folders, so run EXPORT
+after applying setup to populate the JSON folders from the connected development
+environment. From the command line, `alm4d data convert-cmt <schema-file>` performs the
+same conversion through a reviewed configuration change; see
+[data commands](../cli/data.md).
+
+The conversion maps CMT schema settings as follows:
+
+| CMT schema setting | Converted `data` setting |
+| --- | --- |
+| Entity `<entity name>` | `tableName` |
+| `<fields><field name>` | `columns`, or FetchXML `<attribute>` elements when the entity has a filter |
+| Entity `<filter>` | `fetchXml`, preserving nested filters, linked entities and query options |
+| Field `updateCompare="true"` | `matchOn` |
+| Entity `skipupdate="true"` | `noUpdate = $true` |
+| Entity `forcecreate="true"` | `createOnly = $true` |
+| Entity import order | Entry order, using `entityImportOrder` before document order |
+
+Converted entries set `onDelete = 'none'` to match CMT, which does not track removed
+records. Entities already present in `data` are skipped. CMT relationships and
+`disableplugins` settings have no direct `data` equivalent and are reported as warnings;
+review lookup columns, dependencies and deployment parameters before applying the
+converted entries. CMT's primary-name fallback matching is not converted: entries without
+`updateCompare` fields use the normal `data` primary-ID matching unless you edit `matchOn`.
+
 ## Test The Result
 
 1. Run EXPORT on a development branch and review the generated JSON and `deletions`

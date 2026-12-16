@@ -240,6 +240,29 @@ Describe 'Loopback setup web server' {
         $state.deviceCode | Should -Be ''
     }
 
+    It 'accepts action bodies up to sixteen MiB and rejects larger requests' {
+        $largePayload = '{"action":"choose","value":1,"padding":"' + ('x' * 1200000) + '"}'
+        $response = Invoke-WebRequest -Uri "$script:baseUrl/api/action?token=$($script:webHost.Token)" -Method Post -ContentType 'application/json' -Body $largePayload -UseBasicParsing
+        $response.StatusCode | Should -Be 200
+        $script:webHost.Server.WaitForAction(2000) | Should -Be $largePayload
+
+        $client = [System.Net.Sockets.TcpClient]::new()
+        try {
+            $client.Connect('127.0.0.1', [int]$script:webHost.Port)
+            $stream = $client.GetStream()
+            $request = "POST /api/action?token=$($script:webHost.Token) HTTP/1.1`r`nHost: 127.0.0.1`r`nContent-Type: application/json`r`nContent-Length: 16777217`r`nConnection: close`r`n`r`n"
+            $requestBytes = [System.Text.Encoding]::ASCII.GetBytes($request)
+            $stream.Write($requestBytes, 0, $requestBytes.Length)
+            $stream.Flush()
+            $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::ASCII)
+            $reader.ReadLine() | Should -Match '^HTTP/1\.1 413'
+            $reader.Dispose()
+        }
+        finally {
+            $client.Dispose()
+        }
+    }
+
     It 'returns not found for unknown assets and method errors for wrong verbs' {
         { Invoke-WebRequest -Uri "$script:baseUrl/missing.txt" -UseBasicParsing } | Should -Throw '*404*'
         { Invoke-WebRequest -Uri "$script:baseUrl/api/state?token=$($script:webHost.Token)" -Method Post -Body '{}' -UseBasicParsing } | Should -Throw '*405*'
@@ -544,6 +567,108 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts[0].entries[0].markers | Should -Contain 'Code App'
         $script:publishedPrompts[1].path | Should -Be 'code-apps/portal'
         $script:publishedPrompts[1].breadcrumbs[-1].label | Should -Be 'portal'
+    }
+
+    It 'renders the repository browser upload control and sends base64 file content' {
+        $js = Get-SetupWebUiAsset -Name 'app.js'
+        $css = Get-SetupWebUiAsset -Name 'app.css'
+
+        $js | Should -Match 'data-browse-upload'
+        $js | Should -Match 'class="sr-only browse-upload-input" type="file" data-browse-upload'
+        $js | Should -Match "action: 'upload'"
+        $js | Should -Match 'readAsDataURL'
+        $js | Should -Match 'file\.size > 8 \* 1024 \* 1024'
+        $css | Should -Match '\.browse-upload:focus-within'
+    }
+
+    It 'uploads a repository file into the current folder and selects it' {
+        $root = Join-Path $TestDrive 'browse-upload'
+        New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
+        $content = '<entities><entity name="contact"><fields><field name="contactid" /></fields></entity></entities>'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'enter'; value = 'config' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'uploaded-schema.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content))
+            })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'config/uploaded-schema.xml'
+        Get-Content -LiteralPath (Join-Path $root 'config/uploaded-schema.xml') -Raw | Should -Be $content
+        $script:publishedPrompts[0].allowUpload | Should -BeTrue
+        $script:publishedPrompts[0].uploadAccept | Should -Be '.xml'
+    }
+
+    It 'rejects unsupported or existing uploaded files and keeps browsing' {
+        $root = Join-Path $TestDrive 'browse-upload-errors'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'existing.xml') -Value '<entities />'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'notes.txt'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('notes'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'existing.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<entities />'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'select'; value = 'existing.xml' })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'existing.xml'
+        $script:publishedPrompts.Count | Should -Be 3
+        $script:publishedPrompts[1].error | Should -Match 'must end in: \.xml'
+        $script:publishedPrompts[2].error | Should -Match 'already exists'
+    }
+
+    It 'uploads empty files and rejects uploads without content' {
+        $emptyRoot = Join-Path $TestDrive 'browse-empty-upload'
+        New-Item -ItemType Directory -Path $emptyRoot -Force | Out-Null
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'empty.xml'
+                contentBase64 = ''
+            })
+
+        Read-SetupWebRepositoryPath `
+            -RepositoryRoot $emptyRoot `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch '' | Should -Be 'empty.xml'
+        Test-Path -LiteralPath (Join-Path $emptyRoot 'empty.xml') -PathType Leaf | Should -BeTrue
+        (Get-Item -LiteralPath (Join-Path $emptyRoot 'empty.xml')).Length | Should -Be 0
+
+        $missingRoot = Join-Path $TestDrive 'browse-missing-upload-content'
+        New-Item -ItemType Directory -Path $missingRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $missingRoot 'existing.xml') -Value '<entities />'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action = 'upload'
+                name   = 'missing.xml'
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'select'; value = 'existing.xml' })
+
+        Read-SetupWebRepositoryPath `
+            -RepositoryRoot $missingRoot `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch '' | Should -Be 'existing.xml'
+        Test-Path -LiteralPath (Join-Path $missingRoot 'missing.xml') | Should -BeFalse
+        $script:publishedPrompts[-1].error | Should -Match 'missing its content'
     }
 
     It 'reports a typed path error and stays in the browser' {

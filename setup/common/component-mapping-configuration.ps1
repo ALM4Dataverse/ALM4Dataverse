@@ -474,6 +474,219 @@ function Get-SetupComponentRelativePath {
     return $relative.Trim('/')
 }
 
+function Get-SetupUploadedRepositoryFile {
+    <#
+    .SYNOPSIS
+        Lists repository files uploaded during this setup session.
+    .DESCRIPTION
+        Returns normalized repository-relative paths uploaded through the browser
+        repository picker for one checkout. Publication snapshots these paths so the
+        reset and clean step does not discard uploaded assets or schema files.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    $registry = Get-Variable -Name SetupUploadedRepositoryFiles -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $registry) {
+        $script:SetupUploadedRepositoryFiles = @{}
+        $registry = $script:SetupUploadedRepositoryFiles
+    }
+    $rootKey = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $uploadedPaths = $registry[$rootKey]
+    if ($null -eq $uploadedPaths) {
+        return [string[]]@()
+    }
+    return [string[]]@($uploadedPaths)
+}
+
+function Register-SetupUploadedRepositoryFile {
+    <#
+    .SYNOPSIS
+        Records an uploaded repository file for publication preservation.
+    .DESCRIPTION
+        Tracks one normalized repository-relative file path for a checkout so the
+        provider publication snapshot restores it after cleaning the working tree.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+
+    $registry = Get-Variable -Name SetupUploadedRepositoryFiles -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -eq $registry) {
+        $script:SetupUploadedRepositoryFiles = @{}
+        $registry = $script:SetupUploadedRepositoryFiles
+    }
+    $rootKey = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    if (-not $registry.ContainsKey($rootKey)) {
+        $registry[$rootKey] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    }
+    $null = $registry[$rootKey].Add(($RelativePath -replace '\\', '/'))
+}
+
+function Get-SetupRepositoryUploadPath {
+    <#
+    .SYNOPSIS
+        Resolves a safe repository-relative upload target.
+    .DESCRIPTION
+        Normalizes the relative path with Get-SetupComponentRelativePath and rejects
+        missing folders and any existing component below the repository root that is a
+        symbolic link or reparse point. Rejecting links keeps uploaded bytes inside the
+        checkout instead of following a folder link outside it. Returns the normalized
+        relative path, full target path, folder and file name.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+
+    $normalized = Get-SetupComponentRelativePath -RepositoryRoot $RepositoryRoot -Path $RelativePath
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        throw 'An uploaded file needs a file name.'
+    }
+    $rootFull = [System.IO.Path]::GetFullPath($RepositoryRoot).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $segments = @($normalized.Split('/'))
+    $current = $rootFull
+    for ($index = 0; $index -lt $segments.Count; $index++) {
+        $current = Join-Path $current $segments[$index]
+        if (-not (Test-Path -LiteralPath $current)) {
+            if ($index -lt ($segments.Count - 1)) {
+                $folder = [string]::Join('/', $segments[0..$index])
+                throw "Folder '$folder' does not exist."
+            }
+            break
+        }
+        $item = Get-Item -LiteralPath $current -Force -ErrorAction Stop
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Repository path '$normalized' cannot contain symbolic links or reparse points."
+        }
+        if ($index -lt ($segments.Count - 1) -and -not $item.PSIsContainer) {
+            $folder = [string]::Join('/', $segments[0..$index])
+            throw "Folder '$folder' does not exist."
+        }
+    }
+    $fullPath = Join-Path $rootFull $normalized
+    $targetFolder = [System.IO.Path]::GetFullPath((Split-Path -Path $fullPath -Parent))
+    $rootPrefix = $rootFull + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $targetFolder.Equals($rootFull, [System.StringComparison]::OrdinalIgnoreCase) -and
+        -not $targetFolder.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Repository path '$RelativePath' must remain inside '$RepositoryRoot'."
+    }
+    return [pscustomobject]@{
+        RelativePath = $normalized
+        FullPath     = $fullPath
+        Folder       = if ($segments.Count -gt 1) { [string]::Join('/', $segments[0..($segments.Count - 2)]) } else { '' }
+        Name         = $segments[-1]
+    }
+}
+
+function Assert-SetupUploadedRepositoryFilePublishable {
+    <#
+    .SYNOPSIS
+        Rejects uploaded files that Git ignores.
+    .DESCRIPTION
+        Git add -A skips files matched by .gitignore, so an ignored upload would be
+        selected by configuration but omitted from the published repository. When
+        the checkout is a Git working tree, this checks the path with git
+        check-ignore and fails with actionable guidance instead of silently
+        dropping the uploaded file. Non-Git directories such as test fixtures are
+        left unchanged.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+
+    $rootFull = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    if (-not (Test-Path -LiteralPath (Join-Path $rootFull '.git'))) {
+        return
+    }
+    & git -C $rootFull check-ignore --quiet -- $RelativePath 2>$null
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -eq 0) {
+        throw "The uploaded file '$RelativePath' is ignored by .gitignore and would not be published. Update .gitignore or choose a folder that is not ignored."
+    }
+    if ($exitCode -ne 1) {
+        throw "Could not check whether uploaded file '$RelativePath' is ignored by Git."
+    }
+}
+
+function Assert-SetupUploadedRepositoryFilesPublishable {
+    <#
+    .SYNOPSIS
+        Rejects all tracked uploads that the checked-out branch ignores.
+    .DESCRIPTION
+        Run immediately before staging publication changes, after any checkout of
+        the selected branch, so ignore rules from that branch's .gitignore are
+        respected. Fails on the first ignored uploaded file instead of letting
+        Git add -A silently omit it.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    foreach ($uploadedPath in @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot)) {
+        Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $uploadedPath
+    }
+}
+
+function Save-SetupRepositoryUploadedFile {
+    <#
+    .SYNOPSIS
+        Writes an uploaded file atomically inside a repository checkout.
+    .DESCRIPTION
+        Validates the target path and Git ignore rules, then creates the file with
+        CreateNew so an existing file is never replaced even if it appears after path
+        validation. Registers the written path for publication preservation and
+        returns the normalized relative path.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath,
+        [Parameter()][AllowNull()][AllowEmptyCollection()][byte[]]$Content = @()
+    )
+
+    $target = Get-SetupRepositoryUploadPath -RepositoryRoot $RepositoryRoot -RelativePath $RelativePath
+    Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $target.RelativePath
+    $stream = $null
+    $created = $false
+    try {
+        $stream = [System.IO.FileStream]::new($target.FullPath, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $created = $true
+        if ($null -ne $Content -and $Content.Length -gt 0) {
+            $stream.Write($Content, 0, $Content.Length)
+        }
+        $stream.Flush()
+    }
+    catch {
+        if ($null -ne $stream) {
+            $stream.Dispose()
+            $stream = $null
+        }
+        if ($created) {
+            Remove-Item -LiteralPath $target.FullPath -Force -ErrorAction SilentlyContinue
+            throw
+        }
+        if (Test-Path -LiteralPath $target.FullPath) {
+            throw "A file named '$($target.Name)' already exists in this folder."
+        }
+        throw
+    }
+    finally {
+        if ($null -ne $stream) {
+            $stream.Dispose()
+        }
+    }
+    Register-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot -RelativePath $target.RelativePath
+    return $target.RelativePath
+}
+
 function Get-SetupConfiguredSourcePath {
     [CmdletBinding()]
     [OutputType([object[]])]
@@ -513,6 +726,16 @@ function Get-SetupConfiguredSourcePath {
 }
 
 function Save-SetupConfiguredSourcePath {
+    <#
+    .SYNOPSIS
+        Snapshots repository paths that publication resets and cleans.
+    .DESCRIPTION
+        Copies configured solution and classic Power Pages source folders plus files
+        uploaded through browser setup for the same checkout into a temporary
+        preservation tree, so publication does not discard uploaded assets or schema
+        files. Rejects uploads ignored by Git because Git would omit them from the
+        publication commit. Returns null when no paths exist.
+    #>
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -521,7 +744,10 @@ function Save-SetupConfiguredSourcePath {
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$ClassicPowerPagesSites = @()
     )
 
-    $sourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
+    $configuredSourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
+    Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $RepositoryRoot
+    $uploadedPaths = @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot)
+    $sourcePaths = @(@($configuredSourcePaths) + @($uploadedPaths) | Sort-Object -Unique)
     if ($sourcePaths.Count -eq 0) { return $null }
     $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $preservationRoot -Force | Out-Null
@@ -705,6 +931,7 @@ function Select-SetupRepositoryPath {
         [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][switch]$AllowFiles,
+        [Parameter()][string[]]$UploadExtensions = @(),
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
@@ -717,6 +944,7 @@ function Select-SetupRepositoryPath {
             -InitialRelativePath $currentPath `
             -Title $Title `
             -AllowFiles:$AllowFiles `
+            -UploadExtensions $UploadExtensions `
             -RepositoryBranch $RepositoryBranch `
             -HelpDocRelativePath $HelpDocRelativePath `
             -HelpRef $HelpRef

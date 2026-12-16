@@ -154,6 +154,7 @@ function Publish-GitHubRepoChange {
     $previousErrorActionPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
+        Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $RepoRoot
         & git add -A
         if ($LASTEXITCODE -ne 0) { throw 'Git add failed.' }
 

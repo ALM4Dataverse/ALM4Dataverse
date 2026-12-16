@@ -283,6 +283,7 @@ function Read-SetupDeploymentRepositoryPath {
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][string]$RepositoryBranch = '',
         [Parameter()][switch]$RequireFile,
+        [Parameter()][string[]]$UploadExtensions = @(),
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef
     )
@@ -292,6 +293,7 @@ function Read-SetupDeploymentRepositoryPath {
             -RepositoryRoot $RepositoryRoot `
             -Title $Title `
             -AllowFiles `
+            -UploadExtensions $UploadExtensions `
             -RepositoryBranch $RepositoryBranch `
             -HelpDocRelativePath $HelpDocRelativePath `
             -HelpRef $HelpRef

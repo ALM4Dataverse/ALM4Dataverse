@@ -1375,6 +1375,8 @@ function Invoke-GitHubBranchAwareSetup {
                         -ValidateFetchXml $validateFetchXml `
                         -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                         -HelpRef $documentationRef `
+                        -RepositoryRoot $CloneRoot `
+                        -RepositoryBranch $DefaultBranch `
                         -InitialEditTarget $menuTarget
                     if ($null -eq $dataResult) {
                         & $requestSetupWizardBackCommand
