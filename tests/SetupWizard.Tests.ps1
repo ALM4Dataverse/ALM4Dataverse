@@ -92,7 +92,10 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Show-BranchEnvironmentMappingTable {
             $script:previewBranchMappings = @($BranchMappings)
         }
-        Mock Show-EnvironmentConfigurationTable {}
+        $script:previewEnvironments = @()
+        Mock Show-EnvironmentConfigurationTable {
+            $script:previewEnvironments = @($EnvironmentConfigurations)
+        }
         Mock Show-SetupSolutionCheckerSettings {}
         Mock Show-SetupRuntimeDependencyTable {}
         Mock Show-SetupBuildExportTuningTable {}
@@ -117,6 +120,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-WithErrorHandling { & $ScriptBlock }
         Mock Invoke-WithSpectreStatus { & $ScriptBlock }
         Mock Invoke-SetupWizard {
+            if ($ReturnToCaller) {
+                $script:nestedWizardSteps = @($Steps)
+            }
             if ($ReturnToCaller -and $script:captureRunnerConfigurationSummary) {
                 $runnerStep = $Steps | Where-Object Name -eq 'Configure job runners' | Select-Object -First 1
                 if ($runnerStep) {
@@ -343,6 +349,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:allSetupWizardSteps = $null
         $script:captureRunnerConfigurationSummary = $false
         $script:runnerConfigurationSummary = $null
+        $script:nestedWizardSteps = @()
         $script:dataEditorChanged = $false
         $script:dataJobSettingsChanged = $false
         $script:assetsAndHooksEditorChanged = $false
@@ -608,6 +615,30 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
 
         $script:previewBranchMappings[0].DevEnvironmentConfiguration.ShortName | Should -Be 'Dev-main'
         $script:previewBranchSummary.Keys | Should -Not -Contain 'Publish mode'
+    }
+
+    It 'shows BUILD validation in preview branch mappings and lists a shared environment once' {
+        $script:existingState.BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnabled = $true
+        $script:existingState.BranchStates[0].BuildValidationEnvironmentName = 'TEST'
+        $script:existingState.BranchStates[0].BuildValidationBaselineRelease = '@TEST'
+        $script:existingState.BranchStates[0].ExistingBuildValidationEnvironment = $script:target
+        $script:mappings[0].BuildValidationEnabled = $true
+        $script:mappings[0].BuildValidationEnvironmentName = 'TEST'
+        $script:mappings[0].BuildValidationBaselineRelease = '@TEST'
+        $script:mappings[0].ExistingBuildValidationEnvironment = $script:target
+        $script:validationEnabled = $true
+
+        $null = & $Wizard @script:wizardParameters
+
+        $previewMapping = $script:previewBranchMappings[0]
+        $previewMapping.BranchName | Should -Be 'main'
+        $previewMapping.BuildValidationEnabled | Should -BeTrue
+        $previewMapping.BuildValidationEnvironmentName | Should -Be 'TEST'
+        $previewMapping.BuildValidationBaselineRelease | Should -Be '@TEST'
+        $previewEnvironmentNames = @($script:previewEnvironments | ForEach-Object { [string]$_.ShortName })
+        $previewEnvironmentNames.Count | Should -Be 2
+        @($previewEnvironmentNames | Where-Object { $_ -ieq 'TEST' }).Count | Should -Be 1
     }
 
     It 'skips Azure branch-policy lookup for a repository with no commits' -Skip:($Provider -ne 'Azure DevOps') {
@@ -1745,6 +1776,61 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker'))
         [Array]::IndexOf($script:optionalStepNames, 'Configure Solution Checker') |
             Should -BeLessThan ([Array]::IndexOf($script:optionalStepNames, 'Configure environment settings'))
+    }
+
+    It 'gates feature steps from the target version profile and explains the upgrade' {
+        if ($Provider -eq 'GitHub') {
+            $script:wizardParameters.SharedWorkflowRepositoryState = [ordered]@{ Repository = 'owner/shared'; Reference = 'v1.26.1' }
+            $script:wizardParameters.SharedWorkflowReference = 'v1.26.1'
+        }
+        else {
+            $script:wizardParameters.SharedRepositoryState.Ref = 'v1.26.1'
+            $script:wizardParameters.SharedRepositoryRef = 'v1.26.1'
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        foreach ($stepName in @(
+                'Configure Dynamics 365 apps',
+                'Configure Solution Checker',
+                'Configure SharePoint PnP templates',
+                'Configure classic Power Pages sites'
+            )) {
+            $step = $script:setupWizardStepByName[$stepName]
+            $reason = Get-SetupWizardStepUnavailableReason -Step $step
+            $reason | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+            $reason | Should -Match 'Upgrade the ALM4Dataverse version to v1\.(27|37)\.\d or later'
+            (Get-SetupWizardStepUnavailableWarning -Step $step) | Should -Be ''
+        }
+        $supportedStep = $script:setupWizardStepByName['Configure data']
+        (Get-SetupWizardStepUnavailableReason -Step $supportedStep) | Should -Be ''
+        $runnerStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure job runners' })[0]
+        $runnerStep | Should -Not -BeNullOrEmpty
+        (Get-SetupWizardStepUnavailableReason -Step $runnerStep) | Should -Match 'job runner configuration.*v1\.37\.1'
+        $runtimeStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'PAC CLI version' })[0]
+        (Get-SetupWizardStepUnavailableReason -Step $runtimeStep) | Should -Be ''
+    }
+
+    It 'warns for an unavailable feature only when its configuration has custom values' {
+        $configRoot = if ($Provider -eq 'GitHub') { $script:wizardParameters.CloneRoot } else { $script:wizardParameters.MainRepoWorkingRoot }
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value "@{ d365Apps = @(@{ uniqueName = 'CustomerService'; minimumVersion = '9.2.0' }) }"
+        if ($Provider -eq 'GitHub') {
+            $script:wizardParameters.SharedWorkflowRepositoryState = [ordered]@{ Repository = 'owner/shared'; Reference = 'v1.26.1' }
+            $script:wizardParameters.SharedWorkflowReference = 'v1.26.1'
+        }
+        else {
+            $script:wizardParameters.SharedRepositoryState.Ref = 'v1.26.1'
+            $script:wizardParameters.SharedRepositoryRef = 'v1.26.1'
+        }
+
+        $null = & $Wizard @script:wizardParameters
+
+        $configuredStep = $script:setupWizardStepByName['Configure Dynamics 365 apps']
+        (Get-SetupWizardStepUnavailableReason -Step $configuredStep) | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+        (Get-SetupWizardStepUnavailableWarning -Step $configuredStep) | Should -Match 'custom configuration in alm-config\.psd1'
+        $plainStep = $script:setupWizardStepByName['Configure Solution Checker']
+        (Get-SetupWizardStepUnavailableReason -Step $plainStep) | Should -Match 'not supported by ALM4Dataverse v1\.26\.1'
+        (Get-SetupWizardStepUnavailableWarning -Step $plainStep) | Should -Be ''
     }
 
     It 'preloads configured solutions before the optional step is opened' {

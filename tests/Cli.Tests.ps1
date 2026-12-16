@@ -1,0 +1,645 @@
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Test fixtures create isolated temporary files under Pester TestDrive.')]
+param()
+
+BeforeAll {
+    $script:repoRoot = Split-Path $PSScriptRoot -Parent
+    Import-Module (Join-Path $script:repoRoot 'cli/Alm4Dataverse.Cli.psd1') -Force
+    $script:moduleName = 'Alm4Dataverse.Cli'
+
+    function New-CliTestRepository {
+        param([string]$Provider = 'GitHub', [string]$Extra = '')
+        $path = Join-Path $TestDrive ("app-" + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $path -Force
+        $config = @"
+@{
+    # preserve this comment
+    provider = '$Provider'
+    repository = 'acme/shared'
+    ref = 'main'
+    branches = @{}
+    solutions = @()
+    customKept = 'yes'
+$Extra
+}
+"@
+        if ($Extra -match 'branches\s*=') { $config = $config -replace '(?m)^\s*branches = @\{\}\r?\n', '' }
+        [System.IO.File]::WriteAllText((Join-Path $path 'alm-config.psd1'), $config)
+        & git -C $path init --quiet | Out-Null
+        & git -C $path config user.name 'Fixture'
+        & git -C $path config user.email 'fixture@example.invalid'
+        & git -C $path add -- alm-config.psd1 | Out-Null
+        & git -C $path commit --quiet -m 'Initial configuration' | Out-Null
+        return $path
+    }
+
+    function Invoke-CliTest {
+        param(
+            [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Arguments,
+            [string]$StateDir = $script:State,
+            [string]$TargetPath = '',
+            [switch]$NoTarget
+        )
+        $all = @($Arguments)
+        if (-not $NoTarget -and $TargetPath) { $all += @('--local', $TargetPath) }
+        $all += @('--output', 'json')
+        $result = Invoke-Alm4dCli -Arguments $all -StateDir $StateDir
+        $envelope = $result.Envelope
+        if ($envelope -is [hashtable]) { $envelope = [pscustomobject]$envelope }
+        return [pscustomobject]@{ ExitCode = $result.ExitCode; Output = $result.Output; Envelope = $envelope; Data = $envelope.data }
+    }
+}
+
+Describe 'alm4d CLI foundation' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+    }
+
+    It 'reports version and a machine-readable command catalog' {
+        $version = Invoke-CliTest -Arguments @('version') -NoTarget
+        $version.ExitCode | Should -Be 0
+        $version.Data.cli | Should -Be '1.0.0'
+        $version.Data.sharedTemplateVersion | Should -Not -BeNullOrEmpty
+
+        $schema = Invoke-CliTest -Arguments @('schema') -NoTarget
+        $schema.ExitCode | Should -Be 0
+        $commands = @($schema.Data.commands)
+        $commands.Count | Should -BeGreaterThan 80
+        @($commands | Where-Object { $_.command -eq 'solution mapping add' }).Count | Should -Be 1
+        @($commands | Where-Object { $_.command -eq 'infrastructure-module add' }).Count | Should -Be 1
+        @($commands | Where-Object { $_.command -eq 'dashboard' }).Count | Should -Be 1
+        @($commands | Where-Object { $_.command -eq 'setup' }).Count | Should -Be 1
+        @($commands | Where-Object { $_.command -eq 'apply' })[0].mutating | Should -BeTrue
+    }
+
+    It 'runs commands through the PowerShell launcher' {
+        $launcher = Join-Path $script:repoRoot 'cli/bin/alm4d.ps1'
+        $env:ALM4D_LAUNCHER_NO_EXIT = '1'
+        try {
+            $versionOutput = @(& $launcher version --state-dir $script:State)
+            $versionOutput[-1] | Should -Be 0
+            $versionOutput[0] | Should -Match 'alm4d 1\.0\.0'
+            $bad = @(& $launcher frobnicate --state-dir $script:State)
+            $bad[-1] | Should -Be 2
+        }
+        finally {
+            Remove-Item Env:\ALM4D_LAUNCHER_NO_EXIT -ErrorAction SilentlyContinue
+        }
+    }
+
+    It 'prints obvious default help with no arguments and full help for help' {
+        $default = Invoke-Alm4dCli -Arguments @() -StateDir $script:State
+        $default.ExitCode | Should -Be 0
+        $default.Envelope.command | Should -Be 'default-help'
+        $text = $default.Output -join "`n"
+        $text | Should -Match 'Start guided setup:'
+        $text | Should -Match 'alm4d setup'
+        $text | Should -Match 'alm4d dashboard'
+        $text | Should -Match "Run 'alm4d help' for the full command list"
+
+        $help = Invoke-Alm4dCli -Arguments @('help') -StateDir $script:State
+        $help.ExitCode | Should -Be 0
+        $help.Envelope.command | Should -Be 'help'
+        $helpText = $help.Output -join "`n"
+        $helpText | Should -Match '(?m)^Groups:'
+        $helpText | Should -Match '(?m)^  setup\s+Open guided setup'
+        $helpText | Should -Match 'Global options:'
+    }
+
+    It 'prints group and command help' {
+        $group = Invoke-CliTest -Arguments @('help', 'solution') -NoTarget
+        $group.ExitCode | Should -Be 0
+        ($group.Output -join "`n") | Should -Match 'solution mapping add'
+
+        $command = Invoke-CliTest -Arguments @('help', 'environment', 'add') -NoTarget
+        $command.ExitCode | Should -Be 0
+        ($command.Output -join "`n") | Should -Match '--branch'
+    }
+
+    It 'rejects unknown commands and options with structured errors' {
+        $unknown = Invoke-CliTest -Arguments @('frobnicate') -NoTarget
+        $unknown.ExitCode | Should -Be 2
+        $unknown.Envelope.errors[0].code | Should -Be 'unknown_command'
+
+        $repo = New-CliTestRepository
+        $badOption = Invoke-CliTest -Arguments @('branch', 'list', '--not-a-real-option') -TargetPath $repo
+        $badOption.ExitCode | Should -Be 2
+        $badOption.Envelope.errors[0].code | Should -Be 'unknown_option'
+    }
+
+    It 'requires an explicit target for repository commands' {
+        $result = Invoke-CliTest -Arguments @('branch', 'list') -NoTarget
+        $result.ExitCode | Should -Be 2
+        $result.Envelope.errors[0].code | Should -Be 'target_required'
+    }
+
+    It 'saves and resolves named contexts' {
+        $repo = New-CliTestRepository
+        $use = Invoke-CliTest -Arguments @('context', 'use', 'local-dev', '--local', $repo) -NoTarget
+        $use.ExitCode | Should -Be 0
+        $list = Invoke-CliTest -Arguments @('context', 'list') -NoTarget
+        @($list.Data.contexts.Keys) | Should -Contain 'local-dev'
+        $show = Invoke-CliTest -Arguments @('branch', 'list', '--context', 'local-dev') -NoTarget
+        $show.ExitCode | Should -Be 0
+        $remove = Invoke-CliTest -Arguments @('context', 'remove', 'local-dev') -NoTarget
+        $remove.ExitCode | Should -Be 0
+        $missing = Invoke-CliTest -Arguments @('context', 'show', 'local-dev') -NoTarget
+        $missing.ExitCode | Should -Be 4
+    }
+}
+
+Describe 'alm4d configuration workflow' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'stages, plans and applies a combined branch and solution change set without touching comments' {
+        $before = Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw
+        $stage = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'main-setup') -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 0
+        $stage.Data.kind | Should -Be 'Configuration'
+        $stage.Data.status | Should -Be 'staged'
+        (Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw) | Should -BeExactly $before
+
+        $addSolution = Invoke-CliTest -Arguments @('solution', 'add', 'ContosoCore', '--change-set', 'main-setup') -TargetPath $script:Repo
+        $addSolution.ExitCode | Should -Be 0
+        $mapping = Invoke-CliTest -Arguments @('solution', 'mapping', 'add', 'ContosoCore', '--type', 'Folder', '--source', 'webresources', '--destination', 'WebResources', '--change-set', 'main-setup') -TargetPath $script:Repo
+        $mapping.ExitCode | Should -Be 0
+        $setting = Invoke-CliTest -Arguments @('setting', 'set', 'AutoSave', '--phase', 'organization', '--value', '$true', '--change-set', 'main-setup') -TargetPath $script:Repo
+        $setting.ExitCode | Should -Be 0
+
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'main-setup') -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        $plan.Data.changeSetId | Should -Be 'main-setup'
+        $plan.Data.actions[0].type | Should -Be 'file.write'
+        $plan.Data.files[0].path | Should -Be 'alm-config.psd1'
+
+        $diff = Invoke-CliTest -Arguments @('plan', 'diff', $plan.Data.planId) -NoTarget
+        $diff.ExitCode | Should -Be 0
+        ($diff.Output -join "`n") | Should -Match 'ContosoCore'
+
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $apply.ExitCode | Should -Be 0
+        $apply.Envelope.status | Should -Be 'succeeded'
+        $text = Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw
+        $text | Should -Match 'preserve this comment'
+        $text | Should -Match "customKept = 'yes'"
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        $config.branches.main.developmentEnvironment | Should -Be 'Dev-main'
+        $config.solutions[0].name | Should -Be 'ContosoCore'
+        $config.solutions[0].mappings[0].type | Should -Be 'Folder'
+        $config.organizationSettings.AutoSave | Should -BeTrue
+
+        $again = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $again.ExitCode | Should -Be 0
+        $again.Envelope.status | Should -Be 'already_applied'
+        $closed = Invoke-CliTest -Arguments @('branch', 'set', 'main', '--dev', 'Other', '--change-set', 'main-setup') -TargetPath $script:Repo
+        $closed.ExitCode | Should -Be 4
+        $closed.Envelope.errors[0].code | Should -Be 'changeset_closed'
+    }
+
+    It 'applies a single mutation immediately after confirmation' {
+        $repo = New-CliTestRepository
+        $denied = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main') -TargetPath $repo
+        $denied.ExitCode | Should -Be 6
+        $denied.Envelope.errors[0].code | Should -Be 'confirmation_required'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).branches.Count | Should -Be 0
+
+        $single = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--yes') -TargetPath $repo
+        $single.ExitCode | Should -Be 0
+        $single.Envelope.status | Should -Be 'succeeded'
+        $single.Data.planId | Should -Not -BeNullOrEmpty
+        $single.Data.applyId | Should -Not -BeNullOrEmpty
+        $single.Data.status | Should -Be 'succeeded'
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.branches.main.developmentEnvironment | Should -Be 'Dev-main'
+    }
+
+    It 'plans and applies a named multi-step change set through the change-set group' {
+        $stage = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'combined') -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 0
+        $stage.Data.status | Should -Be 'staged'
+        $solution = Invoke-CliTest -Arguments @('solution', 'add', 'ContosoCore', '--change-set', 'combined') -TargetPath $script:Repo
+        $solution.ExitCode | Should -Be 0
+        (Get-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Raw) | Should -Match 'solutions = @\(\)'
+
+        $missing = Invoke-CliTest -Arguments @('plan') -NoTarget
+        $missing.ExitCode | Should -Be 2
+        $missing.Envelope.errors[0].code | Should -Be 'unknown_command'
+
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'combined') -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        $plan.Data.planId | Should -Not -BeNullOrEmpty
+        $again = Invoke-CliTest -Arguments @('change-set', 'plan', 'combined') -TargetPath $script:Repo
+        $again.Data.planId | Should -Be $plan.Data.planId
+
+        $noYes = Invoke-CliTest -Arguments @('change-set', 'apply', 'combined') -TargetPath $script:Repo
+        $noYes.ExitCode | Should -Be 6
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).solutions.Count | Should -Be 0
+
+        $applied = Invoke-CliTest -Arguments @('change-set', 'apply', 'combined', '--yes') -TargetPath $script:Repo
+        $applied.ExitCode | Should -Be 0
+        $applied.Envelope.status | Should -Be 'succeeded'
+        $applied.Data.changeSetId | Should -Be 'combined'
+        $applied.Data.planId | Should -Be $plan.Data.planId
+        $applied.Data.applyId | Should -Not -BeNullOrEmpty
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        $config.branches.main.developmentEnvironment | Should -Be 'Dev-main'
+        $config.solutions[0].name | Should -Be 'ContosoCore'
+
+        $closed = Invoke-CliTest -Arguments @('change-set', 'apply', 'combined', '--yes') -TargetPath $script:Repo
+        $closed.ExitCode | Should -Be 4
+        $closed.Envelope.errors[0].code | Should -Be 'changeset_closed'
+    }
+
+    It 'warns about moving branches and lets the user pin to a version tag' {
+        $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $script:Repo
+        $status.ExitCode | Should -Be 0
+        $status.Data.supported | Should -BeTrue
+        $status.Data.floating | Should -BeTrue
+        $status.Data.label | Should -Be 'v1.37.1'
+        ($status.Envelope.warnings -join "`n") | Should -Match 'moving branch'
+
+        $rejectedPin = Invoke-CliTest -Arguments @('version', 'pin', 'main', '--yes') -TargetPath $script:Repo
+        $rejectedPin.ExitCode | Should -Be 2
+        $rejectedPin.Envelope.errors[0].code | Should -Be 'invalid_value'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be 'main'
+
+        $pin = Invoke-CliTest -Arguments @('version', 'pin', 'v1.37.1', '--yes') -TargetPath $script:Repo
+        $pin.ExitCode | Should -Be 0
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
+        $pinned = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $script:Repo
+        $pinned.Data.floating | Should -BeFalse
+        ($pinned.Envelope.warnings -join "`n") | Should -Not -Match 'moving branch'
+
+        $commitSha = 'a' * 40
+        $shaPin = Invoke-CliTest -Arguments @('version', 'pin', $commitSha, '--yes') -TargetPath $script:Repo
+        $shaPin.ExitCode | Should -Be 0 -Because $(if ($shaPin.Envelope.errors) { $shaPin.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).ref | Should -Be $commitSha
+    }
+
+    It 'prevents access to features and config keys unsupported by an older profile' {
+        $repo = New-CliTestRepository -Extra "    d365Apps = @(@{ uniqueName = 'CustomerService'; minimumVersion = '9.2.0' })"
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace("ref = 'main'", "ref = 'v1.26.1'") | Set-Content -LiteralPath $path -NoNewline
+
+        $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
+        $status.ExitCode | Should -Be 0
+        $status.Data.label | Should -Be 'v1.26.1'
+        $status.Data.capabilities | Should -Not -Contain 'd365-apps'
+        @($status.Data.unsupportedConfigKeys | ForEach-Object { $_.Key }) | Should -Contain 'd365Apps'
+
+        $blocked = Invoke-CliTest -Arguments @('d365-app', 'list') -TargetPath $repo
+        $blocked.ExitCode | Should -Be 4
+        $blocked.Envelope.errors[0].code | Should -Be 'feature_unsupported'
+
+        $allowed = Invoke-CliTest -Arguments @('branch', 'list') -TargetPath $repo
+        $allowed.ExitCode | Should -Be 0
+
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeFalse
+        ($validate.Data.issues | Where-Object { $_.Path -eq 'd365Apps' }).Count | Should -Be 1
+    }
+
+    It 'allows an explicit upgrade from an unknown profile while keeping other operations blocked' {
+        $repo = New-CliTestRepository
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace("ref = 'main'", "ref = 'mystery-release'") | Set-Content -LiteralPath $path -NoNewline
+
+        $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
+        $status.ExitCode | Should -Be 0
+        $status.Data.supported | Should -BeFalse
+        $status.Data.supportedProfiles | Should -Contain 'v1.37.1'
+
+        $blocked = Invoke-CliTest -Arguments @('d365-app', 'list') -TargetPath $repo
+        $blocked.ExitCode | Should -Be 4
+        $blocked.Envelope.errors[0].code | Should -Be 'version_profile_unsupported'
+
+        $pin = Invoke-CliTest -Arguments @('version', 'pin', 'v1.37.1', '--yes') -TargetPath $repo
+        $pin.ExitCode | Should -Be 0 -Because $(if ($pin.Envelope.errors) { $pin.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath $path).ref | Should -Be 'v1.37.1'
+        $upgraded = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
+        $upgraded.Data.supported | Should -BeTrue
+        $upgraded.Data.profileId | Should -Be 'v1.37.1'
+    }
+
+    It 'offers optional upgrades and pins the selected version for setup' {
+        $repo = New-CliTestRepository
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace("ref = 'main'", "ref = 'v1.26.1'") | Set-Content -LiteralPath $path -NoNewline
+
+        $status = Invoke-CliTest -Arguments @('version', 'status') -TargetPath $repo
+        $status.ExitCode | Should -Be 0
+        @($status.Data.upgradeOptions | ForEach-Object { $_.Label }) | Should -Be @('v1.27.0', 'v1.28.0', 'v1.37.1')
+        ($status.Envelope.warnings -join "`n") | Should -Match 'optional upgrade to v1.37.1'
+
+        $noInput = Invoke-CliTest -Arguments @('setup', '--no-input', '--keep-floating', '--local', $repo) -NoTarget
+        $noInput.ExitCode | Should -Be 2
+        $noInput.Envelope.errors[0].code | Should -Be 'invalid_option'
+
+        $badUpgrade = Invoke-CliTest -Arguments @('setup', '--upgrade-to', 'v1.26.1', '--local', $repo) -NoTarget
+        $badUpgrade.ExitCode | Should -Be 2
+        $badUpgrade.Envelope.errors[0].code | Should -Be 'invalid_value'
+
+        $badVersion = Invoke-CliTest -Arguments @('setup', '--upgrade-to', 'v9.9.9', '--local', $repo) -NoTarget
+        $badVersion.ExitCode | Should -Be 2
+        $badVersion.Envelope.errors[0].code | Should -Be 'version_profile_unsupported'
+    }
+
+    It 'recomputes a change-set plan after new intents and reports unknown change sets' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'evolving') -TargetPath $script:Repo
+        $first = Invoke-CliTest -Arguments @('change-set', 'plan', 'evolving') -TargetPath $script:Repo
+        $first.ExitCode | Should -Be 0
+        $null = Invoke-CliTest -Arguments @('solution', 'add', 'ContosoCore', '--change-set', 'evolving') -TargetPath $script:Repo
+        $second = Invoke-CliTest -Arguments @('change-set', 'plan', 'evolving') -TargetPath $script:Repo
+        $second.ExitCode | Should -Be 0
+        $second.Data.planId | Should -Not -Be $first.Data.planId
+
+        $missing = Invoke-CliTest -Arguments @('change-set', 'plan', 'missing') -NoTarget
+        $missing.ExitCode | Should -Be 4
+        $missing.Envelope.errors[0].code | Should -Be 'changeset_not_found'
+    }
+
+    It 'requires confirmation for apply in non-interactive mode and rejects stale plans' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'stale-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'stale-check') -TargetPath $script:Repo
+        $confirm = Invoke-CliTest -Arguments @('apply', $plan.Data.planId) -NoTarget
+        $confirm.ExitCode | Should -Be 6
+        $confirm.Envelope.errors[0].code | Should -Be 'confirmation_required'
+
+        Add-Content -LiteralPath (Join-Path $script:Repo 'alm-config.psd1') -Value "# external edit"
+        $stale = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $stale.ExitCode | Should -Be 4
+        $stale.Envelope.errors[0].code | Should -Be 'plan_stale'
+    }
+
+    It 'ignores uncommitted configuration edits when planning runtime actions' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }"
+        $path = Join-Path $repo 'alm-config.psd1'
+        (Get-Content -LiteralPath $path -Raw).Replace(
+            "branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }",
+            "branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') }; develop = @{ developmentEnvironment = 'Dev-develop' } }"
+        ) | Set-Content -LiteralPath $path -NoNewline
+        $stageDevelop = Invoke-CliTest -Arguments @('build', 'request', '--branch', 'develop', '--change-set', 'uncommitted-runtime') -TargetPath $repo
+        $stageDevelop.ExitCode | Should -Be 0
+        $planDevelop = Invoke-CliTest -Arguments @('change-set', 'plan', 'uncommitted-runtime') -TargetPath $repo
+        $planDevelop.ExitCode | Should -Be 0
+        $planDevelop.Data.status | Should -Be 'blocked'
+        ($planDevelop.Data.blockers -join '; ') | Should -Match "Branch 'develop' is not configured"
+        $stageMain = Invoke-CliTest -Arguments @('export', 'request', '--branch', 'main', '--change-set', 'committed-runtime') -TargetPath $repo
+        $stageMain.ExitCode | Should -Be 0
+        $planMain = Invoke-CliTest -Arguments @('change-set', 'plan', 'committed-runtime') -TargetPath $repo
+        $planMain.ExitCode | Should -Be 0
+        $planMain.Data.status | Should -Be 'ready'
+    }
+
+    It 'reads local target configuration from an explicit config source without changing the write target' {
+        $repo = New-CliTestRepository
+        $source = Join-Path $TestDrive ("config-source-" + [guid]::NewGuid().ToString('n') + '.psd1')
+        $sourceText = "@{ provider = 'GitHub'; repository = 'acme/shared'; ref = 'v1.37.1'; branches = @{}; solutions = @() }"
+        Set-Content -LiteralPath $source $sourceText -NoNewline
+        Set-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') $sourceText -NoNewline
+        $status = Invoke-CliTest -Arguments @('version', 'status', '--local', $repo, '--config-source', $source) -NoTarget
+        $status.ExitCode | Should -Be 0
+        $status.Data.label | Should -Be 'v1.37.1'
+        $status.Data.floating | Should -BeFalse
+        $show = Invoke-CliTest -Arguments @('config', 'show', '--local', $repo, '--config-source', $source) -NoTarget
+        $show.ExitCode | Should -Be 0
+        $show.Data.ref | Should -Be 'v1.37.1'
+        $write = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--local', $repo, '--config-source', $source, '--yes') -NoTarget
+        $write.ExitCode | Should -Be 0 -Because $(if ($write.Envelope.errors) { $write.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ref | Should -Be 'v1.37.1'
+        (Get-Content -LiteralPath $source -Raw) | Should -Be $sourceText
+        $bad = Invoke-CliTest -Arguments @('version', 'status', '--github', 'acme/app', '--config-source', $source) -NoTarget
+        $bad.ExitCode | Should -Be 2
+        $bad.Envelope.errors[0].code | Should -Be 'invalid_option'
+    }
+
+    It 'rejects an action plan when the target configuration changed after planning' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main' } }"
+        $action = Invoke-CliTest -Arguments @('export', 'request', '--branch', 'main', '--change-set', 'stale-action') -TargetPath $repo
+        $action.ExitCode | Should -Be 0
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'stale-action') -TargetPath $repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        Add-Content -LiteralPath (Join-Path $repo 'alm-config.psd1') -Value "# changed after plan"
+        $stale = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $stale.ExitCode | Should -Be 4
+        $stale.Envelope.errors[0].code | Should -Be 'plan_stale'
+    }
+
+    It 'rejects unknown options and conflicting change set targets' {
+        $other = New-CliTestRepository
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'target-check') -TargetPath $script:Repo
+        $conflict = Invoke-CliTest -Arguments @('branch', 'add', 'develop', '--change-set', 'target-check') -TargetPath $other
+        $conflict.ExitCode | Should -Be 4
+        $conflict.Envelope.errors[0].code | Should -Be 'changeset_target_mismatch'
+    }
+
+    It 'supports the main configuration resource groups in one change set' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }"
+        $changeSetName = 'resources'
+        $first = Invoke-CliTest -Arguments @('d365-app', 'add', 'CustomerService', '--minimum-version', '9.2.0', '--change-set', $changeSetName) -TargetPath $repo
+        $first.ExitCode | Should -Be 0
+        foreach ($command in @(
+                @('asset', 'add', 'assets/shared'),
+                @('hook', 'set', 'postExport', '--path', 'hooks/post.ps1'),
+                @('classic-pages', 'add', 'portal', '--path', 'sites/portal'),
+                @('sharepoint', 'add', 'core', '--path', 'sharepoint/core'),
+                @('infrastructure-module', 'add', 'infra/main.bicep', '--type', 'bicep', '--scope-type', 'resourceGroup'),
+                @('data', 'add', 'products', '--table', 'contoso_product', '--path', 'data/products'),
+                @('runtime', 'set', '--kind', 'pac', '--version', '2.0.0'),
+                @('tuning', 'set', '--import-timeout', '3600', '--version-default', '1.0.0'),
+                @('deployment', 'set', '--promotion', 'environment-approval'),
+                @('runner', 'set', '--provider', 'GitHub', '--runs-on', 'ubuntu-latest'),
+                @('solution-check', 'set', '--enabled', 'on', '--fail-threshold', 'High')
+            )) {
+            $result = Invoke-CliTest -Arguments ($command + @('--change-set', $changeSetName)) -TargetPath $repo
+            $result.ExitCode | Should -Be 0
+        }
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', $changeSetName) -TargetPath $repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'ready'
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $apply.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.d365Apps.uniqueName | Should -Be 'CustomerService'
+        $config.hooks.postExport | Should -Be 'hooks/post.ps1'
+        $config.modules[0].type | Should -Be 'bicep'
+        $config.pacCliVersion | Should -Be '2.0.0'
+        $config.GitHubDeploymentPromotionMode | Should -Be 'environment-approval'
+    }
+
+    It 'reports validation errors as blockers in the plan' {
+        $repo = New-CliTestRepository
+        $changeSetName = 'validation-check'
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--environment', 'TEST', '--change-set', $changeSetName, '--local', $repo) -NoTarget
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'develop', '--environment', 'TEST', '--change-set', $changeSetName) -TargetPath $repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', $changeSetName) -TargetPath $repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.status | Should -Be 'blocked'
+        ($plan.Data.blockers -join '; ') | Should -Match 'already assigned'
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $apply.ExitCode | Should -Be 4
+        $apply.Envelope.errors[0].code | Should -Be 'plan_blocked'
+    }
+
+    It 'exports and imports a portable plan bundle' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'bundle-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'bundle-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $export = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $export.ExitCode | Should -Be 0
+        $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $bundle) -StateDir $otherState -NoTarget
+        $import.ExitCode | Should -Be 0
+        $shown = Invoke-CliTest -Arguments @('plan', 'show', $plan.Data.planId) -StateDir $otherState -NoTarget
+        $shown.ExitCode | Should -Be 0
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
+        $apply.ExitCode | Should -Be 0 -Because $(if ($apply.Envelope.errors) { $apply.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).branches.main.developmentEnvironment | Should -Be 'Dev-main'
+    }
+
+    It 'rejects imported plans that escape the target repository with file paths' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'traversal-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'traversal-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $tampered = Join-Path $TestDrive ("tampered-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.files[0].path = '../escaped.psd1'
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $otherState -NoTarget
+        $import.ExitCode | Should -Be 0
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
+        $apply.ExitCode | Should -Be 4
+        $apply.Envelope.errors[0].code | Should -Be 'invalid_plan_path'
+        Test-Path -LiteralPath (Join-Path (Split-Path -Parent $script:Repo) 'escaped.psd1') | Should -BeFalse
+    }
+
+    It 'binds imported local plans to an explicit matching target' {
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'import-target-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'import-target-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $otherRepo = New-CliTestRepository
+        $otherState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $null = Invoke-CliTest -Arguments @('plan', 'import', '--file', $bundle) -StateDir $otherState -NoTarget
+
+        $noTarget = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -StateDir $otherState -NoTarget
+        $noTarget.ExitCode | Should -Be 2
+        $noTarget.Envelope.errors[0].code | Should -Be 'imported_plan_target_required'
+        $mismatch = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $otherRepo) -StateDir $otherState -NoTarget
+        $mismatch.ExitCode | Should -Be 4
+        $mismatch.Envelope.errors[0].code | Should -Be 'plan_target_mismatch'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $otherRepo 'alm-config.psd1')).branches.Count | Should -Be 0
+
+        $tampered = Join-Path $TestDrive ("tampered-target-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.selector.path = [System.IO.Path]::GetFullPath($otherRepo)
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $tamperedState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $null = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $tamperedState -NoTarget
+        $tamperedApply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $tamperedState -NoTarget
+        $tamperedApply.ExitCode | Should -Be 4
+        $tamperedApply.Envelope.errors[0].code | Should -Be 'plan_target_mismatch'
+
+        $matching = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes', '--local', $script:Repo) -StateDir $otherState -NoTarget
+        $matching.ExitCode | Should -Be 0 -Because $(if ($matching.Envelope.errors) { $matching.Envelope.errors[0].message } else { 'no error' })
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')).branches.main.developmentEnvironment | Should -Be 'Dev-main'
+    }
+
+    It 'rejects unsafe state identifiers for reads, removals and imports' {
+        $state = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $outside = Join-Path $TestDrive ("outside-" + [guid]::NewGuid().ToString('n') + '.json')
+        Set-Content -LiteralPath $outside -Value '{"id":"outside"}' -NoNewline
+        $relativeId = [System.IO.Path]::GetRelativePath((Join-Path $state 'plans'), $outside) -replace '\.json$', ''
+        $show = Invoke-CliTest -Arguments @('plan', 'show', $relativeId) -StateDir $state -NoTarget
+        $show.ExitCode | Should -Be 2
+        $show.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        $relativeChangeSetId = [System.IO.Path]::GetRelativePath((Join-Path $state 'changesets'), $outside) -replace '\.json$', ''
+        $remove = Invoke-CliTest -Arguments @('change-set', 'remove', $relativeChangeSetId) -StateDir $state -NoTarget
+        $remove.ExitCode | Should -Be 2
+        $remove.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        Test-Path -LiteralPath $outside | Should -BeTrue
+
+        $null = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'unsafe-import-check') -TargetPath $script:Repo
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'unsafe-import-check') -TargetPath $script:Repo
+        $bundle = Join-Path $TestDrive ("bundle-" + [guid]::NewGuid().ToString('n') + '.json')
+        $null = Invoke-CliTest -Arguments @('plan', 'export', $plan.Data.planId, '--file', $bundle) -NoTarget
+        $tampered = Join-Path $TestDrive ("unsafe-id-" + [guid]::NewGuid().ToString('n') + '.json')
+        $document = Get-Content -LiteralPath $bundle -Raw | ConvertFrom-Json
+        $document.plan.id = '../../escaped-plan'
+        $document | ConvertTo-Json -Depth 60 | Set-Content -LiteralPath $tampered -Encoding utf8
+        $importState = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $import = Invoke-CliTest -Arguments @('plan', 'import', '--file', $tampered) -StateDir $importState -NoTarget
+        $import.ExitCode | Should -Be 2
+        $import.Envelope.errors[0].code | Should -Be 'invalid_state_id'
+        Test-Path -LiteralPath (Join-Path $TestDrive 'escaped-plan.json') | Should -BeFalse
+    }
+}
+
+Describe 'alm4d secrets and actions' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'keeps secret input out of change sets and plans' {
+        $secretFile = Join-Path $TestDrive 'secret.txt'
+        Set-Content -LiteralPath $secretFile -Value 'not-a-real-secret-value' -NoNewline
+        $stage = Invoke-CliTest -Arguments @('value', 'set', 'CLIENT_SECRET', '--environment', 'TEST', '--secret', '--secret-file', $secretFile, '--change-set', 'secret-check') -TargetPath $script:Repo
+        $stage.ExitCode | Should -Be 0
+        $changeSetText = Get-Content -LiteralPath (Join-Path (Join-Path $script:State 'changesets') "$($stage.Data.changeSetId).json") -Raw
+        $changeSetText | Should -Not -Match 'not-a-real-secret-value'
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'secret-check') -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0
+        $planText = Get-Content -LiteralPath (Join-Path (Join-Path $script:State 'plans') "$($plan.Data.planId).json") -Raw
+        $planText | Should -Not -Match 'not-a-real-secret-value'
+        $plan.Data.actions[0].type | Should -Be 'provider.value.set'
+        $plan.Data.actions[0].payload.secret | Should -BeTrue
+    }
+
+    It 'stages day-2 actions separately from configuration intents' {
+        $action = Invoke-CliTest -Arguments @('export', 'request', '--branch', 'main', '--change-set', 'action-check') -TargetPath $script:Repo
+        $action.ExitCode | Should -Be 0
+        $action.Data.kind | Should -Be 'Action'
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'action-check') -TargetPath $script:Repo
+        $plan.ExitCode | Should -Be 0
+        $plan.Data.actions[0].type | Should -Be 'pipeline.dispatch'
+        $plan.Data.actions[0].payload.operation | Should -Be 'export'
+
+        $config = Invoke-CliTest -Arguments @('branch', 'add', 'main', '--dev', 'Dev-main', '--change-set', 'action-check') -TargetPath $script:Repo
+        $config.ExitCode | Should -Be 4
+        $config.Envelope.errors[0].code | Should -Be 'changeset_kind_mismatch'
+    }
+
+    It 'plans repository initialization as reviewable file writes' {
+        $empty = Join-Path $TestDrive ("empty-" + [guid]::NewGuid().ToString('n'))
+        $null = New-Item -ItemType Directory -Path $empty -Force
+        $existing = Join-Path $empty 'README.md'
+        Set-Content -LiteralPath $existing -Value 'keep me' -NoNewline
+        $stage = Invoke-CliTest -Arguments @('repo', 'initialize', '--change-set', 'init-check', '--local', $empty) -NoTarget
+        if ($stage.ExitCode -ne 0) { $stage.Envelope.errors[0].message | Should -BeNullOrEmpty }
+        $stage.ExitCode | Should -Be 0
+        $plan = Invoke-CliTest -Arguments @('change-set', 'plan', 'init-check') -TargetPath $empty
+        $plan.ExitCode | Should -Be 0
+        @($plan.Data.files | Where-Object { $_.path -eq 'README.md' }).Count | Should -Be 0
+        @($plan.Data.files | Where-Object { $_.path -eq 'AGENTS.md' }).Count | Should -Be 1
+        $apply = Invoke-CliTest -Arguments @('apply', $plan.Data.planId, '--yes') -NoTarget
+        $apply.ExitCode | Should -Be 0
+        Get-Content -LiteralPath $existing -Raw | Should -Be 'keep me'
+        Test-Path -LiteralPath (Join-Path $empty 'alm-config.psd1') | Should -BeTrue
+    }
+
+    It 'returns a configuration-derived dashboard snapshot without provider calls when local' {
+        $repo = New-CliTestRepository -Extra "    branches = @{ main = @{ developmentEnvironment = 'Dev-main'; deploymentEnvironments = @('TEST') } }"
+        $snapshot = Invoke-CliTest -Arguments @('dashboard', 'snapshot') -TargetPath $repo
+        $snapshot.ExitCode | Should -Be 0
+        $snapshot.Data.branches[0].name | Should -Be 'main'
+    }
+}

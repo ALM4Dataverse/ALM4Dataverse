@@ -13,7 +13,10 @@ The platform combines five pieces:
 | Azure RBAC on the target resource | Azure | No |
 
 ALM4Dataverse automates the Dataverse side and reports the exact Entra values each
-environment needs. It does not create Azure resources or role assignments.
+environment needs. It does not create Azure resources or role assignments. Managed
+identity deployment requires ALM4Dataverse v1.37.1 or a moving branch that uses the
+same capabilities; older supported versions report configured `managedIdentities`
+entries as unsupported.
 
 ## Prerequisites
 

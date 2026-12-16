@@ -2701,6 +2701,50 @@ Describe 'Setup wizard navigation menu' {
         }
     }
 
+    It 'keeps version-gated steps unavailable and explains why' {
+        $script:gatedActionCalls = 0
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Gated feature'
+                IsOptional = $true
+                UnavailableReason = { 'Requires a newer shared version.' }
+                Action = { $script:gatedActionCalls++ }
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        $script:gatedActionCalls | Should -Be 0
+        $script:wizardMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        $script:wizardDimMenuItems[0] | Should -Contain 'Gated feature - Unavailable - Not configured'
+        ($script:wizardPromptGuidanceLines[0] -join ' ') | Should -Not -Match 'Requires a newer shared version\.'
+        ($script:wizardPromptGuidanceLines[1] -join ' ') | Should -Match 'Requires a newer shared version\.'
+    }
+
+    It 'warns about an unavailable feature only when it has custom configuration' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Required'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configured feature'
+                IsOptional = $true
+                UnavailableReason = 'Requires a newer shared version.'
+                UnavailableWarning = 'Configured feature has custom configuration in alm-config.psd1.'
+                Action = {}
+            }
+        )
+        $script:wizardSelections.Enqueue(3)
+        $script:wizardSelections.Enqueue(0)
+        $script:wizardSelections.Enqueue(1)
+
+        Invoke-SetupWizard -Title 'Setup' -Steps $steps -ApplyAction {} | Out-Null
+
+        ($script:wizardMenuItems[0] -join ' ') | Should -Match 'Configured feature - Configured feature has custom configuration in alm-config\.psd1\. - Unavailable - Not configured'
+        $script:wizardPromptGuidanceLines[0] -join ' ' | Should -Match 'Configured feature has custom configuration in alm-config.psd1\.'
+    }
+
     It 'shows the help of the next incomplete step in the console guidance' {
         $script:wizardSelections.Enqueue(0)
         $script:wizardSelections.Enqueue(0)
@@ -6127,6 +6171,28 @@ Describe 'Setup configuration and validation helpers' {
 
         $settings['Example'].Contains('managedIdentities') | Should -BeTrue
         @($settings['Example'].managedIdentities).Count | Should -Be 0
+    }
+
+    It 'hides managed identity setup controls when the target version does not support them' {
+        $previousProfile = Get-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+        try {
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.28.0'
+            $items = @(Get-SetupSolutionAdvancedSettingsMenuItems -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) } -ManagedIdentityWarningCount 2)
+            @($items | Where-Object { $_ -like 'Managed identities:*' }).Count | Should -Be 0
+            $summary = Get-SetupSolutionAdvancedSettingsSummary -Entry @{ managedIdentities = @(@{ name = 'contoso-keyvault' }) }
+            $summary | Should -Not -Match 'managed identities'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeFalse
+            $script:SetupVersionProfile = Resolve-AlmVersionProfile -Ref 'v1.37.1'
+            (Test-SetupVersionCapabilitySupported -Capability 'managed-identities') | Should -BeTrue
+        }
+        finally {
+            if ($null -ne $previousProfile) {
+                Set-Variable -Name SetupVersionProfile -Scope Script -Value $previousProfile.Value
+            }
+            else {
+                Remove-Variable -Name SetupVersionProfile -Scope Script -ErrorAction SilentlyContinue
+            }
+        }
     }
 
     It 'renders configured managed identities as a table with row actions' {

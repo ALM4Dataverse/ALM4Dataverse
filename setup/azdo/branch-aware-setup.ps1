@@ -81,6 +81,25 @@ function Invoke-AzDoBranchAwareSetup {
         $SharedRepositoryState['CopyRoot'] = $CopyRoot
     }
 
+    $setupVersionRef = [string](Get-OptionalObjectPropertyValue -InputObject $SharedRepositoryState -PropertyName 'Ref')
+    if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $SharedRepositoryRef }
+    if ([string]::IsNullOrWhiteSpace($setupVersionRef)) { $setupVersionRef = $ALM4DataverseRef }
+    $setupCallerTemplateVersion = Get-AlmCallerTemplateVersion -RepositoryRoot $MainRepoWorkingRoot
+    $setupVersionProfile = Resolve-AlmVersionProfile -Ref $setupVersionRef -CallerTemplateVersion $setupCallerTemplateVersion
+    $script:SetupVersionProfile = $setupVersionProfile
+    $setupVersionConfiguration = Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')
+    $d365AppsGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('d365-apps') -FeatureName 'Configure Dynamics 365 apps' -Configuration $setupVersionConfiguration
+    $solutionCheckerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('solution-check') -FeatureName 'Configure Solution Checker' -Configuration $setupVersionConfiguration
+    $componentMappingGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('solution-mappings') -FeatureName 'Configure plug-ins, Code Apps and web resources' -Configuration $setupVersionConfiguration
+    $configurationDataGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('configuration-data') -FeatureName 'Configure data' -Configuration $setupVersionConfiguration
+    $assetsAndHooksGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('assets', 'hooks') -FeatureName 'Configure assets and hooks' -Configuration $setupVersionConfiguration
+    $sharePointPnpGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('sharepoint-pnp') -FeatureName 'Configure SharePoint PnP templates' -Configuration $setupVersionConfiguration
+    $classicPowerPagesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('classic-pages') -FeatureName 'Configure classic Power Pages sites' -Configuration $setupVersionConfiguration
+    $runnerGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runner-configuration') -FeatureName 'Configure job runners' -Configuration $setupVersionConfiguration
+    $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
+    $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
+    $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
+
     $credentialsCache = @()
     $serviceAccountsCache = @()
 
@@ -247,6 +266,17 @@ function Invoke-AzDoBranchAwareSetup {
         New-SetupBuildExportTuningWizardStep -Scope Import -Name 'Import timeout' -WizardState $wizardState -HelpRef $ALM4DataverseRef
     )
     $moduleStep = New-SetupModuleWizardStep -WizardState $wizardState -HelpRef $ALM4DataverseRef
+
+    foreach ($runtimeDependencyStep in @($runtimeDependencySteps)) {
+        $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $runtimeDependenciesGate.Reason -Force
+        $runtimeDependencyStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $runtimeDependenciesGate.Warning -Force
+    }
+    foreach ($buildExportTuningStep in @($buildExportTuningSteps)) {
+        $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $buildExportTuningGate.Reason -Force
+        $buildExportTuningStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $buildExportTuningGate.Warning -Force
+    }
+    $moduleStep | Add-Member -NotePropertyName 'UnavailableReason' -NotePropertyValue $modulesGate.Reason -Force
+    $moduleStep | Add-Member -NotePropertyName 'UnavailableWarning' -NotePropertyValue $modulesGate.Warning -Force
 
     # Existing repositories do not need to visit this step when the saved mappings
     # already contain every value it would prompt for; new repositories start empty.
@@ -892,6 +922,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure Dynamics 365 apps'
             HelpDocRelativePath = 'docs/setup/d365-apps.md'
             IsOptional = $true
+            UnavailableReason = $d365AppsGate.Reason
+            UnavailableWarning = $d365AppsGate.Warning
             InputSignature = {
                 $branchInputs = @(
                     foreach ($branchState in $wizardState.BranchStates) {
@@ -941,6 +973,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure Solution Checker'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
+            UnavailableReason = $solutionCheckerGate.Reason
+            UnavailableWarning = $solutionCheckerGate.Warning
             InputSignature = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
             Summary = { Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings }
             Action = {
@@ -980,6 +1014,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure plug-ins, Code Apps and web resources'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
+            UnavailableReason = $componentMappingGate.Reason
+            UnavailableWarning = $componentMappingGate.Warning
             InputSignature = {
                 Get-SetupComponentMappingInputSignature -SolutionData $wizardState.SolutionData
             }
@@ -1055,6 +1091,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure data'
             HelpDocRelativePath = 'docs/usage/versioning-configuration-data.md'
             IsOptional = $true
+            UnavailableReason = $configurationDataGate.Reason
+            UnavailableWarning = $configurationDataGate.Warning
             InputSignature = {
                 @(
                     @($wizardState.DataEntries | ForEach-Object { Get-SetupDataEntryLabel -Entry $_ }) -join ';'
@@ -1127,6 +1165,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure assets and hooks'
             HelpDocRelativePath = 'docs/setup/assets-and-hooks.md'
             IsOptional = $true
+            UnavailableReason = $assetsAndHooksGate.Reason
+            UnavailableWarning = $assetsAndHooksGate.Warning
             InputSignature = {
                 $configuration = $wizardState.AssetsAndHooks
                 @(
@@ -1175,6 +1215,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = 'Configure multiple SharePoint PnP template sets. Site URLs remain in provider environment variables.'
             HelpDocRelativePath = 'docs/config/alm-config.md'
             IsOptional = $true
+            UnavailableReason = $sharePointPnpGate.Reason
+            UnavailableWarning = $sharePointPnpGate.Warning
             InputSignature = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
             Summary = { Get-SetupSharePointPnpSummary -Configuration $wizardState.SharePointPnp }
             Warning = {
@@ -1199,6 +1241,8 @@ function Invoke-AzDoBranchAwareSetup {
             Help = Get-SetupStepHelpText -Name 'Configure classic Power Pages sites'
             HelpDocRelativePath = 'docs/setup/classic-power-pages.md'
             IsOptional = $true
+            UnavailableReason = $classicPowerPagesGate.Reason
+            UnavailableWarning = $classicPowerPagesGate.Warning
             InputSignature = {
                 ConvertTo-SetupPowerShellDataLiteral -Value @($wizardState.ClassicPowerPagesSites)
             }
@@ -1308,6 +1352,8 @@ function Invoke-AzDoBranchAwareSetup {
                     Name = 'Configure job runners'
                     IsComplete = $true
                     IsOptional = $true
+                    UnavailableReason = $runnerGate.Reason
+                    UnavailableWarning = $runnerGate.Warning
                     Summary = {
                         & $runnerConfigurationSummaryCommand -Configuration $wizardState.RunnerConfiguration
                     }.GetNewClosure()
@@ -1366,6 +1412,14 @@ function Invoke-AzDoBranchAwareSetup {
                 $securityAssignmentErrors = @(Get-SetupSecurityAssignmentIssue -Configuration $wizardState.SecurityAssignments | Where-Object { $_.Severity -eq 'Error' })
                 if ($securityAssignmentErrors.Count -gt 0) {
                     Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
+                    return $false
+                }
+
+                $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
+                        -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
+                        -VersionProfile $setupVersionProfile)
+                if ($unsupportedSetupKeys.Count -gt 0) {
+                    Write-Host "The configuration contains settings unsupported by ALM4Dataverse $($setupVersionProfile.Label): $(@($unsupportedSetupKeys | ForEach-Object { $_.Key }) -join ', '). Upgrade the ALM4Dataverse version or remove those settings before previewing." -ForegroundColor Yellow
                     return $false
                 }
 
@@ -1430,14 +1484,25 @@ function Invoke-AzDoBranchAwareSetup {
 
                 $summaryAction = {
                     Write-Section -Message 'Review Dataverse environment configuration'
+                    # The same environment can serve as a deployment target and the
+                    # BUILD validation target, so show each short name once.
                     $allConfiguredEnvironments = @()
+                    $seenEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
                     foreach ($branchState in @($wizardState.BranchStates)) {
+                        $environmentCandidates = @()
                         if ($branchState.DevEnvironmentConfiguration) {
-                            $allConfiguredEnvironments += $branchState.DevEnvironmentConfiguration
+                            $environmentCandidates += $branchState.DevEnvironmentConfiguration
                         }
-                        $allConfiguredEnvironments += @($branchState.DeploymentEnvironments)
+                        $environmentCandidates += @($branchState.DeploymentEnvironments)
                         if ($branchState.BuildValidationEnabled -and $branchState.BuildValidationEnvironmentConfiguration) {
-                            $allConfiguredEnvironments += $branchState.BuildValidationEnvironmentConfiguration
+                            $environmentCandidates += $branchState.BuildValidationEnvironmentConfiguration
+                        }
+                        foreach ($environmentCandidate in $environmentCandidates) {
+                            if ($null -eq $environmentCandidate) { continue }
+                            $candidateName = [string]$environmentCandidate.ShortName
+                            if ([string]::IsNullOrWhiteSpace($candidateName) -or $seenEnvironmentNames.Add($candidateName)) {
+                                $allConfiguredEnvironments += $environmentCandidate
+                            }
                         }
                     }
 

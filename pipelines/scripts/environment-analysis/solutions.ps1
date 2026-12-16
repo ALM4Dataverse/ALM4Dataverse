@@ -677,17 +677,45 @@ function Get-AnalysisMsdynComponentRow {
             'msdyn_subtype', 'msdyn_total'
         )
     }
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $filterXml = if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
+    # Use the simple query form because module 4.1.0's FetchXml path failed against
+    # the TEST environment. Only pass FilterValues when there is a condition to apply:
+    # an empty hashtable becomes an empty filter group that Dataverse rejects.
+    $queryParameters = @{
+        Connection = $Connection
+        TableName  = $TableName
+        Columns    = $columns
+        Top        = 5000
+    }
+    if ($TableName -eq 'msdyn_solutioncomponentsummary' -and
         -not [string]::IsNullOrWhiteSpace($SolutionId)) {
-        $escapedSolutionId = [System.Security.SecurityElement]::Escape($SolutionId)
-        "<filter><condition attribute='msdyn_solutionid' operator='eq' value='$escapedSolutionId' /></filter>"
+        $queryParameters['FilterValues'] = @{ msdyn_solutionid = $SolutionId }
     }
-    else {
-        ''
+    return @(Get-DataverseRecord @queryParameters)
+}
+
+function Get-AnalysisOptionalMsdynComponentRow {
+    <#
+    .SYNOPSIS
+        Reads optional summary rows, warning and continuing when unavailable.
+    .DESCRIPTION
+        Summary tables only enrich component mappings; missing or unreadable rows must
+        not stop the generic identity comparison from running.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][ValidateSet('msdyn_solutioncomponentsummary', 'msdyn_solutioncomponentcountsummary')][string]$TableName,
+        [Parameter()][AllowEmptyString()][string]$SolutionId = ''
+    )
+
+    try {
+        return @(Get-AnalysisMsdynComponentRow -Connection $Connection -TableName $TableName -SolutionId $SolutionId)
     }
-    $fetchXml = "<fetch top='5000'><entity name='$TableName'>$attributesXml$filterXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    catch {
+        Write-Warning "Optional component summary table '$TableName' could not be read ($($_.Exception.Message)); continuing without summary enrichment."
+        return @()
+    }
 }
 
 function Get-AnalysisComponentDefinitionRow {
@@ -701,9 +729,11 @@ function Get-AnalysisComponentDefinitionRow {
         'groupparentcomponenttype', 'viewabledescendentcomponenttype',
         'componentxpath', 'isviewable', 'isdisplayable', 'ismetadata'
     )
-    $attributesXml = ($columns | ForEach-Object { "<attribute name='$_' />" }) -join ''
-    $fetchXml = "<fetch top='5000'><entity name='solutioncomponentdefinition'>$attributesXml</entity></fetch>"
-    return @(Get-DataverseRecord -Connection $Connection -FetchXml $fetchXml)
+    return @(Get-DataverseRecord `
+            -Connection $Connection `
+            -TableName 'solutioncomponentdefinition' `
+            -Columns $columns `
+            -Top 5000)
 }
 
 function Get-AnalysisComponentMapping {
@@ -1023,7 +1053,7 @@ function Get-AnalysisSolutionImpact {
             $componentSummaryRows = @()
             if ($availableEntityNames.Contains('msdyn_solutioncomponentsummary')) {
                 $componentSummaryRows = @(
-                    Get-AnalysisMsdynComponentRow `
+                    Get-AnalysisOptionalMsdynComponentRow `
                         -Connection $connection `
                         -TableName 'msdyn_solutioncomponentsummary' `
                         -SolutionId ([string]$liveSolution.solutionid)

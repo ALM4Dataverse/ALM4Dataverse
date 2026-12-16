@@ -52,7 +52,7 @@ workflows, so the static `APPLY-CONFIG` workflow never needs regeneration. With
 | `repository` | No | `${{ github.repository }}` | Application repository as `owner/name`. |
 | `preview` | No | `false` | When `true`, applies the committed configuration and shows the resulting file changes without committing or pushing them. |
 | `shared-repository` | Yes | None | Shared ALM4Dataverse repository that contains the action and the setup source; generated workflows pass the repository recorded in `alm-config.psd1`. |
-| `shared-ref` | Yes | None | Shared ALM4Dataverse ref checked out for the setup source; generated workflows pass the ref recorded in `alm-config.psd1`. |
+| `shared-ref` | Yes | None | ALM4Dataverse branch, tag or commit checked out for the setup source; generated workflows record the version from `alm-config.psd1`. |
 
 ### Build
 
@@ -491,7 +491,8 @@ the target rather than implying full coverage. The component mapping inventory
 shows per-entry identity, table/name-column enrichment, and target comparison
 status. Optional `msdyn_solutioncomponentsummary` and
 `msdyn_solutioncomponentcountsummary` rows enrich mappings when available, but
-missing rows do not prevent generic identity comparison. The analyzer also reads
+missing rows do not prevent generic identity comparison. If one of those optional
+reads fails, the analyzer warns and continues without that enrichment. The analyzer also reads
 `solutioncomponentdefinition` for its component-type-to-table definitions and
 matches a component type to entity metadata when both its label and
 `ObjectTypeCode` identify the same table. For example, component type 300

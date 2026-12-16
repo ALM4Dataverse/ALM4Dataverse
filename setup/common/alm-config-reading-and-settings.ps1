@@ -27,7 +27,7 @@ function Assert-AlmConfiguredSetupSource {
     )
 
     if ($Configuration['provider'] -ne $Provider -or $Configuration['repository'] -ne $Repository -or $Configuration['ref'] -cne $Reference) {
-        throw 'The application default branch no longer specifies the source loaded by edit-alm-config.ps1. Run the launcher again to load its current configuration.'
+        throw 'The application default branch no longer specifies the source loaded by alm4d.ps1. Run the launcher again to load its current configuration.'
     }
 }
 

@@ -22,7 +22,7 @@ iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/downloa
 </details>
 
 Released scripts embed their helpers. Scripts downloaded from the source repository
-need their adjacent files. For tenant and shared-ref options, see
+need their adjacent files. For tenant and shared-version options, see
 [setup parameters](../config/pipelines.md#setup-script-parameters).
 
 For the normal first-run journey, see [Automated Setup](automated-setup.md).

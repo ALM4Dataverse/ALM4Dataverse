@@ -2986,12 +2986,12 @@ Describe '<Provider> scaffold re-sync' -ForEach @(
     }
 
     It 'installs the application launcher at the repository root' {
-        $launcherPath = Join-Path $repoRoot 'copy-to-your-repo/edit-alm-config.ps1'
+        $launcherPath = Join-Path $repoRoot 'copy-to-your-repo/alm4d.ps1'
         Copy-Item -LiteralPath $launcherPath -Destination $script:scaffoldSource
 
         & $script:invokeScaffoldSync
 
-        $installedPath = Join-Path $script:scaffoldTarget 'edit-alm-config.ps1'
+        $installedPath = Join-Path $script:scaffoldTarget 'alm4d.ps1'
         (Get-FileHash -LiteralPath $installedPath).Hash | Should -Be (Get-FileHash -LiteralPath $launcherPath).Hash
     }
 
@@ -3578,5 +3578,31 @@ Describe 'GitHub push failure diagnostics' {
                 Pop-Location
             }
         }
+    }
+}
+
+Describe 'Headless apply-config entrypoint routing' {
+    It 'stays unattended for preview and commit with a configured shared source in <ScriptName>' -ForEach @(
+        @{ ScriptName = 'setup-github.ps1' }
+        @{ ScriptName = 'setup-azdo.ps1' }
+    ) {
+        $tokens = $null
+        $parseErrors = $null
+        $entrypointAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repoRoot $ScriptName), [ref]$tokens, [ref]$parseErrors)
+        $parseErrors | Should -BeNullOrEmpty
+
+        $assignment = $entrypointAst.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $node.Left.Extent.Text -eq '$headlessMode'
+        }, $true)
+        $assignment | Should -Not -BeNullOrEmpty
+
+        $expression = [scriptblock]::Create(
+            "param(`$Commit, `$PreviewOnly, `$ApplyConfig, `$RepositoryFullName, `$missingResourceParameters)`n" +
+            $assignment.Right.Extent.Text)
+        (& $expression $false $true $true 'owner/repository' @()) | Should -BeTrue
+        (& $expression $true $false $true 'owner/repository' @()) | Should -BeTrue
+        (& $expression $false $true $false 'owner/repository' @()) | Should -BeFalse
     }
 }

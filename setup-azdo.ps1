@@ -338,7 +338,7 @@ if ($guidedExistingRepository -and $providedTargetParameters.Count -ne 3) {
 
 # Fully supplied resource parameters make ApplyConfig run unattended for Commit
 # and PreviewOnly (the apply-config caller uses this); without them, setup stays interactive.
-$headlessMode = -not $useConfiguredSource -and ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
+$headlessMode = ($Commit -or $PreviewOnly) -and $ApplyConfig -and $missingResourceParameters.Count -eq 0
 
 # Release preparation embeds the ordered helper source into this installer.
 # Version numbers and the ALM4Dataverse ref are injected during release.
@@ -1065,6 +1065,28 @@ $sharedRepositoryRef = [string]$script:sharedRepositoryState.Ref
 $copyRoot = [string]$script:sharedRepositoryState.CopyRoot
 $sharedRepoClone = [string]$script:sharedRepositoryState.ClonePath
 
+$setupCallerTemplateVersionForRef = if ($mainRepoWorkingRoot) { Get-AlmCallerTemplateVersion -RepositoryRoot $mainRepoWorkingRoot } else { '' }
+if (-not $ApplyConfig -and -not $useConfiguredSource -and -not $Dashboard) {
+    $versionPreflight = Invoke-SetupVersionPreflight `
+        -Ref $sharedRepositoryRef `
+        -CallerTemplateVersion $setupCallerTemplateVersionForRef `
+        -NonInteractive:([bool]$headlessMode)
+    if (-not $versionPreflight.VersionState.Supported -and $versionPreflight.Action -eq 'Keep') {
+        throw "The configured ALM4Dataverse version '$sharedRepositoryRef' is not supported. Upgrade and pin to a supported version to continue."
+    }
+    if ($versionPreflight.Changed) {
+        $sharedRepositoryRef = $versionPreflight.Ref
+        $sharedTemplateRef = $versionPreflight.Ref
+        $ALM4DataverseRef = $versionPreflight.Ref
+        $script:sharedRepositoryState.Ref = $sharedRepositoryRef
+        Write-Host "Selected shared repository reference: $sharedRepositoryRef (compatibility profile $($versionPreflight.VersionState.Label))" -ForegroundColor Green
+    }
+    $script:setupVersionState = $versionPreflight.VersionState
+}
+else {
+    $script:setupVersionState = Resolve-AlmSetupVersionState -Ref $sharedRepositoryRef -CallerTemplateVersion $setupCallerTemplateVersionForRef
+}
+
 # The comparison runs automatically on entry for existing repositories and after the
 # shared repository changes. Selecting the strategy step refreshes it again.
 $refreshSharedRepositoryUpdateState = {
@@ -1134,6 +1156,11 @@ $initialSetupSteps += [pscustomobject]@{
             "Unavailable: $($script:sharedRepositoryState.ValidationError)"
         }
     }
+    Warning = {
+        if ($script:setupVersionState) {
+            @($script:setupVersionState.Warnings | ForEach-Object { "Version: $_" })
+        }
+    }
     Action = {
         if ($ApplyConfig) {
             throw 'The shared repository cannot be changed while applying committed configuration.'
@@ -1172,7 +1199,7 @@ $initialSetupSteps += [pscustomobject]@{
             'Skipped by -ApplyConfig'
         }
         elseif ($useConfiguredSource) {
-            'Using the configured shared ref; no shared repository update.'
+            'Using the configured ALM4Dataverse version; no shared repository update.'
         }
         else {
             Get-AzDoSharedRepositoryUpdateSummary `
@@ -1235,7 +1262,7 @@ $initialSetupSteps += [pscustomobject]@{
                 -Title "Choose how to update shared repository '$repositoryName'" `
                 -Items $menuItems `
                 -PromptGuidanceLines @(
-                    "The repository differs from the selected template source ref '$sharedTemplateRef'.",
+                    "The repository differs from the selected ALM4Dataverse version '$sharedTemplateRef'.",
                     'Rebase preserves local commits, reset force-aligns to the selected source ref, and leave keeps the current history.',
                     'The selected update runs now so the preview uses the updated template source.'
                 ) `

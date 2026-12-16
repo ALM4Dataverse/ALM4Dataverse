@@ -71,7 +71,38 @@ Invoke-WebRequest 'https://github.com/ALM4Dataverse/ALM4Dataverse/releases/lates
 ```
 
 Use the released script: it embeds its helpers, unlike a raw source-repository download.
-For tenant and shared-ref options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
+For tenant and shared-version options, see [setup parameters](../config/pipelines.md#setup-script-parameters).
+
+### Choose the shared version
+
+When setup reads an existing `alm-config.psd1`, it checks which ALM4Dataverse version
+the repository is configured to use and shows the available choices. A branch such as
+`main` follows automatic updates; a release tag or commit SHA uses a fixed version.
+
+- **Older fixed version:** keep the current version (no upgrade) or optionally upgrade
+  and pin to an intermediate or the latest supported version. The latest upgrade is
+  highlighted first but is never selected automatically.
+- **Moving branch:** keep following the branch for automatic updates, or pin a fixed
+  version for this repository.
+- **Unrecognized version:** choose a supported version to upgrade and pin before setup
+  can configure the repository.
+
+Choosing an upgrade or pin changes the ALM4Dataverse version recorded in the setup
+result and generated workflows or pipelines. Keeping the current version preserves the
+configured version and does not force an upgrade.
+
+![Choosing whether to upgrade and pin an older shared version](./screenshots/setup-version-upgrade-choice.png)
+
+![Choosing to keep following a branch or pin a fixed version](./screenshots/setup-version-floating-choice.png)
+
+The setup map also reflects the selected version. Steps that require features not
+available in that version are shown as **Unavailable** with a short explanation in plain
+text and the version that adds support; selecting one explains why it cannot open. They
+are shown as warnings only when `alm-config.psd1` already has custom configuration for
+that feature. Preview also stops if `alm-config.psd1` contains settings the selected
+version does not support.
+
+![Version-gated setup steps unavailable on an older shared version](./screenshots/github-menu-version-gated.png)
 
 ### Project dashboard (PREVIEW)
 
@@ -469,26 +500,30 @@ To add environments or change configuration, open PowerShell in your application
 repository clone and run:
 
 ```powershell
-.\edit-alm-config.ps1
+.\alm4d.ps1
+.\alm4d.ps1 setup
 ```
 
-The launcher reads the configuration committed to the default branch on `origin`.
-It opens setup from that exact shared repository and ref, including your fork if you
-use one. It prints the resolved commit and does not download the latest release or
-upgrade the shared repository. Git must be installed and able to read both repositories.
-For Azure DevOps, the shared repository must be in the application repository's project.
-If the shared ref predates launcher support, the wizard will still ask you to select
-the existing application repository. Leave the shared repository unchanged.
+With no arguments the launcher prints the CLI help message. `setup` starts guided
+setup from the shared repository and ref committed in the application's
+`alm-config.psd1`, including your fork if you use one. The launcher reads that
+configuration from the default branch on `origin`, does not download the latest
+release or upgrade the shared repository, and does not change your working copy.
+Git must be installed and able to read both repositories. Add `--console` for the
+terminal menu or `--apply-config` to regenerate callers instead of editing settings.
+For Azure DevOps, the shared repository must be in the application repository's
+project.
 
 Run the launcher only from an application repository whose configured shared source
 you trust. A branch ref can pick up new commits; a pinned commit does not move.
 
-Setup copies the launcher when it uses a shared source that contains it. If your clone
-does not have it yet, you can get the launcher from a reviewed version's
-`copy-to-your-repo` folder and run it with `-RepositoryPath` pointing at your clone.
-You can also use the [released script](#run-setup) for your chosen version and select
-**Configure an existing repository**. To change the shared version intentionally,
-follow [Update an application](../usage/updating.md#update-an-application).
+Setup copies `alm4d.ps1` when it uses a shared source that contains it. If your clone
+does not have it yet, copy it from `copy-to-your-repo` in a reviewed version and run
+it with `-RepositoryPath` pointing at your clone. If the configured shared version does
+not include the CLI yet, use the [released setup script](#run-setup) for a version that
+does and select **Configure an existing repository**; leave the shared repository
+unchanged. To change the shared version intentionally, follow
+[Update an application](../usage/updating.md#update-an-application).
 
 Review **Preview changes** before applying:
 some files and values are preserved, but other workflow or pipeline customizations can be

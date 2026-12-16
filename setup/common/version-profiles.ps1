@@ -1,0 +1,837 @@
+function Get-AlmVersionProfileCatalog {
+    <#
+    .SYNOPSIS
+        Returns the declarative compatibility profiles understood by this tool.
+    .DESCRIPTION
+        Profiles describe target shared releases without loading or executing code from
+        those refs. Capabilities gate setup editors, CLI commands and plan compilation.
+        Extend this catalog when a new release changes capabilities, schemas, templates
+        or provider resources. The newest pinned release and the floating current profile
+        share the full feature set in this release.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param()
+
+    $coreCapabilities = @(
+        'core', 'solutions', 'solution-mappings', 'configuration-data', 'infrastructure-modules',
+        'build-tuning', 'runtime-dependencies', 'deployment', 'assets', 'hooks', 'environments-identities'
+    )
+    return [ordered]@{
+        'v1.26.1' = @{
+            Label = 'v1.26.1'; ReleaseVersion = '1.26.1'; TemplateVersion = '2'; Floating = $false
+            Capabilities = @($coreCapabilities)
+        }
+        'v1.27.0' = @{
+            Label = 'v1.27.0'; ReleaseVersion = '1.27.0'; TemplateVersion = '3'; Floating = $false
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp')
+        }
+        'v1.28.0' = @{
+            Label = 'v1.28.0'; ReleaseVersion = '1.28.0'; TemplateVersion = '6'; Floating = $false
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp')
+        }
+        'v1.37.1' = @{
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $false
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
+        }
+        'current' = @{
+            Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $true
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
+            Aliases = @('main', 'master', 'stable', 'latest', 'current')
+        }
+    }
+}
+
+function Get-AlmVersionProfileAliases {
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all aliases in the version profile catalog.')]
+    param()
+    $aliases = [System.Collections.Generic.List[string]]::new()
+    foreach ($catalogProfile in (Get-AlmVersionProfileCatalog).Values) {
+        if (-not $catalogProfile.ContainsKey('Aliases')) { continue }
+        foreach ($alias in @($catalogProfile.Aliases)) { if ($alias) { $aliases.Add([string]$alias) } }
+    }
+    return @($aliases.ToArray())
+}
+
+function Test-AlmFloatingVersionRef {
+    <#
+    .SYNOPSIS
+        Reports whether the configured ALM4Dataverse source is a moving branch rather than a fixed tag or commit.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowEmptyString()][string]$Ref = '')
+
+    $normalized = $Ref.Trim() -replace '^refs/(heads|tags)/', ''
+    if ([string]::IsNullOrWhiteSpace($normalized)) { return $true }
+    if ($normalized -match '^[a-fA-F0-9]{40}$') { return $false }
+    $catalog = Get-AlmVersionProfileCatalog
+    if ($catalog.Contains($normalized) -and $normalized -ne 'current') { return $false }
+    return $true
+}
+
+function Resolve-AlmVersionProfile {
+    <#
+    .SYNOPSIS
+        Resolves a configured ALM4Dataverse branch, tag, or commit (or a caller template version) to a declarative profile.
+    .DESCRIPTION
+        Never loads code from the target version. Unknown versions return Supported = false
+        so the caller can fail closed instead of applying latest rules to an unknown release.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Ref = '',
+        [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = ''
+    )
+
+    $catalog = Get-AlmVersionProfileCatalog
+    $normalized = $Ref.Trim() -replace '^refs/(heads|tags)/', ''
+    $floating = Test-AlmFloatingVersionRef -Ref $Ref
+    if ($catalog.Contains($normalized) -and $normalized -ne 'current') {
+        $versionProfile = $catalog[$normalized]
+        return @{
+            Supported = $true; ProfileId = $normalized; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
+            Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($normalized)
+        }
+    }
+    foreach ($profileId in @($catalog.Keys)) {
+        $versionProfile = $catalog[$profileId]
+        if ($versionProfile.ContainsKey('Aliases') -and @($versionProfile.Aliases) -contains $normalized) {
+            return @{
+                Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
+                Capabilities = @($versionProfile.Capabilities); Floating = $true; Ref = $Ref; PinOptions = @($versionProfile.Label)
+            }
+        }
+    }
+    # Caller template versions can identify the profile of a full commit SHA, which is
+    # intrinsically fixed. Never infer a profile for an arbitrary tag or branch name:
+    # an unrecognized ref must fail closed so setup asks the user to upgrade or pin.
+    if ($normalized -match '^[a-fA-F0-9]{40}$' -and -not [string]::IsNullOrWhiteSpace($CallerTemplateVersion)) {
+        foreach ($profileId in @($catalog.Keys | Where-Object { $_ -ne 'current' })) {
+            $versionProfile = $catalog[$profileId]
+            if ([string]$versionProfile.TemplateVersion -eq $CallerTemplateVersion) {
+                return @{
+                    Supported = $true; ProfileId = $profileId; Label = [string]$versionProfile.Label; TemplateVersion = [string]$versionProfile.TemplateVersion
+                    Capabilities = @($versionProfile.Capabilities); Floating = $false; Ref = $Ref; PinOptions = @($versionProfile.Label)
+                }
+            }
+        }
+    }
+    return @{
+        Supported = $false; ProfileId = ''; Label = ''; TemplateVersion = ''; Capabilities = @(); Floating = $floating; Ref = $Ref
+        PinOptions = @($catalog.Keys | Where-Object { $_ -ne 'current' })
+    }
+}
+
+function Test-AlmVersionProfileCapability {
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$ProfileId,
+        [Parameter(Mandatory)][string]$Capability
+    )
+    $catalog = Get-AlmVersionProfileCatalog
+    if (-not $catalog.Contains($ProfileId)) { return $false }
+    if ($Capability -eq 'core') { return $true }
+    return @($catalog[$ProfileId].Capabilities) -contains $Capability
+}
+
+function Get-AlmCommandCapability {
+    <#
+    .SYNOPSIS
+        Maps a CLI command name or setup activity to the capability profile it requires.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$CommandName)
+
+    $command = $CommandName.Trim().ToLowerInvariant()
+    if ($command -match '^(classic-pages|classic power pages)(\s|$)') { return 'classic-pages' }
+    if ($command -match '^(sharepoint|sharepoint pnp)(\s|$)') { return 'sharepoint-pnp' }
+    if ($command -match '^(d365-app|d365-apps|dynamics 365 apps)(\s|$)') { return 'd365-apps' }
+    if ($command -match '^solution(\s+mapping|\s+mappings|$)') { return 'solution-mappings' }
+    if ($command -match '^(infrastructure-module|infrastructure modules|modules)(\s|$)') { return 'infrastructure-modules' }
+    if ($command -match '^(data|configuration data)(\s|$)') { return 'configuration-data' }
+    if ($command -match '^(tuning|build-tuning)(\s|$)') { return 'build-tuning' }
+    if ($command -match '^(runtime|runtime-dependencies)(\s|$)') { return 'runtime-dependencies' }
+    if ($command -match '^(asset|assets)(\s|$)') { return 'assets' }
+    if ($command -match '^(hook|hooks)(\s|$)') { return 'hooks' }
+    if ($command -match '^(runner)(\s|$)') { return 'runner-configuration' }
+    if ($command -match '^solution-check(\s|$)') { return 'solution-check' }
+    if ($command -match '^(environment|identity|value)(\s|$)') { return 'environments-identities' }
+    if ($command -match '^(deployment)(\s|$)') { return 'deployment' }
+    if ($command -match '^(solution)(\s|$)') { return 'solutions' }
+    return 'core'
+}
+
+function Get-AlmConfigKeyCapability {
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Key)
+
+    switch -Regex ($Key) {
+        '^(solutions\.managedIdentities)$' { return 'managed-identities' }
+        '^(classicPowerPagesSites)$' { return 'classic-pages' }
+        '^(sharepointpnp)$' { return 'sharepoint-pnp' }
+        '^(d365Apps)$' { return 'd365-apps' }
+        '^(modules)$' { return 'infrastructure-modules' }
+        '^(data|dataJobs)$' { return 'configuration-data' }
+        '^(buildVersion|export|build|buildValidation)$' { return 'build-tuning' }
+        '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
+        '^(assets)$' { return 'assets' }
+        '^(hooks)$' { return 'hooks' }
+        '^(runner)$' { return 'runner-configuration' }
+        '^(solutionCheck)$' { return 'solution-check' }
+        '^(solutions)$' { return 'solutions' }
+        '^(branches)$' { return 'environments-identities' }
+        '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
+        default { return 'core' }
+    }
+}
+
+function Get-AlmSupportedVersionProfiles {
+    <#
+    .SYNOPSIS
+        Lists the released version profiles in ascending version order.
+    .DESCRIPTION
+        Excludes the floating current alias entry so callers can present immutable
+        version tags as upgrade or pin targets.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all supported release profiles in the version catalog.')]
+    param()
+
+    $catalog = Get-AlmVersionProfileCatalog
+    $profiles = [System.Collections.Generic.List[object]]::new()
+    foreach ($profileId in @($catalog.Keys | Where-Object { $_ -ne 'current' })) {
+        $catalogProfile = $catalog[$profileId]
+        $profiles.Add([pscustomobject]@{
+                ProfileId       = [string]$profileId
+                Label           = [string]$catalogProfile.Label
+                ReleaseVersion  = [version][string]$catalogProfile.ReleaseVersion
+                TemplateVersion = [string]$catalogProfile.TemplateVersion
+                Capabilities    = @($catalogProfile.Capabilities)
+            })
+    }
+    return @($profiles | Sort-Object ReleaseVersion)
+}
+
+function Get-AlmVersionProfileUpgradeOptions {
+    <#
+    .SYNOPSIS
+        Lists optional upgrade targets for a resolved version profile.
+    .DESCRIPTION
+        Returns newer supported release profiles in ascending order. An unsupported
+        profile can upgrade to every supported release; the current floating profile
+        and the newest pinned release have no newer release to offer.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all optional upgrade target profiles for a version profile.')]
+    param(
+        [Parameter(Mandatory)][hashtable]$VersionProfile
+    )
+
+    $supportedProfiles = @(Get-AlmSupportedVersionProfiles)
+    if (-not $VersionProfile.Supported) {
+        return @($supportedProfiles)
+    }
+    if ($VersionProfile.ProfileId -eq 'current') {
+        return @()
+    }
+    $catalog = Get-AlmVersionProfileCatalog
+    if (-not $catalog.Contains([string]$VersionProfile.ProfileId)) {
+        return @($supportedProfiles)
+    }
+    $currentVersion = [version][string]$catalog[[string]$VersionProfile.ProfileId].ReleaseVersion
+    return @($supportedProfiles | Where-Object { $_.ReleaseVersion -gt $currentVersion })
+}
+
+function Get-AlmCallerTemplateVersion {
+    <#
+    .SYNOPSIS
+        Reads the shared template version embedded in an application checkout.
+    .DESCRIPTION
+        Inspects generated GitHub workflows and Azure DevOps pipelines without
+        executing setup code. Returns an empty string when no caller version is found.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$RepositoryRoot = ''
+    )
+
+    if ([string]::IsNullOrWhiteSpace($RepositoryRoot) -or -not (Test-Path -LiteralPath $RepositoryRoot -PathType Container)) {
+        return ''
+    }
+    $files = @(
+        Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot 'pipelines') -Filter '*.yml' -File -ErrorAction SilentlyContinue
+    )
+    foreach ($file in $files) {
+        $content = Get-Content -LiteralPath $file.FullName -Raw -ErrorAction SilentlyContinue
+        $match = [regex]::Match($content, '(?im)(?:shared-template-version|sharedTemplateVersion)\s*:\s*[''"]?(?<version>\d+)')
+        if ($match.Success) { return [string]$match.Groups['version'].Value }
+    }
+    return ''
+}
+
+function Get-AlmVersionProfileFeatureLabel {
+    <#
+    .SYNOPSIS
+        Returns a user-facing label for a compatibility capability.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Capability)
+
+    switch ($Capability) {
+        'classic-pages' { return 'Classic Power Pages sites' }
+        'sharepoint-pnp' { return 'SharePoint PnP templates' }
+        'd365-apps' { return 'Dynamics 365 apps' }
+        'solution-check' { return 'Solution Checker' }
+        'solution-mappings' { return 'plug-ins, Code Apps and web resources' }
+        'configuration-data' { return 'configuration data' }
+        'infrastructure-modules' { return 'infrastructure modules' }
+        'build-tuning' { return 'build and export tuning' }
+        'runtime-dependencies' { return 'runtime dependencies' }
+        'assets' { return 'deployment assets' }
+        'hooks' { return 'hooks' }
+        'runner-configuration' { return 'job runner configuration' }
+        'managed-identities' { return 'managed identities' }
+        'environments-identities' { return 'environments and identities' }
+        'deployment' { return 'deployment strategy' }
+        'solutions' { return 'solutions' }
+        default { return $Capability }
+    }
+}
+
+function Get-AlmVersionProfileUnsupportedFeatures {
+    <#
+    .SYNOPSIS
+        Lists the user-facing features unavailable in a version profile.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all user-facing features unavailable in a version profile.')]
+    param([Parameter(Mandatory)][hashtable]$VersionProfile)
+
+    if (-not $VersionProfile.Supported) { return [string[]]@() }
+    $features = [System.Collections.Generic.List[string]]::new()
+    foreach ($capability in @(
+            'd365-apps', 'solution-check', 'solution-mappings', 'configuration-data',
+            'infrastructure-modules', 'build-tuning', 'runtime-dependencies',
+            'assets', 'hooks', 'sharepoint-pnp', 'classic-pages', 'runner-configuration',
+            'managed-identities'
+        )) {
+        if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
+            $features.Add((Get-AlmVersionProfileFeatureLabel -Capability $capability))
+        }
+    }
+    return [string[]]@($features.ToArray())
+}
+
+function Get-SetupVersionCapabilityGateReason {
+    <#
+    .SYNOPSIS
+        Explains why a setup feature is unavailable for the selected version profile.
+    .PARAMETER VersionProfile
+        Resolved compatibility profile for the selected ALM4Dataverse version.
+    .PARAMETER Capability
+        One or more capabilities required by the setup step.
+    .PARAMETER FeatureName
+        User-facing setup step or feature name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$VersionProfile,
+        [Parameter(Mandatory)][string[]]$Capability,
+        [Parameter(Mandatory)][string]$FeatureName
+    )
+
+    $supportedProfiles = @(Get-AlmSupportedVersionProfiles)
+    $latestLabel = if ($supportedProfiles.Count -gt 0) { [string]$supportedProfiles[-1].Label } else { '' }
+    if (-not $VersionProfile.Supported) {
+        return "'$FeatureName' requires a supported ALM4Dataverse version. The configured version '$($VersionProfile.Ref)' is not recognized. Upgrade and pin a supported version before using this step."
+    }
+    foreach ($requiredCapability in $Capability) {
+        if (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $requiredCapability) {
+            continue
+        }
+        $firstSupporting = @($supportedProfiles | Where-Object {
+                @($_.Capabilities) -contains $requiredCapability
+            } | Select-Object -First 1)
+        $availableFrom = if ($firstSupporting.Count -gt 0) { [string]$firstSupporting[0].Label } else { $latestLabel }
+        $featureLabel = Get-AlmVersionProfileFeatureLabel -Capability $requiredCapability
+        return "'$FeatureName' needs $featureLabel, which is not supported by ALM4Dataverse $($VersionProfile.Label). Upgrade the ALM4Dataverse version to $availableFrom or later to enable this step."
+    }
+    return ''
+}
+
+function Test-AlmSetupConfigurationValue {
+    <#
+    .SYNOPSIS
+        Reports whether an imported configuration value represents real user configuration.
+    .DESCRIPTION
+        Empty arrays, empty maps, blank strings and false Booleans are treated as defaults
+        or disabled values. Nested values are inspected recursively.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter()][AllowNull()]$Value)
+
+    if ($null -eq $Value) { return $false }
+    if ($Value -is [string]) { return -not [string]::IsNullOrWhiteSpace($Value) }
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($entry in $Value.GetEnumerator()) {
+            if (Test-AlmSetupConfigurationValue -Value $entry.Value) { return $true }
+        }
+        return $false
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        foreach ($item in $Value) {
+            if (Test-AlmSetupConfigurationValue -Value $item) { return $true }
+        }
+        return $false
+    }
+    return $true
+}
+
+function Test-AlmSetupFeatureConfigured {
+    <#
+    .SYNOPSIS
+        Reports whether alm-config.psd1 has non-default configuration for a feature capability.
+    .PARAMETER Capability
+        Feature capability associated with the setup step.
+    .PARAMETER Configuration
+        Imported alm-config.psd1 data.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$Capability,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration
+    )
+
+    if ($null -eq $Configuration) { return $false }
+    $testSolutionChecker = {
+        param($Settings)
+        if ($Settings -isnot [System.Collections.IDictionary]) { return $false }
+        foreach ($key in $Settings.Keys) {
+            if ([string]$key -ieq 'enabled') {
+                if ($Settings[$key] -eq $true) { return $true }
+                continue
+            }
+            if (Test-AlmSetupConfigurationValue -Value $Settings[$key]) { return $true }
+        }
+        return $false
+    }
+
+    switch ($Capability) {
+        'd365-apps' {
+            return ($Configuration.Contains('d365Apps') -and @($Configuration['d365Apps']).Count -gt 0)
+        }
+        'classic-pages' {
+            return ($Configuration.Contains('classicPowerPagesSites') -and @($Configuration['classicPowerPagesSites']).Count -gt 0)
+        }
+        'sharepoint-pnp' {
+            if (-not $Configuration.Contains('sharepointpnp') -or $Configuration['sharepointpnp'] -isnot [System.Collections.IDictionary]) { return $false }
+            $pnpConfiguration = $Configuration['sharepointpnp']
+            if ($pnpConfiguration.Contains('sets') -and @($pnpConfiguration['sets']).Count -gt 0) { return $true }
+            foreach ($key in $pnpConfiguration.Keys) {
+                if ([string]$key -in @('siteUrlEnvironmentVariable', 'sets')) { continue }
+                if (Test-AlmSetupConfigurationValue -Value $pnpConfiguration[$key]) { return $true }
+            }
+            return $false
+        }
+        'runner-configuration' {
+            return ($Configuration.Contains('runner') -and $Configuration['runner'] -is [System.Collections.IDictionary] -and $Configuration['runner'].Count -gt 0)
+        }
+        'solution-check' {
+            if ($Configuration.Contains('solutionCheck') -and (& $testSolutionChecker $Configuration['solutionCheck'])) { return $true }
+            if ($Configuration.Contains('solutions')) {
+                foreach ($solution in @($Configuration['solutions'])) {
+                    if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('solutionCheck') -and (& $testSolutionChecker $solution['solutionCheck'])) { return $true }
+                }
+            }
+            return $false
+        }
+        'solution-mappings' {
+            if (-not $Configuration.Contains('solutions')) { return $false }
+            foreach ($solution in @($Configuration['solutions'])) {
+                if ($solution -isnot [System.Collections.IDictionary]) { continue }
+                foreach ($key in @('mappings', 'codeApps', 'codeSites')) {
+                    if ($solution.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $solution[$key])) { return $true }
+                }
+            }
+            return $false
+        }
+        'configuration-data' {
+            if ($Configuration.Contains('data') -and @($Configuration['data']).Count -gt 0) { return $true }
+            if ($Configuration.Contains('dataJobs') -and $Configuration['dataJobs'] -is [System.Collections.IDictionary]) {
+                $dataJobs = $Configuration['dataJobs']
+                return ($dataJobs.Contains('maxParallel') -and $null -ne $dataJobs['maxParallel'] -and [int]$dataJobs['maxParallel'] -ne 2)
+            }
+            return $false
+        }
+        'infrastructure-modules' {
+            return ($Configuration.Contains('modules') -and @($Configuration['modules']).Count -gt 0)
+        }
+        'assets' {
+            return ($Configuration.Contains('assets') -and @($Configuration['assets']).Count -gt 0)
+        }
+        'managed-identities' {
+            if (-not $Configuration.Contains('solutions')) { return $false }
+            foreach ($solution in @($Configuration['solutions'])) {
+                if ($solution -is [System.Collections.IDictionary] -and $solution.Contains('managedIdentities') -and $null -ne $solution['managedIdentities']) {
+                    return $true
+                }
+            }
+            return $false
+        }
+        'hooks' {
+            if (-not $Configuration.Contains('hooks')) { return $false }
+            return (Test-AlmSetupConfigurationValue -Value $Configuration['hooks'])
+        }
+        'runtime-dependencies' {
+            foreach ($key in @('scriptDependencies', 'nugetDependencies')) {
+                if ($Configuration.Contains($key) -and $Configuration[$key] -is [System.Collections.IDictionary] -and $Configuration[$key].Count -gt 0) { return $true }
+            }
+            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
+                if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
+            }
+            return $false
+        }
+        'build-tuning' {
+            if ($Configuration.Contains('buildVersion') -and $Configuration['buildVersion'] -is [System.Collections.IDictionary]) {
+                $buildVersion = $Configuration['buildVersion']
+                if ($buildVersion.Contains('default') -and -not [string]::IsNullOrWhiteSpace([string]$buildVersion['default']) -and [string]$buildVersion['default'] -ne '1.0') { return $true }
+                if ($buildVersion.Contains('branches') -and $buildVersion['branches'] -is [System.Collections.IDictionary] -and $buildVersion['branches'].Count -gt 0) { return $true }
+            }
+            if ($Configuration.Contains('export') -and $Configuration['export'] -is [System.Collections.IDictionary]) {
+                $exportSettings = $Configuration['export']
+                if ($exportSettings.Contains('parallel') -and $exportSettings['parallel'] -eq $false) { return $true }
+                if ($exportSettings.Contains('maxParallel') -and $null -ne $exportSettings['maxParallel'] -and [int]$exportSettings['maxParallel'] -ne 2) { return $true }
+                if ($exportSettings.Contains('maxConcurrentOperations') -and $null -ne $exportSettings['maxConcurrentOperations'] -and [int]$exportSettings['maxConcurrentOperations'] -ne 4) { return $true }
+            }
+            if ($Configuration.Contains('build') -and $Configuration['build'] -is [System.Collections.IDictionary]) {
+                $buildSettings = $Configuration['build']
+                if ($buildSettings.Contains('parallel') -and $buildSettings['parallel'] -eq $false) { return $true }
+                if ($buildSettings.Contains('maxParallel') -and $null -ne $buildSettings['maxParallel'] -and [int]$buildSettings['maxParallel'] -ne 2) { return $true }
+                if ($buildSettings.Contains('versionCollisionGuard') -and $buildSettings['versionCollisionGuard'] -eq $false) { return $true }
+            }
+            if ($Configuration.Contains('importTimeoutSeconds') -and $null -ne $Configuration['importTimeoutSeconds'] -and [int]$Configuration['importTimeoutSeconds'] -ne 10800) { return $true }
+            return $false
+        }
+        default {
+            return $false
+        }
+    }
+}
+
+function Get-AlmSetupVersionStepGate {
+    <#
+    .SYNOPSIS
+        Returns the plain reason and configured-data warning for a version-gated setup step.
+    .DESCRIPTION
+        The reason explains why the step is unavailable. Warning is returned only when
+        alm-config.psd1 has non-default configuration for the feature, so an unavailable
+        optional step stays neutral text instead of adding a warning everywhere.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$VersionProfile,
+        [Parameter(Mandatory)][string[]]$Capability,
+        [Parameter(Mandatory)][string]$FeatureName,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Configuration
+    )
+
+    $reason = Get-SetupVersionCapabilityGateReason -VersionProfile $VersionProfile -Capability $Capability -FeatureName $FeatureName
+    $warning = ''
+    if (-not [string]::IsNullOrWhiteSpace($reason)) {
+        $configured = $false
+        foreach ($capabilityName in $Capability) {
+            if (Test-AlmSetupFeatureConfigured -Capability $capabilityName -Configuration $Configuration) {
+                $configured = $true
+                break
+            }
+        }
+        if ($configured) {
+            $warning = "$FeatureName has custom configuration in alm-config.psd1 that is not supported by ALM4Dataverse $($VersionProfile.Label). Upgrade the ALM4Dataverse version or remove that configuration before applying."
+        }
+    }
+    return @{ Reason = $reason; Warning = $warning }
+}
+
+function Resolve-AlmSetupVersionState {
+    <#
+    .SYNOPSIS
+        Resolves the configured ALM4Dataverse version into setup state, upgrade options and friendly warnings.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Ref = '',
+        [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = ''
+    )
+
+    $versionProfile = Resolve-AlmVersionProfile -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion
+    $upgradeOptions = @(Get-AlmVersionProfileUpgradeOptions -VersionProfile $versionProfile)
+    $warnings = @()
+    if ($versionProfile.Supported -and $versionProfile.Floating) {
+        $pinTarget = if ($upgradeOptions.Count -gt 0) { [string]$upgradeOptions[-1].Label } elseif (@($versionProfile.PinOptions).Count -gt 0) { [string]$versionProfile.PinOptions[0] } else { '' }
+        $pinHint = if ($pinTarget) { " Pin to '$pinTarget' to use a fixed version instead." } else { '' }
+        $warnings += "The repository follows the moving branch '$Ref'. Future updates to that branch apply automatically; workflows and pipelines that need a newer version will stop with an upgrade instruction.$pinHint"
+    }
+    elseif ($versionProfile.Supported -and $upgradeOptions.Count -gt 0) {
+        $latest = [string]$upgradeOptions[-1].Label
+        $warnings += "ALM4Dataverse $($versionProfile.Label) has an optional upgrade to $latest. Steps that need newer features stay unavailable until you upgrade."
+    }
+    elseif (-not $versionProfile.Supported) {
+        $warnings += "The configured ALM4Dataverse version '$Ref' is not supported. Choose a supported version to upgrade and pin before setup can continue."
+    }
+    $unsupportedFeatures = @(Get-AlmVersionProfileUnsupportedFeatures -VersionProfile $versionProfile)
+    return @{
+        Ref                = $Ref
+        Supported          = [bool]$versionProfile.Supported
+        Floating           = [bool]$versionProfile.Floating
+        ProfileId          = [string]$versionProfile.ProfileId
+        Label              = [string]$versionProfile.Label
+        TemplateVersion    = [string]$versionProfile.TemplateVersion
+        Capabilities       = @($versionProfile.Capabilities)
+        PinOptions         = @($versionProfile.PinOptions)
+        UpgradeOptions     = @($upgradeOptions)
+        UnsupportedFeatures = @($unsupportedFeatures)
+        CallerTemplateVersion = $CallerTemplateVersion
+        Warnings           = @($warnings)
+    }
+}
+
+function Get-AlmSetupVersionSummary {
+    <#
+    .SYNOPSIS
+        Builds the short version summary shown in setup maps and preflight prompts.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][hashtable]$VersionState)
+
+    if (-not $VersionState.Supported) {
+        return "ALM4Dataverse '$($VersionState.Ref)' (unsupported version)"
+    }
+    $mode = if ($VersionState.Floating) { 'moving branch' } else { 'fixed version' }
+    $summary = "$($VersionState.Label) ($mode, template version $($VersionState.TemplateVersion))"
+    $upgrades = @($VersionState.UpgradeOptions)
+    if ($upgrades.Count -gt 0) {
+        $latest = [string]$upgrades[-1].Label
+        $summary += "; optional upgrade to $latest"
+    }
+    if (@($VersionState.UnsupportedFeatures).Count -gt 0) {
+        $summary += "; unavailable: $(@($VersionState.UnsupportedFeatures) -join ', ')"
+    }
+    return $summary
+}
+
+function Get-AlmSetupVersionChoices {
+    <#
+    .SYNOPSIS
+        Lists the keep, pin and upgrade choices relevant to a version state.
+    .DESCRIPTION
+        Choice objects contain Label, Ref, Action and Highlight. The newest upgrade is
+        marked Highlight so setup can show it without forcing it.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all keep, pin and upgrade choices for a setup version state.')]
+    param([Parameter(Mandatory)][hashtable]$VersionState)
+
+    $choices = [System.Collections.Generic.List[object]]::new()
+    $upgrades = @($VersionState.UpgradeOptions)
+    $newestUpgradeLabel = if ($upgrades.Count -gt 0) { [string]$upgrades[-1].Label } else { '' }
+    if ($VersionState.Supported -and $VersionState.Floating) {
+        $choices.Add([pscustomobject]@{
+                Label     = "Keep following branch '$($VersionState.Ref)' (automatic updates)"
+                Ref       = [string]$VersionState.Ref
+                Action    = 'KeepFloating'
+                Highlight = $false
+            })
+    }
+    for ($upgradeIndex = $upgrades.Count - 1; $upgradeIndex -ge 0; $upgradeIndex--) {
+        $upgrade = $upgrades[$upgradeIndex]
+        $latestNote = if ([string]$upgrade.Label -eq $newestUpgradeLabel) { ' (latest)' } else { '' }
+        $choices.Add([pscustomobject]@{
+                Label     = "Upgrade and pin to $($upgrade.Label)$latestNote"
+                Ref       = [string]$upgrade.Label
+                Action    = if ($VersionState.Supported) { 'Upgrade' } else { 'UpgradeRequired' }
+                Highlight = [bool]([string]$upgrade.Label -eq $newestUpgradeLabel)
+            })
+    }
+    if ($VersionState.Supported -and $VersionState.Floating) {
+        $pinTargets = @()
+        if ($newestUpgradeLabel) { $pinTargets += $newestUpgradeLabel }
+        foreach ($pinOption in @($VersionState.PinOptions)) {
+            if ($pinOption -and $pinTargets -notcontains [string]$pinOption) { $pinTargets += [string]$pinOption }
+        }
+        foreach ($pinTarget in $pinTargets) {
+            $choices.Add([pscustomobject]@{
+                    Label     = "Pin to $pinTarget (fixed version)"
+                    Ref       = $pinTarget
+                    Action    = 'Pin'
+                    Highlight = $false
+                })
+        }
+    }
+    elseif ($VersionState.Supported -and $upgrades.Count -gt 0) {
+        $choices.Add([pscustomobject]@{
+                Label     = "Keep $($VersionState.Label) (no upgrade)"
+                Ref       = [string]$VersionState.Ref
+                Action    = 'Keep'
+                Highlight = $false
+            })
+    }
+    return @($choices.ToArray())
+}
+
+function Invoke-SetupVersionPreflight {
+    <#
+    .SYNOPSIS
+        Offers optional upgrade and pin choices before guided setup configures the repository.
+    .DESCRIPTION
+        Uses the shared menu so browser and console setup show the same choices. The
+        latest upgrade is highlighted but not selected automatically. Older fixed
+        versions and moving branches always include a keep choice; an unrecognized
+        version requires choosing a supported one. With SkipPrompt or NonInteractive, a
+        supported fixed version keeps its current setting and a moving branch or unknown
+        version returns unchanged so the caller can report the required choice.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Ref,
+        [Parameter()][AllowEmptyString()][string]$CallerTemplateVersion = '',
+        [Parameter()][switch]$SkipPrompt,
+        [Parameter()][switch]$NonInteractive
+    )
+
+    $versionState = Resolve-AlmSetupVersionState -Ref $Ref -CallerTemplateVersion $CallerTemplateVersion
+    $resolved = @{
+        Ref                    = $Ref
+        Changed                = $false
+        Action                 = 'Keep'
+        VersionState           = $versionState
+        CallerTemplateVersion  = $CallerTemplateVersion
+    }
+    if ($SkipPrompt -or $NonInteractive) {
+        return $resolved
+    }
+    $choices = @(Get-AlmSetupVersionChoices -VersionState $versionState)
+    if ($choices.Count -le 1 -and $choices.Count -gt 0 -and $choices[0].Action -eq 'Keep') {
+        return $resolved
+    }
+    if ($choices.Count -eq 0) {
+        return $resolved
+    }
+
+    $choiceLabels = @($choices | ForEach-Object { [string]$_.Label })
+    $itemStyles = @{}
+    foreach ($choice in $choices) {
+        if ($choice.Highlight) { $itemStyles[[string]$choice.Label] = 'yellow' }
+    }
+    $guidanceLines = @()
+    if ($versionState.Supported) {
+        $guidanceLines += "This repository uses ALM4Dataverse $($versionState.Label) (template version $($versionState.TemplateVersion))."
+    }
+    else {
+        $guidanceLines += "The configured ALM4Dataverse version '$Ref' is not supported."
+    }
+    $guidanceLines += @($versionState.Warnings)
+    if (@($versionState.UnsupportedFeatures).Count -gt 0) {
+        $guidanceLines += "Unavailable at $($versionState.Label): $(@($versionState.UnsupportedFeatures) -join ', ')."
+    }
+    if ($versionState.Supported -and -not $versionState.Floating -and @($versionState.UpgradeOptions).Count -gt 0) {
+        $guidanceLines += 'Keep the current version or choose an optional upgrade. Upgrading pins the selected version and regenerates workflows and pipelines when setup applies.'
+    }
+    elseif ($versionState.Supported -and $versionState.Floating) {
+        $guidanceLines += 'Keep following the branch for automatic updates, or pin a fixed version for this repository.'
+    }
+    else {
+        $guidanceLines += 'Choose a supported version to upgrade and pin before continuing setup.'
+    }
+
+    $selection = Select-FromMenu `
+        -Title 'Choose the ALM4Dataverse version for this repository' `
+        -Items $choiceLabels `
+        -ItemStyles $itemStyles `
+        -PromptGuidanceLines $guidanceLines `
+        -PromptGuidanceDocRelativePath 'docs/usage/updating.md' `
+        -PromptGuidanceRef $Ref
+    if ($null -eq $selection) {
+        throw 'Setup cancelled before choosing the ALM4Dataverse version.'
+    }
+    $selectedChoice = $choices[[int]$selection]
+    $resolved.Action = [string]$selectedChoice.Action
+    if ($resolved.Action -in @('Upgrade', 'UpgradeRequired', 'Pin')) {
+        $resolved.Ref = [string]$selectedChoice.Ref
+        $resolved.Changed = $resolved.Ref -cne $Ref
+        $resolved.VersionState = Resolve-AlmSetupVersionState -Ref $resolved.Ref -CallerTemplateVersion $CallerTemplateVersion
+    }
+    return $resolved
+}
+
+function Test-SetupVersionCapabilitySupported {
+    <#
+    .SYNOPSIS
+        Reports whether the active setup compatibility profile supports a capability.
+    .DESCRIPTION
+        Setup stores the active profile in $script:SetupVersionProfile while guided setup
+        runs. Outside setup, the current profile is assumed so standalone helpers keep
+        their full feature set.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Capability)
+
+    $activeProfile = Get-Variable -Name 'SetupVersionProfile' -Scope Script -ErrorAction SilentlyContinue
+    if ($null -eq $activeProfile -or $null -eq $activeProfile.Value) {
+        $activeProfile = Resolve-AlmVersionProfile -Ref 'main'
+        $profileId = [string]$activeProfile.ProfileId
+    }
+    else {
+        $profileId = [string]$activeProfile.Value.ProfileId
+    }
+    return (Test-AlmVersionProfileCapability -ProfileId $profileId -Capability $Capability)
+}
+
+function Get-AlmUnsupportedConfigKey {
+    <#
+    .SYNOPSIS
+        Lists configured keys that the selected version profile does not support.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][hashtable]$VersionProfile
+    )
+    if ($null -eq $Config -or -not $VersionProfile.Supported) { return @() }
+    $unsupported = @()
+    foreach ($key in @($Config.Keys)) {
+        $capability = Get-AlmConfigKeyCapability -Key ([string]$key)
+        if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $capability)) {
+            $unsupported += [pscustomobject]@{ Key = [string]$key; Capability = $capability; Profile = [string]$VersionProfile.ProfileId }
+        }
+    }
+    $managedIdentitiesCapability = Get-AlmConfigKeyCapability -Key 'solutions.managedIdentities'
+    if (-not (Test-AlmVersionProfileCapability -ProfileId ([string]$VersionProfile.ProfileId) -Capability $managedIdentitiesCapability) -and
+        (Test-AlmSetupFeatureConfigured -Capability $managedIdentitiesCapability -Configuration $Config)) {
+        $unsupported += [pscustomobject]@{ Key = 'solutions.managedIdentities'; Capability = $managedIdentitiesCapability; Profile = [string]$VersionProfile.ProfileId }
+    }
+    return @($unsupported)
+}

@@ -491,6 +491,38 @@ function Get-CaptureScene {
             WebWaitText = 'PREVIEW: Show project dashboard'
         },
         [pscustomobject]@{
+            Name = 'setup-version-upgrade-choice'
+            Provider = 'common'
+            ExpectedText = 'Upgrade and pin to v1.37.1 (latest)'
+            Rows = 36
+            Interactions = @()
+            WebWaitText = 'Upgrade and pin to v1.37.1 (latest)'
+        },
+        [pscustomobject]@{
+            Name = 'setup-version-floating-choice'
+            Provider = 'common'
+            ExpectedText = "Keep following branch 'main' (automatic updates)"
+            Rows = 36
+            Interactions = @()
+            WebWaitText = "Keep following branch 'main' (automatic updates)"
+        },
+        [pscustomobject]@{
+            Name = 'github-menu-version-gated'
+            Provider = 'common'
+            ExpectedText = 'Configure Dynamics 365 apps - Unavailable'
+            Rows = 64
+            Interactions = @()
+            WebWaitText = 'Configure Dynamics 365 apps'
+        },
+        [pscustomobject]@{
+            Name = 'azdo-menu-version-gated'
+            Provider = 'common'
+            ExpectedText = 'Configure Dynamics 365 apps - Unavailable'
+            Rows = 64
+            Interactions = @()
+            WebWaitText = 'Configure Dynamics 365 apps'
+        },
+        [pscustomobject]@{
             Name = 'github-build-validation'
             Provider = 'github'
             ExpectedText = 'Contoso Test'
@@ -2868,6 +2900,83 @@ function Invoke-CaptureD365AppsScene {
 }
 
 switch ($scene) {
+    'setup-version-upgrade-choice' {
+        $null = Invoke-SetupVersionPreflight -Ref 'v1.26.1'
+    }
+    'setup-version-floating-choice' {
+        $null = Invoke-SetupVersionPreflight -Ref 'main'
+    }
+    { $_ -in @('github-menu-version-gated', 'azdo-menu-version-gated') } {
+        $isGitHubGated = $scene.StartsWith('github-', [StringComparison]::Ordinal)
+        $gatedVersionState = Resolve-AlmSetupVersionState -Ref 'v1.26.1'
+        $gatedStepReason = { param($FeatureName, [string[]]$Capability) Get-SetupVersionCapabilityGateReason -VersionProfile (Resolve-AlmVersionProfile -Ref 'v1.26.1') -Capability $Capability -FeatureName $FeatureName }
+        $gatedSetupSteps = @(
+            [pscustomobject]@{
+                Name = if ($isGitHubGated) { 'Select shared workflow repository' } else { 'Select shared repository' }
+                Summary = if ($isGitHubGated) { 'example-org/ALM4Dataverse (v1.26.1)' } else { 'ALM4Dataverse (v1.26.1)' }
+                Warning = @($gatedVersionState.Warnings | ForEach-Object { "Version: $_" })
+                Action = {}
+                IsComplete = $true
+            }
+            [pscustomobject]@{
+                Name = 'Choose branches and environments'
+                Summary = 'main: Dev-main; TEST'
+                Action = {}
+                IsComplete = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure solutions'
+                Summary = '1 solution: ContosoCore'
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure Dynamics 365 apps'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure Dynamics 365 apps' @('d365-apps'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure Solution Checker'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure Solution Checker' @('solution-check'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure data'
+                Summary = '1 entry: contoso_setting'
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure SharePoint PnP templates'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure SharePoint PnP templates' @('sharepoint-pnp'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Configure classic Power Pages sites'
+                Summary = 'Not configured'
+                UnavailableReason = (& $gatedStepReason 'Configure classic Power Pages sites' @('classic-pages'))
+                Action = {}
+                IsOptional = $true
+            }
+            [pscustomobject]@{
+                Name = 'Advanced'
+                Summary = 'Configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                Action = {}
+                IsOptional = $true
+            }
+        )
+        Invoke-SetupWizard `
+            -Title $(if ($isGitHubGated) { 'GitHub Actions ALM4Dataverse setup' } else { 'Azure DevOps ALM4Dataverse setup' }) `
+            -Steps $gatedSetupSteps `
+            -PreviewAction {} `
+            -ApplyAction {}
+    }
     'setup-mode-choice' {
         Select-FromMenu `
             -Title 'New or existing repository' `

@@ -135,10 +135,11 @@ see [console setup](docs/setup/console-setup.md).
 - [Adding solutions, plug-ins, web resources, and Code Apps](docs/usage/adding-dataverse-components.md): build components from source into solutions.
 - [Adding Azure resources](docs/usage/adding-azure-resources.md): develop and deploy Bicep or Terraform alongside your application.
 - [Updating and customizing](docs/usage/updating.md): shared-code upgrades, forks, re-running setup, and credential rotation.
-- [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared ref.
+- [Upgrade notes](docs/usage/upgrade-notes.md): breaking changes that need action when you move to a newer shared version.
 
 ### Reference
 
+- [ALM4Dataverse CLI](docs/cli/overview.md): `alm4d` commands for setup, configuration, plans, operations and the dashboard, with an [agent guide](docs/cli/agents.md).
 - [ALM configuration](docs/config/alm-config.md): every application/default setting, merge behavior, hook context, checker, and timeout.
 - [Pipelines, actions, and scripts](docs/config/pipelines.md): inputs, outputs, parameters, permissions, and direct PowerShell usage.
 - [Git tag catalog](docs/config/git-tags.md): solution reservations, build identities, deployment pointers, gates, and cleanup metadata.

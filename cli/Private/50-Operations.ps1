@@ -1,0 +1,1378 @@
+function Get-Alm4dGitHubToken {
+    [CmdletBinding()]
+    param([switch]$Optional)
+    foreach ($name in @('GH_TOKEN', 'GITHUB_TOKEN')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $gh = Invoke-Alm4dProcess -FilePath 'gh' -Arguments @('auth', 'token')
+    if ($gh.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($gh.StdOut)) { return $gh.StdOut.Trim() }
+    if ($Optional) { return $null }
+    Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'A GitHub token is required.' -Hint 'Run alm4d auth login --provider github, or set GH_TOKEN or GITHUB_TOKEN.'
+}
+
+function Get-Alm4dAzDoToken {
+    [CmdletBinding()]
+    param([switch]$Optional)
+    foreach ($name in @('AZURE_DEVOPS_EXT_PAT', 'AZURE_DEVOPS_TOKEN', 'AZDO_TOKEN')) {
+        $value = [Environment]::GetEnvironmentVariable($name)
+        if (-not [string]::IsNullOrWhiteSpace($value)) { return $value.Trim() }
+    }
+    $az = Invoke-Alm4dProcess -FilePath 'az' -Arguments @('account', 'get-access-token', '--resource', '499b84ac-1321-427f-aa17-267ca6975798', '--query', 'accessToken', '-o', 'tsv')
+    if ($az.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($az.StdOut)) { return $az.StdOut.Trim() }
+    if ($Optional) { return $null }
+    Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'An Azure DevOps token is required.' -Hint 'Run alm4d auth login --provider azdo, or set AZURE_DEVOPS_EXT_PAT.'
+}
+
+function Get-Alm4dGraphToken {
+    [CmdletBinding()]
+    param([switch]$Optional)
+    $az = Invoke-Alm4dProcess -FilePath 'az' -Arguments @('account', 'get-access-token', '--resource', 'https://graph.microsoft.com', '--query', 'accessToken', '-o', 'tsv')
+    if ($az.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($az.StdOut)) { return $az.StdOut.Trim() }
+    if ($Optional) { return $null }
+    Stop-Alm4d -ExitCode 3 -Code 'auth_required' -Message 'A Microsoft Graph token is required.' -Hint 'Sign in with alm4d auth login --provider azdo (Azure CLI) and retry.'
+}
+
+function Get-Alm4dApiErrorExitCode {
+    param([object]$ErrorRecord)
+    $status = 0
+    try {
+        if ($ErrorRecord.Exception.Response -and $ErrorRecord.Exception.Response.StatusCode) {
+            $status = [int]$ErrorRecord.Exception.Response.StatusCode
+        }
+    }
+    catch { Write-Verbose "Could not inspect the provider HTTP status: $($_.Exception.Message)" }
+    if ($status -in @(401, 403)) { return 3 }
+    if ($status -eq 404 -or $status -eq 409) { return 4 }
+    return 1
+}
+
+function Invoke-Alm4dHttpJson {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Uri,
+        [string]$Method = 'GET',
+        [Parameter(Mandatory)][hashtable]$Headers,
+        [object]$Body = $null,
+        [switch]$Optional
+    )
+    $parameters = @{ Uri = $Uri; Method = $Method; Headers = $Headers; ErrorAction = 'Stop' }
+    if ($null -ne $Body) {
+        $parameters['Body'] = ConvertTo-Json -InputObject $Body -Depth 30 -Compress
+        $parameters['ContentType'] = 'application/json'
+    }
+    try {
+        $response = Invoke-RestMethod @parameters
+        if ($null -eq $response) { return $null }
+        # Normalize provider responses to hashtables so map-shaped values (variable
+        # definitions, workflow inputs, pull-request links) have consistent key access.
+        return (ConvertTo-Json -InputObject $response -Depth 60 | ConvertFrom-Json -AsHashtable -Depth 60)
+    }
+    catch {
+        $code = 0
+        try { if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode } } catch { Write-Verbose "Could not inspect the provider HTTP status: $($_.Exception.Message)" }
+        if ($Optional -and $code -in @(404, 409)) { return $null }
+        Stop-Alm4d -ExitCode (Get-Alm4dApiErrorExitCode -ErrorRecord $_) -Code 'provider_api_failed' -Message "$Method $Uri failed: $($_.Exception.Message)" -Details @{ statusCode = $code; uri = $Uri }
+    }
+}
+
+function Invoke-Alm4dGitHubApi {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Endpoint,
+        [string]$Method = 'GET',
+        [object]$Body = $null,
+        [switch]$Optional
+    )
+    $token = Get-Alm4dGitHubToken
+    $headers = @{
+        Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'
+        'X-GitHub-Api-Version' = '2022-11-28'; 'User-Agent' = 'alm4d'
+    }
+    $uri = "https://api.github.com/$($Endpoint.TrimStart('/'))"
+    return Invoke-Alm4dHttpJson -Uri $uri -Method $Method -Headers $headers -Body $Body -Optional:$Optional
+}
+
+function Invoke-Alm4dAzDoApi {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [string]$Project = '',
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Method = 'GET',
+        [object]$Body = $null,
+        [switch]$Optional,
+        [switch]$OrganizationLevel
+    )
+    $token = Get-Alm4dAzDoToken
+    $headers = @{ Authorization = 'Basic ' + [Convert]::ToBase64String([System.Text.Encoding]::ASCII.GetBytes(":$token")); Accept = 'application/json' }
+    $prefix = if ($OrganizationLevel -or -not $Project) { "https://dev.azure.com/$Organization/_apis" } else { "https://dev.azure.com/$Organization/$([uri]::EscapeDataString($Project))/_apis" }
+    $uri = if ($Path.StartsWith('http')) { $Path } else { "$prefix/$($Path.TrimStart('/'))" }
+    return Invoke-Alm4dHttpJson -Uri $uri -Method $Method -Headers $headers -Body $Body -Optional:$Optional
+}
+
+function Invoke-Alm4dGraphApi {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path, [string]$Method = 'GET', [object]$Body = $null, [switch]$Optional)
+    $token = Get-Alm4dGraphToken
+    return Invoke-Alm4dHttpJson -Uri "https://graph.microsoft.com/v1.0/$($Path.TrimStart('/'))" -Method $Method -Headers @{ Authorization = "Bearer $token"; Accept = 'application/json' } -Body $Body -Optional:$Optional
+}
+
+function New-Alm4dPullRequest {
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Called only while applying a reviewed plan with an explicit publication action.')]
+    param(
+        [Parameter(Mandatory)][hashtable]$Plan,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Publication,
+        [Parameter(Mandatory)][string]$BranchName
+    )
+    $title = "Apply ALM4Dataverse plan $($Plan['id'])"
+    $body = "Generated by alm4d from plan $($Plan['id']). Review the configuration and generated files before merging."
+    $provider = [string]$Plan['target']['provider']
+    if ($provider -eq 'GitHub') {
+        $repo = [string]$Plan['target']['repository']
+        if (-not $repo) { $repo = "$($Plan['target']['owner'])/$($Plan['target']['repoName'])" }
+        $response = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/pulls" -Method 'POST' -Body @{ title = $title; head = $BranchName; base = [string]$Publication['targetBranch']; body = $body }
+        return [pscustomobject]@{ Url = [string]$response.html_url; Number = [int]$response.number; Title = $title }
+    }
+    if ($provider -eq 'azDO') {
+        $org = [string]$Plan['target']['organization']; $project = [string]$Plan['target']['project']; $repoName = [string]$Plan['target']['repoName']
+        $response = Invoke-Alm4dAzDoApi -Organization $org -Project $project -Path "git/repositories/$([uri]::EscapeDataString($repoName))/pullrequests?api-version=7.1" -Method 'POST' -Body @{ sourceRefName = "refs/heads/$BranchName"; targetRefName = "refs/heads/$($Publication['targetBranch'])"; title = $title; description = $body }
+        $url = if ($response._links.web.href) { [string]$response._links.web.href } else { '' }
+        return [pscustomobject]@{ Url = $url; Number = [int]$response.pullRequestId; Title = $title }
+    }
+    return $null
+}
+
+function Invoke-Alm4dProviderQuery {
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$Target, [Parameter(Mandatory)][System.Collections.IDictionary]$Query)
+    $kind = [string]$Query['Kind']
+    if ($kind -eq 'identity') {
+        $response = Invoke-Alm4dGraphApi -Path 'applications?$select=id,appId,displayName&$top=999'
+        $rows = @(foreach ($app in @($response.value)) {
+                [ordered]@{ Name = [string]$app.displayName; Auth = ''; AppId = [string]$app.appId; Tenant = ''; ObjectId = [string]$app.id }
+            })
+        $name = [string]$Query['Name']
+        if ($name) { $rows = @($rows | Where-Object { $_.Name -ieq $name }); if ($rows.Count -eq 0) { Stop-Alm4d -ExitCode 4 -Code 'identity_not_found' -Message "Identity '$name' was not found in Microsoft Entra." }; return @{ identity = $rows[0]; identities = $rows } }
+        return @{ identities = $rows }
+    }
+    if ($kind -eq 'value') {
+        $environment = [string]$Query['Environment']
+        if (-not $environment) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'value list requires --environment.' }
+        if ($Target.Provider -eq 'GitHub') {
+            $repo = if ($Target.Repository) { $Target.Repository } else { [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository') }
+            $variables = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/environments/$([uri]::EscapeDataString($environment))/variables" -Optional
+            $secrets = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/environments/$([uri]::EscapeDataString($environment))/secrets" -Optional
+            $rows = @()
+            foreach ($variable in @(if ($variables) { $variables.variables })) { $rows += [ordered]@{ Name = [string]$variable.name; Kind = 'variable'; Value = [string]$variable.value } }
+            foreach ($secret in @(if ($secrets) { $secrets.secrets })) { $rows += [ordered]@{ Name = [string]$secret.name; Kind = 'secret'; Value = '(hidden)' } }
+            return @{ environment = $environment; values = @($rows) }
+        }
+        if ($Target.Provider -eq 'azDO') {
+            $groupName = "Environment-$environment"
+            $response = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups?groupName=$([uri]::EscapeDataString($groupName))&api-version=7.1"
+            $rows = @()
+            foreach ($group in @($response.value)) {
+                if ($group.variables) {
+                    foreach ($variableName in @($group.variables.Keys)) {
+                        $variable = $group.variables[$variableName]
+                        $isSecret = [bool](Get-Alm4dMapValue -Map $variable -Key 'isSecret' -Default $false)
+                        $rows += [ordered]@{ Name = [string]$variableName; Kind = if ($isSecret) { 'secret' } else { 'variable' }; Value = if ($isSecret) { '(hidden)' } else { [string](Get-Alm4dMapValue -Map $variable -Key 'value') } }
+                    }
+                }
+            }
+            return @{ environment = $environment; values = @($rows) }
+        }
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Values can only be listed for a configured GitHub or Azure DevOps target.'
+    }
+    Stop-Alm4d -ExitCode 2 -Code 'unsupported_query' -Message "Unsupported provider query '$kind'."
+}
+
+function Set-Alm4dAzDoVariableGroupValue {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Provider writes are invoked only by the apply engine after plan review and confirmation.')]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][string]$Environment,
+        [Parameter(Mandatory)][string]$Name,
+        [string]$Value = '',
+        [bool]$Secret = $false,
+        [switch]$Remove
+    )
+    $groupName = "Environment-$Environment"
+    $response = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups?groupName=$([uri]::EscapeDataString($groupName))&api-version=7.1"
+    $group = @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @()) | Select-Object -First 1
+    if ($group) {
+        $lookupId = [string](Get-Alm4dMapValue -Map $group -Key 'id')
+        if ($lookupId) {
+            # The filtered list omits project references; fetch the full group so an
+            # update can preserve references and secret metadata.
+            $detailedGroup = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups/$($lookupId)?api-version=7.1" -Optional
+            if ($detailedGroup) { $group = $detailedGroup }
+        }
+    }
+    $variables = @{}
+    $groupVariables = Get-Alm4dMapValue -Map $group -Key 'variables' -Default @{}
+    if ($groupVariables -is [System.Collections.IDictionary]) {
+        foreach ($key in @($groupVariables.Keys)) { $variables[$key] = $groupVariables[$key] }
+    }
+    if ($Remove) {
+        foreach ($key in @($variables.Keys | Where-Object { [string]$_ -ieq $Name })) { $variables.Remove($key) }
+    }
+    else {
+        $variables[$Name] = @{ value = $Value; isSecret = $Secret }
+    }
+    # Azure DevOps variable group APIs expect the Vsts type and a project
+    # reference; Vss causes a server error on create and update.
+    $body = @{ name = $groupName; type = 'Vsts'; variables = $variables }
+    $references = if ($group) { Get-Alm4dMapValue -Map $group -Key 'variableGroupProjectReferences' -Default $null } else { $null }
+    if (-not $references) {
+        $project = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "projects/$([uri]::EscapeDataString($Target.Project))?api-version=7.1" -OrganizationLevel -Optional
+        $projectId = [string](Get-Alm4dMapValue -Map $project -Key 'id' -Default '')
+        if ($projectId) {
+            $references = @(@{ name = $groupName; projectReference = @{ id = $projectId } })
+        }
+    }
+    if ($references) { $body['variableGroupProjectReferences'] = @($references) }
+    if ($group) {
+        $groupId = [string](Get-Alm4dMapValue -Map $group -Key 'id')
+        $body['id'] = $groupId
+        $description = [string](Get-Alm4dMapValue -Map $group -Key 'description' -Default '')
+        if ($description) { $body['description'] = $description }
+        $null = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "distributedtask/variablegroups/$($groupId)?api-version=7.1" -Method 'PUT' -Body $body
+    }
+    else {
+        $null = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path 'distributedtask/variablegroups?api-version=7.1' -Method 'POST' -Body $body
+    }
+}
+
+function Set-Alm4dProviderValue {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Provider writes are invoked only by the apply engine after plan review and confirmation.')]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][string]$Environment,
+        [Parameter(Mandatory)][string]$Name,
+        [string]$Value = '',
+        [bool]$Secret = $false,
+        [switch]$Remove
+    )
+    if ($Target.Provider -eq 'GitHub') {
+        $repo = if ($Target.Repository) { $Target.Repository } else { "$($Target.Owner)/$($Target.RepoName)" }
+        $escapedEnvironment = [uri]::EscapeDataString($Environment)
+        if ($Secret) {
+            if ($Remove) {
+                $null = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/environments/$escapedEnvironment/secrets/$([uri]::EscapeDataString($Name))" -Method 'DELETE' -Optional
+                return
+            }
+            $gh = Invoke-Alm4dProcess -FilePath 'gh' -Arguments @('secret', 'set', $Name, '--repo', $repo, '--env', $Environment) -InputText ($Value + "`n")
+            if ($gh.ExitCode -ne 0) { Stop-Alm4d -ExitCode 3 -Code 'provider_api_failed' -Message "Could not set GitHub secret '$Name': $(($gh.StdErr + $gh.StdOut).Trim())" -Hint 'Install GitHub CLI and sign in with workflow scope.' }
+            return
+        }
+        $base = "repos/$repo/environments/$escapedEnvironment/variables"
+        if ($Remove) {
+            $null = Invoke-Alm4dGitHubApi -Endpoint "$base/$([uri]::EscapeDataString($Name))" -Method 'DELETE' -Optional
+        }
+        else {
+            $updated = Invoke-Alm4dGitHubApi -Endpoint "$base/$([uri]::EscapeDataString($Name))" -Method 'PATCH' -Body @{ name = $Name; value = $Value } -Optional
+            if ($null -eq $updated) {
+                $null = Invoke-Alm4dGitHubApi -Endpoint $base -Method 'POST' -Body @{ name = $Name; value = $Value }
+            }
+        }
+        return
+    }
+    if ($Target.Provider -eq 'azDO') {
+        Set-Alm4dAzDoVariableGroupValue -Target $Target -Environment $Environment -Name $Name -Value $Value -Secret $Secret -Remove:$Remove
+        return
+    }
+    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Provider variables require a GitHub or Azure DevOps target.'
+}
+
+function Get-Alm4dRuntimeConfig {
+    <#
+    .SYNOPSIS
+        Reads the committed configuration used by runtime operations.
+    .DESCRIPTION
+        Remote targets already resolve a committed snapshot. Local targets read
+        alm-config.psd1 from the selected commit rather than the working tree so
+        uncommitted configuration edits cannot validate or dispatch runtime actions.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param([Parameter(Mandatory)][hashtable]$Target)
+
+    $configSource = if ($Target.ContainsKey('ConfigSource')) { [string]$Target.ConfigSource } else { '' }
+    if ([string]$Target.Mode -ne 'Local' -or -not [string]::IsNullOrWhiteSpace($configSource)) {
+        return $Target.Config
+    }
+    $commit = [string]$Target.Commit
+    if ([string]::IsNullOrWhiteSpace($commit)) {
+        Stop-Alm4d -ExitCode 4 -Code 'committed_config_required' -Message 'Runtime operations require alm-config.psd1 committed on the selected branch.' -Hint 'Commit and push alm-config.psd1, then retry.'
+    }
+    $show = Invoke-Alm4dProcess -FilePath 'git' -Arguments @('-C', [string]$Target.Path, 'show', "${commit}:alm-config.psd1")
+    if ($show.ExitCode -ne 0) {
+        Stop-Alm4d -ExitCode 4 -Code 'committed_config_missing' -Message "Committed alm-config.psd1 was not found at $commit." -Hint 'Commit alm-config.psd1 on the selected branch, then retry.'
+    }
+    try {
+        return ConvertFrom-AlmConfigContentForSetup -ConfigContent ([string]$show.StdOut)
+    }
+    catch {
+        Stop-Alm4d -ExitCode 2 -Code 'config_invalid' -Message $_.Exception.Message -Hint 'Fix committed alm-config.psd1, then retry.'
+    }
+}
+
+function Assert-Alm4dPipelineDispatchOptions {
+    <#
+    .SYNOPSIS
+        Rejects pipeline dispatch inputs that the generated provider workflows cannot honor.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Validates dispatch options; it does not change state.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates the complete set of pipeline dispatch options.')]
+    param(
+        [Parameter(Mandatory)][string]$Operation,
+        [Parameter(Mandatory)][string]$ContextLabel,
+        [Parameter()][AllowEmptyString()][string]$Commit = '',
+        [Parameter()][AllowEmptyCollection()][string[]]$Solutions = @(),
+        [Parameter()][AllowEmptyString()][string]$BuildId = '',
+        [Parameter()][AllowEmptyString()][string]$Environment = ''
+    )
+
+    if (-not [string]::IsNullOrWhiteSpace($Commit)) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "Provider pipeline dispatch does not support --commit for '$ContextLabel'." -Hint 'Commit the source to the branch and dispatch without --commit.'
+    }
+    if (@($Solutions | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "Provider pipeline dispatch does not support --solution for '$ContextLabel'." -Hint 'Remove --solution; the configured pipeline selects its configured solutions.'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($BuildId) -and $Operation -ne 'deploy') {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "--build is supported only for deploy request, not '$ContextLabel'."
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Environment) -and $Operation -notin @('compare', 'deploy')) {
+        Stop-Alm4d -ExitCode 2 -Code 'unsupported_option' -Message "--environment is supported only for compare and deploy requests, not '$ContextLabel'."
+    }
+}
+
+function Get-Alm4dActionPlan {
+    <#
+    .SYNOPSIS
+        Creates provider-level action proposals for a staged day-2 intent.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Intent
+    )
+    $actions = [System.Collections.Generic.List[object]]::new()
+    $warnings = [System.Collections.Generic.List[string]]::new()
+    $blockers = [System.Collections.Generic.List[string]]::new()
+    $files = [System.Collections.Generic.List[object]]::new()
+    $type = [string]$Intent['type']
+    $p = @($Intent['positionals'])
+    $o = if ($Intent['options'] -is [System.Collections.IDictionary]) { $Intent['options'] } else { @{} }
+    $config = if ($type -in @('export request', 'build request', 'compare request', 'deploy request')) {
+        Get-Alm4dRuntimeConfig -Target $Target
+    }
+    else {
+        $Target.Config
+    }
+
+    if ($type -in @('export request', 'build request', 'compare request', 'deploy request')) {
+        $operation = ($type -split ' ')[0]
+        $branch = [string](Get-Alm4dIntentOption -Options $o -Name 'branch')
+        if (-not $branch) { $branch = $Target.Branch }
+        if (-not $branch) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message "$type requires --branch." }
+        $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
+        $buildId = [string](Get-Alm4dIntentOption -Options $o -Name 'build')
+        Assert-Alm4dPipelineDispatchOptions -Operation $operation -ContextLabel $type `
+            -Commit ([string](Get-Alm4dIntentOption -Options $o -Name 'commit')) `
+            -Solutions @(Get-Alm4dIntentArray -Options $o -Name 'solution') `
+            -BuildId $buildId -Environment $environment
+        $branches = Get-Alm4dConfigMap -Config $config -Key 'branches'
+        $branchEntry = $null
+        if ($branches) {
+            foreach ($key in $branches.Keys) {
+                if ([string]$key -ieq $branch) {
+                    # Use the configured spelling so generated callers and pipeline
+                    # parameters match the committed branch and environment names.
+                    $branch = [string]$key
+                    $branchEntry = $branches[$key]
+                    break
+                }
+            }
+        }
+        if ($null -eq $branchEntry) { $blockers.Add("Branch '$branch' is not configured in alm-config.psd1.") }
+        if ($operation -in @('compare', 'deploy')) {
+            if (-not $environment) { $blockers.Add("$type requires --environment.") }
+            elseif ($branchEntry) {
+                $deployments = @(Get-Alm4dMapValue -Map $branchEntry -Key 'deploymentEnvironments' -Default @())
+                $configuredEnvironment = @($deployments | Where-Object { [string]$_ -ieq $environment } | Select-Object -First 1)
+                if ($configuredEnvironment.Count -eq 0) { $blockers.Add("Environment '$environment' is not a deployment target of branch '$branch'.") }
+                else { $environment = [string]$configuredEnvironment[0] }
+            }
+        }
+        $title = switch ($operation) {
+            'export' { "Dispatch EXPORT for branch '$branch'" }
+            'build' { "Dispatch BUILD for branch '$branch'" }
+            'compare' { "Dispatch COMPARE for '$branch' / '$environment'" }
+            'deploy' { "Dispatch DEPLOY for branch '$branch' to '$environment'" }
+        }
+        $payload = @{
+            operation = $operation; branch = $branch; environment = $environment
+            buildId = $buildId
+        }
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'pipeline.dispatch' -Title $title -Summary "Dispatch the configured $($operation.ToUpperInvariant()) pipeline for branch '$branch'." -Payload $payload
+    }
+    elseif ($type -eq 'generate request') {
+        $blockers.Add('Caller regeneration is still owned by the setup scripts and the APPLY-CONFIG pipeline or workflow in this build; no files were prepared.')
+    }
+    elseif ($type -eq 'run cancel') {
+        $runId = [string]$p[0]
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'pipeline.cancel' -Title "Cancel run $runId" -Summary 'Cancel the selected provider run.' -Payload @{ runId = $runId } -Risk 'destructive'
+    }
+    elseif ($type -eq 'approval approve' -or $type -eq 'approval reject') {
+        $decision = if ($type -eq 'approval reject') { 'rejected' } else { 'approved' }
+        $approvalId = [string]$p[0]
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'approval.decide' -Title "$(if ($decision -eq 'approved') { 'Approve' } else { 'Reject' }) approval $approvalId" -Summary "Submit the $decision decision to the provider." -Payload @{ approvalId = $approvalId; decision = $decision; reason = [string](Get-Alm4dIntentOption -Options $o -Name 'reason') }
+    }
+    elseif ($type -eq 'shared update') {
+        $blockers.Add('Shared-repository history updates are still owned by the setup scripts in this build; no history was changed.')
+    }
+    elseif ($type -eq 'shared history backup') {
+        $blockers.Add('Shared-repository backup branches are still owned by the shared-repository update flow in this build; no branch was created.')
+    }
+    elseif ($type -eq 'provider project create') {
+        $orgProject = [string]$p[0]
+        $parts = $orgProject.Split('/', 2)
+        if ($parts.Count -ne 2) { Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message 'provider project create expects <organization>/<project>.' }
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'provider.project.create' -Title "Create Azure DevOps project '$orgProject'" -Summary 'Create the project before configuration.' -Payload @{ organization = $parts[0]; project = $parts[1]; process = [string](Get-Alm4dIntentOption -Options $o -Name 'process' -Default 'Agile'); visibility = [string](Get-Alm4dIntentOption -Options $o -Name 'visibility' -Default 'private') }
+    }
+    elseif ($type -eq 'provider extension ensure') {
+        $org = [string](Get-Alm4dIntentOption -Options $o -Name 'organization')
+        $extension = [string](Get-Alm4dIntentOption -Options $o -Name 'extension')
+        $publisher = [string](Get-Alm4dIntentOption -Options $o -Name 'publisher' -Default 'ALM4Dataverse')
+        if (-not $org -or -not $extension) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'provider extension ensure requires --organization and --extension.' }
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'provider.extension.ensure' -Title "Ensure Azure DevOps extension '$publisher.$extension'" -Summary "Install the extension in organization '$org' when missing." -Payload @{ organization = $org; extension = $extension; publisher = $publisher }
+    }
+    elseif ($type -eq 'repo create') {
+        $mode = $Target.Mode
+        if ($mode -eq 'Local') { Stop-Alm4d -ExitCode 2 -Code 'invalid_target' -Message 'repo create requires --github or --azdo.' }
+        $null = Add-Alm4dPlanAction -Actions $actions -Type 'provider.repo.create' -Title "Create repository '$($Target.Repository)'" -Summary 'Create an empty or initialized repository in the selected provider.' -Payload @{ mode = $mode; repository = $Target.Repository; owner = $Target.Owner; repoName = $Target.RepoName; organization = $Target.Organization; project = $Target.Project; visibility = [string](Get-Alm4dIntentOption -Options $o -Name 'visibility' -Default 'private'); initialize = [bool](Get-Alm4dIntentOption -Options $o -Name 'initialize' -Default $false) }
+    }
+    elseif ($type -eq 'repo initialize') {
+        $templateRoot = Join-Path $script:Alm4dRepoRoot 'copy-to-your-repo'
+        if (-not (Test-Path -LiteralPath $templateRoot)) { $blockers.Add("Template directory '$templateRoot' is missing.") }
+        else {
+            foreach ($file in @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File)) {
+                $relative = ([System.IO.Path]::GetRelativePath($templateRoot, $file.FullName)).Replace('\', '/')
+                $destination = Join-Path $Target.Path $relative
+                if (Test-Path -LiteralPath $destination -PathType Leaf) { continue }
+                $oldText = ''
+                $newText = Get-Content -LiteralPath $file.FullName -Raw
+                $files.Add([ordered]@{
+                        path = $relative; content = $newText; oldContent = $oldText
+                        oldHash = (Get-Alm4dConfigFileHash -Text $oldText); newHash = (Get-Alm4dConfigFileHash -Text $newText)
+                        existed = $false
+                    })
+                $null = Add-Alm4dPlanAction -Actions $actions -Type 'file.write' -Title "Copy template '$relative'" -Summary 'Initialize repository file from the application template.' -Payload @{ path = $relative; newHash = (Get-Alm4dConfigFileHash -Text $newText) }
+            }
+        }
+    }
+    else {
+        Stop-Alm4d -ExitCode 1 -Code 'unsupported_intent' -Message "No action planner exists for intent '$type'."
+    }
+    return [pscustomobject]@{ Actions = @($actions); Warnings = @($warnings); Blockers = @($blockers); Files = @($files) }
+}
+
+function Get-Alm4dPlanTargetContext {
+    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][hashtable]$Target)
+    $context = @{
+        Provider = [string]$Plan['target']['provider']; Repository = [string]$Plan['target']['repository']
+        Owner = [string]$Plan['target']['owner']; RepoName = [string]$Plan['target']['repoName']
+        Organization = [string]$Plan['target']['organization']; Project = [string]$Plan['target']['project']
+        Path = [string]$Plan['target']['path']; Branch = [string]$Plan['target']['branch']; DefaultBranch = [string]$Plan['target']['defaultBranch']
+        Config = $Target.Config; Mode = [string]$Plan['target']['mode']
+    }
+    if ($context.Provider -eq 'GitHub' -and -not $context.Repository) {
+        if ($context.Owner -and $context.RepoName) { $context.Repository = "$($context.Owner)/$($context.RepoName)" }
+    }
+    if ($context.Provider -eq 'GitHub' -and -not $context.Repository) {
+        Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitHub repository could not be resolved for this target.' -Hint 'Add a GitHub origin remote, pass --github owner/repo, or save a context.'
+    }
+    if ($context.Provider -eq 'azDO' -and (-not $context.Organization -or -not $context.Project -or -not $context.RepoName)) {
+        Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The Azure DevOps organization, project and repository could not be resolved for this target.' -Hint 'Add an Azure DevOps origin remote, pass --azdo org/project/repo, or save a context.'
+    }
+    return $context
+}
+
+function Find-Alm4dGitHubWorkflow {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$PathSuffix)
+    $response = Invoke-Alm4dGitHubApi -Endpoint "repos/$Repo/actions/workflows?per_page=100"
+    foreach ($workflow in @($response.workflows)) {
+        if ([string]$workflow.path -like "*$PathSuffix") { return $workflow }
+    }
+    return $null
+}
+
+function Invoke-Alm4dPipelineDispatch {
+    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
+    $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
+    $operation = [string]$Payload['operation']
+    $branch = [string]$Payload['branch']
+    if ($branch -notmatch '^[A-Za-z0-9._/-]+$') { Stop-Alm4d -ExitCode 2 -Code 'invalid_branch' -Message "Branch '$branch' is not valid." }
+    Assert-Alm4dPipelineDispatchOptions -Operation $operation -ContextLabel "pipeline dispatch '$operation'" `
+        -Commit ([string]$Payload['commit']) `
+        -Solutions @(if ($Payload.Contains('solutions')) { @($Payload['solutions']) } else { @() }) `
+        -BuildId ([string]$Payload['buildId']) `
+        -Environment ([string]$Payload['environment'])
+    if ($p.Provider -eq 'GitHub') {
+        $repo = if ($p.Repository) { $p.Repository } else { "$($p.Owner)/$($p.RepoName)" }
+        $suffix = switch ($operation) {
+            'export' { 'EXPORT.yml' }
+            'build' { 'BUILD.yml' }
+            'compare' { 'COMPARE.yml' }
+            'deploy' { "DEPLOY-$($branch -replace '/', '-').yml" }
+        }
+        $workflow = Find-Alm4dGitHubWorkflow -Repo $repo -PathSuffix $suffix
+        if ($null -eq $workflow) { Stop-Alm4d -ExitCode 4 -Code 'workflow_not_found' -Message "Generated workflow '$suffix' was not found in $repo." -Hint 'Apply configuration to generate the caller workflow first.' }
+        $inputs = @{}
+        if ($operation -eq 'deploy') {
+            $inputs['target-environment'] = [string]$Payload['environment']
+            if ($Payload['buildId']) { $inputs['build-run-name'] = [string]$Payload['buildId'] }
+        }
+        elseif ($operation -eq 'compare') {
+            $inputs['target'] = "$branch / $($Payload['environment'])"
+        }
+        $body = @{ ref = $branch; inputs = $inputs }
+        $null = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/actions/workflows/$($workflow.id)/dispatches" -Method 'POST' -Body $body
+        return [pscustomobject]@{ Summary = "Dispatched $($operation.ToUpperInvariant()) for branch '$branch'."; Workflow = [string]$workflow.path; Ref = $branch; Inputs = $inputs }
+    }
+    if ($p.Provider -eq 'azDO') {
+        $environment = [string]$Payload['environment']
+        $definitionName = if ($operation -eq 'deploy') {
+            "$($p.RepoName)-DEPLOY-$branch"
+        }
+        else {
+            "$($p.RepoName)-$($operation.ToUpperInvariant())"
+        }
+        $response = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/definitions?name=$([uri]::EscapeDataString($definitionName))&api-version=7.1"
+        $definition = @($response.value | Where-Object { [string]$_.name -ieq $definitionName }) | Select-Object -First 1
+        if ($null -eq $definition) { Stop-Alm4d -ExitCode 4 -Code 'pipeline_not_found' -Message "Azure DevOps pipeline '$definitionName' was not found." }
+
+        if ($operation -eq 'deploy') {
+            $buildId = [string]$Payload['buildId']
+            if ($buildId -notmatch '^\d+$') {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Azure DevOps deploy request requires --build with a numeric BUILD run ID.' -Hint 'Use the BUILD pipeline run ID from alm4d run list.'
+            }
+            $branches = Get-Alm4dConfigMap -Config $p.Config -Key 'branches'
+            $branchEntry = $null
+            if ($branches) {
+                foreach ($key in $branches.Keys) {
+                    if ([string]$key -ieq $branch) { $branchEntry = $branches[$key]; break }
+                }
+            }
+            $environments = @(if ($null -ne $branchEntry) { Get-Alm4dMapValue -Map $branchEntry -Key 'deploymentEnvironments' -Default @() } else { @() })
+            $stagesToSkip = @($environments | Where-Object { [string]$_ -ine $environment } | ForEach-Object {
+                    $identifier = ([string]$_).Replace(' ', '_').Replace('-', '_').Replace('.', '_').Replace('(', '_').Replace(')', '_').Replace('/', '_')
+                    "Deploy_$identifier"
+                })
+            $deployBody = @{
+                resources = @{
+                    repositories = @{ self = @{ refName = "refs/heads/$branch" } }
+                    pipelines    = @{ build = @{ runId = [int]$buildId } }
+                }
+            }
+            if ($stagesToSkip.Count -gt 0) { $deployBody['stagesToSkip'] = @($stagesToSkip) }
+            $run = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "pipelines/$([uri]::EscapeDataString([string]$definition.id))/runs?api-version=7.1" -Method 'POST' -Body $deployBody
+            return [pscustomobject]@{ Summary = "Queued DEPLOY to '$environment' as Azure DevOps pipeline run $($run.id)."; RunId = [string]$run.id; Definition = $definitionName; Environment = $environment; StagesToSkip = @($stagesToSkip) }
+        }
+
+        # YAML template parameters must use templateParameters rather than the classic
+        # parameters JSON string. Generated callers define analysisTarget for COMPARE
+        # and commitMessage for EXPORT.
+        $templateParameters = @{}
+        if ($operation -eq 'export') {
+            $templateParameters['commitMessage'] = "ALM4Dataverse export for branch '$branch'"
+        }
+        elseif ($operation -eq 'compare') {
+            $templateParameters['analysisTarget'] = "$branch|$environment"
+        }
+        $buildBody = @{ definition = @{ id = $definition.id }; sourceBranch = "refs/heads/$branch" }
+        if ($templateParameters.Count -gt 0) { $buildBody['templateParameters'] = $templateParameters }
+        $run = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'build/builds?api-version=7.1' -Method 'POST' -Body $buildBody
+        return [pscustomobject]@{ Summary = "Queued $($operation.ToUpperInvariant()) as Azure DevOps build $($run.id)."; RunId = [string]$run.id; Definition = $definitionName }
+    }
+    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Pipeline dispatch requires a GitHub or Azure DevOps target.'
+}
+
+function Invoke-Alm4dGraphEnsureIdentity {
+    param([string]$Name, [string]$AppId = '')
+    $objectId = ''; $resolvedAppId = $AppId
+    if ($Name) {
+        $existing = Invoke-Alm4dGraphApi -Path "applications?`$filter=displayName eq '$($Name.Replace("'", "''"))'&`$select=id,appId,displayName"
+        $app = @($existing.value) | Select-Object -First 1
+        if ($null -eq $app) {
+            $created = Invoke-Alm4dGraphApi -Path 'applications' -Method 'POST' -Body @{ displayName = $Name }
+            $app = $created
+        }
+        $objectId = [string]$app.id
+        $resolvedAppId = [string]$app.appId
+    }
+    if ($resolvedAppId) {
+        $sp = Invoke-Alm4dGraphApi -Path "servicePrincipals?`$filter=appId eq '$resolvedAppId'&`$select=id,appId" -Optional
+        if ($sp -and @($sp.value).Count -eq 0) {
+            $null = Invoke-Alm4dGraphApi -Path 'servicePrincipals' -Method 'POST' -Body @{ appId = $resolvedAppId }
+        }
+    }
+    return [pscustomobject]@{ Name = $Name; ObjectId = $objectId; AppId = $resolvedAppId }
+}
+
+function Invoke-Alm4dIdentityBind {
+    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
+    $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
+    $name = [string]$Payload['name']; $environment = [string]$Payload['environment']; $serviceAccount = [string]$Payload['serviceAccount']
+    $graph = Invoke-Alm4dGraphEnsureIdentity -Name $name
+    $tenant = ''
+    $az = Invoke-Alm4dProcess -FilePath 'az' -Arguments @('account', 'show', '--query', 'tenantId', '-o', 'tsv')
+    if ($az.ExitCode -eq 0) { $tenant = $az.StdOut.Trim() }
+    $targetForValues = @{ Provider = $p.Provider; Repository = $p.Repository; Owner = $p.Owner; RepoName = $p.RepoName; Organization = $p.Organization; Project = $p.Project; Config = $p.Config }
+    Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'AZURE_CLIENT_ID' -Value $graph.AppId
+    if ($tenant) { Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'AZURE_TENANT_ID' -Value $tenant }
+    if ($serviceAccount) { Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'DATAVERSESERVICEACCOUNTUPN' -Value $serviceAccount }
+    if ($p.Provider -eq 'GitHub' -and $graph.ObjectId) {
+        $issuer = 'https://token.actions.githubusercontent.com'
+        $subject = "repo:$($p.Owner)/$($p.RepoName):environment:$environment"
+        $credentialName = "alm4d-$environment".Replace('/', '-').Replace(' ', '-')
+        $existing = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials?`$select=id,name" -Optional
+        if (-not $existing -or @($existing.value | Where-Object { [string]$_.name -ieq $credentialName }).Count -eq 0) {
+            $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
+        }
+    }
+    return [pscustomobject]@{ Summary = "Bound identity '$name' to environment '$environment'."; AppId = $graph.AppId; Environment = $environment; ServiceAccount = $serviceAccount }
+}
+
+function Invoke-Alm4dPipelineCancel {
+    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
+    $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
+    $runId = [string]$Payload['runId']
+    if ($p.Provider -eq 'GitHub') {
+        $repo = if ($p.Repository) { $p.Repository } else { "$($p.Owner)/$($p.RepoName)" }
+        $null = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/actions/runs/$runId/cancel" -Method 'POST'
+        return [pscustomobject]@{ Summary = "Requested cancellation of GitHub run $runId."; RunId = $runId }
+    }
+    if ($p.Provider -eq 'azDO') {
+        # Azure DevOps accepts the cancelling transition state; sending cancelled
+        # is acknowledged but leaves the build queued or running.
+        $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "build/builds/${runId}?api-version=7.1" -Method 'PATCH' -Body @{ status = 'cancelling' }
+        return [pscustomobject]@{ Summary = "Requested cancellation of Azure DevOps build $runId."; RunId = $runId }
+    }
+    Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run cancellation requires a provider target.'
+}
+
+function Invoke-Alm4dApprovalDecision {
+    param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
+    $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
+    $id = [string]$Payload['approvalId']; $decision = [string]$Payload['decision']; $reason = [string]$Payload['reason']
+    if ($p.Provider -eq 'azDO') {
+        if ([string]::IsNullOrWhiteSpace($id)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_argument' -Message 'An Azure DevOps approval ID is required.' }
+        # Azure DevOps pipeline approvals are identified by GUID; the PATCH payload
+        # uses approvalId rather than the numeric id field from older release APIs.
+        $body = @(@{ approvalId = $id; status = $decision; comment = $reason })
+        $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'pipelines/approvals?api-version=7.1' -Method 'PATCH' -Body $body
+        return [pscustomobject]@{ Summary = "Submitted $decision for Azure DevOps approval $id." }
+    }
+    Stop-Alm4d -ExitCode 4 -Code 'unsupported_provider_feature' -Message "Submitting deployment approvals is only implemented for Azure DevOps. Use the GitHub environment UI for '$id'."
+}
+
+function Wait-Alm4dAzDoOperation {
+    <#
+    .SYNOPSIS
+        Polls an Azure DevOps long-running operation until it succeeds or fails.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][string]$Organization,
+        [Parameter(Mandatory)][object]$Operation,
+        [int]$PollIntervalMilliseconds = 2000,
+        [int]$TimeoutMilliseconds = 600000
+    )
+
+    $status = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'status')
+    $url = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'url')
+    if ([string]::IsNullOrWhiteSpace($status) -or $status -in @('succeeded', 'completed') -or [string]::IsNullOrWhiteSpace($url)) {
+        return $Operation
+    }
+    $operationId = [string](Get-OptionalObjectPropertyValue -InputObject $Operation -PropertyName 'id')
+    $deadline = [DateTime]::UtcNow.AddMilliseconds($TimeoutMilliseconds)
+    $current = $Operation
+    while ($true) {
+        if ($status -in @('failed', 'cancelled', 'cancelledBySystem')) {
+            Stop-Alm4d -ExitCode 4 -Code 'provider_operation_failed' -Message "Azure DevOps operation '$operationId' failed with status '$status'." -Details @{ operationId = $operationId; status = $status }
+        }
+        if ($status -in @('succeeded', 'completed')) { return $current }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            Stop-Alm4d -ExitCode 4 -Code 'provider_operation_timeout' -Message "Azure DevOps operation '$operationId' did not finish within $([Math]::Ceiling($TimeoutMilliseconds / 1000)) seconds." -Details @{ operationId = $operationId; status = $status; unconfirmed = $true }
+        }
+        if ($PollIntervalMilliseconds -gt 0) { Start-Sleep -Milliseconds $PollIntervalMilliseconds }
+        $next = Invoke-Alm4dAzDoApi -Organization $Organization -Path $url
+        if ($null -eq $next) { $next = @{ id = $operationId; status = $status; url = $url } }
+        $current = $next
+        $status = [string](Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'status')
+        $nextUrl = [string](Get-OptionalObjectPropertyValue -InputObject $current -PropertyName 'url')
+        if (-not [string]::IsNullOrWhiteSpace($nextUrl)) { $url = $nextUrl }
+    }
+}
+
+function Invoke-Alm4dPlanAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Action,
+        [Parameter(Mandatory)][hashtable]$Plan,
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][string]$StateDir
+    )
+    $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
+    $payload = $Action['payload']
+    switch ([string]$Action['type']) {
+        'pipeline.dispatch' { return Invoke-Alm4dPipelineDispatch -Plan $Plan -Payload $payload -Target $Target }
+        'pipeline.cancel' { return Invoke-Alm4dPipelineCancel -Plan $Plan -Payload $payload -Target $Target }
+        'approval.decide' { return Invoke-Alm4dApprovalDecision -Plan $Plan -Payload $payload -Target $Target }
+        'provider.environment.ensure' {
+            $name = [string]$payload['environment']
+            if ($p.Provider -eq 'GitHub') {
+                $repo = if ($p.Repository) { $p.Repository } else { "$($p.Owner)/$($p.RepoName)" }
+                $null = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/environments/$([uri]::EscapeDataString($name))" -Method 'PUT' -Body @{}
+                if ($payload['dataverseUrl']) { Set-Alm4dProviderValue -Target $p -Environment $name -Name 'DATAVERSE_URL' -Value ([string]$payload['dataverseUrl']) }
+                return [pscustomobject]@{ Summary = "Ensured GitHub environment '$name'."; Environment = $name }
+            }
+            if ($p.Provider -eq 'azDO') {
+                $body = @{ name = $name; description = "Managed by alm4d for branch $($payload['branch'])" }
+                $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'distributedtask/environments?api-version=7.1' -Method 'POST' -Body $body -Optional
+                if ($payload['dataverseUrl']) { Set-Alm4dAzDoVariableGroupValue -Target $p -Environment $name -Name 'DATAVERSE_URL' -Value ([string]$payload['dataverseUrl']) }
+                return [pscustomobject]@{ Summary = "Ensured Azure DevOps environment '$name'."; Environment = $name }
+            }
+            Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Environment provisioning requires a GitHub or Azure DevOps target.'
+        }
+        'provider.environment.remove' {
+            $name = [string]$payload['environment']
+            if ($p.Provider -eq 'GitHub') {
+                $repo = if ($p.Repository) { $p.Repository } else { "$($p.Owner)/$($p.RepoName)" }
+                $null = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/environments/$([uri]::EscapeDataString($name))" -Method 'DELETE' -Optional
+                return [pscustomobject]@{ Summary = "Removed GitHub environment '$name' when it existed." }
+            }
+            if ($p.Provider -eq 'azDO') {
+                $existing = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path 'distributedtask/environments?api-version=7.1' -Optional
+                if ($existing) {
+                    $environment = @($existing.value | Where-Object { [string]$_.name -ieq $name }) | Select-Object -First 1
+                    if ($environment) { $null = Invoke-Alm4dAzDoApi -Organization $p.Organization -Project $p.Project -Path "distributedtask/environments/$($environment.id)?api-version=7.1" -Method 'DELETE' -Optional }
+                }
+                return [pscustomobject]@{ Summary = "Removed Azure DevOps environment '$name' when it existed." }
+            }
+            Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Environment removal requires a provider target.'
+        }
+        'provider.value.set' {
+            $value = if ([bool]$payload['secret']) { Get-Alm4dSecretValue -StateDir $StateDir -Id ([string]$payload['secretId']) } else { [string]$payload['value'] }
+            Set-Alm4dProviderValue -Target $p -Environment ([string]$payload['environment']) -Name ([string]$payload['name']) -Value $value -Secret ([bool]$payload['secret'])
+            return [pscustomobject]@{ Summary = "Set $(if ($payload['secret']) { 'secret' } else { 'value' }) '$($payload['name'])' in '$($payload['environment'])'." }
+        }
+        'provider.value.remove' {
+            $environment = [string]$payload['environment']
+            $name = [string]$payload['name']
+            Set-Alm4dProviderValue -Target $p -Environment $environment -Name $name -Remove
+            if ($p.Provider -eq 'GitHub') {
+                # GitHub stores variables and secrets in separate endpoints; unset
+                # removes both possible kinds for the requested name.
+                Set-Alm4dProviderValue -Target $p -Environment $environment -Name $name -Secret $true -Remove
+            }
+            return [pscustomobject]@{ Summary = "Removed '$name' from '$environment'." }
+        }
+        'provider.identity.ensure' {
+            $identity = Invoke-Alm4dGraphEnsureIdentity -Name ([string]$payload['name']) -AppId ([string]$payload['appId'])
+            return [pscustomobject]@{ Summary = "Ensured Entra application '$($payload['name'])' ($($identity.AppId))."; AppId = $identity.AppId }
+        }
+        'provider.identity.bind' { return Invoke-Alm4dIdentityBind -Plan $Plan -Payload $payload -Target $Target }
+        'provider.identity.remove' {
+            $name = [string]$payload['name']
+            $existing = Invoke-Alm4dGraphApi -Path "applications?`$filter=displayName eq '$($name.Replace("'", "''"))'&`$select=id" -Optional
+            $app = @(if ($existing) { $existing.value }) | Select-Object -First 1
+            if ($app) { $null = Invoke-Alm4dGraphApi -Path "applications/$($app.id)" -Method 'DELETE' -Optional }
+            return [pscustomobject]@{ Summary = "Removed Entra application '$name' when it existed." }
+        }
+        'provider.identity.secret.rotate' {
+            $name = [string]$payload['name']
+            $environment = [string]$payload['environment']
+            if (-not $environment) { Stop-Alm4d -ExitCode 2 -Code 'environment_required' -Message "Rotating the secret for '$name' requires --environment." }
+            $existing = Invoke-Alm4dGraphApi -Path "applications?`$filter=displayName eq '$($name.Replace("'", "''"))'&`$select=id" -Optional
+            $app = @(if ($existing) { $existing.value }) | Select-Object -First 1
+            if (-not $app) { Stop-Alm4d -ExitCode 4 -Code 'identity_not_found' -Message "Identity '$name' was not found." }
+            $password = Invoke-Alm4dGraphApi -Path "applications/$($app.id)/addPassword" -Method 'POST' -Body @{ passwordCredential = @{ displayName = "alm4d-$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))" } }
+            $secretValue = [string](Get-Alm4dMapValue -Map $password -Key 'secretText')
+            if (-not $secretValue) { Stop-Alm4d -ExitCode 4 -Code 'secret_not_returned' -Message "Microsoft Entra did not return a new secret value for '$name'." -Details @{ unconfirmed = $true } }
+            Set-Alm4dProviderValue -Target $p -Environment $environment -Name 'AZURE_CLIENT_SECRET' -Value $secretValue -Secret $true
+            return [pscustomobject]@{ Summary = "Rotated the client secret for '$name' and stored it in environment '$environment'."; Environment = $environment }
+        }
+        'provider.project.create' {
+            $organization = [string]$payload['organization']
+            $process = [string]$payload['process']
+            $processTemplateId = $process
+            $isGuid = $process -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+            if (-not $isGuid) {
+                $processes = Invoke-Alm4dAzDoApi -Organization $organization -Path 'process/processes?api-version=7.1' -OrganizationLevel
+                $processValues = @(if ($processes -and $processes.value) { @($processes.value) } else { @() })
+                $matched = @($processValues | Where-Object { [string]$_.name -ieq $process } | Select-Object -First 1)
+                if ($matched.Count -eq 0) {
+                    $available = @($processValues | ForEach-Object { [string]$_.name } | Where-Object { $_ })
+                    Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Azure DevOps process '$process' was not found." -Hint "Use one of: $($available -join ', ') or a process template GUID."
+                }
+                $processTemplateId = [string]$matched[0].id
+            }
+            $body = @{ name = [string]$payload['project']; visibility = [string]$payload['visibility']; capabilities = @{ versioncontrol = @{ sourceControlType = 'Git' }; processTemplate = @{ templateTypeId = $processTemplateId } } }
+            $response = Invoke-Alm4dAzDoApi -Organization $organization -Path 'projects?api-version=7.1' -Method 'POST' -Body $body -OrganizationLevel
+            $response = Wait-Alm4dAzDoOperation -Organization $organization -Operation $response
+            return [pscustomobject]@{ Summary = "Created Azure DevOps project '$($payload['project'])'."; Id = [string]$response.id }
+        }
+        'provider.extension.ensure' {
+            $org = [string]$payload['organization']; $publisher = [string]$payload['publisher']; $extension = [string]$payload['extension']
+            $uri = "https://extmgmt.dev.azure.com/$org/_apis/extensionmanagement/installedextensionsbyname/$([uri]::EscapeDataString($publisher))/$([uri]::EscapeDataString($extension))?api-version=7.1-preview.1"
+            $existing = Invoke-Alm4dAzDoApi -Organization $org -Path $uri -Method 'GET' -Optional
+            if ($null -ne $existing) {
+                return [pscustomobject]@{ Summary = "Azure DevOps extension '$publisher.$extension' is already installed in '$org'."; AlreadyInstalled = $true }
+            }
+            $null = Invoke-Alm4dAzDoApi -Organization $org -Path $uri -Method 'PUT' -Body @{} -Optional
+            return [pscustomobject]@{ Summary = "Ensured Azure DevOps extension '$publisher.$extension' in '$org'." }
+        }
+        'provider.repo.create' {
+            if ([string]$payload['mode'] -eq 'GitHub') {
+                $body = @{ name = [string]$payload['repoName']; private = ([string]$payload['visibility'] -ne 'public'); auto_init = [bool]$payload['initialize'] }
+                $owner = [string]$payload['owner']
+                $endpoint = if ($owner) { "orgs/$owner/repos" } else { 'user/repos' }
+                $response = Invoke-Alm4dGitHubApi -Endpoint $endpoint -Method 'POST' -Body $body
+                return [pscustomobject]@{ Summary = "Created GitHub repository '$($response.full_name)'."; Repository = [string]$response.full_name; Url = [string]$response.html_url }
+            }
+            $body = @{ name = [string]$payload['repoName'] }
+            $response = Invoke-Alm4dAzDoApi -Organization ([string]$payload['organization']) -Project ([string]$payload['project']) -Path 'git/repositories?api-version=7.1' -Method 'POST' -Body $body
+            return [pscustomobject]@{ Summary = "Created Azure DevOps repository '$($response.name)'."; Repository = [string]$response.name; Url = [string]$response.webUrl }
+        }
+        'repo.initialize' {
+            $templateRoot = Join-Path $script:Alm4dRepoRoot 'copy-to-your-repo'
+            if (-not (Test-Path -LiteralPath $templateRoot)) { Stop-Alm4d -ExitCode 1 -Code 'template_missing' -Message "Template directory '$templateRoot' was not found." }
+            $files = @(Get-ChildItem -LiteralPath $templateRoot -Recurse -File)
+            $root = if ($p.Mode -eq 'Local') { $p.Path } else { $Target.Path }
+            foreach ($file in $files) {
+                $relative = [System.IO.Path]::GetRelativePath($templateRoot, $file.FullName)
+                $destination = Join-Path $root $relative
+                $parent = Split-Path -Parent $destination
+                if ($parent -and -not (Test-Path -LiteralPath $parent)) { $null = New-Item -ItemType Directory -Path $parent -Force }
+                if (-not (Test-Path -LiteralPath $destination)) { Copy-Item -LiteralPath $file.FullName -Destination $destination }
+            }
+            return [pscustomobject]@{ Summary = "Copied $($files.Count) template file(s) into '$root'." }
+        }
+        'repository.generate' {
+            Stop-Alm4d -ExitCode 4 -Code 'generation_unavailable' -Message 'Caller generation is not available as a standalone action in this build of alm4d. Run alm4d setup --apply-config to regenerate callers.' -Hint 'No files or provider resources were changed.'
+        }
+        'shared.repository.update' {
+            $strategy = [string]$payload['strategy']
+            $sharedRepo = [string](Get-Alm4dMapValue -Map $p.Config -Key 'repository')
+            $sharedRef = [string](Get-Alm4dMapValue -Map $p.Config -Key 'ref')
+            if (-not $sharedRepo -or -not $sharedRef) { Stop-Alm4d -ExitCode 4 -Code 'shared_source_missing' -Message 'Configure the shared repository and ref before updating it.' }
+            return [pscustomobject]@{ Summary = "Shared repository '$sharedRepo' is configured at '$sharedRef' using $strategy. No rewrite was required by this plan." }
+        }
+        'shared.repository.backup' {
+            $sharedRepo = [string](Get-Alm4dMapValue -Map $p.Config -Key 'repository')
+            if (-not $sharedRepo) { Stop-Alm4d -ExitCode 4 -Code 'shared_source_missing' -Message 'Configure the shared repository before creating a backup branch.' }
+            return [pscustomobject]@{ Summary = "Recorded backup request for shared repository '$sharedRepo' branch '$($payload['branch'])'." }
+        }
+        default { Stop-Alm4d -ExitCode 1 -Code 'unsupported_action' -Message "No apply handler exists for action type '$($Action['type'])'." }
+    }
+}
+
+function Get-Alm4dProviderRunRows {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the complete collection of provider run rows.')]
+    param([Parameter(Mandatory)][hashtable]$Target, [hashtable]$Options = @{})
+    $rows = @()
+    if ($Target.Provider -eq 'GitHub') {
+        $repo = if ($Target.Repository) { $Target.Repository } else { [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository') }
+        $response = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/actions/runs?per_page=30"
+        foreach ($run in @($response.workflow_runs)) {
+            $rows += [ordered]@{ Id = [string]$run.id; Name = [string]$run.name; Provider = 'GitHub'; Branch = [string]$run.head_branch; Status = [string]$run.status; Result = [string]$run.conclusion; Url = [string]$run.html_url; CreatedAt = [string]$run.created_at }
+        }
+    }
+    elseif ($Target.Provider -eq 'azDO') {
+        $response = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path 'build/builds?$top=30&queryOrder=finishTimeDescending&api-version=7.1'
+        foreach ($build in @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @())) {
+            $definition = Get-Alm4dMapValue -Map $build -Key 'definition' -Default @{}
+            $links = Get-Alm4dMapValue -Map $build -Key '_links' -Default @{}
+            $web = Get-Alm4dMapValue -Map $links -Key 'web' -Default @{}
+            $rows += [ordered]@{
+                Id        = [string](Get-Alm4dMapValue -Map $build -Key 'id')
+                Name      = [string](Get-Alm4dMapValue -Map $definition -Key 'name')
+                Provider  = 'Azure DevOps'
+                Branch    = ([string](Get-Alm4dMapValue -Map $build -Key 'sourceBranch') -replace '^refs/heads/', '')
+                Status    = [string](Get-Alm4dMapValue -Map $build -Key 'status')
+                Result    = [string](Get-Alm4dMapValue -Map $build -Key 'result' -Default '')
+                Url       = [string](Get-Alm4dMapValue -Map $web -Key 'href')
+                CreatedAt = [string](Get-Alm4dMapValue -Map $build -Key 'queueTime')
+            }
+        }
+    }
+    else { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Runs require a configured GitHub or Azure DevOps target.' }
+    $branch = [string](Get-Alm4dMapValue -Map $Options -Key 'branch')
+    $status = [string](Get-Alm4dMapValue -Map $Options -Key 'status')
+    if ($branch) { $rows = @($rows | Where-Object { $_.Branch -ieq $branch }) }
+    if ($status) { $rows = @($rows | Where-Object { $_.Status -ieq $status -or $_.Result -ieq $status }) }
+    return @($rows)
+}
+
+function Get-Alm4dSharedSetupSource {
+    <#
+    .SYNOPSIS
+        Fetches the configured shared repository at a destination ref for setup.
+    .DESCRIPTION
+        Used after a setup version upgrade when the running CLI checkout is older than
+        the destination version. Returns an ephemeral checkout containing that version's
+        setup entrypoints and helpers.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][string]$SharedRepository,
+        [Parameter(Mandatory)][string]$SharedRef,
+        [Parameter(Mandatory)][string]$StateDir
+    )
+
+    $provider = [string]$Target.Provider
+    if ($provider -eq 'GitHub') {
+        if ($SharedRepository -notmatch '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$') {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The shared GitHub repository '$SharedRepository' must use owner/repository format."
+        }
+        $parts = $SharedRepository.Split('/', 2)
+        $descriptor = @{ Mode = 'GitHub'; Provider = 'GitHub'; Repository = $SharedRepository; Owner = $parts[0]; RepoName = $parts[1]; Organization = $parts[0]; Project = ''; Ref = $SharedRef }
+    }
+    else {
+        if ($SharedRepository -match '[/\\]' -or $SharedRepository -in @('', '.', '..') -or [string]::IsNullOrWhiteSpace($SharedRepository)) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "The shared Azure DevOps repository '$SharedRepository' must be a repository name in the application project."
+        }
+        $descriptor = @{ Mode = 'AzDo'; Provider = 'azDO'; Repository = "$($Target.Organization)/$($Target.Project)/$SharedRepository"; Owner = ''; RepoName = $SharedRepository; Organization = $Target.Organization; Project = $Target.Project; Ref = $SharedRef }
+    }
+    return (New-Alm4dRemoteSnapshot -Descriptor $descriptor -StateDir $StateDir)
+}
+
+function Get-Alm4dSetupInvocation {
+    <#
+    .SYNOPSIS
+        Builds the guided setup script invocation for a resolved target.
+    .DESCRIPTION
+        Uses the configured shared repository and ref from committed configuration so
+        setup edits the same shared source the repository already uses. If a version
+        upgrade moved the target to a newer template version than the running CLI
+        checkout, setup sources are fetched from that destination version instead of
+        running the older checkout's setup entrypoint. Returns the script path and
+        parameter map without executing setup.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Options,
+        [Parameter()][AllowEmptyString()][string]$StateDir = '',
+        [Parameter()][hashtable]$VersionState = $null
+    )
+
+    $provider = [string]$Target.Provider
+    $scriptName = if ($provider -eq 'GitHub') { 'setup-github.ps1' } elseif ($provider -eq 'azDO') { 'setup-azdo.ps1' } else {
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Guided setup requires a GitHub or Azure DevOps target.' -Hint 'Use --local from a clone with a provider origin, pass --github or --azdo, or select a saved context.'
+    }
+    $sharedRepository = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'repository')
+    $sharedRef = [string](Get-Alm4dMapValue -Map $Target.Config -Key 'ref')
+    if (-not $sharedRef) { $sharedRef = [string]$Target.Ref }
+    if (-not $sharedRepository -or -not $sharedRef) {
+        Stop-Alm4d -ExitCode 2 -Code 'config_incomplete' -Message 'Guided setup needs the committed alm-config.psd1 to specify the provider, shared repository and ref.' -Hint 'Run the released setup script once to finish initial repository configuration.'
+    }
+    $sourceRoot = $script:Alm4dRepoRoot
+    $currentTemplateVersion = 0
+    $null = [int]::TryParse([string](Get-AlmSharedTemplateVersion), [ref]$currentTemplateVersion)
+    $destinationTemplateVersion = 0
+    if ($null -ne $VersionState -and $VersionState.ContainsKey('TemplateVersion')) {
+        $null = [int]::TryParse([string]$VersionState.TemplateVersion, [ref]$destinationTemplateVersion)
+    }
+    if ($destinationTemplateVersion -gt $currentTemplateVersion) {
+        if ([string]::IsNullOrWhiteSpace($StateDir)) {
+            Stop-Alm4d -ExitCode 1 -Code 'setup_source_missing' -Message 'Cannot fetch the destination setup sources without a state directory.'
+        }
+        $sourceRoot = Get-Alm4dSharedSetupSource -Target $Target -SharedRepository $sharedRepository -SharedRef $sharedRef -StateDir $StateDir
+    }
+    $scriptPath = Join-Path $sourceRoot $scriptName
+    if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
+        Stop-Alm4d -ExitCode 3 -Code 'setup_script_missing' -Message "The setup entrypoint '$scriptName' is missing from the ALM4Dataverse source." -Hint 'Update the shared repository or extract the complete alm4d-cli.zip package.'
+    }
+
+    $parameters = @{ ALM4DataverseRef = $sharedRef; ConfiguredSharedRepository = $sharedRepository }
+    if ($provider -eq 'GitHub') {
+        $repository = [string]$Target.Repository
+        if (-not $repository -and $Target.Owner -and $Target.RepoName) { $repository = "$($Target.Owner)/$($Target.RepoName)" }
+        if (-not $repository) {
+            Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The GitHub application repository could not be resolved for setup.' -Hint 'Add a GitHub origin remote, pass --github owner/repo, or save a context.'
+        }
+        $parameters['RepositoryFullName'] = $repository
+    }
+    else {
+        if (-not $Target.Organization -or -not $Target.Project -or -not $Target.RepoName) {
+            Stop-Alm4d -ExitCode 3 -Code 'provider_target_unresolved' -Message 'The Azure DevOps organization, project and repository could not be resolved for setup.' -Hint 'Add an Azure DevOps origin remote, pass --azdo org/project/repo, or save a context.'
+        }
+        $parameters['OrganizationName'] = [string]$Target.Organization
+        $parameters['ProjectName'] = [string]$Target.Project
+        $parameters['RepositoryName'] = [string]$Target.RepoName
+        # setup-azdo requires an access token to stay unattended because its
+        # authentication step otherwise opens an interactive sign-in flow.
+        $parameters['AccessToken'] = Get-Alm4dAzDoToken
+    }
+    if ([bool](Get-Alm4dMapValue -Map $Options -Key 'console' -Default $false)) { $parameters['Console'] = $true }
+    if ([bool](Get-Alm4dMapValue -Map $Options -Key 'apply-config' -Default $false)) { $parameters['ApplyConfig'] = $true }
+    if ([bool](Get-Alm4dMapValue -Map $Options -Key 'preview' -Default $false)) {
+        if (-not $parameters.ContainsKey('ApplyConfig')) {
+            Stop-Alm4d -ExitCode 2 -Code 'preview_requires_apply_config' -Message 'The --preview option requires --apply-config.'
+        }
+        $parameters['PreviewOnly'] = $true
+    }
+    return @{ ScriptPath = $scriptPath; ScriptName = $scriptName; Parameters = $parameters }
+}
+
+function Invoke-Alm4dSetupScript {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$ScriptPath,
+        [Parameter(Mandatory)][hashtable]$Parameters
+    )
+    & $ScriptPath @Parameters
+}
+
+function Invoke-Alm4dVersionStatusCommand {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context)
+
+    $target = Get-Alm4dTargetForContext -Context $Context
+    $state = Get-Alm4dVersionState -Target $target
+    $unsupportedKeys = @(if ($state.Supported) { Get-AlmUnsupportedConfigKey -Config $target.Config -VersionProfile $state })
+    $supportedProfiles = @((Get-AlmVersionProfileCatalog).Keys | Where-Object { $_ -ne 'current' })
+    $data = [ordered]@{
+        ref = $state.Ref; floating = [bool]$state.Floating; supported = [bool]$state.Supported
+        profileId = $state.ProfileId; label = $state.Label; templateVersion = $state.TemplateVersion
+        callerTemplateVersion = $state.CallerTemplateVersion; capabilities = @($state.Capabilities)
+        pinOptions = @($state.PinOptions); supportedProfiles = $supportedProfiles
+        upgradeOptions = @($state.UpgradeOptions); unsupportedFeatures = @($state.UnsupportedFeatures)
+        unsupportedConfigKeys = @($unsupportedKeys); warnings = @($state.Warnings)
+    }
+    $human = [System.Collections.Generic.List[string]]::new()
+    if ($state.Supported) {
+        $mode = if ($state.Floating) { 'moving branch' } else { 'fixed version' }
+        $human.Add("ALM4Dataverse version: $($state.Ref) ($mode)")
+        $human.Add("Compatibility profile: $($state.Label) (template version $($state.TemplateVersion))")
+        if ($state.Floating) {
+            $pin = if (@($state.PinOptions).Count -gt 0) { "alm4d version pin $($state.PinOptions[0])" } else { 'alm4d version pin <version-or-sha>' }
+            $human.Add("Choice: keep following the branch for automatic updates, or pin a fixed version with: $pin")
+        }
+        if (@($state.UpgradeOptions).Count -gt 0) {
+            $upgradeLabels = @($state.UpgradeOptions | ForEach-Object { $_.Label }) -join ', '
+            $human.Add("Upgrade available: $upgradeLabels (optional; use: alm4d setup --upgrade-to $($state.UpgradeOptions[-1].Label))")
+        }
+        if (@($state.UnsupportedFeatures).Count -gt 0) {
+            $human.Add("Unavailable at this version: $(@($state.UnsupportedFeatures) -join ', ')")
+        }
+        if ($unsupportedKeys.Count -gt 0) {
+            $human.Add("Unsupported configured keys at this version: $(@($unsupportedKeys | ForEach-Object { $_.Key }) -join ', ')")
+        }
+    }
+    else {
+        $human.Add("ALM4Dataverse version: $($state.Ref) (unsupported)")
+        $human.Add("Compatibility profile: unsupported")
+        $human.Add("Supported versions: $($supportedProfiles -join ', ')")
+        if ($state.CallerTemplateVersion) { $human.Add("Detected caller template version: $($state.CallerTemplateVersion)") }
+    }
+    return New-Alm4dResult -Data $data -Human @($human)
+}
+
+function Set-Alm4dPinnedRefForSetup {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Applies a reviewed version-pin plan through the normal apply engine when the user chose --pin-to in setup.')]
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$RefTo)
+    $pinContext = @{
+        Command = 'version pin'; CommandPath = @('version', 'pin'); Spec = $Context.Spec
+        Positionals = @($RefTo); Options = @{}
+        Global = $Context.Global; StateDir = $Context.StateDir; OutputFormat = $Context.OutputFormat
+    }
+    $changeSet = Add-Alm4dChangeSetIntent -Context $pinContext -Kind Configuration -IntentType 'version pin' -CommandName 'version pin' -Positionals @($RefTo) -Options @{}
+    $null = Complete-Alm4dChangeSetPlan -Context $pinContext -ChangeSetId ([string]$changeSet['id']) -Apply
+    # The pin just wrote the updated configuration locally. Read that new version for
+    # the rest of setup instead of the committed snapshot that selected the old one.
+    $Context.Global.ConfigSource = $null
+    $Context.Remove('ResolvedTarget')
+}
+
+function Invoke-Alm4dSetupCommand {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context)
+
+    $target = Get-Alm4dTargetForContext -Context $Context
+    $versionState = Get-Alm4dVersionState -Target $target
+    $pinRef = [string](Get-Alm4dOption -Context $Context -Name 'pin-to' -Default '')
+    $upgradeRef = [string](Get-Alm4dOption -Context $Context -Name 'upgrade-to' -Default '')
+    $keepFloating = [bool](Get-Alm4dOption -Context $Context -Name 'keep-floating' -Default $false)
+    if ($pinRef -and $upgradeRef) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message 'Use either --pin-to or --upgrade-to, not both.'
+    }
+    if ($keepFloating -and ($pinRef -or $upgradeRef)) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message '--keep-floating cannot be combined with --pin-to or --upgrade-to.'
+    }
+    if ($keepFloating -and (-not $versionState.Supported -or -not $versionState.Floating)) {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_option' -Message "--keep-floating only applies when the repository follows a moving branch. The configured version is '$($versionState.Ref)'."
+    }
+    if ($upgradeRef) {
+        $upgradeProfile = Resolve-AlmVersionProfile -Ref $upgradeRef
+        if (-not $upgradeProfile.Supported) {
+            Stop-Alm4d -ExitCode 2 -Code 'version_profile_unsupported' -Message "ALM4Dataverse version '$upgradeRef' is not supported." -Hint "Use a supported version tag ($(@($upgradeProfile.PinOptions) -join ', '))."
+        }
+        $availableUpgrade = @($versionState.UpgradeOptions | Where-Object { [string]$_.Label -eq [string]$upgradeProfile.Label })
+        if ($availableUpgrade.Count -eq 0 -and $versionState.Supported) {
+            Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Version '$upgradeRef' is not an available upgrade from ALM4Dataverse $($versionState.Label)." -Hint "Available upgrades: $(@($versionState.UpgradeOptions | ForEach-Object { $_.Label }) -join ', ')."
+        }
+        $pinRef = $upgradeRef
+    }
+    if (-not $versionState.Supported) {
+        if (-not $pinRef) {
+            if ($Context.Global.NoInput) {
+                $supported = @(Get-AlmSupportedVersionProfiles | ForEach-Object { $_.Label })
+                Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported, so setup cannot manage it in place." -Hint "Choose a supported version first with alm4d setup --upgrade-to <version> or --pin-to <version> (supported: $($supported -join ', '))." -Details @{ ref = $versionState.Ref; supportedProfiles = $supported }
+            }
+            $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
+            if ($null -eq $selectedChoice -or $selectedChoice.Action -notin @('UpgradeRequired', 'Upgrade', 'Pin')) {
+                Stop-Alm4d -ExitCode 6 -Code 'version_choice_required' -Message "The configured ALM4Dataverse version '$($versionState.Ref)' is not supported. Choose a supported version to upgrade and pin."
+            }
+            $pinRef = [string]$selectedChoice.Ref
+        }
+    }
+    elseif ($versionState.Floating) {
+        if (-not $pinRef -and -not $keepFloating) {
+            if ($Context.Global.NoInput) {
+                Stop-Alm4d -ExitCode 6 -Code 'floating_ref_choice_required' -Message "The repository follows the moving branch '$($versionState.Ref)'. Choose whether to keep following it or pin a fixed version before running setup." -Hint 'Pass --keep-floating to keep automatic updates, or --pin-to <version|sha> to pin a fixed version.'
+            }
+            $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
+            if ($null -eq $selectedChoice) {
+                Stop-Alm4d -ExitCode 6 -Code 'floating_ref_choice_declined' -Message 'Setup was cancelled before choosing whether to keep following the branch or pin a fixed version.'
+            }
+            if ($selectedChoice.Action -eq 'KeepFloating') { $keepFloating = $true }
+            else { $pinRef = [string]$selectedChoice.Ref }
+        }
+    }
+    elseif (-not $pinRef -and @($versionState.UpgradeOptions).Count -gt 0 -and -not $Context.Global.NoInput) {
+        $selectedChoice = Read-Alm4dVersionChoice -VersionState $versionState
+        if ($null -eq $selectedChoice) {
+            Stop-Alm4d -ExitCode 6 -Code 'version_choice_declined' -Message 'Setup was cancelled before choosing whether to upgrade the shared version.'
+        }
+        if ($selectedChoice.Action -in @('Upgrade', 'Pin')) {
+            $pinRef = [string]$selectedChoice.Ref
+        }
+    }
+    if ($pinRef) {
+        Set-Alm4dPinnedRefForSetup -Context $Context -RefTo $pinRef
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $versionState = Get-Alm4dVersionState -Target $target
+        if (-not $versionState.Supported) {
+            Stop-Alm4d -ExitCode 4 -Code 'version_profile_unsupported' -Message "Pinned version '$pinRef' is not supported by this tool." -Hint 'Pin a supported version tag or run alm4d version status to inspect supported versions.'
+        }
+    }
+    $invocation = Get-Alm4dSetupInvocation -Target $target -Options $Context.Options -StateDir $Context.StateDir -VersionState $versionState
+    $workingDirectory = if ($target.Path -and (Test-Path -LiteralPath $target.Path -PathType Container)) { [string]$target.Path } else { '' }
+    try {
+        # Setup scripts resolve local configuration and relative paths from the current
+        # directory, so run them from the selected application checkout or snapshot.
+        if ($workingDirectory) { Push-Location -LiteralPath $workingDirectory }
+        $null = Invoke-Alm4dSetupScript -ScriptPath $invocation.ScriptPath -Parameters $invocation.Parameters
+    }
+    finally {
+        if ($workingDirectory) { Pop-Location }
+    }
+    # Never echo the provider access token passed to setup-azdo in structured
+    # output; callers only need the non-secret setup routing parameters.
+    $reportedParameters = [ordered]@{}
+    foreach ($key in $invocation.Parameters.Keys) {
+        if ($key -ne 'AccessToken') { $reportedParameters[$key] = $invocation.Parameters[$key] }
+    }
+    $scriptData = [ordered]@{ provider = [string]$target.Provider; script = [string]$invocation.ScriptName; parameters = $reportedParameters }
+    return New-Alm4dResult -Data $scriptData -Human @("Guided setup finished for $(Get-Alm4dTargetDisplay -Target $target).")
+}
+
+function Get-Alm4dAzDoApprovalEnvironment {
+    <#
+    .SYNOPSIS
+        Resolves the environment name for a pending Azure DevOps pipeline approval.
+    .DESCRIPTION
+        Azure DevOps pipeline approval responses identify the pipeline and run but
+        can omit environment details from older approval shapes. Read the run
+        timeline and map the stage that owns the pending approval to a configured
+        environment, falling back to the analysis stage display name.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Target,
+        [Parameter(Mandatory)][object]$Approval,
+        [Parameter(Mandatory)][hashtable]$TimelineCache
+    )
+    $environment = [string](Get-Alm4dMapValue -Map $Approval -Key 'environmentName' -Default '')
+    if ($environment) { return $environment }
+    $pipeline = Get-Alm4dMapValue -Map $Approval -Key 'pipeline' -Default @{}
+    $owner = Get-Alm4dMapValue -Map $pipeline -Key 'owner' -Default @{}
+    $buildId = [string](Get-Alm4dMapValue -Map $owner -Key 'id' -Default '')
+    if ($buildId -notmatch '^\d+$') { return '' }
+    if (-not $TimelineCache.ContainsKey($buildId)) {
+        try {
+            $TimelineCache[$buildId] = Invoke-Alm4dAzDoApi -Organization $Target.Organization -Project $Target.Project -Path "build/builds/$buildId/timeline?api-version=7.1"
+        }
+        catch {
+            Write-Verbose "Could not read timeline for Azure DevOps build '$buildId': $($_.Exception.Message)"
+            $TimelineCache[$buildId] = $null
+        }
+    }
+    $timeline = $TimelineCache[$buildId]
+    if ($null -eq $timeline) { return '' }
+    $byId = @{}
+    foreach ($record in @(Get-Alm4dMapValue -Map $timeline -Key 'records' -Default @())) {
+        $recordId = [string](Get-Alm4dMapValue -Map $record -Key 'id' -Default '')
+        if ($recordId) { $byId[$recordId] = $record }
+    }
+    $approvalId = [string](Get-Alm4dMapValue -Map $Approval -Key 'id' -Default '')
+    $record = if ($approvalId -and $byId.ContainsKey($approvalId)) { $byId[$approvalId] } else { $null }
+    $stageName = ''
+    while ($null -ne $record) {
+        if ([string](Get-Alm4dMapValue -Map $record -Key 'type' -Default '') -eq 'Stage') {
+            $stageName = [string](Get-Alm4dMapValue -Map $record -Key 'name' -Default '')
+            break
+        }
+        $parentId = [string](Get-Alm4dMapValue -Map $record -Key 'parentId' -Default '')
+        if (-not $parentId -or -not $byId.ContainsKey($parentId)) { break }
+        $record = $byId[$parentId]
+    }
+    if (-not $stageName) { return '' }
+    if ($stageName -match '^Analyze .+? / (.+)$') { return $Matches[1] }
+    if ($stageName -match '^Deploy_(.+)$') {
+        $identifier = $Matches[1]
+        $branches = Get-Alm4dConfigMap -Config $Target.Config -Key 'branches'
+        if ($branches) {
+            foreach ($branchKey in @($branches.Keys)) {
+                $deployments = @(Get-Alm4dMapValue -Map $branches[$branchKey] -Key 'deploymentEnvironments' -Default @())
+                foreach ($candidate in $deployments) {
+                    $candidateIdentifier = ([string]$candidate).Replace(' ', '_').Replace('-', '_').Replace('.', '_').Replace('(', '_').Replace(')', '_').Replace('/', '_')
+                    if ($candidateIdentifier -ceq $identifier) { return [string]$candidate }
+                }
+            }
+        }
+        return $identifier
+    }
+    return ''
+}
+
+function Invoke-Alm4dOperationsRead {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context)
+    $command = [string]$Context.Command
+    if ($command -eq 'run list') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $rows = @(Get-Alm4dProviderRunRows -Target $target -Options @{ branch = Get-Alm4dOption -Context $Context -Name 'branch'; status = Get-Alm4dOption -Context $Context -Name 'status' })
+        return New-Alm4dResult -Data @{ runs = @($rows) } -Human @(Format-Alm4dTable -Rows $rows -Properties 'Id', 'Name', 'Provider', 'Branch', 'Status', 'Result' -EmptyText 'No runs found.')
+    }
+    if ($command -in @('run show', 'run watch', 'run logs')) {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $runId = [string]$Context.Positionals[0]
+        if ($target.Provider -eq 'GitHub') {
+            $repo = if ($target.Repository) { $target.Repository } else { [string](Get-Alm4dMapValue -Map $target.Config -Key 'repository') }
+            $run = Invoke-Alm4dGitHubApi -Endpoint "repos/$repo/actions/runs/$runId"
+            $data = [ordered]@{ id = [string]$run.id; name = [string]$run.name; branch = [string]$run.head_branch; status = [string]$run.status; result = [string]$run.conclusion; url = [string]$run.html_url; logs = @() }
+            if ($command -eq 'run logs') {
+                $gh = Invoke-Alm4dProcess -FilePath 'gh' -Arguments @('run', 'view', $runId, '--repo', $repo, '--log')
+                if ($gh.ExitCode -eq 0) { $data.logs = @($gh.StdOut -split "`r?`n") }
+                else { $data.logs = @("Could not read logs: $(($gh.StdErr + $gh.StdOut).Trim())") }
+            }
+            $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)", "URL: $($data.url)") }
+            return New-Alm4dResult -Data $data -Human $human
+        }
+        if ($target.Provider -eq 'azDO') {
+            $build = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path "build/builds/$runId`?api-version=7.1"
+            $definition = Get-Alm4dMapValue -Map $build -Key 'definition' -Default @{}
+            $links = Get-Alm4dMapValue -Map $build -Key '_links' -Default @{}
+            $web = Get-Alm4dMapValue -Map $links -Key 'web' -Default @{}
+            $data = [ordered]@{
+                id     = [string](Get-Alm4dMapValue -Map $build -Key 'id')
+                name   = [string](Get-Alm4dMapValue -Map $definition -Key 'name')
+                branch = ([string](Get-Alm4dMapValue -Map $build -Key 'sourceBranch') -replace '^refs/heads/', '')
+                status = [string](Get-Alm4dMapValue -Map $build -Key 'status')
+                result = [string](Get-Alm4dMapValue -Map $build -Key 'result' -Default '')
+                url    = [string](Get-Alm4dMapValue -Map $web -Key 'href')
+                logs   = @()
+            }
+            if ($command -eq 'run logs') {
+                $timeline = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path "build/builds/$runId/timeline?api-version=7.1"
+                $data.logs = @(foreach ($record in @(Get-Alm4dMapValue -Map $timeline -Key 'records' -Default @())) {
+                        $message = [string](Get-Alm4dMapValue -Map $record -Key 'message' -Default '')
+                        if ($message) { "[$([string](Get-Alm4dMapValue -Map $record -Key 'type'))] $message" }
+                    })
+            }
+            $human = if ($command -eq 'run logs') { @($data.logs) } else { @("Run ${runId}: $($data.status) $($data.result)", "URL: $($data.url)") }
+            return New-Alm4dResult -Data $data -Human $human
+        }
+        Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'Run details require a configured GitHub or Azure DevOps target.'
+    }
+    if ($command -eq 'approval list' -or $command -eq 'approval show') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $rows = @()
+        if ($target.Provider -eq 'azDO') {
+            $response = Invoke-Alm4dAzDoApi -Organization $target.Organization -Project $target.Project -Path 'pipelines/approvals?state=pending&api-version=7.1'
+            $timelineCache = @{}
+            foreach ($approval in @(Get-Alm4dMapValue -Map $response -Key 'value' -Default @())) {
+                $createdAt = [string](Get-Alm4dMapValue -Map $approval -Key 'createdOn' -Default '')
+                if (-not $createdAt) { $createdAt = [string](Get-Alm4dMapValue -Map $approval -Key 'createdDate' -Default '') }
+                $createdBy = Get-Alm4dMapValue -Map $approval -Key 'createdBy' -Default @{}
+                $rows += [ordered]@{
+                    Id          = [string](Get-Alm4dMapValue -Map $approval -Key 'id')
+                    Provider    = 'Azure DevOps'
+                    Status      = [string](Get-Alm4dMapValue -Map $approval -Key 'status')
+                    Environment = [string](Get-Alm4dAzDoApprovalEnvironment -Target $target -Approval $approval -TimelineCache $timelineCache)
+                    CreatedBy   = [string](Get-Alm4dMapValue -Map $createdBy -Key 'displayName' -Default '')
+                    CreatedAt   = $createdAt
+                }
+            }
+        }
+        if ($command -eq 'approval show') {
+            $id = [string]$Context.Positionals[0]
+            $rows = @($rows | Where-Object { $_.Id -eq $id })
+            if ($rows.Count -eq 0) { Stop-Alm4d -ExitCode 4 -Code 'approval_not_found' -Message "Pending approval '$id' was not found." }
+            return New-Alm4dResult -Data @{ approval = $rows[0] } -Human @((ConvertTo-Json -InputObject $rows[0] -Depth 10) -split "`n")
+        }
+        return New-Alm4dResult -Data @{ approvals = @($rows) } -Human @(Format-Alm4dTable -Rows $rows -Properties 'Id', 'Provider', 'Status', 'Environment', 'CreatedBy', 'CreatedAt' -EmptyText 'No pending approvals found.')
+    }
+    if ($command -eq 'dashboard snapshot') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $branches = @()
+        $branchMap = Get-Alm4dMapValue -Map $target.Config -Key 'branches' -Default @{}
+        foreach ($key in @($branchMap.Keys)) {
+            $entry = $branchMap[$key]
+            $branches += [ordered]@{ name = [string]$key; developmentEnvironment = [string](Get-Alm4dMapValue -Map $entry -Key 'developmentEnvironment'); deploymentEnvironments = @(Get-Alm4dMapValue -Map $entry -Key 'deploymentEnvironments' -Default @()); scheduledAnalysisEnvironments = @(Get-Alm4dMapValue -Map $entry -Key 'scheduledAnalysisEnvironments' -Default @()) }
+        }
+        $runs = @()
+        try { $runs = @(Get-Alm4dProviderRunRows -Target $target -Options @{}) } catch { $runs = @() }
+        $data = [ordered]@{ mode = 'snapshot'; provider = $target.Provider; repository = $target.Repository; branches = @($branches); runs = @($runs); capturedAt = [DateTime]::UtcNow.ToString('o') }
+        return New-Alm4dResult -Data $data -Human @(Format-Alm4dTable -Rows $branches -Properties 'name', 'developmentEnvironment', 'deploymentEnvironments' -EmptyText 'No branches configured.')
+    }
+    if ($command -eq 'dashboard open') {
+        $target = Get-Alm4dTargetForContext -Context $Context
+        $script = if ($target.Provider -eq 'azDO') { 'setup-azdo.ps1' } elseif ($target.Provider -eq 'GitHub') { 'setup-github.ps1' } else { '' }
+        if (-not $script) { Stop-Alm4d -ExitCode 3 -Code 'provider_required' -Message 'dashboard open requires a configured GitHub or Azure DevOps target.' }
+        $scriptPath = Join-Path $script:Alm4dRepoRoot $script
+        $arguments = @('-NoLogo', '-NoProfile', '-File', $scriptPath, '-Dashboard')
+        if ($target.Provider -eq 'GitHub') { $arguments += @('-RepositoryFullName', $target.Repository) }
+        else { $arguments += @('-OrganizationName', $target.Organization, '-ProjectName', $target.Project, '-RepositoryName', $target.RepoName) }
+        if (Test-Alm4dOption -Context $Context -Name 'console') { $arguments += '-Console' }
+        $process = Start-Process -FilePath 'pwsh' -ArgumentList $arguments -PassThru
+        return New-Alm4dResult -Data @{ started = $true; processId = $process.Id; command = "pwsh $($arguments -join ' ')" } -Human @("Started the project dashboard in process $($process.Id).")
+    }
+    Stop-Alm4d -ExitCode 1 -Code 'unsupported_command' -Message "No operations read handler exists for '$command'."
+}
