@@ -29,14 +29,14 @@ runs:
     # self is the caller's repository for the job environment; implementation is
     # taken from this action's own checkout.
     - name: Checkout application repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       with:
         path: application
         fetch-depth: 0
         persist-credentials: false
 
     - name: Checkout shared ALM4Dataverse source
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       with:
         token: ${{ inputs.github-token || github.token }}
         repository: ${{ inputs.shared-repository }}

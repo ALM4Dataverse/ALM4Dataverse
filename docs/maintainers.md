@@ -373,6 +373,12 @@ upload the same way. The comment names the reviewed release; the SHA is the immu
 supply-chain boundary. Local action references and the shared-repository refs generated
 for application callers stay symbolic on purpose.
 
+Maintainer workflows use GitHub-hosted runners and pin `actions/checkout` to v7.0.1.
+Composite actions also run in application workflows that may use self-hosted runners, so
+they keep `actions/checkout` on v4.3.1, which does not require the newer Node 24 runner
+minimum; do not move those references to v7 without documenting and validating the
+minimum self-hosted runner version first.
+
 Update a pin deliberately:
 
 1. Read the action's release notes and licence at the target tag, confirm the tag's
