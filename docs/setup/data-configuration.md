@@ -38,9 +38,9 @@ Migration Tool (CMT) schema XML file. Setup opens the shared repository file bro
 you can navigate folders, search and refresh, or type a repository-relative path, then
 select the schema XML file. In browser setup, choose **Upload file** to add a local `.xml`
 schema from your computer to the current repository folder and select it; uploads are
-limited to 8 MB and do not overwrite existing files. Setup reads the file locally; it does
-not connect to Dataverse, import a CMT package, or create, change or delete any record
-files under `data`.
+limited to 8 MB and do not overwrite existing files. Uploaded files are included when setup
+publishes the repository. Setup reads the file locally; it does not connect to Dataverse,
+import a CMT package, or create, change or delete any record files under `data`.
 
 ![Converting a CMT schema into data entries](./screenshots/data-cmt-schema.png)
 

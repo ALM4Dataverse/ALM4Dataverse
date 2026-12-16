@@ -487,6 +487,57 @@ Describe 'Component mapping status and configuration persistence' {
         Save-SetupConfiguredSourcePath -RepositoryRoot $TestDrive -Solutions @(@{ name = 'Empty' }) | Should -BeNullOrEmpty
     }
 
+    It 'writes uploaded files atomically and preserves them through publication cleanup' {
+        $root = Join-Path $TestDrive 'upload-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
+
+        $written = Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'config/empty.xml' -Content @()
+        $written | Should -Be 'config/empty.xml'
+        $uploadedFile = Join-Path $root 'config/empty.xml'
+        Test-Path -LiteralPath $uploadedFile -PathType Leaf | Should -BeTrue
+        (Get-Item -LiteralPath $uploadedFile).Length | Should -Be 0
+        @(Get-SetupUploadedRepositoryFile -RepositoryRoot $root) | Should -Contain 'config/empty.xml'
+
+        Set-Content -LiteralPath (Join-Path $root 'config/existing.xml') -Value '<entities />' -NoNewline
+        { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'config/existing.xml' -Content ([byte[]]@(1, 2, 3)) } |
+            Should -Throw '*already exists*'
+        Get-Content -LiteralPath (Join-Path $root 'config/existing.xml') -Raw | Should -Be '<entities />'
+
+        $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root
+        Remove-Item -LiteralPath (Join-Path $root 'config') -Recurse -Force
+        Restore-SetupConfiguredSourcePath -RepositoryRoot $root -PreservationRoot $snapshot
+        Test-Path -LiteralPath $uploadedFile -PathType Leaf | Should -BeTrue
+        Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
+    }
+
+    It 'rejects uploads through linked folders that leave the repository' {
+        $root = Join-Path $TestDrive 'upload-link-repo'
+        $outside = Join-Path $TestDrive 'upload-link-outside'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        $link = Join-Path $root 'linked'
+        try {
+            if ($IsWindows) {
+                $null = New-Item -ItemType Junction -Path $link -Target $outside -ErrorAction Stop
+            }
+            else {
+                $null = New-Item -ItemType SymbolicLink -Path $link -Target $outside -ErrorAction Stop
+            }
+        }
+        catch {
+            Set-ItResult -Skipped -Because 'creating directory links is not supported on this runner'
+            return
+        }
+        try {
+            { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'linked/escaped.xml' -Content ([byte[]]@(1, 2, 3)) } |
+                Should -Throw '*symbolic links or reparse points*'
+            Test-Path -LiteralPath (Join-Path $outside 'escaped.xml') | Should -BeFalse
+        }
+        finally {
+            Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'never preserves configured source paths that escape the repository' {
         $root = Join-Path $TestDrive 'repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null

@@ -330,6 +330,11 @@ namespace ALM4Dataverse
                     }
 
                     byte[] body = ReadRequestBody(stream, headers);
+                    if (body == null)
+                    {
+                        WriteResponse(stream, 413, "Payload Too Large", "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Request body is too large."));
+                        return;
+                    }
                     HandleRequest(method, rawTarget, headers, body, stream);
                 }
             }
@@ -595,9 +600,9 @@ namespace ALM4Dataverse
             {
                 return new byte[0];
             }
-            if (contentLength > 1048576)
+            if (contentLength > 16777216)
             {
-                return new byte[0];
+                return null;
             }
 
             byte[] buffer = new byte[contentLength];
@@ -2752,10 +2757,11 @@ function Read-SetupWebRepositoryPath {
                                 throw "Uploaded file '$safeName' must end in: $($normalizedUploadExtensions -join ', ')."
                             }
                         }
-                        $encodedContent = [string](Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'contentBase64')
-                        if ([string]::IsNullOrWhiteSpace($encodedContent)) {
-                            throw "The uploaded file '$safeName' is empty."
+                        $contentProperty = Get-OptionalObjectPropertyValue -InputObject $action -PropertyName 'contentBase64'
+                        if ($null -eq $contentProperty) {
+                            throw "The uploaded file '$safeName' is missing its content."
                         }
+                        $encodedContent = [string]$contentProperty
                         try {
                             $uploadedBytes = [System.Convert]::FromBase64String($encodedContent)
                         }
@@ -2766,18 +2772,13 @@ function Read-SetupWebRepositoryPath {
                             throw "The uploaded file '$safeName' is too large (maximum 8 MB)."
                         }
                         $relativeTarget = if ([string]::IsNullOrWhiteSpace($currentPath)) { $safeName } else { "$currentPath/$safeName" }
-                        $fullTarget = Join-Path $RepositoryRoot $relativeTarget
-                        if (Test-Path -LiteralPath $fullTarget) {
-                            throw "A file named '$safeName' already exists in this folder."
-                        }
-                        $targetFolder = Split-Path -Path $fullTarget -Parent
-                        if (-not (Test-Path -LiteralPath $targetFolder -PathType Container)) {
-                            throw "Folder '$currentPath' does not exist."
-                        }
-                        [System.IO.File]::WriteAllBytes($fullTarget, $uploadedBytes)
-                        Add-SetupWebActivity -Text "Uploaded '$relativeTarget'." -Tone 'success'
-                        Complete-SetupWebPrompt -Message "Uploaded and selected $relativeTarget."
-                        return $relativeTarget
+                        $writtenPath = Save-SetupRepositoryUploadedFile `
+                            -RepositoryRoot $RepositoryRoot `
+                            -RelativePath $relativeTarget `
+                            -Content $uploadedBytes
+                        Add-SetupWebActivity -Text "Uploaded '$writtenPath'." -Tone 'success'
+                        Complete-SetupWebPrompt -Message "Uploaded and selected $writtenPath."
+                        return $writtenPath
                     }
                     catch {
                         $errorMessage = $_.Exception.Message

@@ -466,6 +466,7 @@ function Initialize-Alm4dCommandRegistry {
         @('classic-pages add', 'Add a classic Power Pages site.', @{ path = 'String'; 'website-id' = 'String'; 'model-version' = 'String' }, 1, 1),
         @('classic-pages set', 'Update a classic Power Pages site.', @{ path = 'String'; 'website-id' = 'String'; 'model-version' = 'String' }, 1, 1),
         @('classic-pages remove', 'Remove a classic Power Pages site.', @{}, 1, 1),
+        @('data convert-cmt', 'Convert a Configuration Migration Tool schema into data entries.', @{}, 1, 1),
         @('data add', 'Add a configuration data entry.', @{ table = 'String'; path = 'String'; 'fetch-xml' = 'String'; 'depends-on' = 'StringArray'; columns = 'StringArray'; 'exclude-columns' = 'StringArray'; upsert = 'Bool'; 'create-only' = 'Bool'; 'no-update' = 'Bool'; 'no-create' = 'Bool'; 'active-only' = 'Bool'; top = 'Int'; 'order-by' = 'String' }, 1, 1),
         @('data set', 'Update a configuration data entry.', @{ table = 'String'; path = 'String'; 'fetch-xml' = 'String'; 'depends-on' = 'StringArray'; columns = 'StringArray'; 'exclude-columns' = 'StringArray'; upsert = 'Bool'; 'create-only' = 'Bool'; 'no-update' = 'Bool'; 'no-create' = 'Bool'; 'active-only' = 'Bool'; top = 'Int'; 'order-by' = 'String' }, 1, 1),
         @('data remove', 'Remove a configuration data entry.', @{}, 1, 1),

@@ -46,8 +46,9 @@ their repository layout. Choose **Add an asset** to browse the application repos
 select a file or folder. The browser refreshes from disk, so files added in another window
 can be selected without leaving setup, and it can fast-forward the branch from the remote
 when that is safe. In browser setup, **Upload file** adds a local file to the current
-repository folder and selects it; uploads are limited to 8 MB and existing files are not
-overwritten. Console setup continues to use files and paths already in the checkout.
+repository folder and selects it; uploads are limited to 8 MB, existing files are not
+overwritten and uploaded files are included when setup publishes the repository. Console
+setup continues to use files and paths already in the checkout.
 
 ![Browsing the repository for an asset](./screenshots/assets-and-hooks-asset-source.png)
 

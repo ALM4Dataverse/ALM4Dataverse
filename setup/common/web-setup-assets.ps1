@@ -5800,7 +5800,13 @@ body.device-signin #stage {
   gap: 6px;
 }
 .browse-upload {
+  position: relative;
   cursor: pointer;
+}
+
+.browse-upload:focus-within {
+  outline: 2px solid var(--brand-stroke-1);
+  outline-offset: 2px;
 }
 
 .browse-path-form {
@@ -7089,8 +7095,8 @@ $script:SetupWebUiJavaScript = @'
     var uploadButton = prompt.allowUpload
       ? '<label class="btn btn-ghost browse-upload" title="Upload a local file into this repository folder">' +
         escapeHtml(prompt.uploadLabel || 'Upload file') +
-        '<input type="file" data-browse-upload' +
-        (prompt.uploadAccept ? ' accept="' + escapeAttribute(prompt.uploadAccept) + '"' : '') + ' hidden /></label>'
+        '<input class="sr-only browse-upload-input" type="file" data-browse-upload' +
+        (prompt.uploadAccept ? ' accept="' + escapeAttribute(prompt.uploadAccept) + '"' : '') + ' /></label>'
       : '';
     var uploadHint = prompt.allowUpload
       ? '<p class="field-hint">Upload adds a local file to this repository folder and selects it. Existing files are not overwritten.</p>'

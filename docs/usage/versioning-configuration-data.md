@@ -269,7 +269,9 @@ you want to move to `data`, use **Convert a CMT schema** in the guided setup
 the schema into `data` entries in `alm-config.psd1` only. It does not import the CMT data
 package or create, change or delete files under the configured data folders, so run EXPORT
 after applying setup to populate the JSON folders from the connected development
-environment.
+environment. From the command line, `alm4d data convert-cmt <schema-file>` performs the
+same conversion through a reviewed configuration change; see
+[data commands](../cli/data.md).
 
 The conversion maps CMT schema settings as follows:
 
