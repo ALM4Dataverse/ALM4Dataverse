@@ -908,9 +908,11 @@ the source connection ID forward. The CLI command used for those bindings,
 `ms app add data-source`, still requires client-secret CLI authentication in CMR CLI
 1.2.0; CMR apps without configured data sources support WIF.
 
-For artifact mode, enable **AllowExternalArtifactDeployment** on every target
-environment. In Dataverse-enabled environments, the pipeline identity must be an
-application user with the **System Administrator** and **System Customizer** roles.
+For artifact mode, enable **AllowExternalArtifactDeployment** (the Copilot governance
+setting key is `ManagedApps_AllowExternalArtifactDeploy`) on every target environment.
+Creating source or target apps through the CMR API also requires the
+`ManagedApps_AppCreationFromCLI` setting in that environment. In Dataverse-enabled
+environments, the pipeline identity must be an application user with the **System Administrator** and **System Customizer** roles.
 Guided setup assigns both roles to setup-created service principals in each configured
 environment; manually selected identities need the roles assigned separately. The
 identity also needs access to each CMR app it exports or deploys, such as Contributor
