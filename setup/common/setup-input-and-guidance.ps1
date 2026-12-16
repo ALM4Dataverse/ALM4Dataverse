@@ -1389,9 +1389,10 @@ function Set-Alm4DataverseDocumentationSource {
 }
 
 function Get-Alm4DataverseDocUrl {
-    # Builds a repository tree link, not a raw-content URL. Path separators are
-    # normalized; each repository, ref and path segment is URL-encoded so provider
-    # and configuration text cannot inject query, fragment or authority content.
+    # Official ALM4Dataverse links open the versioned documentation site for the
+    # running release or branch: release tags use /vX.Y.Z/, stable uses /stable/,
+    # and development refs use /latest/. Fork repositories keep repository tree
+    # links with each repository, ref and path segment URL-encoded.
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -1400,9 +1401,44 @@ function Get-Alm4DataverseDocUrl {
         [Parameter()][string]$Repository
     )
 
-    $effectiveRef = Get-Alm4DataverseDocumentationRef -Ref $Ref
+    $effectiveRef = (Get-Alm4DataverseDocumentationRef -Ref $Ref).Trim()
+    $documentationRepository = Get-Alm4DataverseDocumentationRepository -Repository $Repository
     $normalizedPath = $RelativePath.TrimStart('/').Replace('\', '/')
-    $repositoryParts = (Get-Alm4DataverseDocumentationRepository -Repository $Repository).Split('/', 2)
+    if ($documentationRepository -ieq 'ALM4Dataverse/ALM4Dataverse') {
+        $versionSegment = switch -Regex ($effectiveRef) {
+            '^v\d+\.\d+\.\d+(?:\.\d+)?$' { $effectiveRef; break }
+            '^\d+\.\d+\.\d+(?:\.\d+)?$' { "v$effectiveRef"; break }
+            '^stable$' { 'stable'; break }
+            default { 'latest' }
+        }
+
+        $normalizedPath = $normalizedPath.Trim()
+        $fragment = ''
+        $hashIndex = $normalizedPath.IndexOf('#')
+        if ($hashIndex -ge 0) {
+            $fragment = $normalizedPath.Substring($hashIndex)
+            $normalizedPath = $normalizedPath.Substring(0, $hashIndex)
+        }
+        $normalizedPath = $normalizedPath.Trim('/')
+        if ($normalizedPath -eq 'docs') {
+            $normalizedPath = ''
+        }
+        elseif ($normalizedPath.StartsWith('docs/')) {
+            $normalizedPath = $normalizedPath.Substring(5)
+        }
+        $normalizedPath = ($normalizedPath -replace '\.md$', '').Trim('/')
+        if ($normalizedPath -in @('index', 'README')) {
+            $normalizedPath = ''
+        }
+        $encodedSitePath = (@($normalizedPath.Split('/')) | Where-Object { $_ } | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+        $baseUrl = "https://alm4dataverse.github.io/$versionSegment"
+        if ($encodedSitePath) {
+            return "$baseUrl/$encodedSitePath/$fragment"
+        }
+        return "$baseUrl/$fragment"
+    }
+
+    $repositoryParts = $documentationRepository.Split('/', 2)
     $encodedRepository = (@($repositoryParts[0], $repositoryParts[1]) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
     $encodedRef = (@($effectiveRef.Split('/')) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
     $encodedPath = (@($normalizedPath.Split('/')) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'

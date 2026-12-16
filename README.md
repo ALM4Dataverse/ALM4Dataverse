@@ -106,6 +106,11 @@ For when each approach fits, see
 
 ## Documentation
 
+Read the published documentation at [alm4dataverse.github.io](https://alm4dataverse.github.io/).
+The site opens the latest stable release by default and keeps recent versions in the
+version selector. It also has sections for the PowerShell module, Migration4Dataverse,
+the ALM4Dataverse Azure DevOps extensions and the ToolBox plugins.
+
 ### Set Up
 
 | Platform | Guides |

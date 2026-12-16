@@ -79,11 +79,11 @@ jobs:
           \`\`\`
           
           📚 **Documentation:**
-          - [Quickstart: GitHub Actions](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-github.md) and [Quickstart: Azure DevOps](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/getting-started/quickstart-azdo.md) - First deployment, step by step
-          - [Upgrade Notes](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/usage/upgrade-notes.md) - Breaking changes that need action when upgrading
-          - [Automated Setup Guide](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/setup/automated-setup.md) - GitHub Actions and Azure DevOps guided setup
-          - [Azure DevOps Manual Setup Guide](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/docs/setup/azdo-manual-setup.md) - Step-by-step manual configuration
-          - [Getting Started](https://github.com/${{ github.repository }}/blob/${TAG_NAME}/README.md#getting-started) - Overview and documentation
+          - [Quickstart: GitHub Actions](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-github/) and [Quickstart: Azure DevOps](https://alm4dataverse.github.io/${TAG_NAME}/getting-started/quickstart-azdo/) - First deployment, step by step
+          - [Upgrade Notes](https://alm4dataverse.github.io/${TAG_NAME}/usage/upgrade-notes/) - Breaking changes that need action when upgrading
+          - [Automated Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/automated-setup/) - GitHub Actions and Azure DevOps guided setup
+          - [Azure DevOps Manual Setup Guide](https://alm4dataverse.github.io/${TAG_NAME}/setup/azdo-manual-setup/) - Step-by-step manual configuration
+          - [Documentation Home](https://alm4dataverse.github.io/${TAG_NAME}/) - Overview and documentation for this version
           EOF
           
           echo "RELEASE_NOTES_FILE=release_notes.md" >> "$GITHUB_OUTPUT"

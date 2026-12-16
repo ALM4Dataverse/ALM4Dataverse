@@ -69,6 +69,7 @@ Describe 'Release packaging' {
         $workflow.Contains("name: 'setup-github.ps1'") | Should -BeTrue
         $workflow.Contains("name: 'alm4d-cli.zip'") | Should -BeTrue
         $workflow | Should -Not -Match '\.wsb|WSB'
+        $workflow | Should -Match 'https://alm4dataverse\.github\.io/\$\{TAG_NAME\}/getting-started/quickstart-github/'
         $universalBomTrim = "TrimStart((([char]0xFEFF).ToString() + 'ï»¿').ToCharArray())"
         $workflow.Contains($universalBomTrim) | Should -BeTrue
         $workflow | Should -Not -Match 'TrimStart\(\[char\]0xFEFF\)'

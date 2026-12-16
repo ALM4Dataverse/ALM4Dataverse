@@ -3994,7 +3994,7 @@ Describe 'Shared setup prompt and rendering contracts' {
         Write-SetupPromptFrame -PromptText Help -PromptKind Text
         Show-SetupStatusBarAtBottom -PromptKind Text
 
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         $script:capturedHelpOverlay | Should -Match 'F1 for help'
         $script:capturedHelpOverlay | Should -Not -Match '\[link='
@@ -4007,7 +4007,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -GuidanceLines @('Choose the deployment targets for this branch.') `
             -GuidanceDocRelativePath 'docs/setup/automated-setup.md' `
             -GuidanceRef 'selected-ref'
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
 
         Get-SetupActivePromptHelpUrl | Should -Be $expectedHelpUrl
         Write-SetupPromptFrame `
@@ -4027,7 +4027,7 @@ Describe 'Shared setup prompt and rendering contracts' {
             -HelpDocRelativePath 'docs/config/alm-config.md' `
             -HelpRef 'selected-ref'
         Write-SetupPromptFrame -PromptText Help -PromptKind Text
-        $expectedHelpUrl = 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/config/alm-config.md'
+        $expectedHelpUrl = 'https://alm4dataverse.github.io/latest/config/alm-config/'
         $script:openedHelpUrls = [System.Collections.Generic.List[string]]::new()
         $script:SetupHelpLauncher = [System.Action[string]]{
             param([string]$url)
@@ -4077,7 +4077,7 @@ Describe 'Shared setup prompt and rendering contracts' {
 
         $script:openedHelpUrls | Should -HaveCount 1
         $script:openedHelpUrls[0] |
-            Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/selected-ref/docs/setup/automated-setup.md'
+            Should -Be 'https://alm4dataverse.github.io/latest/setup/automated-setup/'
         [Spectre.Console.AnsiConsole]::Keys.Count | Should -Be 0
     }
 
@@ -6128,7 +6128,11 @@ Describe 'Setup configuration and validation helpers' {
         Test-IsValidTenantIdentifier ' ' | Should -BeFalse
         { Assert-ValidTenantIdentifier -TenantIdentifier invalid -Source TestTenant } | Should -Throw '*TestTenant*is invalid*'
         Assert-ValidTenantIdentifier -TenantIdentifier example.com
-        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' -Ref main | Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/main/docs/config'
+        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' -Ref main | Should -Be 'https://alm4dataverse.github.io/latest/config/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' -Ref stable | Should -Be 'https://alm4dataverse.github.io/stable/setup/automated-setup/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' -Ref v1.38.0 | Should -Be 'https://alm4dataverse.github.io/v1.38.0/setup/automated-setup/'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/config/alm-config.md#hooks' -Ref 1.37.1 | Should -Be 'https://alm4dataverse.github.io/v1.37.1/config/alm-config/#hooks'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/README.md' -Ref v1.38.0 | Should -Be 'https://alm4dataverse.github.io/v1.38.0/'
         Get-Alm4DataverseDocumentationRef | Should -Be stable
         Get-DefaultSetupBranchName -BaseBranch '///' -Context '///' | Should -Match '^alm4dataverse/setup-main-\d{14}$'
     }
@@ -10775,7 +10779,7 @@ Describe 'Setup documentation source resolution' {
     It 'falls back to the public repository and stable ref when no source is known' {
         Get-Alm4DataverseDocumentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
         Get-Alm4DataverseDocumentationRef | Should -Be 'stable'
-        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' | Should -Be 'https://github.com/ALM4Dataverse/ALM4Dataverse/tree/stable/docs/config'
+        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' | Should -Be 'https://alm4dataverse.github.io/stable/config/'
     }
 
     It 'uses a custom fork repository and running ref, then updates after repository selection' {

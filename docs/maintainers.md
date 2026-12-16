@@ -23,6 +23,7 @@ Application teams should start with [updating and customizing](usage/updating.md
 | [CLI module](../cli) and [CLI docs](cli/overview.md) | `alm4d` command module, launchers and headless plan/apply engine; see the [CLI guide](cli/overview.md), [command group reference](cli/overview.md#command-group-reference) and [platform CLI plan](development/platform-cli-plan.md). |
 | [Dev Container](../.devcontainer) | Maintainer container with PowerShell, Git, GitHub CLI and screenshot dependencies; also mounts the Git common directory when the checkout is a linked worktree. |
 | [Release preparation](../prepare-release.ps1) | Generate standalone setup assets from a source checkout. |
+| [Documentation site repository](https://github.com/alm4dataverse/alm4dataverse.github.io) | Versioned MkDocs Material site tooling, compatibility data export, shared theme and GitHub Pages publication; see [documentation site](#documentation-site). |
 | [Maintainer workflows](../.github/workflows) and [scripts](../.github/scripts) | Release publication, dependency updates, cleanup, and regression checks. |
 | [Upstream release tracking](../scripts/upstream-release) | Fork automation that opens pull requests merging upstream releases, for GitHub and Azure DevOps forks; see [upstream release tracking](#upstream-release-tracking). |
 
@@ -338,6 +339,50 @@ directory so the container still starts. To use Git from a worktree inside the c
 on Windows, use WSL, or enable
 `dev.containers.experimentalMountGitWorktreeCommonDir` and create the worktree with
 `git worktree add --relative-paths`.
+
+## Documentation Site
+
+The published documentation site at [alm4dataverse.github.io](https://alm4dataverse.github.io/)
+is built by the separate public repository
+[alm4dataverse/alm4dataverse.github.io](https://github.com/alm4dataverse/alm4dataverse.github.io).
+This repository keeps the canonical ALM4Dataverse Markdown under [docs](.) and the
+[version profile catalog](../setup/common/version-profiles.ps1); the site repository owns
+the shared MkDocs Material theme, navigation, build tooling and Pages workflow.
+
+The site publishes the ALM4Dataverse documentation at `/`, the
+[Rnwood.Dataverse.Data.PowerShell](https://github.com/alm4dataverse/Rnwood.Dataverse.Data.PowerShell)
+module documentation at `/powershell/`,
+[Migration4Dataverse](https://github.com/alm4dataverse/Migration4Dataverse) at
+`/migration4dataverse/`, and the
+[ALM4Dataverse Azure DevOps Extensions](https://github.com/alm4dataverse/ALM4Dataverse-AzDOExtensions)
+at `/azdo-extensions/`, the
+[ALM4Dataverse ToolBox plugins](https://github.com/alm4dataverse/ALM4Dataverse-ToolboxPlugins)
+at `/alm4dataverse-toolbox/`, and the
+[PowerShell ToolBox plugins](https://github.com/alm4dataverse/Rnwood.Dataverse.Data.PowerShell-ToolboxPlugins)
+at `/powershell-toolbox/`. Each project has its own documentation version selector where
+it has release tags. ALM4Dataverse also shows version support ranges and feature-page
+banners derived from `setup/common/version-profiles.ps1`.
+
+**Versions and links.** For each project, `main` is published as `/latest/`, the latest
+stable release tag is published as `/stable/`, and recent release tags are kept as
+immutable `/vX.Y.Z/` paths. The site root redirects to the ALM4Dataverse `/stable/`
+release, and unversioned documentation URLs redirect to their project's `/stable/`
+equivalent. Links inside a versioned docs tree stay in that version, and source links
+point at the matching release tag. The site workflow polls this repository on a schedule
+for new release tags; no dispatch step is needed here.
+
+Keep the site tooling, theme and compatibility page map in the site repository. When
+adding feature documentation that needs a version banner, update its page map there as
+well as the documentation in this repository.
+
+`Get-Alm4DataverseDocUrl` in
+[setup-input-and-guidance.ps1](../setup/common/setup-input-and-guidance.ps1) points setup
+F1 help, guidance and completion links for the public ALM4Dataverse repository at the
+documentation site matching the running ref: release tags use `/vX.Y.Z/`, `stable` uses
+`/stable/`, and `main` or development refs use `/latest/`. Fork repositories keep
+repository tree links to the selected fork and ref. The
+[scaffolded application AGENTS.md](../copy-to-your-repo/AGENTS.md) also links to the
+versioned site and explains how to switch versions.
 
 ## Dependency Updates
 
