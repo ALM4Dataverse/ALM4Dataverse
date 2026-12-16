@@ -709,15 +709,15 @@ Describe 'CMR environment API' {
         $savedCloud = $script:AlmCloudConfiguration
         try {
             $script:AlmCloudConfiguration = $null
-            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' |
-                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com'
-            Get-CmrEnvironmentApiBaseUrl -EnvironmentId 'Default-4e046fbe-f8e5-e014-acfb-443629bb04a9' |
-                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com'
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '12345678-1234-1234-1234-1234567890ab' |
+                Should -Be 'https://123456781234123412341234567890.ab.environment.api.powerplatform.com'
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId 'Default-12345678-1234-1234-1234-1234567890ab' |
+                Should -Be 'https://123456781234123412341234567890.ab.environment.api.powerplatform.com'
             { Get-CmrEnvironmentApiBaseUrl -EnvironmentId 'not-a-guid' } | Should -Throw '*environment ID*invalid*'
 
             $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
-            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' |
-                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.gov.powerplatform.microsoft.us'
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '12345678-1234-1234-1234-1234567890ab' |
+                Should -Be 'https://123456781234123412341234567890.ab.environment.api.gov.powerplatform.microsoft.us'
         }
         finally {
             $script:AlmCloudConfiguration = $savedCloud
@@ -740,7 +740,7 @@ Describe 'CMR environment API' {
         }
 
         $result = Invoke-CmrApi `
-            -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' `
+            -EnvironmentId '12345678-1234-1234-1234-1234567890ab' `
             -Method POST `
             -Path '/appframework/apps?api-version=1' `
             -Body ([ordered]@{ displayName = 'Contacts' }) `
@@ -748,7 +748,7 @@ Describe 'CMR environment API' {
 
         $result['id'] | Should -Be '11111111-2222-3333-4444-555555555555'
         $script:cmrApiRequest.Method | Should -Be 'POST'
-        $script:cmrApiRequest.Uri | Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com/appframework/apps?api-version=1'
+        $script:cmrApiRequest.Uri | Should -Be 'https://123456781234123412341234567890.ab.environment.api.powerplatform.com/appframework/apps?api-version=1'
         $script:cmrApiRequest.Authorization | Should -Be 'Bearer pipeline-token'
         $script:cmrApiRequest.ContentType | Should -Be 'application/json'
         $script:cmrApiRequest.Body | Should -Match '"displayName":"Contacts"'
@@ -756,11 +756,11 @@ Describe 'CMR environment API' {
 
         Mock Invoke-WebRequest { [pscustomobject]@{ Content = 'not-json' } }
         {
-            Invoke-CmrApi -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -Method GET -Path '/appframework/apps' -Operation 'app list'
+            Invoke-CmrApi -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -Method GET -Path '/appframework/apps' -Operation 'app list'
         } | Should -Throw '*returned invalid JSON*'
 
         {
-            Invoke-CmrApi -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -Method GET -Path 'https://other.example/appframework/apps' -Operation 'app list'
+            Invoke-CmrApi -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -Method GET -Path 'https://other.example/appframework/apps' -Operation 'app list'
         } | Should -Throw '*outside the environment API*'
     }
 
@@ -771,7 +771,7 @@ Describe 'CMR environment API' {
             if ($Path -match '^/appframework/apps\?api-version=1&permission=') {
                 return @{
                     value = @(@{ id = '11111111-2222-3333-4444-555555555555'; displayName = 'First' })
-                    nextLink = 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com/appframework/apps?api-version=1&permission=Repositories.Repositories.Write&%24skiptoken=next'
+                    nextLink = 'https://123456781234123412341234567890.ab.environment.api.powerplatform.com/appframework/apps?api-version=1&permission=Repositories.Repositories.Write&%24skiptoken=next'
                 }
             }
             return @{
@@ -782,12 +782,12 @@ Describe 'CMR environment API' {
             }
         }
 
-        $apps = @(Get-CmrApiAppList -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9')
+        $apps = @(Get-CmrApiAppList -EnvironmentId '12345678-1234-1234-1234-1234567890ab')
         $apps.Count | Should -Be 2
         $apps[1]['displayName'] | Should -Be 'Second'
         $script:cmrListPaths.Count | Should -Be 2
 
-        { Get-CmrApiAppInfo -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId 'not-a-guid' } |
+        { Get-CmrApiAppInfo -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -AppId 'not-a-guid' } |
             Should -Throw '*app identifier*invalid*'
     }
 
@@ -804,11 +804,11 @@ Describe 'CMR environment API' {
             return @{
                 id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
                 repoType = 'Native'
-                environmentId = '4e046fbe-f8e5-e014-acfb-443629bb04a9'
+                environmentId = '12345678-1234-1234-1234-1234567890ab'
             }
         }
 
-        $created = New-CmrNativeApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Contacts (ALM4Dataverse)'
+        $created = New-CmrNativeApp -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -DisplayName 'Contacts (ALM4Dataverse)'
         $created['id'] | Should -Be 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
         $script:cmrApiBodies.Count | Should -Be 2
         $script:cmrApiBodies[1].Body['projectId'] | Should -Be '11111111-2222-3333-4444-555555555555'
@@ -823,13 +823,13 @@ Describe 'CMR environment API' {
                 repoType = 'ExternallyProvidedBuild'
             }
         }
-        $external = New-CmrExternalArtifactApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Contacts (ALM4Dataverse)'
+        $external = New-CmrExternalArtifactApp -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -DisplayName 'Contacts (ALM4Dataverse)'
         $external['repoType'] | Should -Be 'ExternallyProvidedBuild'
         $script:cmrApiBodies[0].Body['repositoryId'] | Should -Be '00000000-0000-0000-0000-000000000000'
 
         Mock Invoke-CmrApi { return @{ projectId = 'not-a-guid'; repositoryId = 'also-not-a-guid' } }
         {
-            New-CmrNativeApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Broken'
+            New-CmrNativeApp -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -DisplayName 'Broken'
         } | Should -Throw '*invalid repository details*'
     }
 
@@ -845,12 +845,12 @@ Describe 'CMR environment API' {
             return $null
         }
 
-        { Invoke-CmrApiBuild -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567' } |
+        { Invoke-CmrApiBuild -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567' } |
             Should -Not -Throw
 
         $script:cmrBuildStatus = 'Failed'
         {
-            Invoke-CmrApiBuild -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567'
+            Invoke-CmrApiBuild -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567'
         } | Should -Throw '*Failed*Build failed at <URL>*'
     }
 }
