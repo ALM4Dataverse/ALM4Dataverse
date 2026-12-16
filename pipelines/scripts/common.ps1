@@ -221,23 +221,93 @@ function Merge-AlmConfigValue {
     return $OverrideValue
 }
 
+function Get-AlmRedactedLogMap {
+    <#
+    .SYNOPSIS
+        Replaces sensitive map values with markers for diagnostic output.
+    .DESCRIPTION
+        Used only for resolved infrastructure module scopes and parameter maps.
+        Keeps map keys so diagnostics still show which values were configured, and
+        optionally retains a scope type while redacting every resolved value.
+    #>
+    param(
+        [AllowNull()]$Value,
+        [switch]$PreserveType
+    )
+
+    if ($Value -is [System.Collections.IDictionary]) {
+        $redacted = @{}
+        foreach ($key in $Value.Keys) {
+            $redacted[[string]$key] = if ($PreserveType -and [string]$key -ieq 'type') { $Value[$key] } else { '[REDACTED]' }
+        }
+        return ,$redacted
+    }
+    if ($null -ne $Value -and $Value -isnot [string] -and $Value -isnot [ValueType]) {
+        $properties = @($Value.PSObject.Properties | Where-Object { $_.MemberType -in @('NoteProperty', 'Property') })
+        if ($properties.Count -gt 0) {
+            $redacted = @{}
+            foreach ($property in $properties) {
+                $redacted[[string]$property.Name] = if ($PreserveType -and [string]$property.Name -ieq 'type') { $property.Value } else { '[REDACTED]' }
+            }
+            return ,$redacted
+        }
+    }
+
+    return '[REDACTED]'
+}
+
+function Test-AlmResolvedModuleLogValue {
+    <#
+    .SYNOPSIS
+        Identifies resolved infrastructure module objects in diagnostic payloads.
+    .DESCRIPTION
+        Get-AlmModuleConfiguration emits objects with Type, Source, IsPath, Scope and
+        Parameters. Configuration files use lowercase module definitions and do not
+        carry resolved parameter values, so the IsPath marker distinguishes them.
+    #>
+    param([AllowNull()]$Value)
+
+    if ($null -eq $Value) { return $false }
+    $names = @(
+        if ($Value -is [System.Collections.IDictionary]) {
+            $Value.Keys | ForEach-Object { [string]$_ }
+        }
+        elseif ($Value -isnot [string] -and $Value -isnot [ValueType] -and $Value -isnot [scriptblock]) {
+            $Value.PSObject.Properties | Where-Object { $_.MemberType -in @('NoteProperty', 'Property') } | ForEach-Object { [string]$_.Name }
+        }
+    )
+    return ($names -contains 'Type') -and ($names -contains 'Source') -and
+        ($names -contains 'IsPath') -and ($names -contains 'Scope') -and ($names -contains 'Parameters')
+}
+
 function ConvertTo-AlmConfigLogValue {
     <#
     .SYNOPSIS
-        Replaces executable configuration values before diagnostic serialization.
+        Replaces executable and resolved-secret configuration values before diagnostic serialization.
     .DESCRIPTION
-        Recursively preserves hashtable and array contents while rendering scriptblocks
-        as markers, avoiding serialization of their executable PowerShell internals.
+        Recursively preserves hashtable, object and array structure while rendering
+        scriptblocks as markers and redacting resolved infrastructure module scopes
+        and parameter values. This prevents script internals and secrets resolved
+        from environment variables from reaching default hook diagnostics.
     #>
     param($Value)
 
     if ($Value -is [scriptblock]) {
         return '[ScriptBlock]'
     }
+    $isResolvedModule = Test-AlmResolvedModuleLogValue -Value $Value
     if ($Value -is [System.Collections.IDictionary]) {
         $sanitized = @{}
         foreach ($key in $Value.Keys) {
-            $sanitized[$key] = ConvertTo-AlmConfigLogValue -Value $Value[$key]
+            if ($isResolvedModule -and [string]$key -ieq 'Parameters') {
+                $sanitized[$key] = Get-AlmRedactedLogMap -Value $Value[$key]
+            }
+            elseif ($isResolvedModule -and [string]$key -ieq 'Scope') {
+                $sanitized[$key] = Get-AlmRedactedLogMap -Value $Value[$key] -PreserveType
+            }
+            else {
+                $sanitized[$key] = ConvertTo-AlmConfigLogValue -Value $Value[$key]
+            }
         }
         return ,$sanitized
     }
@@ -249,8 +319,115 @@ function ConvertTo-AlmConfigLogValue {
         )
         return ,$sanitized
     }
+    if ($isResolvedModule) {
+        $sanitized = @{}
+        foreach ($property in @($Value.PSObject.Properties | Where-Object { $_.MemberType -in @('NoteProperty', 'Property') })) {
+            if ([string]$property.Name -ieq 'Parameters') {
+                $sanitized[[string]$property.Name] = Get-AlmRedactedLogMap -Value $property.Value
+            }
+            elseif ([string]$property.Name -ieq 'Scope') {
+                $sanitized[[string]$property.Name] = Get-AlmRedactedLogMap -Value $property.Value -PreserveType
+            }
+            else {
+                $sanitized[[string]$property.Name] = ConvertTo-AlmConfigLogValue -Value $property.Value
+            }
+        }
+        return ,$sanitized
+    }
+    if ($null -ne $Value -and $Value -isnot [string] -and $Value -isnot [ValueType] -and $Value -isnot [System.Management.Automation.PSCustomObject]) {
+        return $Value
+    }
+    if ($Value -is [System.Management.Automation.PSCustomObject]) {
+        $sanitized = @{}
+        foreach ($property in @($Value.PSObject.Properties | Where-Object { $_.MemberType -in @('NoteProperty', 'Property') })) {
+            $sanitized[[string]$property.Name] = ConvertTo-AlmConfigLogValue -Value $property.Value
+        }
+        return ,$sanitized
+    }
 
     return $Value
+}
+
+function Get-AlmConnectionReferenceMap {
+    <#
+    .SYNOPSIS
+        Resolves deployment connection-reference values from process environment variables.
+    .DESCRIPTION
+        Starts with case-insensitive DataverseConnRef_* variables, then applies the
+        JSON object from DATAVERSE_CONNECTION_REFS or its legacy DATAVERSE_CONN_REFS
+        alias. JSON values override same-named prefixed variables; the canonical
+        DATAVERSE_CONNECTION_REFS name wins over the alias when both are non-empty.
+        Invalid JSON throws without including supplied values. DEPLOY and Environment
+        Analysis both use this function so they apply the same target connection IDs.
+    .OUTPUTS
+        Case-insensitive hashtable of connection-reference names to connection IDs.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param()
+
+    $connectionReferences = @{}
+    foreach ($item in Get-ChildItem Env:) {
+        if ($item.Name -match '^DataverseConnRef_(?<Name>.+)$') {
+            $connectionReferences[$Matches.Name] = [string]$item.Value
+        }
+    }
+
+    $referencesJson = $env:DATAVERSE_CONNECTION_REFS
+    $referencesVariable = 'DATAVERSE_CONNECTION_REFS'
+    if ([string]::IsNullOrWhiteSpace($referencesJson)) {
+        $referencesJson = $env:DATAVERSE_CONN_REFS
+        $referencesVariable = 'DATAVERSE_CONN_REFS'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($referencesJson)) {
+        try {
+            $jsonReferences = ConvertFrom-Json -InputObject $referencesJson -AsHashtable -ErrorAction Stop
+        }
+        catch {
+            throw "$referencesVariable is not valid JSON; supplied values were not logged."
+        }
+        if ($jsonReferences -isnot [System.Collections.IDictionary]) {
+            throw "$referencesVariable must be a JSON object; supplied values were not logged."
+        }
+        foreach ($name in $jsonReferences.Keys) {
+            $connectionReferences[[string]$name] = [string]$jsonReferences[$name]
+        }
+    }
+
+    return $connectionReferences
+}
+
+function Get-AlmSolutionPackageSelection {
+    <#
+    .SYNOPSIS
+        Selects the solution package DEPLOY imports for one configured solution.
+    .DESCRIPTION
+        The switch forces unmanaged packages for every solution. Otherwise a solution
+        entry with deployUnmanaged = $true selects <name>.zip; default, false, null and
+        absent values select the managed <name>_managed.zip package. Shared by DEPLOY
+        and Environment Analysis so analyzed packages match imported packages.
+    .OUTPUTS
+        Object with Name, DeployUnmanaged, Kind (Managed or Unmanaged) and FileName.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$SolutionConfig,
+        [Parameter()][switch]$UseUnmanagedSolutions
+    )
+
+    $name = [string]$SolutionConfig['name']
+    if ([string]::IsNullOrWhiteSpace($name)) {
+        throw 'Solution configuration must contain a non-empty name.'
+    }
+    $deployUnmanaged = [bool]$UseUnmanagedSolutions -or
+        ($SolutionConfig.Contains('deployUnmanaged') -and $SolutionConfig['deployUnmanaged'] -eq $true)
+    return [pscustomobject]@{
+        Name            = $name
+        DeployUnmanaged = $deployUnmanaged
+        Kind            = if ($deployUnmanaged) { 'Unmanaged' } else { 'Managed' }
+        FileName        = if ($deployUnmanaged) { "$name.zip" } else { "${name}_managed.zip" }
+    }
 }
 
 function Get-AlmConfig {
@@ -263,16 +440,25 @@ function Get-AlmConfig {
         Writes the complete merged configuration to host diagnostics in a
         provider-native collapsible group when true. Disable when configuration or
         hook context may contain sensitive values.
+    .PARAMETER DefaultsPath
+        Optional shared defaults file to merge under the repository configuration.
+        Defaults to alm-config-defaults.psd1 beside the shared scripts.
     .OUTPUTS
         Hashtable with merged keys plus _main and _defaults holding the imported
         tables before merging. Relative configuration paths are not rebased here.
     #>
     param(
         [string]$BaseDirectory = ".",
-        [bool]$LogConfig = $true
+        [bool]$LogConfig = $true,
+        [string]$DefaultsPath = ''
     )
 
-    $defaultConfigPath = Join-Path -Path $PSScriptRoot -ChildPath ".." -AdditionalChildPath "..", "alm-config-defaults.psd1" | Resolve-Path | Select-Object -ExpandProperty Path
+    $defaultConfigPath = if ([string]::IsNullOrWhiteSpace($DefaultsPath)) {
+        Join-Path -Path $PSScriptRoot -ChildPath ".." -AdditionalChildPath "..", "alm-config-defaults.psd1" | Resolve-Path | Select-Object -ExpandProperty Path
+    }
+    else {
+        (Resolve-Path -LiteralPath $DefaultsPath -ErrorAction Stop).Path
+    }
 
     $config = @{}
 
@@ -5240,7 +5426,10 @@ function Invoke-Hook {
 
             if (Test-Path $hookPath) {
 
-                if ($LogContext) { write-host "##[debug] Executing hook script at path: $hookPath with context: $($context | ConvertTo-Json -Depth 10)" }
+                if ($LogContext) {
+                    $sanitizedLogContext = ConvertTo-AlmConfigLogValue -Value $context
+                    write-host "##[debug] Executing hook script at path: $hookPath with context: $($sanitizedLogContext | ConvertTo-Json -Depth 10)"
+                }
 
                 try {
                     & $hookPath -Context $context

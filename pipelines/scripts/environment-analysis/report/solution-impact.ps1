@@ -94,6 +94,18 @@ function Add-AnalysisSolutionReportSection {
         foreach ($solution in @($Report.DeploymentImpact.Solutions)) {
             $lines.Add("### $(ConvertTo-AnalysisMarkdownCell ([string]$solution.Solution))")
             $lines.Add('')
+            $packageKindProperty = $solution.PSObject.Properties['PackageKind']
+            $packagePathProperty = $solution.PSObject.Properties['PackagePath']
+            $packageKind = if ($null -ne $packageKindProperty) { [string]$packageKindProperty.Value } else { '' }
+            $packagePath = if ($null -ne $packagePathProperty) { [string]$packagePathProperty.Value } else { '' }
+            if (-not [string]::IsNullOrWhiteSpace($packageKind) -or -not [string]::IsNullOrWhiteSpace($packagePath)) {
+                $packageText = if (-not [string]::IsNullOrWhiteSpace($packageKind)) { "**$packageKind**" } else { '**Unknown**' }
+                if (-not [string]::IsNullOrWhiteSpace($packagePath)) {
+                    $packageText += " (``$packagePath``)"
+                }
+                $lines.Add("Deployment selects the $packageText package.")
+                $lines.Add('')
+            }
             if (@($solution.PossibleRisks).Count -eq 0) {
                 $lines.Add('No possible solution changes or issues were identified in the available package comparison.')
             }

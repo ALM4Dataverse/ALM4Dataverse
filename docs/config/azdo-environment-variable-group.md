@@ -38,7 +38,7 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | --- | --- | --- |
 | `DataverseServiceAccountUpn` | Process activation during IMPORT, DEPLOY, and BUILD deployment validation | UPN of an existing enabled user in the target Dataverse environment. |
 | Custom key named by `solutions[].serviceAccountUpnConfigKey` | A solution that overrides its process owner | UPN of that solution's owner. The runner reads the uppercased key. |
-| `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. |
+| `DataverseConnRef_<schema-name>` | Each connection reference needing a target connection | Existing connection ID in the target environment. You can instead supply a JSON map in `DATAVERSE_CONNECTION_REFS` or `DATAVERSE_CONN_REFS`. |
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
 
 Guided setup can discover these requirements from selected solutions and manage the
@@ -67,6 +67,22 @@ For each connection reference in your solution:
 Variable Name: DataverseConnRef_contoso_sharedsharepointonline_12abc
 Variable Value: 00000000-0000-0000-0000-000000000000
 ```
+
+You can also define a single `DATAVERSE_CONNECTION_REFS` variable containing a JSON object
+that maps connection reference schema names to connection IDs. The legacy
+`DATAVERSE_CONN_REFS` name is accepted as a fallback when `DATAVERSE_CONNECTION_REFS` is
+blank:
+
+```json
+{
+  "contoso_sharedsharepointonline_12abc": "00000000-0000-0000-0000-000000000000"
+}
+```
+
+DEPLOY and Environment Analysis use the same resolver. Individual `DataverseConnRef_*`
+variables are applied first, then JSON values override matching names, so configure each
+connection reference in one place rather than supplying conflicting values. A JSON-only
+value is applied by DEPLOY and compared by Environment Analysis.
 
 #### How to Find Connection Reference Unique Names
 
@@ -148,8 +164,9 @@ secretVariables:
 
 Setup preserves these per-target lists when regenerating the workflow. The analysis
 compares supplied environment-variable values and connection IDs with the current
-Dataverse values, but never includes the values in its report. Non-secret values in
-the selected environment group are available automatically.
+Dataverse values using the same connection-reference precedence as DEPLOY, but never
+includes the values in its report. Non-secret values in the selected environment group
+are available automatically.
 
 Do not echo secrets or include them in a command line. Variable-group approvals protect access to the group; they are not a replacement for restricting who can edit the pipeline and its hooks.
 

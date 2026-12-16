@@ -82,7 +82,10 @@ or `false` for `bool`, `[1,2]` for `array`, and `{"name":"example"}` for
 `object` or `secureObject`. Nullable non-string parameters also accept JSON
 `null`. Invalid values, undeclared parameters, and missing template-required
 parameters fail deployment without reporting their values. Secret-bearing
-parameter files are access-restricted and removed after deployment.
+parameter files are access-restricted and removed after deployment. Resolved module
+scope and parameter values stay local to deployment or plan-only analysis; hooks receive
+the merged configuration with unresolved module declarations and environment-variable
+names, and default hook diagnostics redact resolved module values.
 
 Local module paths are packaged automatically, but dependencies outside those
 paths must be listed explicitly in [`assets`](#assets), using their repository
@@ -601,7 +604,7 @@ solutions = @(
 **Properties:**
 
 - `name` (required): Dataverse unique solution name, not display name; must match `solutions/<name>` in source control.
-- `deployUnmanaged` (optional, default: false): Boolean indicating whether to deploy the unmanaged version instead of managed
+- `deployUnmanaged` (optional, default: false): Boolean indicating whether to deploy the unmanaged version instead of managed. Environment Analysis selects the same package for each solution and reports its kind and path.
 - `serviceAccountUpnConfigKey` (optional, default: 'DataverseServiceAccountUpn'): Name of the environment configuration key containing the service account UPN to use when activating processes in this solution
 - `codeApps` (optional): One or more code app project directories, relative to the repository root, to build and publish with this solution. Each project must contain `package.json`, `package-lock.json` (or `npm-shrinkwrap.json`), and `power.config.json`. BUILD and IMPORT run `npm ci` followed by `npm run build`, then include only `power.config.json` and the configured `buildPath` output in the artifacts. Project metadata, dependencies, `.git`, and linked/reparse paths are not deployment inputs and are never copied. Runtime files are rejected, case-insensitively, when their names are `.env` or `.env.*`, `.npmrc`, `credentials.json` or `serviceAccount.json`; start with `id_rsa`, `id_ecdsa` or `id_ed25519` (alone or followed by `.`, `_` or `-`); have a `private-key`, `private_key`, `privatekey`, `client-secret`, `client_secret` or `clientsecret` base name; or use the `.p8`, `.jks`, `.cert`, `.cer`, `.crt`, `.der`, `.pem`, `.key`, `.pfx` or `.p12` extension. This is a filename policy, not arbitrary secret-content detection. The dependency installer ensures the configured `nodeVersion` and npm are available only when BUILD/IMPORT has at least one code app. Do not also list code app directories in `assets`. An empty list means the solution has no Code Apps; Environment Analysis reports that as not configured.
 - `codeAppPublishMethod` (optional, default: `'solution'`): `'solution'` patches each built app's files and package URIs into its existing Code App component in the solution ZIP before any solution is imported. The app must already be present as a root component in that solution, with a matching `appDisplayName` in its `power.config.json`; otherwise deployment fails before importing any solution. `'pac'` retains the `pac code push` method after import.
@@ -618,7 +621,7 @@ an appropriate Power Platform API RBAC role (rather than relying on Entra applic
 permissions alone), following Microsoft's [authentication guidance](https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2)
 and [RBAC role assignment tutorial](https://learn.microsoft.com/en-us/power-platform/admin/programmability-tutorial-rbac-role-assignment).
 
-`BUILD` packs both managed and unmanaged packages. `DEPLOY` selects the package using `deployUnmanaged`; `IMPORT` always selects unmanaged packages for every solution. Use managed deployment for controlled downstream environments unless you have a specific reason to retain unmanaged customizations.
+`BUILD` packs both managed and unmanaged packages. `DEPLOY` selects the package using `deployUnmanaged`; `IMPORT` always selects unmanaged packages for every solution. Environment Analysis selects the same package as DEPLOY and reports the package kind and path in its JSON and Markdown reports; a direct analysis run can also pass `-UseUnmanagedSolutions` to force unmanaged selection like IMPORT. Use managed deployment for controlled downstream environments unless you have a specific reason to retain unmanaged customizations.
 
 BUILD and IMPORT install locked dependencies and run each configured app's
 `npm run build` script before packaging it. DEPLOY uses that built output from the
@@ -1718,7 +1721,7 @@ Each hook script receives a `$Context` parameter containing:
 
 - `HookType`: The type of hook being executed
 - `BaseDirectory`: The base directory for the hook (source or artifacts root)
-- `Config`: The loaded alm-config.psd1 configuration
+- `Config`: The merged alm-config.psd1 configuration, including shared/fork defaults. Module entries stay unresolved (scope and parameter environment-variable names) so resolved infrastructure values and secrets are not placed in hook context or default hook diagnostic logs.
 - Additional context specific to the hook type:
   - **preBuild, postBuild**: `SourceDirectory`, `ArtifactStagingDirectory`
   - **preExport, postExport**: `SourceDirectory`, `ArtifactStagingDirectory`, `TempDirectory`, `EnvironmentName`

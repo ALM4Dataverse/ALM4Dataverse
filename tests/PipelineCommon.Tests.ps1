@@ -87,6 +87,67 @@ Describe 'ALM configuration loading' {
     }
 }
 
+Describe 'Connection reference resolution' {
+    BeforeEach {
+        $script:savedConnectionReferenceEnvironment = @{}
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+            $script:savedConnectionReferenceEnvironment[$item.Name] = $item.Value
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
+        }
+    }
+
+    AfterEach {
+        foreach ($item in @(Get-Item Env:\* | Where-Object Name -Match '^(DataverseConnRef_|DATAVERSE_CONNECTION_REFS$|DATAVERSE_CONN_REFS$)')) {
+            Remove-Item -LiteralPath "Env:$($item.Name)" -ErrorAction SilentlyContinue
+        }
+        foreach ($name in $script:savedConnectionReferenceEnvironment.Keys) {
+            Set-Item -Path "Env:$name" -Value $script:savedConnectionReferenceEnvironment[$name]
+        }
+    }
+
+    It 'applies prefixed variables and lets JSON values override matching names' {
+        [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_prefixed', 'prefixed-only-id', 'Process')
+        [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_conflict', 'prefixed-id', 'Process')
+        $env:DATAVERSE_CONNECTION_REFS = '{"contoso_jsononly":"json-only-id","contoso_conflict":"json-winning-id"}'
+
+        $references = Get-AlmConnectionReferenceMap
+
+        $references['contoso_prefixed'] | Should -Be 'prefixed-only-id'
+        $references['contoso_jsononly'] | Should -Be 'json-only-id'
+        $references['contoso_conflict'] | Should -Be 'json-winning-id'
+    }
+
+    It 'uses DATAVERSE_CONN_REFS only when DATAVERSE_CONNECTION_REFS is blank' {
+        $env:DATAVERSE_CONNECTION_REFS = ''
+        $env:DATAVERSE_CONN_REFS = '{"contoso_legacy":"legacy-id"}'
+
+        $references = Get-AlmConnectionReferenceMap
+        $references['contoso_legacy'] | Should -Be 'legacy-id'
+
+        $env:DATAVERSE_CONNECTION_REFS = '{"contoso_canonical":"canonical-id"}'
+        $references = Get-AlmConnectionReferenceMap
+        $references['contoso_canonical'] | Should -Be 'canonical-id'
+        $references.ContainsKey('contoso_legacy') | Should -BeFalse
+    }
+
+    It 'rejects invalid JSON without including supplied values' {
+        $env:DATAVERSE_CONNECTION_REFS = '{"contoso_connection":"private-json-value"'
+
+        $message = $null
+        try {
+            $null = Get-AlmConnectionReferenceMap
+        }
+        catch {
+            $message = $_.Exception.Message
+        }
+        $message | Should -Match 'DATAVERSE_CONNECTION_REFS is not valid JSON'
+        $message | Should -Not -Match 'private-json-value'
+
+        $env:DATAVERSE_CONNECTION_REFS = '["private-json-value"]'
+        { Get-AlmConnectionReferenceMap } | Should -Throw '*must be a JSON object*'
+    }
+}
+
 Describe 'SharePoint PnP federation' {
     BeforeAll {
         $script:pnpFederationEnvironmentNames = @(
@@ -897,6 +958,31 @@ Describe 'Pipeline hooks' {
         $hookPath = Join-Path $TestDrive 'failure.ps1'
         Set-Content -LiteralPath $hookPath -Value "param(`$Context); throw 'Hook operation failed'"
         { Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config @{ hooks = @{ preBuild = @($hookPath) } } } | Should -Throw '*Hook operation failed*'
+    }
+
+    It 'redacts resolved infrastructure module values from default hook diagnostics' {
+        $hookPath = Join-Path $TestDrive 'logging-hook.ps1'
+        Set-Content -LiteralPath $hookPath -Value 'param($Context)'
+        $config = @{
+            hooks = @{ preBuild = $hookPath }
+            modules = @(
+                [pscustomobject]@{
+                    Type = 'bicep'
+                    Source = 'main.bicep'
+                    IsPath = $true
+                    Scope = @{ type = 'resourceGroup'; subscriptionId = 'resolved-subscription'; resourceGroup = 'resolved-resource-group' }
+                    Parameters = @{ secretValue = 'resolved-super-secret' }
+                }
+            )
+        }
+        $script:capturedHookLogMessages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $script:capturedHookLogMessages.Add([string]$Object[0]) }
+
+        Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config $config
+
+        $logText = $script:capturedHookLogMessages -join "`n"
+        $logText | Should -Match '\[REDACTED\]'
+        $logText | Should -Not -Match 'resolved-super-secret|resolved-subscription|resolved-resource-group'
     }
 }
 

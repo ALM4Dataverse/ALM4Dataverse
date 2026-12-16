@@ -8,6 +8,9 @@
 
     It also sets connection references and environment variables based on environment
     variables prefixed with "DataverseConnRef_" and "DataverseEnvVar_" respectively.
+    Connection-reference values may also be supplied as a JSON object in
+    DATAVERSE_CONNECTION_REFS (or its legacy DATAVERSE_CONN_REFS alias); JSON values
+    override same-named DataverseConnRef_* variables.
 
     Configured organization-table, OrgDbOrgSettings, and Power Platform environment
     settings are applied before the preDeploy hook and again after the postDeploy
@@ -97,7 +100,10 @@ if ($sharePointPnpSets.Count -gt 0) {
     Assert-AlmSharePointPnpPrerequisite
     $null = Resolve-AlmSharePointPnpAuthenticationContext
 }
-$solutionsConfig['modules'] = @(Get-AlmModuleConfiguration -Config $solutionsConfig)
+# Resolve module parameters for this deployment only. Hooks receive the merged
+# configuration with unresolved module declarations and environment-variable names,
+# so resolved values (which may include secrets) never enter Context.Config or logs.
+$resolvedModules = @(Get-AlmModuleConfiguration -Config $solutionsConfig)
 Write-Host "##[debug]Loaded configuration"
 
 # Resolve Power Pages content and its deployment profile before any environment change
@@ -153,21 +159,17 @@ Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutio
     UseUnmanagedSolutions = $UseUnmanagedSolutions
 }
 
-if (@($solutionsConfig.modules).Count -gt 0) {
+if (@($resolvedModules).Count -gt 0) {
     Write-Host "##[section]Deploying infrastructure modules"
-    Invoke-AlmInfrastructureModule -Modules @($solutionsConfig.modules) -BaseDirectory $ArtifactsPath
+    Invoke-AlmInfrastructureModule -Modules @($resolvedModules) -BaseDirectory $ArtifactsPath
 }
 
 # Define solutions to deploy
 $solutions = @()
 foreach ($solutionConfig in $solutionsConfig.solutions) {
-    $deployUnmanaged = $UseUnmanagedSolutions -or ($solutionConfig.ContainsKey('deployUnmanaged') -and $solutionConfig.deployUnmanaged -eq $true)
-    if ($deployUnmanaged) {
-        $fileName = "$($solutionConfig.name).zip"
-    }
-    else {
-        $fileName = "$($solutionConfig.name)_managed.zip"
-    }
+    $solutionPackage = Get-AlmSolutionPackageSelection -SolutionConfig $solutionConfig -UseUnmanagedSolutions:$UseUnmanagedSolutions
+    $deployUnmanaged = $solutionPackage.DeployUnmanaged
+    $fileName = $solutionPackage.FileName
 
     $serviceAccountUpnKey = 'DataverseServiceAccountUpn'
     if ($solutionConfig.ContainsKey('serviceAccountUpnConfigKey') -and -not [string]::IsNullOrWhiteSpace($solutionConfig.serviceAccountUpnConfigKey)) {
@@ -184,7 +186,7 @@ foreach ($solutionConfig in $solutionsConfig.solutions) {
     }
 
     $solutions += @{
-        Name = $solutionConfig.name
+        Name = $solutionPackage.Name
         File = Join-Path -Path $ArtifactsPath -ChildPath solutions -AdditionalChildPath $fileName
         DeployUnmanaged = $deployUnmanaged
         ServiceAccountUpnConfigKey = $serviceAccountUpnKey
@@ -210,13 +212,7 @@ foreach ($solution in $solutions) {
 # and tenant IDs in place before staging so the import keeps a managed layer.
 $managedIdentityState = Invoke-AlmManagedIdentityDeployment -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -Solutions $solutions
 
-$connectionReferences = @{}
-
-# Find all env vars prefixed with "DataverseConnRef_" to set as connection references
-Get-ChildItem Env: | Where-Object { $_.Name -like "DataverseConnRef_*" } | ForEach-Object {
-    $connRefName = $_.Name.Substring(17) # Remove "DataverseConnRef_" prefix
-    $connectionReferences[$connRefName] = $_.Value
-}
+$connectionReferences = Get-AlmConnectionReferenceMap
 
 $environmentVariables = @{}
 
