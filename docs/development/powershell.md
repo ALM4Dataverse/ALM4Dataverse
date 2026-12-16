@@ -67,7 +67,9 @@ passed, command coverage for executable scripts and modules is written to
 source file, including unchanged files. The changed-file report controls the coverage
 gate; the all-file report identifies remaining coverage gaps and is what CI publishes on
 coverage-enforcing pull request runs. `-SkipCoverage` skips coverage instrumentation,
-reports and enforcement while still running syntax, analyzer and Pester checks.
+reports and enforcement while still running syntax, analyzer and Pester checks. It also
+removes coverage reports left in `TestResults` by earlier runs so published artifacts
+cannot contain stale coverage.
 
 Test files can run in several child processes with `-ShardCount <n>`; `0` uses one
 shard per processor. Each shard runs Pester in its own process, which isolates the

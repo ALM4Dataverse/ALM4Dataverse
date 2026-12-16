@@ -54,6 +54,17 @@ Describe 'Workflow and pipeline YAML validation' {
         $azureTemplate.IndexOf('PublishPipelineArtifact@1') | Should -BeLessThan $azureTemplate.IndexOf('Fail when confirmed environment drift is detected')
     }
 
+    It 'routes PowerShell command coverage through the tested pull request helper' {
+        $workflow = ConvertFrom-Yaml -Yaml (Get-Content -LiteralPath (Join-Path $repoRoot '.github/workflows/validation.yml') -Raw)
+        $step = @($workflow.jobs.'validate-powershell'.steps | Where-Object { $_.name -eq 'Run PowerShell validation suite' })
+
+        $step.Count | Should -Be 1
+        $step[0].run | Should -Match '(?m)^\s*\. \./scripts/coverage\.ps1$'
+        $step[0].run | Should -Match 'Test-CoverageEnforcementRequired -EventName \$env:GITHUB_EVENT_NAME -EventPath \$env:GITHUB_EVENT_PATH'
+        $step[0].run | Should -Match '\$parameters\.AllFilesCoverage = \$true'
+        $step[0].run | Should -Match '\$parameters\.SkipCoverage = \$true'
+    }
+
     It 'passes BUILD names and target branches through safely serialized environment values' {
         $azureTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/stages/analyze-environment.yml') -Raw
 

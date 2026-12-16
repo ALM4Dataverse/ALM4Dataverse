@@ -119,7 +119,10 @@ function Invoke-ShardedPester {
         $InstrumentedPath | Set-Content -LiteralPath $instrumentedListPath -Encoding utf8
     }
     else {
-        Remove-Item -LiteralPath $instrumentedListPath -ErrorAction Ignore
+        # Empty instrumentation may reuse a TestResults directory with earlier shard reports.
+        foreach ($staleReport in @(Get-StalePowerShellCoverageReportPath -RepositoryRoot $RepositoryRoot -ShardOnly)) {
+            Remove-Item -LiteralPath $staleReport -Force
+        }
     }
 
     $runs = [System.Collections.Generic.List[object]]::new()

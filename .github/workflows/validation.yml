@@ -88,19 +88,18 @@ jobs:
         env:
           COVERAGE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || '' }}
           COVERAGE_HEAD_REF: ${{ github.sha }}
-          # Command coverage is enforced for pull requests only. Automated upstream
-          # release updates carry this label from PullRequestLabel in
-          # scripts/upstream-release/upstream-release-functions.ps1.
-          COVERAGE_REQUIRED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'upstream-release') }}
           ACTIONLINT_REQUIRED: ${{ runner.os == 'Linux' }}
           AZURE_PIPELINES_SCHEMA_REQUIRED: ${{ runner.os == 'Linux' }}
         run: |
+          . ./scripts/coverage.ps1
           $parameters = @{
             BaseRef = $env:COVERAGE_BASE_REF
             HeadRef = $env:COVERAGE_HEAD_REF
             ShardCount = 0
           }
-          if ($env:COVERAGE_REQUIRED -eq 'true') {
+          # Coverage runs for regular pull requests only; upstream release updates carry
+          # the upstream-release label set by scripts/upstream-release.
+          if (Test-CoverageEnforcementRequired -EventName $env:GITHUB_EVENT_NAME -EventPath $env:GITHUB_EVENT_PATH) {
             $parameters.AllFilesCoverage = $true
           }
           else {

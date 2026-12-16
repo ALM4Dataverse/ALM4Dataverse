@@ -44,6 +44,13 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'analyzer.ps1')
 . (Join-Path $PSScriptRoot 'sharding.ps1')
 $policy = Import-PowerShellDataFile (Join-Path $PSScriptRoot 'powershell-validation.psd1')
+if ($SkipCoverage) {
+    # Remove reports before any analyzer or test failure can leave stale coverage in
+    # TestResults for the workflow's always-run artifact upload.
+    foreach ($staleReport in @(Get-StalePowerShellCoverageReportPath -RepositoryRoot $repoRoot)) {
+        Remove-Item -LiteralPath $staleReport -Force
+    }
+}
 
 function Format-PesterFailureSummary {
     param(

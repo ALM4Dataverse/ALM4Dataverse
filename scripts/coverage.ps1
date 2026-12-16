@@ -1,3 +1,72 @@
+function Test-CoverageEnforcementRequired {
+    <#
+    .SYNOPSIS
+        Decides whether a validation run enforces changed-file command coverage.
+    .DESCRIPTION
+        Coverage is enforced for GitHub pull request events only. Pull requests labeled
+        upstream-release are automated upstream updates and skip coverage. The event
+        payload is read from GitHub Actions' event path so the routing decision does not
+        depend on workflow expression parsing. Non-pull-request events skip coverage.
+    .PARAMETER EventName
+        GitHub event name such as pull_request, push or workflow_dispatch.
+    .PARAMETER EventPath
+        Path to the JSON event payload. Required for pull_request events.
+    .OUTPUTS
+        System.Boolean. True when the run should enforce command coverage.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$EventName,
+        [string]$EventPath = ''
+    )
+
+    if ($EventName -ne 'pull_request') { return $false }
+    if ([string]::IsNullOrWhiteSpace($EventPath) -or -not (Test-Path -LiteralPath $EventPath -PathType Leaf)) {
+        throw 'The GitHub pull_request event payload is missing, so coverage routing cannot tell whether this is an upstream release update.'
+    }
+    $event = Get-Content -LiteralPath $EventPath -Raw | ConvertFrom-Json
+    $pullRequest = if ($null -ne $event.PSObject.Properties['pull_request']) { $event.pull_request } else { $null }
+    $labels = @()
+    if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['labels'] -and $null -ne $pullRequest.labels) {
+        $labels = @($pullRequest.labels | ForEach-Object { [string]$_.name })
+    }
+    return ($labels -notcontains 'upstream-release')
+}
+
+function Get-StalePowerShellCoverageReportPath {
+    <#
+    .SYNOPSIS
+        Lists coverage reports left in TestResults by earlier validation runs.
+    .DESCRIPTION
+        TestResults can persist between local runs and reused CI workspaces. Skipped
+        coverage runs remove merged reports, sharded coverage outputs and the sharded
+        instrumented-path list; ShardOnly searches only sharded outputs and that list.
+        Unrelated test results and logs are not returned.
+    .PARAMETER RepositoryRoot
+        Repository whose TestResults directory is inspected.
+    .PARAMETER ShardOnly
+        Returns only shard coverage outputs and the sharded instrumented-path list.
+    .OUTPUTS
+        System.String. Full paths of stale coverage reports to remove.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [switch]$ShardOnly
+    )
+
+    $testResultsRoot = Join-Path $RepositoryRoot 'TestResults'
+    if (-not (Test-Path -LiteralPath $testResultsRoot -PathType Container)) { return }
+    $mergedNames = @('coverage.xml', 'coverage-files.json', 'coverage-all-files.json', 'coverage-summary.md', 'shard-instrumented.txt')
+    Get-ChildItem -LiteralPath $testResultsRoot -File | Where-Object {
+        $_.Name -match '^shard-\d+-coverage\.(json|xml)$' -or
+        $_.Name -eq 'shard-instrumented.txt' -or
+        (-not $ShardOnly -and $_.Name -in $mergedNames)
+    } | ForEach-Object FullName
+}
+
 function Get-ModifiedPowerShellFile {
     <#
     .SYNOPSIS
