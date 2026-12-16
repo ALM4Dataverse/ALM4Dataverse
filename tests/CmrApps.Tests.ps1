@@ -77,7 +77,7 @@ BeforeAll {
             buildCommand = 'npm run build'
             buildEntryPoint = $BuildEntryPoint
             cloud = $Cloud
-            version = '1.0.0'
+            version = '0.0'
             dataSources = $DataSources
         }
         $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $appPath 'cmr-app.json')
@@ -225,44 +225,47 @@ Describe 'CMR app export and deployment' {
         $environmentId = [guid]::NewGuid().ToString()
         $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
         Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId $environmentId
-        $expectedCloneUrl = 'https://example.environment.api.powerplatform.com/git/clone'
-
-        Mock Invoke-CmrCli {
-            if ($Arguments -contains 'info') {
-                return (@{
-                    appId = $appId
-                    repoType = 'native'
+        $expectedCloneUrl = 'https://example.environment.api.powerplatform.com/appframework/projects/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e51/git/repositories/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$') {
+                return @{
+                    id = [regex]::Match($Path, '^/appframework/apps/([0-9a-f-]+)\?').Groups[1].Value
+                    repoType = 'Native'
                     displayName = 'Contacts'
                     cloneUrl = $expectedCloneUrl
-                } | ConvertTo-Json -Compress)
+                    environmentId = $environmentId
+                }
             }
-            if ($Arguments -contains 'clone') {
-                $clonePath = [string]$Arguments[2]
+            throw "Unexpected CMR API call $Method $Path"
+        }
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-access-token' }
+        Mock Invoke-CmrGitCommand {
+            if ($Arguments[0] -eq 'clone') {
+                $clonePath = [string]$Arguments[3]
+                New-Item -ItemType Directory -Path $clonePath -Force | Out-Null
                 Write-CmrTestProject -Path $clonePath -AppId $appId -EnvironmentId $environmentId
                 New-Item -ItemType Directory -Path (Join-Path $clonePath '.git') -Force | Out-Null
                 Set-Content -LiteralPath (Join-Path $clonePath 'source.ts') -Value 'export const app = true'
+                return @()
             }
-            '{}'
+            return @()
         }
 
         Export-CmrApp -Config @{
             cmrApps = @($appId)
-            cmrCliVersion = '1.0.1'
+            cmrCliVersion = '1.2.0'
             cmrNodeVersion = '24.11.1'
         } -SourceDirectory $sourceRoot
 
         Test-Path (Join-Path $appPath 'source.ts') | Should -BeTrue
         Test-Path (Join-Path $appPath '.git') | Should -BeFalse
-        Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter {
-            $Arguments -contains 'clone' -and
-            $Arguments -contains '--cloud' -and
-            $Arguments -contains 'public' -and
-            $GitAuthorizationUrl -eq $expectedCloneUrl
+        Should -Invoke Invoke-CmrGitCommand -Times 1 -Exactly -ParameterFilter {
+            $Arguments[0] -eq 'clone' -and
+            $GitAuthorizationUrl -eq $expectedCloneUrl -and
+            $AccessToken -eq 'pipeline-access-token'
         }
-        Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter {
-            $Arguments -contains 'info' -and
-            $Arguments -contains '--cloud' -and
-            $Arguments -contains 'public'
+        Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$'
         }
     }
 
@@ -273,30 +276,32 @@ Describe 'CMR app export and deployment' {
         $targetAppId = [guid]::NewGuid().ToString()
         $environmentId = [guid]::NewGuid().ToString()
         $script:cmrDeployCalls = [System.Collections.Generic.List[object]]::new()
+        $script:cmrCliCalls = [System.Collections.Generic.List[object]]::new()
         $script:cmrZipEntries = @()
+        $uploadedCommit = '0123456789abcdef0123456789abcdef01234567'
 
-        Mock Invoke-CmrCli {
+        Mock Invoke-CmrApi {
             $script:cmrDeployCalls.Add([pscustomobject]@{
-                Arguments = @($Arguments)
-                WorkingDirectory = $WorkingDirectory
+                Method = $Method
+                Path = $Path
+                Body = $Body
+                InFile = $InFile
+                Operation = $Operation
             })
-            if ($Arguments[1] -eq 'list') {
-                return '{"items":[]}'
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
             }
-            if ($Arguments[1] -eq 'create') {
-                $workspace = [string]$Arguments[2]
-                New-Item -ItemType Directory -Path $workspace -Force | Out-Null
-                @{
-                    appDisplayName = 'Contacts (ALM4Dataverse)'
-                    appId = $targetAppId
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                return @{
+                    id = $targetAppId
+                    displayName = 'Contacts (ALM4Dataverse)'
                     environmentId = $environmentId
-                    repoType = 'none'
-                } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workspace 'ms.config.json')
-                return (@{ appId = $targetAppId } | ConvertTo-Json -Compress)
+                    repoType = 'ExternallyProvidedBuild'
+                    cloneUrl = ''
+                }
             }
-            if ($Arguments[1] -eq 'deploy') {
-                $archivePath = [string]$Arguments[3]
-                $archive = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/uploadBuild?api-version=1") {
+                $archive = [System.IO.Compression.ZipFile]::OpenRead([string]$InFile)
                 try {
                     $script:cmrZipEntries = @($archive.Entries | ForEach-Object { $_.FullName })
                     $configEntry = $archive.GetEntry('ms.config.json')
@@ -311,13 +316,27 @@ Describe 'CMR app export and deployment' {
                 finally {
                     $archive.Dispose()
                 }
+                return @{ commitSha = $uploadedCommit }
             }
-            '{}'
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") {
+                return $null
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+        Mock Invoke-CmrCli {
+            $script:cmrCliCalls.Add([pscustomobject]@{
+                Arguments = @($Arguments)
+                WorkingDirectory = $WorkingDirectory
+            })
+            if ($Arguments[1] -eq 'add') {
+                return '{}'
+            }
+            throw "Unexpected CMR CLI call $($Arguments -join ' ')"
         }
 
         Deploy-CmrApp -Config @{
             cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
-            cmrCliVersion = '1.0.1'
+            cmrCliVersion = '1.2.0'
             cmrNodeVersion = '24.11.1'
         } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
 
@@ -327,66 +346,86 @@ Describe 'CMR app export and deployment' {
         $script:cmrZipConfig.appId | Should -Be $targetAppId
         $script:cmrZipConfig.environmentId | Should -Be $environmentId
         $script:cmrZipConfig.repoType | Should -Be 'none'
-        $dataSourceCall = @($script:cmrDeployCalls | Where-Object { $_.Arguments[1] -eq 'add' })[0]
+        $dataSourceCall = @($script:cmrCliCalls | Where-Object { $_.Arguments[1] -eq 'add' })[0]
         $dataSourceCall.Arguments | Should -Contain '--use-sso'
         $dataSourceCall.Arguments | Should -Contain '--dataverse-environment-id'
-        Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'deploy' }
+        $deployCall = @($script:cmrDeployCalls | Where-Object { $_.Path -like '*/deploy?*' })[0]
+        $deployCall.Body['commitSha'] | Should -Be $uploadedCommit
+        Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter {
+            $Method -eq 'POST' -and $Path -like '*/uploadBuild?*'
+        }
     }
 
     It 'rejects an artifact built for a different cloud than the configuration' {
         $artifactRoot = Join-Path $TestDrive 'artifacts-cloud-mismatch'
         $sourceAppId = [guid]::NewGuid().ToString()
         $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -Cloud 'test'
-        Mock Invoke-CmrCli { throw 'The CMR CLI must not run for a mismatched artifact cloud.' }
+        Mock Invoke-CmrApi { throw 'The CMR API must not run for a mismatched artifact cloud.' }
 
         {
             Deploy-CmrApp -Config @{
                 cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
-                cmrCliVersion = '1.0.1'
+                cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
                 cloud = 'public'
             } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() }
         } | Should -Throw '*was built for cloud ''test'' but the configuration selects ''public''*'
 
-        Should -Invoke Invoke-CmrCli -Times 0 -Exactly
+        Should -Invoke Invoke-CmrApi -Times 0 -Exactly
     }
 
     It 'deploys source through the target managed Git repository without an artifact' {
         $artifactRoot = Join-Path $TestDrive 'artifacts'
         $sourceAppId = [guid]::NewGuid().ToString()
-        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'source'
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'source' -DataSources @()
         $targetAppId = [guid]::NewGuid().ToString()
+        $projectId = [guid]::NewGuid().ToString()
+        $repositoryId = [guid]::NewGuid().ToString()
         $environmentId = [guid]::NewGuid().ToString()
-        $cloneUrl = 'https://target.environment.api.powerplatform.com/git/clone'
+        $cloneUrl = 'https://target.environment.api.powerplatform.com/appframework/projects/11111111-2222-3333-4444-555555555555/git/repositories/66666666-7777-8888-9999-000000000000'
+        $commitSha = '0123456789abcdef0123456789abcdef01234567'
         $script:cmrDeployCalls = [System.Collections.Generic.List[object]]::new()
         $script:cmrGitCalls = [System.Collections.Generic.List[object]]::new()
 
-        Mock Invoke-CmrCli {
-            $script:cmrDeployCalls.Add([pscustomobject]@{ Arguments = @($Arguments); WorkingDirectory = $WorkingDirectory })
-            if ($Arguments[1] -eq 'list') {
-                return '{"items":[]}'
+        Mock Invoke-CmrApi {
+            $script:cmrDeployCalls.Add([pscustomobject]@{
+                Method = $Method
+                Path = $Path
+                Body = $Body
+            })
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
             }
-            if ($Arguments[1] -eq 'create') {
-                $workspace = [string]$Arguments[2]
-                New-Item -ItemType Directory -Path $workspace -Force | Out-Null
-                New-Item -ItemType Directory -Path (Join-Path $workspace '.git') -Force | Out-Null
-                @{
-                    appDisplayName = 'Contacts (ALM4Dataverse)'
-                    appId = $targetAppId
-                    environmentId = $environmentId
-                    repoType = 'native'
-                } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workspace 'ms.config.json')
-                return (@{ appId = $targetAppId } | ConvertTo-Json -Compress)
-            }
-            if ($Arguments[1] -eq 'info') {
-                return (@{
-                    appId = $targetAppId
-                    environmentId = $environmentId
-                    repoType = 'native'
+            if ($Method -eq 'POST' -and $Path -eq '/managedprojects/projects?api-version=1') {
+                return @{
+                    projectId = $projectId
+                    repositoryId = $repositoryId
                     cloneUrl = $cloneUrl
-                } | ConvertTo-Json -Compress)
+                    repoType = 'Native'
+                    environmentId = $environmentId
+                }
             }
-            '{}'
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                return @{
+                    id = $targetAppId
+                    displayName = 'Contacts (ALM4Dataverse)'
+                    environmentId = $environmentId
+                    repoType = 'Native'
+                    cloneUrl = $cloneUrl
+                    projectId = $projectId
+                    repositoryId = $repositoryId
+                }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/build?api-version=1") {
+                return $null
+            }
+            if ($Method -eq 'GET' -and $Path -eq "/appframework/apps/$targetAppId/commitBuildOperations/${commitSha}?api-version=1") {
+                return @{ status = 'Succeeded' }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") {
+                return $null
+            }
+            throw "Unexpected CMR API call $Method $Path"
         }
         Mock Invoke-CmrGitCommand {
             $script:cmrGitCalls.Add([pscustomobject]@{
@@ -394,30 +433,37 @@ Describe 'CMR app export and deployment' {
                 GitAuthorizationUrl = $GitAuthorizationUrl
                 AccessToken = $AccessToken
             })
-            if ($Arguments -contains 'status') { return ' M src/main.ts' }
-            if ($Arguments -contains '--show-current') { return 'main' }
-            if ($Arguments -contains 'rev-parse') { return '0123456789abcdef0123456789abcdef01234567' }
+            if ($Arguments[0] -eq 'clone') {
+                $clonePath = [string]$Arguments[3]
+                New-Item -ItemType Directory -Path (Join-Path $clonePath '.git') -Force | Out-Null
+                return @()
+            }
+            if ($Arguments[0] -eq 'status') { return ' M src/main.ts' }
+            if ($Arguments[0] -eq 'branch') { return 'main' }
+            if ($Arguments[0] -eq 'rev-parse') { return $commitSha }
             return @()
         }
         Mock Get-PowerPlatformApiAccessToken { 'pipeline-access-token' }
 
         Deploy-CmrApp -Config @{
             cmrApps = @(@{ appId = $sourceAppId; deploymentMode = 'source' })
-            cmrCliVersion = '1.0.1'
+            cmrCliVersion = '1.2.0'
             cmrNodeVersion = '24.11.1'
         } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
 
-        $createCall = @($script:cmrDeployCalls | Where-Object { $_.Arguments[1] -eq 'create' })[0]
-        $createCall.Arguments | Should -Contain 'native'
-        $deployCall = @($script:cmrDeployCalls | Where-Object { $_.Arguments[1] -eq 'deploy' })[0]
-        $deployCall.Arguments | Should -Contain '--commit'
-        $deployCall.Arguments | Should -Not -Contain '--artifact'
-        $deployCall.Arguments | Should -Contain '0123456789abcdef0123456789abcdef01234567'
+        $projectCall = @($script:cmrDeployCalls | Where-Object { $_.Path -eq '/managedprojects/projects?api-version=1' })[0]
+        $projectCall.Body['displayName'] | Should -Be 'Contacts (ALM4Dataverse)'
+        $appCreateCall = @($script:cmrDeployCalls | Where-Object { $_.Path -eq '/appframework/apps?api-version=1' })[0]
+        $appCreateCall.Body['projectId'] | Should -Be $projectId
+        $appCreateCall.Body['repositoryId'] | Should -Be $repositoryId
+        $deployCall = @($script:cmrDeployCalls | Where-Object { $_.Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1" })[0]
+        $deployCall.Body['commitSha'] | Should -Be $commitSha
         $pushCall = @($script:cmrGitCalls | Where-Object { $_.Arguments[0] -eq 'push' })[0]
         $pushCall.Arguments | Should -Contain $cloneUrl
         $pushCall.GitAuthorizationUrl | Should -Be $cloneUrl
         $pushCall.AccessToken | Should -Be 'pipeline-access-token'
-        Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments[1] -eq 'deploy' -and $Arguments -contains '--commit' }
+        Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/build?api-version=1" }
+        Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter { $Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1" }
     }
 
     It 'reports the target environment policy when external artifact deployment is disabled' {
@@ -425,32 +471,31 @@ Describe 'CMR app export and deployment' {
         $sourceAppId = [guid]::NewGuid().ToString()
         $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DataSources @()
         $environmentId = [guid]::NewGuid().ToString()
+        $targetAppId = [guid]::NewGuid().ToString()
 
-        Mock Invoke-CmrCli {
-            if ($Arguments[1] -eq 'list') {
-                return '{"items":[]}'
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
             }
-            if ($Arguments[1] -eq 'create') {
-                $workspace = [string]$Arguments[2]
-                New-Item -ItemType Directory -Path $workspace -Force | Out-Null
-                @{
-                    appDisplayName = 'Contacts (ALM4Dataverse)'
-                    appId = [guid]::NewGuid().ToString()
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                return @{
+                    id = $targetAppId
+                    displayName = 'Contacts (ALM4Dataverse)'
                     environmentId = $environmentId
-                    repoType = 'none'
-                } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $workspace 'ms.config.json')
-                return '{"appId":"00000000-0000-0000-0000-000000000001"}'
+                    repoType = 'ExternallyProvidedBuild'
+                    cloneUrl = ''
+                }
             }
-            if ($Arguments[1] -eq 'deploy') {
-                throw 'AllowExternalArtifactDeployment is disabled'
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/uploadBuild?api-version=1") {
+                throw "CMR API operation 'upload build' failed with HTTP 403. ExternalArtifactDeploymentDisabled: External artifact deployment is not enabled for this environment."
             }
-            '{}'
+            throw "Unexpected CMR API call $Method $Path"
         }
 
         {
             Deploy-CmrApp -Config @{
                 cmrApps = @($sourceAppId)
-                cmrCliVersion = '1.0.1'
+                cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
             } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
         } | Should -Throw '*Enable that environment setting*'
@@ -525,13 +570,13 @@ Describe 'CMR CLI authentication' {
         Should -Invoke Get-PowerPlatformApiAccessToken -Times 0 -Exactly
     }
 
-    It 'rejects workload identity for CMR API operations' {
+    It 'rejects workload identity for CLI-authenticated CMR commands' {
         $env:AZURE_CLIENT_SECRET = $null
         $workingDirectory = Join-Path $TestDrive 'work'
         New-Item -ItemType Directory -Path $workingDirectory -Force | Out-Null
         {
-            Invoke-CmrCli -Arguments @('app', 'info') -WorkingDirectory $workingDirectory -CliVersion '1.0.1' -NodeVersion '24.11.1'
-        } | Should -Throw '*CMR API operations require AZURE_CLIENT_SECRET*client-secret app-only access with HTTP 403*uploadBuild*'
+            Invoke-CmrCli -Arguments @('app', 'info') -WorkingDirectory $workingDirectory -CliVersion '1.2.0' -NodeVersion '24.11.1'
+        } | Should -Throw '*CMR CLI commands that authenticate require AZURE_CLIENT_SECRET*Power Platform API directly*'
 
         $env:MS_CLI_USE_HTTP_FORWARD | Should -Be 'old-forward'
         $env:MS_CLI_HTTP_FORWARD_AUTH_TOKEN | Should -Be 'old-token'
@@ -625,6 +670,157 @@ Describe 'CMR cloud selection' {
         finally {
             $script:AlmCloudConfiguration = $savedCloud
         }
+    }
+}
+
+Describe 'CMR environment API' {
+    It 'builds environment API hosts for the configured cloud' {
+        $savedCloud = $script:AlmCloudConfiguration
+        try {
+            $script:AlmCloudConfiguration = $null
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' |
+                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com'
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId 'Default-4e046fbe-f8e5-e014-acfb-443629bb04a9' |
+                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com'
+            { Get-CmrEnvironmentApiBaseUrl -EnvironmentId 'not-a-guid' } | Should -Throw '*environment ID*invalid*'
+
+            $script:AlmCloudConfiguration = Get-AlmCloudConfiguration -Cloud 'usgov'
+            Get-CmrEnvironmentApiBaseUrl -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' |
+                Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.gov.powerplatform.microsoft.us'
+        }
+        finally {
+            $script:AlmCloudConfiguration = $savedCloud
+        }
+    }
+
+    It 'calls the environment API with the workload identity token and JSON body' {
+        $script:cmrApiRequest = $null
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-token' }
+        Mock Invoke-WebRequest {
+            $script:cmrApiRequest = [pscustomobject]@{
+                Method = $Method
+                Uri = $Uri
+                Authorization = $Headers.Authorization
+                ContentType = $ContentType
+                Body = $Body
+                InFile = $InFile
+            }
+            [pscustomobject]@{ Content = '{"id":"11111111-2222-3333-4444-555555555555"}' }
+        }
+
+        $result = Invoke-CmrApi `
+            -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' `
+            -Method POST `
+            -Path '/appframework/apps?api-version=1' `
+            -Body ([ordered]@{ displayName = 'Contacts' }) `
+            -Operation 'app create'
+
+        $result['id'] | Should -Be '11111111-2222-3333-4444-555555555555'
+        $script:cmrApiRequest.Method | Should -Be 'POST'
+        $script:cmrApiRequest.Uri | Should -Be 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com/appframework/apps?api-version=1'
+        $script:cmrApiRequest.Authorization | Should -Be 'Bearer pipeline-token'
+        $script:cmrApiRequest.ContentType | Should -Be 'application/json'
+        $script:cmrApiRequest.Body | Should -Match '"displayName":"Contacts"'
+        $script:cmrApiRequest.InFile | Should -BeNullOrEmpty
+
+        Mock Invoke-WebRequest { [pscustomobject]@{ Content = 'not-json' } }
+        {
+            Invoke-CmrApi -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -Method GET -Path '/appframework/apps' -Operation 'app list'
+        } | Should -Throw '*returned invalid JSON*'
+
+        {
+            Invoke-CmrApi -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -Method GET -Path 'https://other.example/appframework/apps' -Operation 'app list'
+        } | Should -Throw '*outside the environment API*'
+    }
+
+    It 'follows app list pagination and rejects invalid app IDs' {
+        $script:cmrListPaths = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-CmrApi {
+            $script:cmrListPaths.Add($Path)
+            if ($Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{
+                    value = @(@{ id = '11111111-2222-3333-4444-555555555555'; displayName = 'First' })
+                    nextLink = 'https://4e046fbef8e5e014acfb443629bb04.a9.environment.api.powerplatform.com/appframework/apps?api-version=1&permission=Repositories.Repositories.Write&%24skiptoken=next'
+                }
+            }
+            return @{
+                value = @(
+                    @{ id = '11111111-2222-3333-4444-555555555555'; displayName = 'First' }
+                    @{ id = '66666666-7777-8888-9999-000000000000'; displayName = 'Second' }
+                )
+            }
+        }
+
+        $apps = @(Get-CmrApiAppList -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9')
+        $apps.Count | Should -Be 2
+        $apps[1]['displayName'] | Should -Be 'Second'
+        $script:cmrListPaths.Count | Should -Be 2
+
+        { Get-CmrApiAppInfo -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId 'not-a-guid' } |
+            Should -Throw '*app identifier*invalid*'
+    }
+
+    It 'creates native projects and apps through the new API' {
+        $script:cmrApiBodies = [System.Collections.Generic.List[object]]::new()
+        Mock Invoke-CmrApi {
+            $script:cmrApiBodies.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $Body })
+            if ($Path -eq '/managedprojects/projects?api-version=1') {
+                return @{
+                    projectId = '11111111-2222-3333-4444-555555555555'
+                    repositoryId = '66666666-7777-8888-9999-000000000000'
+                }
+            }
+            return @{
+                id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+                repoType = 'Native'
+                environmentId = '4e046fbe-f8e5-e014-acfb-443629bb04a9'
+            }
+        }
+
+        $created = New-CmrNativeApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Contacts (ALM4Dataverse)'
+        $created['id'] | Should -Be 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        $script:cmrApiBodies.Count | Should -Be 2
+        $script:cmrApiBodies[1].Body['projectId'] | Should -Be '11111111-2222-3333-4444-555555555555'
+        $script:cmrApiBodies[1].Body['repositoryId'] | Should -Be '66666666-7777-8888-9999-000000000000'
+        $script:cmrApiBodies[1].Body['origin'] | Should -Be 'managedapps-cli'
+
+        $script:cmrApiBodies.Clear()
+        Mock Invoke-CmrApi {
+            $script:cmrApiBodies.Add([pscustomobject]@{ Body = $Body })
+            return @{
+                id = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+                repoType = 'ExternallyProvidedBuild'
+            }
+        }
+        $external = New-CmrExternalArtifactApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Contacts (ALM4Dataverse)'
+        $external['repoType'] | Should -Be 'ExternallyProvidedBuild'
+        $script:cmrApiBodies[0].Body['repositoryId'] | Should -Be '00000000-0000-0000-0000-000000000000'
+
+        Mock Invoke-CmrApi { return @{ projectId = 'not-a-guid'; repositoryId = 'also-not-a-guid' } }
+        {
+            New-CmrNativeApp -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -DisplayName 'Broken'
+        } | Should -Throw '*invalid repository details*'
+    }
+
+    It 'builds and reports failed build operations' {
+        $script:cmrBuildStatus = 'Succeeded'
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET') {
+                return @{
+                    status = $script:cmrBuildStatus
+                    result = @{ error = @{ message = 'Build failed at https://example.test/log' } }
+                }
+            }
+            return $null
+        }
+
+        { Invoke-CmrApiBuild -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567' } |
+            Should -Not -Throw
+
+        $script:cmrBuildStatus = 'Failed'
+        {
+            Invoke-CmrApiBuild -EnvironmentId '4e046fbe-f8e5-e014-acfb-443629bb04a9' -AppId '11111111-2222-3333-4444-555555555555' -CommitSha '0123456789abcdef0123456789abcdef01234567'
+        } | Should -Throw '*Failed*Build failed at <URL>*'
     }
 }
 

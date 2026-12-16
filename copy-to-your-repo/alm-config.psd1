@@ -791,12 +791,15 @@
     # cloud = 'public'
     #
     # Experimental: Copilot Managed Runtime (CMR) apps.
-    # CMR end-to-end automation currently works only in Microsoft's 'test' cloud.
-    # App-only public-cloud deployment is blocked by Microsoft authorization.
+    # EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity;
+    # the CMR CLI is used only to pack the local client build output.
     # Optional CMR app IDs, or hashtables with appId, deploymentMode
     # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
     # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name
-    # plus '(ALM4Dataverse)' and is saved with the build.
+    # plus '(ALM4Dataverse)' and is saved with the build. Artifact mode requires an
+    # externally provided build target app (repoType 'none') with
+    # AllowExternalArtifactDeployment enabled; create the target first and match its
+    # display name when the pipeline identity cannot create apps.
     # cmrApps = @(
     #     @{
     #         appId = '<managed-app-id-guid>'
@@ -805,9 +808,9 @@
     #     }
     # )
     #
-    # Optional CMR CLI and Node.js overrides. CMR CLI 1.0.1 requires Node.js
+    # Optional CMR CLI and Node.js overrides. CMR CLI 1.2.0 requires Node.js
     # 24.11 or newer. BUILD records resolved versions in scriptDependencies.lock.json.
-    # cmrCliVersion = '1.0.1'
+    # cmrCliVersion = '1.2.0'
     # cmrNodeVersion = '24.11.1'
 
     # Client-side timeout in seconds for each solution import. Omitted uses the

@@ -158,7 +158,7 @@ modules = @(
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
 | `cmrApps` | Array of app IDs or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
-| `cmrCliVersion` | String | `'1.0.1'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
+| `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 
 When infrastructure modules are configured, Bicep and Terraform archives are downloaded
@@ -832,15 +832,16 @@ versions.
 ### Copilot Managed Runtime Apps
 
 > [!NOTE]
-> CMR app automation is experimental. Only the CMR `test` cloud is currently supported
-> end to end; public-cloud app-only deployment is blocked by Microsoft.
+> CMR app automation is experimental and its platform API is still in preview.
+> EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity, so
+> both client-secret and workload identity federation (WIF) credentials work.
 
 Configure each CMR app independently of `solutions`. Use the source app's CMR app ID
 as its stable identity; there is no separate CMR schema name needed. Source code is
 stored at `cmr-apps/<appId>`:
 
 ```powershell
-cloud = 'test'
+cloud = 'public'
 cmrApps = @(
     @{
         appId = '<managed-app-id-guid>'
@@ -850,87 +851,86 @@ cmrApps = @(
 )
 ```
 
-CMR uses the global `cloud` setting for every command. The value must also match the
-source app's `ms.config.json` cloud and the target environment's cloud. This feature is
-experimental: only the `test` cloud is currently supported end to end. Public-cloud
-app-only deployment is blocked by Microsoft, and the test cloud requires the tenant to be
-allowlisted by Microsoft. Create the source app in the same cloud. Guided setup preserves
-the CMR app entries but does not edit them because the feature is experimental; select
-the matching cloud with **Select cloud**.
+CMR uses the global `cloud` setting for every API and Git operation. The value must
+also match the source app's `ms.config.json` cloud and the target environment's cloud.
+Create the source app in the same cloud. The public cloud has been validated with a
+service principal and WIF; other clouds use the endpoint mapping in
+[Cloud selection](#cloud-selection). Guided setup preserves the CMR app entries but
+does not edit them because the feature is experimental; select the matching cloud with
+**Select cloud**.
 
 Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
 optional `targetDisplayName`. The source app must use a platform-managed Git
-repository (`repoType = 'native'`). EXPORT clones the app from the currently
-connected environment into the derived path and removes the nested `.git` directory
-so the source belongs to the application repository. The configured ID must match
-the app ID in the exported `ms.config.json`.
+repository (`repoType = 'native'`). EXPORT reads the app metadata from the CMR API and
+clones the app from the currently connected environment into the derived path, then
+removes the nested `.git` directory so the source belongs to the application
+repository. The configured ID must match the app ID in the exported `ms.config.json`.
 
 When `targetDisplayName` is omitted, the source app display name plus
 `(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
 artifact manifest, so target configuration does not need to repeat them.
 
 BUILD stores the resolved `cloud` value in the build manifest and passes it to every
-CMR command. DEPLOY rejects an artifact whose recorded cloud differs from the current
+CMR operation. DEPLOY rejects an artifact whose recorded cloud differs from the current
 `cloud`, so rebuild after changing it.
 
 `deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
-then stages the configured client build output and deployment metadata. DEPLOY creates
-or reuses a target app with no source repository and uploads the ZIP with
-`ms app deploy --artifact`.
+then stages the configured client build output and deployment metadata. DEPLOY reuses
+the target app with the resolved display name, or creates an externally provided build
+app (`repoType = 'none'`) when the identity can create one. It uploads the ZIP through
+the CMR API `uploadBuild` endpoint and then calls the `deploy` endpoint with the
+returned commit. On the public cloud, creating an externally provided build app with a
+service principal currently fails with HTTP 502 `The project service is unavailable`.
+Create that target app in advance (for example with `ms app create --repo none` using
+an interactive user), grant the pipeline identity Contributor access on the app, and
+set `targetDisplayName` to its display name so DEPLOY reuses it.
 
 `deploymentMode = 'source'` also runs the local build during BUILD, and includes a
 filtered source tree in the build artifact. During DEPLOY, ALM4Dataverse creates or
 reuses a target app with a platform-managed Git repository, applies target-specific
-configuration and Dataverse connections, commits and pushes the source, then asks CMR
-to build and deploy that commit. This mode does not require external artifact
-deployment to be enabled. It does require Git push access to the target app's managed
-repository. CMR performs a remote build, so deployment takes longer and depends on
-the platform builder and its package-registry access. The source artifact excludes
-`ms.config.json`, Git metadata, `node_modules`, the local build output, and files
-whose names indicate secrets or credentials; those unsafe filenames fail the build.
-Do not rely on local `.npmrc` credentials or local environment files in a remote
-build.
+configuration and Dataverse connections, commits and pushes the source, then starts a
+CMR build for that commit and waits for it to succeed before calling deploy. This mode
+does not require external artifact deployment to be enabled. It does require Git push
+access to the target app's managed repository. CMR performs a remote build, so
+deployment takes longer and depends on the platform builder and its package-registry
+access. The source artifact excludes `ms.config.json`, Git metadata, `node_modules`,
+the local build output, and files whose names indicate secrets or credentials; those
+unsafe filenames fail the build. Do not rely on local `.npmrc` credentials or local
+environment files in a remote build.
 
-DEPLOY and IMPORT create a separate target app with no source repository, or reuse
-the app with the resolved target display name in the connected environment. Source
-mode uses a Git-backed target app instead. Names must be unique within the target
-environment. Automated target connection provisioning currently supports Dataverse
-table data sources only; it creates/reuses an SSO connection bound to the target
-environment rather than carrying the source connection ID forward.
+DEPLOY creates a separate target app when needed and supported, or reuses the app with
+the resolved target display name in the connected environment. Names must be unique
+within the target environment. Artifact mode requires an externally provided build
+target app; source mode uses a platform-managed Git-backed target app. Automated target
+connection provisioning currently supports Dataverse table data sources only; it
+creates/reuses an SSO connection bound to the target environment rather than carrying
+the source connection ID forward. The CLI command used for those bindings,
+`ms app add data-source`, still requires client-secret CLI authentication in CMR CLI
+1.2.0; CMR apps without configured data sources support WIF.
 
 For artifact mode, enable **AllowExternalArtifactDeployment** on every target
 environment. In Dataverse-enabled environments, the pipeline identity must be an
 application user with the **System Administrator** and **System Customizer** roles.
 Guided setup assigns both roles to setup-created service principals in each configured
-environment; manually selected identities need the roles assigned separately.
-Power Platform API delegated OAuth scopes are not service-principal permissions:
-Microsoft documents delegated scopes for user-context applications and RBAC for
-service-principal access. Microsoft's CMR deployment guide documents client-secret
-service-principal authentication. The current `ms-app-deploy` action metadata says
-its end-to-end flow is supported only in the `test` cloud, but the current Learn guide
-doesn't explain that limitation. In tests against the configured public-cloud
-environment, WIF and client-secret app-only `ms app list` requests returned HTTP 403.
-A direct client-credentials token request succeeded, but `ms app deploy` with that
-client secret was rejected by the public `uploadBuild` endpoint with HTTP 403
-`AuthorizationFailed` and a user-delegated credential message; no artifact was
-accepted. The CMR `test` cloud also isn't usable from this tenant yet: its tenant
-API returns HTTP 409 `BAPForbiddenTenantAccess` because the tenant is not allowlisted
-for non-production environments. The configured public environment ID has no endpoint
-in the test cloud either. Microsoft must allowlist the tenant before the documented
-test-cloud flow can be validated.
+environment; manually selected identities need the roles assigned separately. The
+identity also needs access to each CMR app it exports or deploys, such as Contributor
+access on a pre-created artifact target. Power Platform API delegated OAuth scopes are
+not service-principal permissions: Microsoft documents delegated scopes for
+user-context applications and RBAC for service-principal access.
 
-ALM4Dataverse requires `AZURE_CLIENT_SECRET` for CMR API operations. BUILD can still
-run the local `ms app pack` command without credentials: the CLI otherwise treats
-`CI=true` as requiring service-principal credentials even for this local operation,
-so ALM4Dataverse disables that implicit mode only for the pack subprocess. This does
-not enable EXPORT or DEPLOY without supported API authentication. EXPORT and source
-mode also require Git and Git Credential Manager on the runner.
+EXPORT, BUILD and DEPLOY call the Power Platform API with the pipeline identity. The
+identity is `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and either `AZURE_CLIENT_SECRET` or
+workload identity federation (WIF). This supports WIF pipelines for CMR operations.
+BUILD runs the local `ms app pack` command without credentials: the CLI otherwise
+treats `CI=true` as requiring service-principal credentials even for this local
+operation, so ALM4Dataverse disables that implicit mode only for the pack subprocess.
+EXPORT and source mode also require Git and Git Credential Manager on the runner.
 See Microsoft's [CMR deployment prerequisites and permissions](https://learn.microsoft.com/microsoft-365/copilot-managed-runtime/developer/apps/deploy-managed-apps-github-actions?view=o365-worldwide)
 and [Power Platform API authentication and service-principal RBAC](https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2).
 
 `cmrCliVersion` accepts `''` or `'latest'` to select the npm `latest` tag,
 `'prerelease'` to select the newest published prerelease, or an exact version such as
-`'1.0.1'`. BUILD resolves floating selections and records the exact version in
+`'1.2.0'`. BUILD resolves floating selections and records the exact version in
 `scriptDependencies.lock.json`. `cmrNodeVersion` accepts a major version or an exact
 release; the installed runtime must be Node.js 24.11 or newer. CMR uses its own Node
 runtime so it does not change `nodeVersion` for existing Code Apps.

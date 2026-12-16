@@ -35,12 +35,12 @@
     # Valid values: public, test, preprod, usgov, usgovhigh, usgovdod, china.
     # Only public has been tested; report results for the other clouds.
     cloud = 'public'
-    # Experimental CMR app automation. Only Microsoft's 'test' cloud is currently
-    # supported end to end; public-cloud app-only deployment is blocked by Microsoft.
+    # Experimental CMR app automation. API operations use the Power Platform API
+    # with the pipeline identity; the CLI is used only for local packing.
     # CMR CLI and Node.js versions used when cmrApps are configured.
-    # CMR CLI 1.0.1 requires Node.js 24.11 or newer; Node 24 remains isolated from codeApps' nodeVersion.
+    # CMR CLI 1.2.0 requires Node.js 24.11 or newer; Node 24 remains isolated from codeApps' nodeVersion.
     # cmrCliVersion accepts '' (latest stable), 'prerelease', or an exact npm version.
-    cmrCliVersion = '1.0.1'
+    cmrCliVersion = '1.2.0'
     cmrNodeVersion = '24.11.1'
     cmrApps = @()
 

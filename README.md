@@ -94,7 +94,7 @@ the full walkthrough.
 - Classic Power Pages sites with per-environment deployment profiles, Power Pages code sites built from source, and configurable self-hosted runners or job containers.
 - Pinned module/PAC dependencies, cache-aware installation, and a per-build dependency lock.
 - Optional PAC Solution Checker and deployment validation, including a retained release or last-deployed environment baseline.
-- Cloud selection for public, test, preproduction, US Government, and China endpoints (public cloud tested so far), plus experimental Copilot Managed Runtime (CMR) app support on the test cloud.
+- Cloud selection for public, test, preproduction, US Government, and China endpoints (public cloud tested so far), plus experimental Copilot Managed Runtime (CMR) app support through the Power Platform API and pipeline identity.
 - Branch-specific development and deployment workflows, with platform-specific approval, permission, and concurrency controls.
 
 ## How It Compares
