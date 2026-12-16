@@ -31,6 +31,32 @@ changes. The row actions include editing, removal, moving to a chosen position, 
 PowerShell data and advanced text editing. Advanced scheduling settings and **Done** are
 below the table.
 
+## Convert A CMT Schema
+
+Choose **Convert a CMT schema** to create data entries from an existing Configuration
+Migration Tool (CMT) schema XML file. Setup opens the shared repository file browser so
+you can navigate folders, search and refresh, or type a repository-relative path, then
+select the schema XML file. In browser setup, choose **Upload file** to add a local `.xml`
+schema from your computer to the current repository folder and select it; uploads are
+limited to 8 MB and do not overwrite existing files. Setup reads the file locally; it does
+not connect to Dataverse, import a CMT package, or create, change or delete any record
+files under `data`.
+
+![Converting a CMT schema into data entries](./screenshots/data-cmt-schema.png)
+
+The conversion adds one entry per CMT entity, in CMT `entityImportOrder` when present.
+Each entry keeps the selected columns, a FetchXML query built from the entity filter, and
+the fields marked `updateCompare` as `matchOn`. `skipupdate` becomes `noUpdate` and
+`forcecreate` becomes `createOnly`. Converted entries use `onDelete = 'none'` because CMT
+does not track removed records. Tables already configured in `data` are skipped so the
+conversion does not overwrite your entries.
+
+CMT settings that `data` cannot express, such as relationships and `disableplugins`, are
+reported as warnings for manual review. Review the added entries before choosing **Done**;
+existing CMT packages and record folders remain untouched. See
+[Convert from a CMT schema](../usage/versioning-configuration-data.md#convert-from-a-cmt-schema)
+for the property mapping.
+
 ## Configure Data Scheduling
 
 Select **Advanced settings** to edit `dataJobs.maxParallel`, the limit shared by every

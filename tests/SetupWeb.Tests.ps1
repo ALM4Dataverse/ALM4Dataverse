@@ -546,6 +546,68 @@ Describe 'Browser prompt readers' {
         $script:publishedPrompts[1].breadcrumbs[-1].label | Should -Be 'portal'
     }
 
+    It 'renders the repository browser upload control and sends base64 file content' {
+        $js = Get-SetupWebUiAsset -Name 'app.js'
+
+        $js | Should -Match 'data-browse-upload'
+        $js | Should -Match "action: 'upload'"
+        $js | Should -Match 'readAsDataURL'
+        $js | Should -Match 'file\.size > 8 \* 1024 \* 1024'
+    }
+
+    It 'uploads a repository file into the current folder and selects it' {
+        $root = Join-Path $TestDrive 'browse-upload'
+        New-Item -ItemType Directory -Path (Join-Path $root 'config') -Force | Out-Null
+        $content = '<entities><entity name="contact"><fields><field name="contactid" /></fields></entity></entities>'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'enter'; value = 'config' })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'uploaded-schema.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content))
+            })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'config/uploaded-schema.xml'
+        Get-Content -LiteralPath (Join-Path $root 'config/uploaded-schema.xml') -Raw | Should -Be $content
+        $script:publishedPrompts[0].allowUpload | Should -BeTrue
+        $script:publishedPrompts[0].uploadAccept | Should -Be '.xml'
+    }
+
+    It 'rejects unsupported or existing uploaded files and keeps browsing' {
+        $root = Join-Path $TestDrive 'browse-upload-errors'
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'existing.xml') -Value '<entities />'
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'notes.txt'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('notes'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{
+                action        = 'upload'
+                name          = 'existing.xml'
+                contentBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('<entities />'))
+            })
+        [Alm4DataverseSetupWebTestActions]::Queue.Enqueue([pscustomobject]@{ action = 'select'; value = 'existing.xml' })
+
+        $result = Read-SetupWebRepositoryPath `
+            -RepositoryRoot $root `
+            -Title 'Choose a schema' `
+            -AllowFiles `
+            -UploadExtensions @('.xml') `
+            -RepositoryBranch ''
+
+        $result | Should -Be 'existing.xml'
+        $script:publishedPrompts.Count | Should -Be 3
+        $script:publishedPrompts[1].error | Should -Match 'must end in: \.xml'
+        $script:publishedPrompts[2].error | Should -Match 'already exists'
+    }
+
     It 'reports a typed path error and stays in the browser' {
         $root = Join-Path $TestDrive 'browse-error-repo'
         New-Item -ItemType Directory -Path $root -Force | Out-Null

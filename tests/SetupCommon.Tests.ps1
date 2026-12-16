@@ -7864,7 +7864,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(6) # Removed records
         $script:dataMenuSelections.Enqueue(0) # Delete removed records
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(4) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -7877,9 +7877,10 @@ Describe 'Setup data configuration' {
         $result.Entries[0].ContainsKey('dependsOn') | Should -BeFalse
         $script:dataTableCalls | Should -Be 0
         $script:dataMainMenuItems[0] | Should -Be 'Add a data entry'
-        $script:dataMainMenuItems[1] | Should -Match 'contact'
-        $script:dataMainMenuItems[1] | Should -Match 'removal: Delete'
-        $script:dataMainMenuItems[1] | Should -Match 'depends on: Previous entries'
+        $script:dataMainMenuItems[1] | Should -Be 'Convert a CMT schema'
+        $script:dataMainMenuItems[2] | Should -Match 'contact'
+        $script:dataMainMenuItems[2] | Should -Match 'removal: Delete'
+        $script:dataMainMenuItems[2] | Should -Match 'depends on: Previous entries'
         $script:dataMainMenuItems[-1] | Should -Be 'Done'
     }
 
@@ -7949,13 +7950,13 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry to the top and bottom' {
-        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(4) # Select the third entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(2) # To the top
-        $script:dataMenuSelections.Enqueue(1) # Select queue, now first
+        $script:dataMenuSelections.Enqueue(2) # Select queue, now first
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(3) # To the bottom
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7966,11 +7967,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry above another entry' {
-        $script:dataMenuSelections.Enqueue(3) # Select the third entry
+        $script:dataMenuSelections.Enqueue(4) # Select the third entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(0) # Above another entry
         $script:dataMenuSelections.Enqueue(0) # Above the first entry
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7982,11 +7983,11 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry below another entry' {
-        $script:dataMenuSelections.Enqueue(1) # Select the first entry
+        $script:dataMenuSelections.Enqueue(2) # Select the first entry
         $script:dataMenuSelections.Enqueue(3) # Move entry
         $script:dataMenuSelections.Enqueue(1) # Below another entry
         $script:dataMenuSelections.Enqueue(0) # Below the first remaining entry
-        $script:dataMenuSelections.Enqueue(5) # Done
+        $script:dataMenuSelections.Enqueue(6) # Done
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }, @{ tableName = 'queue' }) `
@@ -7998,8 +7999,8 @@ Describe 'Setup data configuration' {
     }
 
     It 'moves a data entry directly from its table row action' {
-        $script:dataMenuSelections.Enqueue(@{ Kind = 'RowAction'; Index = 2; Action = 'MoveUp' })
-        $script:dataMenuSelections.Enqueue(4) # Done after the order changes
+        $script:dataMenuSelections.Enqueue(@{ Kind = 'RowAction'; Index = 3; Action = 'MoveUp' })
+        $script:dataMenuSelections.Enqueue(5) # Done after the order changes
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @(@{ tableName = 'contact' }, @{ tableName = 'account' }) `
@@ -8029,9 +8030,9 @@ Describe 'Setup data configuration' {
     It 'shows one data entry as text without changing it' {
         $script:showPreviewPath = ''
         Mock Show-SetupFilePreview { $script:showPreviewPath = $Path }
-        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(2) # Select first entry
         $script:dataMenuSelections.Enqueue(3) # Show entry as text
-        $script:dataMenuSelections.Enqueue(3) # Done
+        $script:dataMenuSelections.Enqueue(4) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -8047,9 +8048,9 @@ Describe 'Setup data configuration' {
             }
             return $DefaultValue
         }
-        $script:dataMenuSelections.Enqueue(1) # Select first entry
+        $script:dataMenuSelections.Enqueue(2) # Select first entry
         $script:dataMenuSelections.Enqueue(4) # Advanced editing
-        $script:dataMenuSelections.Enqueue(3) # Done
+        $script:dataMenuSelections.Enqueue(4) # Done
 
         $result = Invoke-SetupDataConfigurationEditor -Entries @(@{ tableName = 'contact' }) -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
 
@@ -8060,7 +8061,7 @@ Describe 'Setup data configuration' {
     }
 
     It 'returns an unchanged result for Done and null for Cancel' {
-        $script:dataMenuSelections.Enqueue(2) # Done with no entries
+        $script:dataMenuSelections.Enqueue(3) # Done with no entries
         $done = Invoke-SetupDataConfigurationEditor -Entries @() -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' -HelpRef 'stable'
         $done.Changed | Should -BeFalse
         $done.Entries.Count | Should -Be 0
@@ -8078,7 +8079,7 @@ Describe 'Setup data configuration' {
         $script:dataMenuSelections.Enqueue(0) # Add a data entry
         $script:dataMenuSelections.Enqueue(1) # Select Contact
         $script:dataMenuSelections.Enqueue(10) # Done in the entry submenu
-        $script:dataMenuSelections.Enqueue(3) # Done in the data menu
+        $script:dataMenuSelections.Enqueue(4) # Done in the data menu
 
         $result = Invoke-SetupDataConfigurationEditor `
             -Entries @() `
@@ -8274,14 +8275,16 @@ public class AlmSetupDataTestConnection : System.IDisposable
                 @{ tableName = 'account' }
             ))
 
-        $items.Count | Should -Be 4
-        $items.Icon | Should -Be @('data', 'data', 'settings', 'plus')
+        $items.Count | Should -Be 5
+        $items.Icon | Should -Be @('data', 'data', 'file', 'settings', 'plus')
         $items[0].Target.Kind | Should -Be 'DataEntry'
         $items[0].Target.Label | Should -Be $items[0].Label
-        $items[2].Label | Should -Be 'Advanced settings - max parallel data jobs: 2 (default)'
-        $items[2].Target.Kind | Should -Be 'DataAdvancedSettings'
-        $items[3].Label | Should -Be 'Add a data entry'
-        $items[3].Target.Kind | Should -Be 'AddDataEntry'
+        $items[2].Label | Should -Be 'Convert a CMT schema'
+        $items[2].Target.Kind | Should -Be 'ConvertCmtSchema'
+        $items[3].Label | Should -Be 'Advanced settings - max parallel data jobs: 2 (default)'
+        $items[3].Target.Kind | Should -Be 'DataAdvancedSettings'
+        $items[4].Label | Should -Be 'Add a data entry'
+        $items[4].Target.Kind | Should -Be 'AddDataEntry'
     }
 
     It 'reads default, explicit and invalid dataJobs.maxParallel values' {
@@ -8465,6 +8468,212 @@ public class AlmSetupDataTestConnection : System.IDisposable
         $result.Changed | Should -BeTrue
         $result.JobSettings.MaxParallel | Should -Be 6
         $result.Entries[0].tableName | Should -Be 'contact'
+    }
+
+    It 'converts a complex CMT schema with filters, matching, order and write flags' {
+        $schemaPath = Join-Path $TestDrive 'complex-cmt-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities dateMode="absolute">
+  <entityImportOrder>
+    <entityName>contoso_category</entityName>
+    <entityName>missing_table</entityName>
+    <entityName>contoso_setting</entityName>
+  </entityImportOrder>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name" disableplugins="true" skipupdate="true">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" updateCompare="true" />
+      <field name="contoso_value" displayname="Value" type="string" />
+      <field name="contoso_categoryid" displayname="Category" type="lookup" lookupType="contoso_category" />
+    </fields>
+    <filter>&lt;fetch distinct="true"&gt;
+  &lt;entity name="contoso_setting"&gt;
+    &lt;filter type="or"&gt;
+      &lt;filter type="and"&gt;
+        &lt;condition attribute="contoso_name" operator="eq" value="Main" /&gt;
+      &lt;/filter&gt;
+      &lt;link-entity name="contoso_category" from="contoso_categoryid" to="contoso_categoryid" alias="category"&gt;
+        &lt;filter&gt;&lt;condition attribute="contoso_name" operator="eq" value="Core" /&gt;&lt;/filter&gt;
+      &lt;/link-entity&gt;
+    &lt;/filter&gt;
+  &lt;/entity&gt;
+&lt;/fetch&gt;</filter>
+    <relationships>
+      <relationship name="contoso_setting_category" manyToMany="true" isreflexive="false" relatedEntityName="contoso_category" m2mTargetEntity="contoso_category" m2mTargetEntityPrimaryKey="contoso_categoryid" />
+    </relationships>
+  </entity>
+  <entity name="contoso_category" displayname="Category" etc="2" primaryidfield="contoso_categoryid" primarynamefield="contoso_name" disableplugins="false" forcecreate="true">
+    <fields>
+      <field name="contoso_categoryid" displayname="Category" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" updateCompare="true" />
+    </fields>
+  </entity>
+</entities>
+'@
+
+        $result = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+
+        $result.Entries.Count | Should -Be 2
+        $result.Entries[0].tableName | Should -Be 'contoso_category'
+        $result.Entries[1].tableName | Should -Be 'contoso_setting'
+        $result.Entries[0].columns | Should -Be @('contoso_categoryid', 'contoso_name')
+        $result.Entries[0].matchOn | Should -Be @('contoso_name')
+        $result.Entries[0].createOnly | Should -BeTrue
+        $result.Entries[0].onDelete | Should -Be 'none'
+
+        $convertedSetting = $result.Entries[1]
+        $convertedSetting.Contains('columns') | Should -BeFalse
+        $convertedSetting.noUpdate | Should -BeTrue
+        $convertedSetting.matchOn | Should -Be @('contoso_name')
+        $convertedSetting.onDelete | Should -Be 'none'
+        [xml]$fetchDocument = $convertedSetting.fetchXml
+        $fetchDocument.fetch.distinct | Should -Be 'true'
+        $queryEntity = $fetchDocument.fetch.entity
+        $queryEntity.name | Should -Be 'contoso_setting'
+        @($queryEntity.attribute | ForEach-Object { $_.name }) |
+            Should -Be @('contoso_settingid', 'contoso_name', 'contoso_value', 'contoso_categoryid')
+        @($queryEntity.SelectNodes('.//condition')).Count | Should -Be 2
+        @($queryEntity.SelectNodes('.//link-entity')).Count | Should -Be 1
+        $result.Warnings.Count | Should -Be 3
+        $result.Warnings | Should -Contain "entityImportOrder references unknown entity 'missing_table'; it was ignored."
+    }
+
+    It 'converts bare CMT filters into FetchXML and rejects invalid schema shapes' {
+        $schemaPath = Join-Path $TestDrive 'bare-filter-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" />
+    </fields>
+    <filter>
+      <filter type="and">
+        <condition attribute="contoso_name" operator="eq" value="Main" />
+      </filter>
+    </filter>
+  </entity>
+</entities>
+'@
+        $converted = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+        [xml]$fetchDocument = $converted.Entries[0].fetchXml
+        $fetchDocument.fetch.entity.name | Should -Be 'contoso_setting'
+        @($fetchDocument.fetch.entity.attribute).Count | Should -Be 2
+        $fetchDocument.fetch.entity.filter.condition.attribute | Should -Be 'contoso_name'
+
+        { ConvertFrom-SetupDataCmtSchema -Path (Join-Path $TestDrive 'missing.xml') } | Should -Throw '*not found*'
+        $rootPath = Join-Path $TestDrive 'wrong-root.xml'
+        Set-Content -LiteralPath $rootPath -Value '<schema />'
+        { ConvertFrom-SetupDataCmtSchema -Path $rootPath } | Should -Throw '*<entities> root*'
+
+        $invalidOrEmpty = @(
+            @{ Name = 'empty'; Content = '<entities />'; Pattern = '*no <entity>*' }
+            @{ Name = 'bad-table'; Content = '<entities><entity name="a-b" /></entities>'; Pattern = '*valid table logical name*' }
+            @{ Name = 'duplicate'; Content = '<entities><entity name="contact" /><entity name="contact" /></entities>'; Pattern = '*more than once*' }
+            @{ Name = 'no-fields'; Content = '<entities><entity name="contact" /></entities>'; Pattern = '*no <fields>*' }
+            @{ Name = 'no-field-items'; Content = '<entities><entity name="contact"><fields /></entity></entities>'; Pattern = '*no <field>*' }
+            @{ Name = 'bad-boolean'; Content = '<entities><entity name="contact" skipupdate="yes"><fields><field name="contactid" /></fields></entity></entities>'; Pattern = '*invalid Boolean*' }
+            @{ Name = 'wrong-filter-table'; Content = '<entities><entity name="contact"><fields><field name="contactid" /></fields><filter>&lt;fetch&gt;&lt;entity name="account" /&gt;&lt;/fetch&gt;</filter></entity></entities>'; Pattern = '*targets table*' }
+            @{ Name = 'invalid-filter'; Content = '<entities><entity name="contact"><fields><field name="contactid" /></fields><filter>&lt;not-xml</filter></entity></entities>'; Pattern = '*invalid <filter>*' }
+        )
+        foreach ($case in $invalidOrEmpty) {
+            $casePath = Join-Path $TestDrive "invalid-$($case.Name).xml"
+            Set-Content -LiteralPath $casePath -Value $case.Content
+            { ConvertFrom-SetupDataCmtSchema -Path $casePath } | Should -Throw $case.Pattern
+        }
+    }
+
+    It 'appends converted CMT entries through the editor without changing record files' {
+        $repositoryRoot = Join-Path $TestDrive 'cmt-repo'
+        New-Item -ItemType Directory -Path (Join-Path $repositoryRoot 'cmt') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $repositoryRoot 'data/contoso_category') -Force | Out-Null
+        $recordPath = Join-Path $repositoryRoot 'data/contoso_category/keep.json'
+        Set-Content -LiteralPath $recordPath -Value '{"Id":"record-1"}'
+        $recordHash = (Get-FileHash -LiteralPath $recordPath).Hash
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'cmt/schema.xml') -Value @'
+<entities>
+  <entity name="contoso_category" displayname="Category" etc="1" primaryidfield="contoso_categoryid" primarynamefield="contoso_name">
+    <fields><field name="contoso_categoryid" type="guid" /><field name="contoso_name" type="string" /></fields>
+  </entity>
+  <entity name="contoso_setting" displayname="Setting" etc="2" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields><field name="contoso_settingid" type="guid" /><field name="contoso_name" type="string" /></fields>
+  </entity>
+</entities>
+'@
+        Mock Read-SetupDeploymentRepositoryPath { return 'cmt/schema.xml' }
+
+        $result = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -RepositoryBranch 'main' `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' })
+
+        $result.EntriesChanged | Should -BeTrue
+        @($result.Entries | ForEach-Object { $_.tableName }) | Should -Be @('contact', 'contoso_category', 'contoso_setting')
+        $result.Entries[1].onDelete | Should -Be 'none'
+        (Get-FileHash -LiteralPath $recordPath).Hash | Should -Be $recordHash
+        Test-Path -LiteralPath (Join-Path $repositoryRoot 'data/contoso_setting') | Should -BeFalse
+        Should -Invoke Read-SetupDeploymentRepositoryPath -Times 1 -Exactly -ParameterFilter {
+            $RequireFile -and $UploadExtensions -contains '.xml' -and $Title -eq 'Choose a CMT schema XML file' -and $RepositoryBranch -eq 'main' -and $RepositoryRoot -eq $repositoryRoot
+        }
+    }
+
+    It 'skips already configured CMT tables and keeps entries unchanged when conversion fails' {
+        $repositoryRoot = Join-Path $TestDrive 'cmt-existing-repo'
+        New-Item -ItemType Directory -Path $repositoryRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'schema.xml') -Value @'
+<entities>
+  <entity name="contact" displayname="Contact" etc="2" primaryidfield="contactid" primarynamefield="fullname">
+    <fields><field name="contactid" type="guid" /><field name="fullname" type="string" /></fields>
+  </entity>
+</entities>
+'@
+        Mock Read-SetupDeploymentRepositoryPath { return 'schema.xml' }
+        $skipped = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'ConvertCmtSchema' })
+        $skipped.Entries.Count | Should -Be 1
+        $skipped.EntriesChanged | Should -BeFalse
+
+        $script:dataMenuSelections.Enqueue(1) # Convert from the main menu
+        $script:dataMenuSelections.Enqueue(4) # Done after conversion fails
+        Mock Read-SetupDeploymentRepositoryPath { return 'missing.xml' }
+        $failed = Invoke-SetupDataConfigurationEditor `
+            -Entries @(@{ tableName = 'contact' }) `
+            -RepositoryRoot $repositoryRoot `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+        $failed.EntriesChanged | Should -BeFalse
+        $failed.Entries.Count | Should -Be 1
+    }
+
+    It 'browses for a CMT schema XML file and rejects other file types' {
+        $script:cmtSelectionQueue = [System.Collections.Generic.Queue[string]]::new()
+        $script:cmtSelectionQueue.Enqueue('docs/readme.md')
+        $script:cmtSelectionQueue.Enqueue('cmt/schema.xml')
+        Mock Read-SetupDeploymentRepositoryPath { return $script:cmtSelectionQueue.Dequeue() }
+
+        $selected = Read-SetupDataCmtSchemaFile `
+            -RepositoryRoot $TestDrive `
+            -RepositoryBranch 'main' `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable'
+
+        $selected | Should -Be 'cmt/schema.xml'
+        Should -Invoke Read-SetupDeploymentRepositoryPath -Times 2 -Exactly -ParameterFilter {
+            $RequireFile -and $UploadExtensions -contains '.xml' -and $Title -eq 'Choose a CMT schema XML file' -and $RepositoryBranch -eq 'main'
+        }
+
+        Mock Read-SetupDeploymentRepositoryPath { return $null }
+        Read-SetupDataCmtSchemaFile `
+            -RepositoryRoot $TestDrive `
+            -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
+            -HelpRef 'stable' | Should -BeNullOrEmpty
     }
 }
 

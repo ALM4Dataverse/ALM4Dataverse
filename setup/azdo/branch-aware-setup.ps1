@@ -1149,6 +1149,8 @@ function Invoke-AzDoBranchAwareSetup {
                     -ValidateFetchXml $validateFetchXml `
                     -HelpDocRelativePath 'docs/usage/versioning-configuration-data.md' `
                     -HelpRef $ALM4DataverseRef `
+                    -RepositoryRoot $MainRepoWorkingRoot `
+                    -RepositoryBranch $DefaultBranch `
                     -InitialEditTarget $menuTarget
                 if ($null -eq $dataResult) {
                     & $requestSetupWizardBackCommand

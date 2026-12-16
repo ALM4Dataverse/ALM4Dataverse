@@ -5799,6 +5799,9 @@ body.device-signin #stage {
   flex-wrap: wrap;
   gap: 6px;
 }
+.browse-upload {
+  cursor: pointer;
+}
 
 .browse-path-form {
   margin-bottom: 12px;
@@ -7083,6 +7086,15 @@ $script:SetupWebUiJavaScript = @'
     var remoteButton = prompt.repositoryBranch
       ? '<button class="btn btn-ghost" type="button" data-browse-remote>Fetch ' + escapeHtml(prompt.repositoryBranch) + ' and refresh</button>'
       : '';
+    var uploadButton = prompt.allowUpload
+      ? '<label class="btn btn-ghost browse-upload" title="Upload a local file into this repository folder">' +
+        escapeHtml(prompt.uploadLabel || 'Upload file') +
+        '<input type="file" data-browse-upload' +
+        (prompt.uploadAccept ? ' accept="' + escapeAttribute(prompt.uploadAccept) + '"' : '') + ' hidden /></label>'
+      : '';
+    var uploadHint = prompt.allowUpload
+      ? '<p class="field-hint">Upload adds a local file to this repository folder and selects it. Existing files are not overwritten.</p>'
+      : '';
     var filter = entries.length > 6
       ? '<div class="field search-field"><label for="browse-filter">Filter this folder</label>' +
         '<div class="search-control">' + icon('search', 'search-icon') +
@@ -7093,12 +7105,12 @@ $script:SetupWebUiJavaScript = @'
 
     return '<section class="card">' + promptHeader(prompt, 'Browse repository') +
       '<div class="browse-toolbar"><nav class="browse-crumbs" aria-label="Current folder">' + crumbHtml + '</nav>' +
-      '<div class="browse-actions">' + upButton +
+      '<div class="browse-actions">' + upButton + uploadButton +
       '<button class="btn btn-ghost" type="button" data-browse-refresh>Refresh</button>' + remoteButton + '</div></div>' +
       '<form class="browse-path-form" data-browse-form>' +
       '<label class="field-label" for="browse-path">Path</label>' +
       '<div class="field-control"><input id="browse-path" class="field-input" type="text" autocomplete="off" spellcheck="false" value="' + escapeAttribute(current) + '" placeholder="Type a repository-relative path" />' +
-      '<button class="btn btn-secondary" type="submit">Go</button></div></form>' +
+      '<button class="btn btn-secondary" type="submit">Go</button></div></form>' + uploadHint +
       filter +
       '<div class="browse-grid" id="browse-grid" role="listbox" aria-label="Repository contents">' + tiles + '</div>' +
       '<p class="field-hint no-results" id="browse-empty" hidden>No matching files or folders.</p>' +
@@ -8945,6 +8957,33 @@ $script:SetupWebUiJavaScript = @'
       event.preventDefault();
       var field = stage.querySelector('#prompt-value');
       postAction({ action: 'submit', value: field ? field.value : '' });
+    });
+
+    stage.addEventListener('change', function (event) {
+      if (!event.target.matches('[data-browse-upload]')) {
+        return;
+      }
+      var file = event.target.files && event.target.files[0];
+      if (!file) {
+        return;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        showToast('The selected file is too large (maximum 8 MB).');
+        event.target.value = '';
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = String(reader.result || '');
+        var comma = result.indexOf(',');
+        var contentBase64 = comma >= 0 ? result.substring(comma + 1) : '';
+        postAction({ action: 'upload', name: file.name, contentBase64: contentBase64 });
+      };
+      reader.onerror = function () {
+        showToast('Could not read the selected file.');
+        event.target.value = '';
+      };
+      reader.readAsDataURL(file);
     });
 
     document.addEventListener('keydown', function (event) {

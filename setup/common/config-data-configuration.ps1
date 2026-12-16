@@ -637,6 +637,367 @@ function Test-SetupDataEntry {
     }
 }
 
+function ConvertTo-SetupDataCmtBoolean {
+    <#
+    .SYNOPSIS
+        Parses an optional CMT schema Boolean attribute.
+    .DESCRIPTION
+        CMT stores Booleans as true or false attribute text. Missing and blank values
+        mean false. Other values fail with caller context so setup can point at the
+        schema entity and attribute that need correction.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Value,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Value)) {
+        return $false
+    }
+    try {
+        return [System.Xml.XmlConvert]::ToBoolean($Value.Trim())
+    }
+    catch {
+        throw "$Context has invalid Boolean value '$Value'."
+    }
+}
+
+function ConvertTo-SetupDataCmtFetchXml {
+    <#
+    .SYNOPSIS
+        Builds data entry FetchXML from a CMT entity filter and field list.
+    .DESCRIPTION
+        CMT stores either a complete fetch query or bare filter elements inside the
+        entity filter element, sometimes escaped as text. This copies the supplied
+        query or wraps bare filter content in a fetch for the table. Missing schema
+        field attributes are added to the top-level entity so the converted entry
+        exports the same columns the CMT schema selected.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Columns,
+        [Parameter(Mandatory)][string]$FilterContent
+    )
+
+    $fragmentDocument = [System.Xml.XmlDocument]::new()
+    $fragmentDocument.XmlResolver = $null
+    try {
+        $fragmentDocument.LoadXml("<root>$FilterContent</root>")
+    }
+    catch {
+        throw "CMT schema entity '$TableName' has an invalid <filter> element: $($_.Exception.Message)"
+    }
+    $fragmentRoot = $fragmentDocument.DocumentElement
+    $childElements = @($fragmentRoot.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element })
+    if ($childElements.Count -eq 0) {
+        throw "CMT schema entity '$TableName' has an empty <filter> element."
+    }
+
+    $fetchDocument = [System.Xml.XmlDocument]::new()
+    $fetchDocument.XmlResolver = $null
+    if ($childElements.Count -eq 1 -and $childElements[0].LocalName -eq 'fetch') {
+        $fetchNode = $fetchDocument.ImportNode($childElements[0], $true)
+        $null = $fetchDocument.AppendChild($fetchNode)
+    }
+    else {
+        $fetchNode = $fetchDocument.CreateElement('fetch')
+        $null = $fetchDocument.AppendChild($fetchNode)
+        $entityNode = $fetchDocument.CreateElement('entity')
+        $null = $entityNode.SetAttribute('name', $TableName)
+        $null = $fetchNode.AppendChild($entityNode)
+        foreach ($child in @($fragmentRoot.ChildNodes)) {
+            $imported = $fetchDocument.ImportNode($child, $true)
+            $null = $entityNode.AppendChild($imported)
+        }
+    }
+
+    $entityNodes = @($fetchNode.ChildNodes | Where-Object {
+            $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'entity'
+        })
+    if ($entityNodes.Count -ne 1) {
+        throw "CMT schema entity '$TableName' filter must contain exactly one top-level <entity> element; found $($entityNodes.Count)."
+    }
+    $queryEntity = $entityNodes[0]
+    $queryTableName = ([string]$queryEntity.GetAttribute('name')).Trim()
+    if ([string]::IsNullOrWhiteSpace($queryTableName)) {
+        $null = $queryEntity.SetAttribute('name', $TableName)
+    }
+    elseif ($queryTableName -ine $TableName) {
+        throw "CMT schema entity '$TableName' filter targets table '$queryTableName' instead."
+    }
+
+    $existingAttributes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($attributeNode in @($queryEntity.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'attribute'
+            })) {
+        $null = $existingAttributes.Add(([string]$attributeNode.GetAttribute('name')).Trim())
+    }
+    $firstNonAttributeChild = @($queryEntity.ChildNodes | Where-Object {
+            $_.NodeType -ne [System.Xml.XmlNodeType]::Element -or $_.LocalName -ne 'attribute'
+        }) | Select-Object -First 1
+    foreach ($column in $Columns) {
+        if (-not $existingAttributes.Add($column)) {
+            continue
+        }
+        $attributeNode = $fetchDocument.CreateElement('attribute')
+        $null = $attributeNode.SetAttribute('name', $column)
+        if ($null -ne $firstNonAttributeChild) {
+            $null = $queryEntity.InsertBefore($attributeNode, $firstNonAttributeChild)
+        }
+        else {
+            $null = $queryEntity.AppendChild($attributeNode)
+        }
+    }
+    return $fetchDocument.DocumentElement.OuterXml
+}
+
+function Read-SetupDataCmtSchemaFile {
+    <#
+    .SYNOPSIS
+        Browses the repository for a CMT schema XML file to convert into data entries.
+    .DESCRIPTION
+        Uses the shared setup repository file browser in both console and browser
+        modes, including refresh and typed relative paths. The selected path must be
+        an existing repository file ending in .xml; other files are rejected and the
+        browser reopens. Returns the repository-relative path, or null when the user
+        goes back.
+    .PARAMETER RepositoryRoot
+        Repository checkout browsed by setup.
+    .PARAMETER RepositoryBranch
+        Branch used by the browser's remote refresh action.
+    .PARAMETER HelpDocRelativePath
+        Documentation path linked from the browser guidance.
+    .PARAMETER HelpRef
+        Shared repository ref used by the documentation link.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter()][string]$RepositoryBranch = '',
+        [Parameter(Mandatory)][string]$HelpDocRelativePath,
+        [Parameter(Mandatory)][string]$HelpRef
+    )
+
+    while ($true) {
+        $selection = Read-SetupDeploymentRepositoryPath `
+            -RepositoryRoot $RepositoryRoot `
+            -Title 'Choose a CMT schema XML file' `
+            -RepositoryBranch $RepositoryBranch `
+            -RequireFile `
+            -UploadExtensions @('.xml') `
+            -HelpDocRelativePath $HelpDocRelativePath `
+            -HelpRef $HelpRef
+        if ($null -eq $selection) {
+            return $null
+        }
+        if ([string]::IsNullOrWhiteSpace($selection) -or $selection -notmatch '(?i)\.xml$') {
+            Write-Host "Select a CMT schema XML file ending in .xml. '$selection' was not used." -ForegroundColor Yellow
+            continue
+        }
+        return $selection
+    }
+}
+
+function ConvertFrom-SetupDataCmtSchema {
+    <#
+    .SYNOPSIS
+        Converts a Configuration Migration Tool schema XML into data entries.
+    .DESCRIPTION
+        Reads a CMT schema file without importing packages or changing record files.
+        Each entity becomes a data entry with its selected fields as columns, its
+        FetchXML filter as fetchXml, updateCompare fields as matchOn, skipupdate as
+        noUpdate and forcecreate as createOnly. Entries follow CMT entityImportOrder
+        when supplied. Converted entries set onDelete to none because CMT does not
+        track removed records. Relationships and disableplugins cannot be represented
+        as data configuration and are returned as warnings for manual review.
+    .PARAMETER Path
+        Path to the CMT schema XML file.
+    .OUTPUTS
+        Object with Path, Entries and Warnings.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "CMT schema file not found: '$Path'."
+    }
+    $schemaText = Get-Content -LiteralPath $Path -Raw
+    if ([string]::IsNullOrWhiteSpace($schemaText)) {
+        throw "CMT schema file is empty: '$Path'."
+    }
+
+    $schemaDocument = [System.Xml.XmlDocument]::new()
+    $schemaDocument.XmlResolver = $null
+    $stringReader = $null
+    $xmlReader = $null
+    try {
+        $readerSettings = [System.Xml.XmlReaderSettings]::new()
+        $readerSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+        $readerSettings.XmlResolver = $null
+        $stringReader = [System.IO.StringReader]::new($schemaText)
+        $xmlReader = [System.Xml.XmlReader]::Create($stringReader, $readerSettings)
+        $schemaDocument.Load($xmlReader)
+    }
+    catch {
+        throw "Could not parse CMT schema '$Path': $($_.Exception.Message)"
+    }
+    finally {
+        if ($null -ne $xmlReader) { $xmlReader.Dispose() }
+        if ($null -ne $stringReader) { $stringReader.Dispose() }
+    }
+
+    $root = $schemaDocument.DocumentElement
+    if ($null -eq $root -or $root.LocalName -ne 'entities') {
+        throw "CMT schema '$Path' must have an <entities> root element."
+    }
+
+    $entityNodes = @($root.ChildNodes | Where-Object {
+            $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'entity'
+        })
+    if ($entityNodes.Count -eq 0) {
+        throw "CMT schema '$Path' contains no <entity> elements."
+    }
+    $entityByName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $entityOrder = [System.Collections.Generic.List[string]]::new()
+    foreach ($entityNode in $entityNodes) {
+        $tableName = ([string]$entityNode.GetAttribute('name')).Trim()
+        if ([string]::IsNullOrWhiteSpace($tableName)) {
+            throw "CMT schema '$Path' contains an <entity> without a name attribute."
+        }
+        if ($tableName -notmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+            throw "CMT schema entity '$tableName' is not a valid table logical name."
+        }
+        if ($entityByName.ContainsKey($tableName)) {
+            throw "CMT schema '$Path' declares entity '$tableName' more than once."
+        }
+        $entityByName[$tableName] = $entityNode
+        $entityOrder.Add($tableName)
+    }
+
+    # CMT uses entityImportOrder to put referenced tables before their dependents.
+    $orderedNames = [System.Collections.Generic.List[string]]::new()
+    $seenNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $warnings = [System.Collections.Generic.List[string]]::new()
+    foreach ($orderNode in @($root.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'entityImportOrder'
+            })) {
+        foreach ($nameNode in @($orderNode.ChildNodes | Where-Object {
+                    $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'entityName'
+                })) {
+            $orderedName = $nameNode.InnerText.Trim()
+            if ([string]::IsNullOrWhiteSpace($orderedName)) {
+                continue
+            }
+            if (-not $entityByName.ContainsKey($orderedName)) {
+                $warnings.Add("entityImportOrder references unknown entity '$orderedName'; it was ignored.")
+                continue
+            }
+            if ($seenNames.Add($orderedName)) {
+                $orderedNames.Add($orderedName)
+            }
+        }
+    }
+    foreach ($name in $entityOrder) {
+        if ($seenNames.Add($name)) {
+            $orderedNames.Add($name)
+        }
+    }
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($tableName in $orderedNames) {
+        $entityNode = $entityByName[$tableName]
+        $fieldContainer = @($entityNode.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'fields'
+            }) | Select-Object -First 1
+        if ($null -eq $fieldContainer) {
+            throw "CMT schema entity '$tableName' has no <fields> element."
+        }
+        $columns = [System.Collections.Generic.List[string]]::new()
+        $seenColumns = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $matchOn = [System.Collections.Generic.List[string]]::new()
+        foreach ($fieldNode in @($fieldContainer.ChildNodes | Where-Object {
+                    $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'field'
+                })) {
+            $column = ([string]$fieldNode.GetAttribute('name')).Trim()
+            if ([string]::IsNullOrWhiteSpace($column)) {
+                throw "CMT schema entity '$tableName' contains a <field> without a name attribute."
+            }
+            if (-not $seenColumns.Add($column)) {
+                throw "CMT schema entity '$tableName' declares field '$column' more than once."
+            }
+            $columns.Add($column)
+            if (ConvertTo-SetupDataCmtBoolean -Value ([string]$fieldNode.GetAttribute('updateCompare')) -Context "CMT schema entity '$tableName' field '$column'") {
+                $matchOn.Add($column)
+            }
+        }
+        if ($columns.Count -eq 0) {
+            throw "CMT schema entity '$tableName' has no <field> elements."
+        }
+
+        $entry = [ordered]@{ tableName = $tableName }
+        $filterNode = @($entityNode.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'filter'
+            }) | Select-Object -First 1
+        $fetchXml = ''
+        if ($null -ne $filterNode) {
+            $filterChildElements = @($filterNode.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element })
+            $filterContent = if ($filterChildElements.Count -gt 0) { $filterNode.InnerXml.Trim() } else { $filterNode.InnerText.Trim() }
+            if (-not [string]::IsNullOrWhiteSpace($filterContent)) {
+                $fetchXml = ConvertTo-SetupDataCmtFetchXml -TableName $tableName -Columns $columns.ToArray() -FilterContent $filterContent
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($fetchXml)) {
+            $entry['fetchXml'] = $fetchXml
+        }
+        else {
+            $entry['columns'] = @($columns.ToArray())
+        }
+        if ($matchOn.Count -gt 0) {
+            $entry['matchOn'] = @($matchOn.ToArray())
+        }
+
+        $skipUpdate = ConvertTo-SetupDataCmtBoolean -Value ([string]$entityNode.GetAttribute('skipupdate')) -Context "CMT schema entity '$tableName'"
+        $forceCreate = ConvertTo-SetupDataCmtBoolean -Value ([string]$entityNode.GetAttribute('forcecreate')) -Context "CMT schema entity '$tableName'"
+        if ($skipUpdate -and $forceCreate) {
+            $warnings.Add("Entity '$tableName' sets both skipupdate and forcecreate; neither was converted. Choose noUpdate or createOnly manually.")
+        }
+        elseif ($skipUpdate) {
+            $entry['noUpdate'] = $true
+        }
+        elseif ($forceCreate) {
+            $entry['createOnly'] = $true
+        }
+        if (ConvertTo-SetupDataCmtBoolean -Value ([string]$entityNode.GetAttribute('disableplugins')) -Context "CMT schema entity '$tableName'") {
+            $warnings.Add("Entity '$tableName' sets disableplugins; data deployments do not disable plug-ins. Review deployParameters before relying on this conversion.")
+        }
+        $relationshipCount = 0
+        foreach ($relationshipContainer in @($entityNode.ChildNodes | Where-Object {
+                    $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'relationships'
+                })) {
+            $relationshipCount += @($relationshipContainer.ChildNodes | Where-Object {
+                    $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'relationship'
+                }).Count
+        }
+        if ($relationshipCount -gt 0) {
+            $warnings.Add("Entity '$tableName' declares $relationshipCount relationship(s); data entries do not configure many-to-many relationships. Review lookup columns and dependencies.")
+        }
+        $entry['onDelete'] = 'none'
+        $entries.Add($entry)
+    }
+
+    return [pscustomobject]@{
+        Path     = $Path
+        Entries  = @($entries.ToArray())
+        Warnings = @($warnings.ToArray())
+    }
+}
+
 function ConvertTo-SetupDataEntriesText {
     <#
     .SYNOPSIS
@@ -976,10 +1337,10 @@ function Get-SetupDataMenuItems {
     .SYNOPSIS
         Creates selectable entries for configured data jobs, scheduling and adding another job.
     .DESCRIPTION
-        Lists each data entry in configuration order, then the Advanced settings row that
-        opens the dataJobs scheduler editor, and always appends an Add data entry action.
-        Selecting an entry opens its focused editor; the Add action starts the data editor
-        at its add flow.
+        Lists each data entry in configuration order, then the Convert a CMT schema
+        action, the Advanced settings row that opens the dataJobs scheduler editor, and
+        the Add data entry action. Selecting an entry opens its focused editor; Convert
+        converts a CMT schema file into data entries; Add starts the add flow.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns selectable menu items for the configured data entries collection.')]
     [CmdletBinding()]
@@ -1006,6 +1367,14 @@ function Get-SetupDataMenuItems {
         }
     }
 
+    $menuItems += [pscustomobject]@{
+        Label  = 'Convert a CMT schema'
+        Depth  = 1
+        Icon   = 'file'
+        Target = [pscustomobject]@{
+            Kind = 'ConvertCmtSchema'
+        }
+    }
     $menuItems += [pscustomobject]@{
         Label  = "Advanced settings - $(Get-SetupDataJobSettingsSummary -Settings $JobSettings)"
         Depth  = 1
@@ -2380,13 +2749,15 @@ function Invoke-SetupDataConfigurationEditor {
     .SYNOPSIS
         Edits the declarative data entries for guided setup.
     .DESCRIPTION
-        Provides add/edit/remove actions for the common options, per-entry text
-        editing for advanced properties (FetchXML, filters, custom parameters and
-        scriptblocks), and the Advanced settings menu for dataJobs.maxParallel. The
-        current jobs table is shown above the menu. Returns the edited entries,
-        scheduler settings, and whether either changed; returns null when the user
-        cancels the whole editor. The caller persists entries and scheduler settings
-        only when EntriesChanged or JobSettingsChanged is true.
+        Provides add/edit/remove actions for the common options, conversion of a
+        Configuration Migration Tool schema into data entries, per-entry text editing
+        for advanced properties (FetchXML, filters, custom parameters and scriptblocks),
+        and the Advanced settings menu for dataJobs.maxParallel. Conversion changes only
+        the data entries and leaves packages and record files untouched. The current jobs
+        table is shown above the menu. Returns the edited entries, scheduler settings,
+        and whether either changed; returns null when the user cancels the whole editor.
+        The caller persists entries and scheduler settings only when EntriesChanged or
+        JobSettingsChanged is true.
     .PARAMETER AvailableTables
         Environment table metadata used by the table menu. Empty falls back to a
         typed logical name so the editor still works when metadata is unavailable.
@@ -2397,12 +2768,17 @@ function Invoke-SetupDataConfigurationEditor {
         The dataJobs scheduler settings the editor opens. Null starts from the shared
         defaults. The returned JobSettings reflects the edited state even when invalid
         committed values are retained for the apply-time error.
+    .PARAMETER RepositoryRoot
+        Repository checkout used by the CMT schema file browser. Empty resolves relative
+        paths from the current location.
+    .PARAMETER RepositoryBranch
+        Branch used by the repository browser's remote refresh action.
     .PARAMETER InitialEditTarget
         A data menu subitem target. AddDataEntry starts the add flow; DataEntry opens
-        the entry with the matching Label; DataAdvancedSettings opens the data
-        scheduling editor. After that focused action the editor returns its result
-        instead of showing its own menu, so a step subitem is a one-click edit from
-        the setup map.
+        the entry with the matching Label; ConvertCmtSchema starts the CMT schema
+        conversion; DataAdvancedSettings opens the data scheduling editor. After that
+        focused action the editor returns its result instead of showing its own menu, so
+        a step subitem is a one-click action from the setup map.
     #>
     [CmdletBinding()]
     param(
@@ -2412,6 +2788,8 @@ function Invoke-SetupDataConfigurationEditor {
         [Parameter()][AllowNull()]$JobSettings,
         [Parameter(Mandatory)][string]$HelpDocRelativePath,
         [Parameter(Mandatory)][string]$HelpRef,
+        [Parameter()][AllowEmptyString()][string]$RepositoryRoot = '',
+        [Parameter()][string]$RepositoryBranch = '',
         [Parameter()][AllowNull()][object]$InitialEditTarget
     )
 
@@ -2428,6 +2806,9 @@ function Invoke-SetupDataConfigurationEditor {
             $targetKind = [string](Get-OptionalObjectPropertyValue -InputObject $pendingTarget -PropertyName 'Kind')
             if ($targetKind -eq 'AddDataEntry') {
                 $focusedAction = 'Add'
+            }
+            elseif ($targetKind -eq 'ConvertCmtSchema') {
+                $focusedAction = 'Convert'
             }
             elseif ($targetKind -eq 'DataAdvancedSettings') {
                 $focusedAction = 'Advanced'
@@ -2451,6 +2832,7 @@ function Invoke-SetupDataConfigurationEditor {
                 'Configuration records are exported to JSON folders and deployed with your solutions.',
                 'Select an entry to edit, remove, move, view or edit as PowerShell text.',
                 'Use the per-entry text actions for FetchXML, filters, custom parameters or deletion scriptblocks.',
+                'Convert a CMT schema adds data entries from Configuration Migration Tool schema XML; record files are not changed.',
                 'Advanced settings control dataJobs.maxParallel, the concurrency limit shared by every job.'
             ) `
             -GuidanceDocRelativePath $HelpDocRelativePath `
@@ -2462,10 +2844,12 @@ function Invoke-SetupDataConfigurationEditor {
         $entryRows = [System.Collections.Generic.List[object]]::new()
         $items.Add('Add a data entry')
         $actions.Add([pscustomobject]@{ Kind = 'Add' })
+        $items.Add('Convert a CMT schema')
+        $actions.Add([pscustomobject]@{ Kind = 'Convert' })
         $menuSections.Add([pscustomobject]@{
                 Title      = 'Add'
                 StartIndex = 0
-                ItemCount  = 1
+                ItemCount  = 2
                 IsAction   = $true
             })
         $entryStartIndex = $items.Count
@@ -2585,6 +2969,58 @@ function Invoke-SetupDataConfigurationEditor {
                     catch {
                         Write-Host "The data entry was not added: $($_.Exception.Message)" -ForegroundColor Red
                     }
+                }
+            }
+            'Convert' {
+                $schemaRoot = if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
+                    $RepositoryRoot
+                }
+                else {
+                    (Get-Location).Path
+                }
+                $schemaSelection = Read-SetupDataCmtSchemaFile `
+                    -RepositoryRoot $schemaRoot `
+                    -RepositoryBranch $RepositoryBranch `
+                    -HelpDocRelativePath $HelpDocRelativePath `
+                    -HelpRef $HelpRef
+                if ($null -eq $schemaSelection) {
+                    continue
+                }
+                try {
+                    $schemaPath = Join-Path $schemaRoot $schemaSelection
+                    $conversion = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+                    $existingTables = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                    foreach ($entry in @($current)) {
+                        $null = $existingTables.Add((Get-SetupDataTableName -Entry $entry))
+                    }
+                    $convertedEntries = [System.Collections.Generic.List[object]]::new()
+                    $skippedTables = [System.Collections.Generic.List[string]]::new()
+                    foreach ($convertedEntry in @($conversion.Entries)) {
+                        $tableName = Get-SetupDataTableName -Entry $convertedEntry
+                        if (-not $existingTables.Add($tableName)) {
+                            $skippedTables.Add($tableName)
+                            continue
+                        }
+                        $convertedEntries.Add($convertedEntry)
+                    }
+                    if ($convertedEntries.Count -eq 0) {
+                        Write-Host 'No data entries were added because every table in the CMT schema is already configured.' -ForegroundColor Yellow
+                        continue
+                    }
+                    $candidate = @($current) + @($convertedEntries.ToArray())
+                    Test-SetupDataEntry -Entries $candidate
+                    $current = $candidate
+                    $entriesChanged = $true
+                    Write-Host "Converted $($convertedEntries.Count) data entries from CMT schema '$schemaSelection'. Review them in the table; record files were not changed."
+                    if ($skippedTables.Count -gt 0) {
+                        Write-Host "Skipped tables already configured: $($skippedTables -join ', ')." -ForegroundColor Yellow
+                    }
+                    foreach ($conversionWarning in @($conversion.Warnings)) {
+                        Write-Host "CMT conversion warning: $conversionWarning" -ForegroundColor Yellow
+                    }
+                }
+                catch {
+                    Write-Host "The CMT schema was not converted: $($_.Exception.Message)" -ForegroundColor Red
                 }
             }
             'Edit' {

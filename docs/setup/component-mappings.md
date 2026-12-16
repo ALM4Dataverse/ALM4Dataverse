@@ -46,10 +46,13 @@ the temporary setup checkout and refresh, enter a relative path or an absolute o
 
 **Browser setup** opens a visual repository picker instead of a menu: clickable
 breadcrumbs, a filter box, an editable path field, up/refresh/fetch actions, and folder or
-file tiles with project, Code App and Code Site badges. **Console setup** renders the current folder
-as a table above a searchable choice list, with the same markers and actions. Both rescan
-the live working tree, so files added in another window appear after **Refresh**. Remote
-refresh fast-forwards only when the checkout has no local changes.
+file tiles with project, Code App and Code Site badges. When the picker allows files,
+**Upload file** adds a local file to the current repository folder and selects it;
+uploads are limited to 8 MB and existing files are not overwritten. **Console setup**
+renders the current folder as a table above a searchable choice list, with the same
+markers and actions. Both rescan the live working tree, so files added in another window
+appear after **Refresh**. Remote refresh fast-forwards only when the checkout has no local
+changes.
 
 ### Mapping type
 

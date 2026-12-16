@@ -705,6 +705,7 @@ function Select-SetupRepositoryPath {
         [Parameter()][AllowEmptyString()][string]$InitialRelativePath = '',
         [Parameter(Mandatory)][string]$Title,
         [Parameter()][switch]$AllowFiles,
+        [Parameter()][string[]]$UploadExtensions = @(),
         [Parameter()][string]$RepositoryBranch = 'main',
         [Parameter()][string]$HelpDocRelativePath,
         [Parameter()][string]$HelpRef
@@ -717,6 +718,7 @@ function Select-SetupRepositoryPath {
             -InitialRelativePath $currentPath `
             -Title $Title `
             -AllowFiles:$AllowFiles `
+            -UploadExtensions $UploadExtensions `
             -RepositoryBranch $RepositoryBranch `
             -HelpDocRelativePath $HelpDocRelativePath `
             -HelpRef $HelpRef
