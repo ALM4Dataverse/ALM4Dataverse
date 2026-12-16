@@ -25,8 +25,8 @@ function Test-CoverageEnforcementRequired {
     if ([string]::IsNullOrWhiteSpace($EventPath) -or -not (Test-Path -LiteralPath $EventPath -PathType Leaf)) {
         throw 'The GitHub pull_request event payload is missing, so coverage routing cannot tell whether this is an upstream release update.'
     }
-    $event = Get-Content -LiteralPath $EventPath -Raw | ConvertFrom-Json
-    $pullRequest = if ($null -ne $event.PSObject.Properties['pull_request']) { $event.pull_request } else { $null }
+    $payload = Get-Content -LiteralPath $EventPath -Raw | ConvertFrom-Json
+    $pullRequest = if ($null -ne $payload.PSObject.Properties['pull_request']) { $payload.pull_request } else { $null }
     $labels = @()
     if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['labels'] -and $null -ne $pullRequest.labels) {
         $labels = @($pullRequest.labels | ForEach-Object { [string]$_.name })
