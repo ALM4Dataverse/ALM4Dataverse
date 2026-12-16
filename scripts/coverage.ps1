@@ -27,9 +27,21 @@ function Test-CoverageEnforcementRequired {
     }
     $payload = Get-Content -LiteralPath $EventPath -Raw | ConvertFrom-Json
     $pullRequest = if ($null -ne $payload.PSObject.Properties['pull_request']) { $payload.pull_request } else { $null }
-    if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['head'] -and $null -ne $pullRequest.head -and
-        $null -ne $pullRequest.head.PSObject.Properties['ref'] -and
-        ([string]$pullRequest.head.ref).StartsWith('update/upstream-release/', [StringComparison]::Ordinal)) {
+    # The branch-name fallback covers the brief interval before the automation label is
+    # applied, but only for a same-repository branch; fork contributors choose branch names.
+    $baseRepository = if ($null -ne $payload.PSObject.Properties['repository'] -and $null -ne $payload.repository -and
+        $null -ne $payload.repository.PSObject.Properties['full_name']) { [string]$payload.repository.full_name } else { '' }
+    $headRef = ''
+    $headRepository = ''
+    if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['head'] -and $null -ne $pullRequest.head) {
+        if ($null -ne $pullRequest.head.PSObject.Properties['ref']) { $headRef = [string]$pullRequest.head.ref }
+        if ($null -ne $pullRequest.head.PSObject.Properties['repo'] -and $null -ne $pullRequest.head.repo -and
+            $null -ne $pullRequest.head.repo.PSObject.Properties['full_name']) {
+            $headRepository = [string]$pullRequest.head.repo.full_name
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($baseRepository) -and $headRepository -eq $baseRepository -and
+        $headRef.StartsWith('update/upstream-release/', [StringComparison]::Ordinal)) {
         return $false
     }
     $labels = @()

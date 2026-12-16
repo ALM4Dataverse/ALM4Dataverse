@@ -59,11 +59,24 @@ Describe 'Validation coverage routing' {
         Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
     }
 
-    It 'skips coverage for automated upstream update branches even before labels appear' {
+    It 'skips coverage for same-repository automated update branches before labels appear' {
         $eventPath = Join-Path $TestDrive 'upstream-branch-pr.json'
-        Set-Content -LiteralPath $eventPath -Value (@{ pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3' } } } | ConvertTo-Json -Depth 5)
+        Set-Content -LiteralPath $eventPath -Value (@{
+                repository   = @{ full_name = 'acme/shared' }
+                pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3'; repo = @{ full_name = 'acme/shared' } } }
+            } | ConvertTo-Json -Depth 5)
 
         Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
+    }
+
+    It 'keeps coverage enforced for fork pull requests using an upstream release branch name' {
+        $eventPath = Join-Path $TestDrive 'fork-branch-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{
+                repository   = @{ full_name = 'acme/shared' }
+                pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3'; repo = @{ full_name = 'contributor/shared' } } }
+            } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeTrue
     }
 
     It 'skips coverage for non-pull-request events without reading a payload' -ForEach @(
