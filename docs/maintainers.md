@@ -361,7 +361,45 @@ open dependency PR is reused, including its existing branch name.
 The checker warns if a Gallery query fails, so inspect warnings before treating a run
 with no updates as a complete result. It does **not** update `pacCliVersion`, action
 versions, or runner images. Review those separately and verify installer/cache/lock
-behavior when changing them. Existing build artifacts retain their old locked versions.
+behavior when changing them; action pins follow [GitHub Actions pinning](#github-actions-pinning).
+Existing build artifacts retain their old locked versions.
+
+## GitHub Actions Pinning
+
+Every external `uses:` reference in the [maintainer workflows](../.github/workflows) and
+[composite actions](../.github/actions) is pinned to a full 40-character commit SHA with
+a trailing `# vX.Y.Z` comment. The generated COMPARE caller workflow pins its artifact
+upload the same way. The comment names the reviewed release; the SHA is the immutable
+supply-chain boundary. Local action references and the shared-repository refs generated
+for application callers stay symbolic on purpose.
+
+Update a pin deliberately:
+
+1. Read the action's release notes and licence at the target tag, confirm the tag's
+   commit with `git ls-remote` (use the peeled `^{}` commit for an annotated tag), and
+   confirm its inputs and runner requirements still match every workflow or action that
+   uses it.
+2. Update every occurrence to the target commit SHA and `# vX.Y.Z` comment together.
+3. Run `./scripts/Test-PowerShell.ps1` and the checks in [local checks](#local-checks).
+4. If the pin changes the generated COMPARE workflow, update
+   [workflow-template-updates.ps1](../setup/github/workflow-template-updates.ps1) and the
+   focused setup tests too.
+
+Pinning the action references inside composite actions or the generated COMPARE upload
+does not change any action input or caller contract, and existing callers load the
+updated composite action through their shared reference. It therefore does not require a
+[shared template version](#shared-template-version) bump; new or regenerated callers pick
+up the pinned upload.
+
+Dependency Review reports a GitHub Action licence it cannot resolve, such as
+`actions/checkout` or `actions/create-github-app-token`, as an unknown licence warning
+rather than a failure. Both action repositories publish MIT licences, so treat an unknown
+result as metadata detection, not a licence incompatibility: verify the action's licence
+at the reviewed tag before pinning it. This repository has no Dependency Review workflow
+or licence allow/deny configuration; a repository that enables Dependency Review owns
+that policy. Keep its policy aligned with the MIT licences of the pinned actions. If it
+uses `allow-dependencies-licenses` to suppress an unresolved warning, tie each exception
+to the reviewed action and remove it once GitHub resolves the licence metadata.
 
 ## Upstream Release Tracking
 

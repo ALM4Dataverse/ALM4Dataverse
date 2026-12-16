@@ -54,7 +54,7 @@ runs:
     # Persist checkout credentials for both version-reservation tags and the later
     # source commit push. The selected workflow branch is the export target.
     - name: Checkout source code
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         path: self
         persist-credentials: true
@@ -73,7 +73,7 @@ runs:
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
         path: |
@@ -81,7 +81,7 @@ runs:
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
@@ -104,7 +104,7 @@ runs:
 
     # Use OIDC without a client secret, otherwise mapper-produced login credentials.
     - name: Log in to Azure
-      uses: azure/login@v3
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       env:
         AZURE_CORE_OUTPUT: none
       with:
@@ -139,7 +139,7 @@ runs:
     # Failed exports can still provide worker logs and timing summaries.
     - name: Upload export diagnostics
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
       with:
         name: export-logs
         path: ${{ runner.temp }}/export-staging/export-logs
