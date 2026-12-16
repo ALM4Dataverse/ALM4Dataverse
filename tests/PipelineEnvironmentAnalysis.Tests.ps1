@@ -242,6 +242,7 @@ Describe 'Read-only Dataverse environment analysis' {
     }
 
     It 'reports version drift, unmanaged layers and candidate component changes without writes' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -BaselineBuildId 100 -CandidateBuildId 200 -ReportPath $script:reportPath
 
         $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
@@ -306,6 +307,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $report.DeploymentImpact.Solutions[0].PackageKind | Should -Be 'Managed'
         $report.DeploymentImpact.Solutions[0].PackagePath | Should -Be 'solutions/Example_managed.zip'
         $summary | Should -Match 'Deployment selects the \*\*Managed\*\* \(`solutions/Example_managed\.zip`\) package\.'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Not -Contain 'CandidatePackageContentDiffersFromLive'
         $reportText | Should -Not -Match 'unmanaged_flow|managed-baseline|unmanaged-baseline'
     }
 
@@ -381,6 +383,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/example_flow/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'Folder'; source = 'webresources/example_flow'; destination = 'WebResources' }
@@ -414,6 +417,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'baseline-file' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'candidate-file' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
 
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
 
@@ -435,6 +439,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/first/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'FileToFile'; source = 'plugins/second/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
@@ -1739,7 +1744,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
-        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true; codeApps = @('apps/client') }) }"
         Mock Export-DataverseSolution {
             New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         }

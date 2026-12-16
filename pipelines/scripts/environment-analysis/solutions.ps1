@@ -1235,6 +1235,9 @@ function Get-AnalysisSolutionImpact {
                     })
             }
         }
+        # A managed build package and an unmanaged live export have different package
+        # formats, so their file hashes are not comparable for candidate changes.
+        $liveToCandidatePackageAvailable = $livePackageAvailable -and $candidatePackage.Kind -eq 'Unmanaged'
 
         foreach ($source in @(
                 [pscustomobject]@{ Name = 'Baseline'; Snapshot = $baselineSnapshot }
@@ -1451,7 +1454,7 @@ function Get-AnalysisSolutionImpact {
                     $possibleRisks.Add((ConvertTo-AnalysisComponentFinding -Kind 'ComponentRemovedByCandidate' -Component $component))
                 }
                 $liveToCandidateEntries = @()
-                if ($livePackageAvailable) {
+                if ($liveToCandidatePackageAvailable) {
                     $liveToCandidateEntries = @(Compare-AnalysisPackageEntry -Expected $liveSnapshot.EntryHashes -Actual $candidateSnapshot.EntryHashes)
                 }
                 if ($liveToCandidateEntries.Count -gt 0) {
@@ -1531,7 +1534,7 @@ function Get-AnalysisSolutionImpact {
             -BaselineSnapshot $baselineSnapshot `
             -CandidateSnapshot $candidateSnapshot `
             -LiveSnapshot $liveSnapshot `
-            -LivePackageAvailable:$livePackageAvailable
+            -LivePackageAvailable:$liveToCandidatePackageAvailable
         $codeAppStatuses.Add([string]$codeAppImpact.Status)
         $codeAppImpacts.AddRange([object[]]$codeAppImpact.Operations)
         $solutionUnsupportedItems.AddRange([object[]]$codeAppImpact.UnsupportedItems)
