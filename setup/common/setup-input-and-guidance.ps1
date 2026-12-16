@@ -1348,6 +1348,7 @@ function Set-Alm4DataverseDocumentationSource {
         to the public ALM4Dataverse repository. When a browser setup host exists, its identity
         and published state are refreshed together with the documentation source.
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates only in-memory setup documentation link state.')]
     [CmdletBinding()]
     param(
         [Parameter()][AllowEmptyString()][string]$Repository,
