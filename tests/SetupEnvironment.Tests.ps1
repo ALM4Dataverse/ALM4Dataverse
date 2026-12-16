@@ -45,6 +45,7 @@ BeforeAll {
         }
     }
     function New-DataverseSdkObject {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Pester stub creates only an in-memory request object.')]
         [CmdletBinding()]
         param([string]$TypeName, [object[]]$ArgumentList)
         return [pscustomobject]@{
