@@ -270,13 +270,19 @@ function Set-Alm4dProviderValue {
             return
         }
         $base = "repos/$repo/environments/$escapedEnvironment/variables"
+        $escapedName = [uri]::EscapeDataString($Name)
         if ($Remove) {
-            $null = Invoke-Alm4dGitHubApi -Endpoint "$base/$([uri]::EscapeDataString($Name))" -Method 'DELETE' -Optional
+            $null = Invoke-Alm4dGitHubApi -Endpoint "$base/$escapedName" -Method 'DELETE' -Optional
         }
         else {
-            $updated = Invoke-Alm4dGitHubApi -Endpoint "$base/$([uri]::EscapeDataString($Name))" -Method 'PATCH' -Body @{ name = $Name; value = $Value } -Optional
-            if ($null -eq $updated) {
+            # GitHub PATCH returns 204 with no body, which is indistinguishable from
+            # the not-found fallback, so check existence before choosing PATCH or POST.
+            $existing = Invoke-Alm4dGitHubApi -Endpoint "$base/$escapedName" -Optional
+            if ($null -eq $existing) {
                 $null = Invoke-Alm4dGitHubApi -Endpoint $base -Method 'POST' -Body @{ name = $Name; value = $Value }
+            }
+            else {
+                $null = Invoke-Alm4dGitHubApi -Endpoint "$base/$escapedName" -Method 'PATCH' -Body @{ name = $Name; value = $Value }
             }
         }
         return

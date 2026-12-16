@@ -45,8 +45,6 @@ BeforeAll {
         }
     }
     function New-DataverseSdkObject {
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TypeName', Justification = 'Pester mock command parameter.')]
-        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ArgumentList', Justification = 'Pester mock command parameter.')]
         [CmdletBinding()]
         param([string]$TypeName, [object[]]$ArgumentList)
         return [pscustomobject]@{

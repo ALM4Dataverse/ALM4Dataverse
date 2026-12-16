@@ -258,16 +258,21 @@ Describe 'alm4d provider adapters in isolation' {
 
         It 'updates and removes GitHub values, including create fallback and secret failures' {
             $script:ghCalls = [System.Collections.Generic.List[object]]::new()
+            $script:ghVariableExists = $false
             Mock Invoke-Alm4dGitHubApi {
                 param($Endpoint, $Method = 'GET', $Body, [switch]$Optional)
                 $script:ghCalls.Add([pscustomobject]@{ Endpoint = $Endpoint; Method = $Method })
-                if ($Method -eq 'PATCH') { return $null }
-                if ($Method -eq 'POST') { return @{} }
-                if ($Method -eq 'DELETE') { return $null }
+                if ($Method -eq 'GET') { if ($script:ghVariableExists) { return @{ name = 'VAR'; value = 'old' } } return $null }
+                if ($Method -eq 'PATCH') { $script:ghVariableExists = $true; return $null }
+                if ($Method -eq 'POST') { $script:ghVariableExists = $true; return @{} }
+                if ($Method -eq 'DELETE') { $script:ghVariableExists = $false; return $null }
                 return @{}
             }
             $target = @{ Provider = 'GitHub'; Repository = 'acme/app'; Owner = 'acme'; RepoName = 'app' }
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Value 'one'
+            ($script:ghCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 1
+            Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Value 'two'
+            ($script:ghCalls | Where-Object { $_.Method -eq 'PATCH' }).Count | Should -Be 1
             ($script:ghCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 1
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Remove
             ($script:ghCalls | Where-Object { $_.Method -eq 'DELETE' }).Count | Should -Be 1
