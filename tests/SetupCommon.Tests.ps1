@@ -10563,6 +10563,16 @@ Describe 'Setup documentation source resolution' {
             Should -Be 'https://github.com/explicit/fork/tree/main/docs/usage/deploying.md'
     }
 
+    It 'prefers the resolved documentation ref over the initial setup ref in prompt help links' {
+        $script:ALM4DataverseRef = 'stable'
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'main'
+
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'stable' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/main/docs/setup/automated-setup.md'
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'release/1.x' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/release/1.x/docs/setup/automated-setup.md'
+    }
+
     It 'uses the setup ref fallback and validates explicit repository values' {
         $script:ALM4DataverseRef = 'v1.2.3'
         Get-Alm4DataverseDocumentationRef | Should -Be 'v1.2.3'

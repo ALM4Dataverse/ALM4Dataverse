@@ -134,6 +134,20 @@ function Get-SetupPromptHelpContext {
     if ([string]::IsNullOrWhiteSpace($effectiveRef) -and $promptDocContext) {
         $effectiveRef = [string]$promptDocContext.Ref
     }
+    if (-not [string]::IsNullOrWhiteSpace($effectiveRef)) {
+        $scriptRef = [string](Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        $documentationRef = [string](Get-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+        # Prompts pass the initial setup ref explicitly. After selecting a shared
+        # repository with a different ref, follow the resolved documentation source
+        # instead of letting the stale initial ref override it.
+        if (
+            -not [string]::IsNullOrWhiteSpace($scriptRef) -and
+            $effectiveRef -eq $scriptRef -and
+            -not [string]::IsNullOrWhiteSpace($documentationRef)
+        ) {
+            $effectiveRef = $documentationRef
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($effectiveDocRelativePath)) {
         return $null
     }
