@@ -1202,6 +1202,7 @@ function Get-GitHubSetupResourceChange {
         $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+        $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         $hasClientSecret = -not [string]::IsNullOrWhiteSpace([string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'ClientSecret'))
         $rotateSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'RotateSecret')
         $runtimeValueWriteSetParameters = @{ EnvironmentConfiguration = $environment }
@@ -1280,6 +1281,7 @@ function Get-GitHubSetupResourceChange {
             $desiredVariables['AZURE_TENANT_ID'] = [string]$tenantId
             $desiredVariables['DATAVERSE_URL'] = [string]$environment.Url
             $desiredVariables['DATAVERSESERVICEACCOUNTUPN'] = [string]$serviceAccountUPN
+            $desiredVariables['DATAVERSESERVICEACCOUNTBUSINESSUNIT'] = $serviceAccountBusinessUnit
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $desiredVariables[$runtimeVariableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
             }
@@ -1295,6 +1297,7 @@ function Get-GitHubSetupResourceChange {
             $desiredVariables["${prefix}AZURE_TENANT_ID"] = [string]$tenantId
             $desiredVariables["${prefix}DATAVERSE_URL"] = [string]$environment.Url
             $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_UPN"] = [string]$serviceAccountUPN
+            $desiredVariables["${prefix}DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT"] = $serviceAccountBusinessUnit
             foreach ($runtimeVariableName in $runtimeVariableNames) {
                 $variableName = if ($UseRepositoryVariablePrefix) { "${prefix}$runtimeVariableName" } else { $runtimeVariableName }
                 $desiredVariables[$variableName] = [string]$runtimeValueWriteSet.Variables[$runtimeVariableName]
@@ -1429,6 +1432,7 @@ function Get-GitHubSetupResourceChange {
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `
                 -ServiceAccountUPN $serviceAccountUPN `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
                 -TenantId $tenantId)
         foreach ($principalChange in $principalChanges) {
             $changes.Add($principalChange)

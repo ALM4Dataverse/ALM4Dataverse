@@ -44,6 +44,14 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 Guided setup can discover these requirements from selected solutions and manage the
 values per environment. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
 
+### Service Account Business Unit
+
+`DataverseServiceAccountBusinessUnit` is an optional setup-managed variable. Leave it
+empty or omit it to use the root business unit. When it names a Dataverse business unit,
+guided setup creates or moves the service-account user into that business unit and
+assigns the System Administrator role from that business unit. Pipelines do not read this
+variable at deployment runtime; setup uses it to discover and preserve the placement.
+
 > [!IMPORTANT]
 > The service account is **not** the service principal/application user used for
 > authentication. It needs appropriate licenses, roles, and connection access for the

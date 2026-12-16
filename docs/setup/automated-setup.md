@@ -255,7 +255,13 @@ Open **Choose branches and environments**:
    ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
 3. Choose or create an application identity and configure its authentication. WIF is
-   recommended. Select the licensed service account that will own processes.
+   recommended. Select the licensed service account that will own processes. Optionally
+   choose the Dataverse business unit for that service account; leave it empty for the
+   root business unit. Setup creates a missing service-account user in that business
+   unit, moves an existing user when it is in another business unit, and assigns the
+   System Administrator role from that business unit.
+
+   ![Choosing the optional service account business unit](./screenshots/service-account-business-unit.png)
 4. Add a non-production deployment environment, give it a short name such as `TEST`, and
    configure its identity and service account. Add further targets in promotion order.
 5. For each deployment environment, choose whether scheduled COMPARE runs should check
@@ -422,17 +428,18 @@ variable, or secret). In particular, review the following provider actions:
 
 | Provider | Planned changes shown in Preview |
 | --- | --- |
-| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
-| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including the System Administrator and System Customizer roles for application users. |
+| GitHub | Shared-workflow repository seed/fast-forward/rebase/reset and, if chosen, a shared-repository backup branch before Rebase/Reset; repository OIDC settings; GitHub shared-workflow Actions access policy; GitHub environments; repository/environment variable names and non-secret values, secret names only; approval reviewers; Entra federated credentials; and Dataverse application users and service-account users, including moving a service-account user to its configured business unit and the business-unit System Administrator role. |
+| Azure DevOps | YAML pipeline registration/retargeting; Build Service and pipeline permissions; service connections; Azure DevOps environments; `Environment-<name>` variable groups, non-secret variable names and values, secret names only, approval/lock checks and pipeline authorization; Entra federated credentials; and Dataverse application users and service-account users, including moving a service-account user to its configured business unit and the business-unit System Administrator role. |
 
 ![Choosing whether to back up the GitHub shared-workflow repository during update-strategy setup](./screenshots/github-shared-history-backup-confirmation.png)
 
 For both providers, Preview identifies each affected Dataverse environment by its
-short name and URL, the tenant, application/client ID, service-account UPN, and relevant
-variable or secret names. Secret values are never displayed; provider secrets cannot be
-read back or backed up. Dataverse role changes are described as ensuring that
-application users have **System Administrator** and **System Customizer**, and service
-accounts have **System Administrator**.
+short name and URL, the tenant, application/client ID, service-account UPN, optional
+service-account business unit, and relevant variable or secret names. Secret values are
+never displayed; provider secrets cannot be read back or backed up. Dataverse role
+changes are described as ensuring that application users have **System Administrator**
+and **System Customizer**, and service accounts have **System Administrator** from their
+target business unit.
 
 After Preview, **Apply changes** asks for a separate default-No confirmation naming the
 provider repository/project, Entra tenant, affected Dataverse environments, repository

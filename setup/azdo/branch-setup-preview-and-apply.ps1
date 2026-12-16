@@ -31,6 +31,7 @@ function Set-AzDoEnvironmentConfiguration {
 
     $creds = $EnvironmentConfiguration.Credentials
     $serviceAccountUPN = $EnvironmentConfiguration.ServiceAccountUPN
+    $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $EnvironmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
     $isDevelopmentEnvironment = $false
     if ($EnvironmentConfiguration.PSObject.Properties.Name -contains 'IsDevelopmentEnvironment') {
         $isDevelopmentEnvironment = [bool]$EnvironmentConfiguration.IsDevelopmentEnvironment
@@ -179,10 +180,10 @@ function Set-AzDoEnvironmentConfiguration {
     }
 
     Initialize-DataverseApplicationUser -EnvironmentUrl $EnvironmentConfiguration.Url -ApplicationId $creds.ApplicationId -TenantId $creds.TenantId
-    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId
+    Initialize-DataverseServiceAccountUser -EnvironmentUrl $EnvironmentConfiguration.Url -ServiceAccountUPN $serviceAccountUPN -TenantId $creds.TenantId -BusinessUnitName $serviceAccountBusinessUnit
 
     $groupName = "Environment-$($EnvironmentConfiguration.ShortName)"
-    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN
+    $variables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN $serviceAccountUPN -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
 
     $varGroup = Initialize-AzDoVariableGroup `
         -Organization $OrganizationName `
@@ -196,8 +197,27 @@ function Set-AzDoEnvironmentConfiguration {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    $variableUpdates = @{}
+    foreach ($runtimeVariableName in $runtimeValueWriteSet.Variables.Keys) {
+        $variableUpdates[[string]$runtimeVariableName] = $runtimeValueWriteSet.Variables[$runtimeVariableName]
+    }
+    if ($null -ne $varGroup -and $varGroup.PSObject.Properties.Name -contains 'variables') {
+        $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $varGroup -VariableName 'DataverseServiceAccountBusinessUnit'
+        $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
+        $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
+        $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+            -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+        }
+        else {
+            $existingBusinessUnitIsSecret -or
+            -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+        }
+        if ($businessUnitVariableChanged) {
+            $variableUpdates['DataverseServiceAccountBusinessUnit'] = $serviceAccountBusinessUnit
+        }
+    }
     if (
-        $runtimeValueWriteSet.Variables.Count -gt 0 -or
+        $variableUpdates.Count -gt 0 -or
         $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
         $runtimeValueWriteSet.VariablesToDelete.Count -gt 0 -or
         $runtimeValueWriteSet.SecretsToDelete.Count -gt 0
@@ -205,7 +225,7 @@ function Set-AzDoEnvironmentConfiguration {
         $updatedVariableGroup = Update-AzDoVariableGroup `
             -ProjectName $ProjectName `
             -GroupName $groupName `
-            -Variables $runtimeValueWriteSet.Variables `
+            -Variables $variableUpdates `
             -SecretVariables $runtimeValueWriteSet.SecretVariables `
             -VariablesToDelete $runtimeValueWriteSet.VariablesToDelete `
             -Confirm:$false
@@ -1090,6 +1110,7 @@ function Get-AzDoSetupResourceChange {
         $applicationName = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'Name')
         $tenantId = [string](Get-OptionalObjectPropertyValue -InputObject $credentials -PropertyName 'TenantId')
         $serviceAccountUPN = [string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')
+        $serviceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         $serviceEndpointPlan = Get-AzDoSetupServiceEndpointPlan `
             -ProjectName $SelectedProject.Name `
             -EnvironmentConfiguration $environment
@@ -1185,7 +1206,9 @@ function Get-AzDoSetupResourceChange {
         $runtimeDeleteNames = @($runtimeValueWriteSet.VariablesToDelete | ForEach-Object { [string]$_ } | Sort-Object -Unique)
         $existingVariableGroup = @(Get-AzDoVariableGroupByName -ProjectName $SelectedProject.Name -GroupName $variableGroupName -ErrorAction Stop | Select-Object -First 1)
         if ($existingVariableGroup.Count -eq 0) {
-            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN'))
+            $seedVariables = Get-AzDoDataverseVariableGroupSeedVariables `
+                -ServiceAccountUPN ([string](Get-OptionalObjectPropertyValue -InputObject $environment -PropertyName 'ServiceAccountUPN')) `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit
             $seedValuesDisplay = ($seedVariables.Keys | Sort-Object | ForEach-Object {
                     $valueDisplay = ConvertTo-Json -InputObject ([string]$seedVariables[$_]) -Compress
                     "'$_' = $valueDisplay"
@@ -1196,6 +1219,27 @@ function Get-AzDoSetupResourceChange {
                     Target   = "$($SelectedProject.Name)/$variableGroupName"
                     Details  = "Create variable group '$variableGroupName' with seed values: $seedValuesDisplay. Runtime variable and secret changes are listed separately."
                 })
+        }
+        else {
+            $existingBusinessUnitVariable = Get-AzDoVariableGroupVariable -VariableGroup $existingVariableGroup[0] -VariableName 'DataverseServiceAccountBusinessUnit'
+            $existingBusinessUnitValue = Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'value'
+            $existingBusinessUnitIsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $existingBusinessUnitVariable -PropertyName 'isSecret')
+            $businessUnitVariableChanged = if ($null -eq $existingBusinessUnitVariable) {
+                -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)
+            }
+            else {
+                $existingBusinessUnitIsSecret -or
+                -not [string]::Equals([string]$existingBusinessUnitValue, $serviceAccountBusinessUnit, [System.StringComparison]::Ordinal)
+            }
+            if ($businessUnitVariableChanged) {
+                $valueDisplay = ConvertTo-Json -InputObject ([string]$serviceAccountBusinessUnit) -Compress
+                $changes.Add([pscustomobject]@{
+                        Action   = if ($null -eq $existingBusinessUnitVariable) { 'Create' } else { 'Update' }
+                        Resource = 'Azure DevOps variable group variable'
+                        Target   = "$($SelectedProject.Name)/$variableGroupName"
+                        Details  = "Set variable 'DataverseServiceAccountBusinessUnit' to $valueDisplay."
+                    })
+            }
         }
         foreach ($runtimeVariableName in $runtimeVariableNames) {
             $existingVariable = if ($existingVariableGroup.Count -gt 0) {
@@ -1301,6 +1345,7 @@ function Get-AzDoSetupResourceChange {
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `
                 -ServiceAccountUPN $serviceAccountUPN `
+                -ServiceAccountBusinessUnit $serviceAccountBusinessUnit `
                 -TenantId $tenantId)
         foreach ($principalChange in $principalChanges) {
             $changes.Add($principalChange)

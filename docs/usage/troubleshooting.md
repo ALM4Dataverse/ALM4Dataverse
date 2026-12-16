@@ -9,6 +9,7 @@ post access tokens, client secrets, connection strings, or exported personal dat
 | Symptom | Check |
 | --- | --- |
 | Setup fails after creating some resources | Inspect what already exists before rerunning. Setup does not undo changes that have already succeeded. Preserve custom workflow or pipeline files and existing checks. |
+| Cannot associate security role because the role's Business Unit is not the same as the user's Business Unit | Set the environment's service account business unit to the Dataverse business unit that owns the service-account user, or leave it empty for the root business unit. Rerun setup so it moves the user into that business unit and assigns its System Administrator role. |
 | Azure DevOps resource not found/authorized | Check the shared repository alias/name, service connection, `Environment-<name>` group, deployment environment, and their pipeline permissions. |
 | Azure DevOps DEPLOY cannot resolve BUILD | Set the `build` resource `source` to the full BUILD pipeline name including its folder. Confirm branch filters and artifact read access. |
 | A hosted job will not start or expires early | Check purchased/granted runner capacity and the platform's job limit. An import timeout cannot extend the hosted job limit. |

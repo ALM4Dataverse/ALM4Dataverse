@@ -2806,6 +2806,42 @@ Describe 'Repository configuration and synchronization in <Provider>' -ForEach @
         Should -Invoke Get-GitRepoFileContentFromRemoteBranch -Times 2 -Exactly -ParameterFilter { $RelativePath -eq 'alm-config.psd1' }
     }
 
+    It 'keeps the service account business unit discovered from provider state' {
+        $providerName = if ($Provider -eq 'GitHub') { 'GitHub' } else { 'azDO' }
+        $script:discoveryAlmConfig = "@{ provider = '$providerName'; branches = @{ main = @{ deploymentEnvironments = @('Configured') } } }"
+        if ($Provider -eq 'GitHub') {
+            Mock Get-GitHubExistingEnvironmentState {
+                [pscustomobject]@{
+                    ShortName                  = $EnvironmentName
+                    FriendlyName               = $EnvironmentName
+                    Url                        = 'https://test.example.com'
+                    Credentials                = $null
+                    ServiceAccountUPN          = 'service@example.com'
+                    ServiceAccountBusinessUnit = 'Contoso'
+                    StorageScope               = 'Environment'
+                }
+            }
+            $result = Get-GitHubRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -RepoOwner owner -RepoName repo -DefaultBranch main
+            $environment = $result.DeploymentBranchMappings[0].Environments[0]
+        }
+        else {
+            Mock Get-AzDoExistingEnvironmentState {
+                [pscustomobject]@{
+                    ShortName                  = $EnvironmentName
+                    FriendlyName               = $EnvironmentName
+                    Url                        = 'https://test.example.com'
+                    Credentials                = $null
+                    ServiceAccountUPN          = 'service@example.com'
+                    ServiceAccountBusinessUnit = 'Contoso'
+                }
+            }
+            $result = Get-AzDoRepositoryExistingSetupState -RepoRoot $script:discoveryRoot -ProjectName project -DefaultBranch main
+            $environment = $result.BranchStates[0].DeploymentEnvironments[0]
+        }
+
+        $environment.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+    }
+
     It 'does not seed a default branch for a new repository' {
         $state = [pscustomobject]@{
             DeploymentBranchMappings           = @()

@@ -2,8 +2,11 @@
 
 For each DEV or deployment environment, setup selects an application identity and a
 licensed service account. These are different identities: the application authenticates
-automation, while the service account owns processes. A newly entered or reused
-service-account UPN is checked against the
+automation, while the service account owns processes. Optionally choose the Dataverse
+business unit that contains the service account; leave it empty for the root business
+unit. Setup creates or moves the user into that business unit and assigns the System
+Administrator role from it. A newly entered or reused service-account UPN is checked
+against the
 [Microsoft criteria for enabling a user in a Dataverse environment](https://learn.microsoft.com/power-platform/admin/create-users#enable-or-disable-user-accounts):
 it must be an enabled Entra ID user with an eligible Dynamics 365 or Power Platform
 licence and, if the environment has a security group, a direct member of it. Global and

@@ -287,7 +287,7 @@ function Invoke-Alm4dConfigIntent {
         '^identity bind$' {
             $name = [string]$p[0]
             $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
-            Add-Alm4dConfigIntentAction -Actions $actions -Type 'provider.identity.bind' -Title "Bind identity '$name' to environment '$environment'" -Summary 'Assign the identity and service account to the environment and verify Dataverse roles.' -Payload @{ name = $name; environment = $environment; serviceAccount = [string](Get-Alm4dIntentOption -Options $o -Name 'service-account') }
+            Add-Alm4dConfigIntentAction -Actions $actions -Type 'provider.identity.bind' -Title "Bind identity '$name' to environment '$environment'" -Summary 'Assign the identity and service account to the environment and verify Dataverse roles.' -Payload @{ name = $name; environment = $environment; serviceAccount = [string](Get-Alm4dIntentOption -Options $o -Name 'service-account'); serviceAccountBusinessUnit = [string](Get-Alm4dIntentOption -Options $o -Name 'service-account-business-unit'); setServiceAccountBusinessUnit = [bool](Test-Alm4dIntentOption -Options $o -Name 'service-account-business-unit') }
         }
         '^identity secret rotate$' {
             $name = [string]$p[0]

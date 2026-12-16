@@ -630,6 +630,8 @@ function Invoke-Alm4dIdentityBind {
     param([Parameter(Mandatory)][hashtable]$Plan, [Parameter(Mandatory)][System.Collections.IDictionary]$Payload, [Parameter(Mandatory)][hashtable]$Target)
     $p = Get-Alm4dPlanTargetContext -Plan $Plan -Target $Target
     $name = [string]$Payload['name']; $environment = [string]$Payload['environment']; $serviceAccount = [string]$Payload['serviceAccount']
+    $serviceAccountBusinessUnit = [string]$Payload['serviceAccountBusinessUnit']
+    $setServiceAccountBusinessUnit = [bool]$Payload['setServiceAccountBusinessUnit']
     $graph = Invoke-Alm4dGraphEnsureIdentity -Name $name
     $tenant = ''
     $az = Invoke-Alm4dProcess -FilePath 'az' -Arguments @('account', 'show', '--query', 'tenantId', '-o', 'tsv')
@@ -638,6 +640,13 @@ function Invoke-Alm4dIdentityBind {
     Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'AZURE_CLIENT_ID' -Value $graph.AppId
     if ($tenant) { Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'AZURE_TENANT_ID' -Value $tenant }
     if ($serviceAccount) { Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name 'DATAVERSESERVICEACCOUNTUPN' -Value $serviceAccount }
+    if ($setServiceAccountBusinessUnit -or -not [string]::IsNullOrWhiteSpace($serviceAccountBusinessUnit)) {
+        # Setup stores the business unit under provider-specific names: the GitHub
+        # environment variable uses the compact runtime-style name, while Azure DevOps
+        # uses the variable-group key that guided setup discovers.
+        $businessUnitVariableName = if ($p.Provider -eq 'GitHub') { 'DATAVERSESERVICEACCOUNTBUSINESSUNIT' } else { 'DataverseServiceAccountBusinessUnit' }
+        Set-Alm4dProviderValue -Target $targetForValues -Environment $environment -Name $businessUnitVariableName -Value $serviceAccountBusinessUnit
+    }
     if ($p.Provider -eq 'GitHub' -and $graph.ObjectId) {
         $issuer = 'https://token.actions.githubusercontent.com'
         $subject = "repo:$($p.Owner)/$($p.RepoName):environment:$environment"
@@ -647,7 +656,7 @@ function Invoke-Alm4dIdentityBind {
             $null = Invoke-Alm4dGraphApi -Path "applications/$($graph.ObjectId)/federatedIdentityCredentials" -Method 'POST' -Body @{ name = $credentialName; issuer = $issuer; subject = $subject; audiences = @('api://AzureADTokenExchange') } -Optional
         }
     }
-    return [pscustomobject]@{ Summary = "Bound identity '$name' to environment '$environment'."; AppId = $graph.AppId; Environment = $environment; ServiceAccount = $serviceAccount }
+    return [pscustomobject]@{ Summary = "Bound identity '$name' to environment '$environment'."; AppId = $graph.AppId; Environment = $environment; ServiceAccount = $serviceAccount; ServiceAccountBusinessUnit = $serviceAccountBusinessUnit }
 }
 
 function Invoke-Alm4dPipelineCancel {

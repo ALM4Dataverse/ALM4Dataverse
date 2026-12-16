@@ -335,8 +335,22 @@ Describe 'alm4d provider adapters in isolation' {
             Mock Invoke-Alm4dProcess { return [pscustomobject]@{ ExitCode = 0; StdOut = 'tenant-1'; StdErr = ''; Available = $true } }
             $plan = @{ id = 'pln_test'; target = @{ provider = 'GitHub'; repository = 'acme/app'; owner = 'acme'; repoName = 'app'; organization = 'acme'; project = 'proj'; branch = 'main'; defaultBranch = 'main'; mode = 'GitHub' } }
             $target = @{ Config = @{ repository = 'acme/shared'; ref = 'main' }; Path = '' }
-            $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com' } -Target $target
+            $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $bound.AppId | Should -Be 'app-new'
+            $bound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+            Should -Invoke Invoke-Alm4dGitHubApi -Times 1 -Exactly -ParameterFilter {
+                $Endpoint -eq 'repos/acme/app/environments/TEST/variables/DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and
+                $Method -eq 'PATCH' -and
+                $Body.value -eq 'Contoso'
+            }
+            $azdoPlan = @{ target = @{ provider = 'azDO'; organization = 'acme'; project = 'proj'; repository = 'acme/app'; repoName = 'app'; owner = 'acme' } }
+            Mock Invoke-Alm4dAzDoApi { return @{} }
+            $azdoBound = Invoke-Alm4dIdentityBind -Plan $azdoPlan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
+            $azdoBound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+            Should -Invoke Invoke-Alm4dAzDoApi -Times 1 -Exactly -ParameterFilter {
+                $Method -eq 'POST' -and
+                $Body.variables.DataverseServiceAccountBusinessUnit.value -eq 'Contoso'
+            }
             $ensure = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.ensure'; payload = @{ environment = 'TEST'; dataverseUrl = 'https://example.crm.dynamics.com' } } -Plan $plan -Target $target -StateDir $TestDrive
             $ensure.Summary | Should -Match 'GitHub environment'
             $remove = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.remove'; payload = @{ environment = 'TEST' } } -Plan $plan -Target $target -StateDir $TestDrive

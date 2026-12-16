@@ -41,7 +41,9 @@ Repository values do not remove the shipped jobs' dependency on GitHub environme
 
 In **Settings > Environments > your environment**, add `AZURE_CLIENT_ID`,
 `AZURE_TENANT_ID`, `DATAVERSE_URL`, and `DATAVERSESERVICEACCOUNTUPN` as variables.
-Add individual `DataverseConnRef_<schema-name>` and non-sensitive
+Optionally add `DATAVERSESERVICEACCOUNTBUSINESSUNIT` with a Dataverse business unit name
+when the service account should be placed outside the root business unit; leave it empty
+or unset for root. Add individual `DataverseConnRef_<schema-name>` and non-sensitive
 `DataverseEnvVar_<schema-name>` variables as needed.
 
 Store `AZURE_CLIENT_SECRET` only for client-secret authentication. Store sensitive
