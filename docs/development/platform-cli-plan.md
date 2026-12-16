@@ -290,7 +290,7 @@ alm4d identity list TARGET
 alm4d identity show <name> TARGET
 alm4d identity add <name> TARGET --auth workload-identity|client-secret [--app-id <id>] [--tenant <id>]
 alm4d identity set <name> TARGET [--auth ...] [--app-id <id>] [--tenant <id>]
-alm4d identity bind <name> TARGET --environment <name> --service-account <upn>
+alm4d identity bind <name> TARGET --environment <name> --service-account <upn> [--service-account-business-unit <business-unit>]
 alm4d identity secret rotate <name> TARGET
 alm4d identity remove <name> TARGET
 

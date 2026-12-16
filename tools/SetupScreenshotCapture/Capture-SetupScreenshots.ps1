@@ -304,7 +304,7 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'github-apply-confirmation'
             Provider = 'common'
-            ExpectedText = 'Apply these 20 reviewed actions now?'
+            ExpectedText = 'Apply these 21 reviewed actions now?'
             Rows = 34
             Interactions = @()
             WebViewportHeight = 1120
@@ -701,6 +701,28 @@ function Get-CaptureScene {
             ExpectedText = 'Reuse: automation@example.invalid'
             Rows = 32
             Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'service-account-business-unit'
+            Provider = 'common'
+            ExpectedText = 'Keep business unit: Contoso Sales'
+            Rows = 32
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Keep business unit: Contoso Sales'
+        },
+        [pscustomobject]@{
+            Name = 'service-account-business-unit-name'
+            Provider = 'common'
+            ExpectedText = 'Service account business unit name'
+            Rows = 32
+            Interactions = @(
+                [pscustomobject]@{ WaitForText = 'Use the root business unit (empty)'; Input = "$arrowDown$enter" }
+            )
+            WebActions = @(
+                [ordered]@{ clickText = 'Enter a named business unit' }
+            )
+            WebWaitText = 'Service account business unit name'
         },
         [pscustomobject]@{
             Name = 'solutions-dev-environment'
@@ -2151,6 +2173,8 @@ function Get-CaptureScene {
         'branch-mapping'
         'branch-environment-selection'
         'environment-detail-menu'
+        'service-account-business-unit'
+        'service-account-business-unit-name'
         'solutions-configuration'
         'd365-apps-source-branch'
         'd365-apps-configuration'
@@ -2711,6 +2735,7 @@ $devEnvironmentEditor = {
         }.GetNewClosure() `
         -SelectCredentialsAction { $credential } `
         -SelectServiceAccountAction { $serviceAccount } `
+        -SelectServiceAccountBusinessUnitAction { '' } `
         -HelpDocRelativePath $(if ($provider -eq 'github') { 'docs/setup/automated-setup.md' } else { 'docs/setup/automated-setup.md' }) `
         -HelpRef $script:ALM4DataverseRef
     if ($null -eq $environmentConfiguration) {
@@ -3292,6 +3317,12 @@ switch ($scene) {
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = 'example-org/sample-app/PROD'
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
+                }
+                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = 'example-org/sample-app/PROD'
@@ -3401,7 +3432,7 @@ switch ($scene) {
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -5180,6 +5211,12 @@ IsOptional = $true
                     Details = 'Set variable ''DATAVERSESERVICEACCOUNTUPN'' to "automation@example.invalid".'
                 }
                 [pscustomobject]@{
+                    Action = 'Create'
+                    Resource = 'GitHub environment variable'
+                    Target = "$targetName/PROD"
+                    Details = 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "".'
+                }
+                [pscustomobject]@{
                     Action = 'Update'
                     Resource = 'GitHub environment secret'
                     Target = "$targetName/PROD"
@@ -5283,7 +5320,7 @@ IsOptional = $true
                     Action = 'Create'
                     Resource = 'Azure DevOps variable group'
                     Target = 'Example project/Environment-PROD'
-                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
+                    Details = 'Create variable group ''Environment-PROD'' with seed values: ''DATAVERSECONNREF_example_uniquename'' = "connectionid"; ''DATAVERSEENVVAR_example_uniquename'' = "value"; ''DataverseServiceAccountBusinessUnit'' = ""; ''DataverseServiceAccountUPN'' = "automation@example.invalid". Runtime variable and secret changes are listed separately.'
                 }
                 [pscustomobject]@{
                     Action = 'Update'
@@ -5860,6 +5897,16 @@ IsOptional = $true
             -ExistingServiceAccounts @($serviceAccount) `
             -EnvironmentName 'Dev-main'
     }
+    'service-account-business-unit' {
+        Read-ServiceAccountBusinessUnit `
+            -EnvironmentName 'Dev-main' `
+            -ExistingValue 'Contoso Sales'
+    }
+    'service-account-business-unit-name' {
+        Read-ServiceAccountBusinessUnit `
+            -EnvironmentName 'Dev-main' `
+            -ExistingValue ''
+    }
     'github-deployment-environment-selection' {
         Select-DataverseEnvironment -Prompt "Select a Dataverse environment for branch 'main'" -ExcludeUrl $developmentEnvironment.Url
     }
@@ -5873,6 +5920,7 @@ IsOptional = $true
             Url = 'https://contoso-test.crm.dynamics.com'
             Credentials = $credential
             ServiceAccountUPN = ''
+            ServiceAccountBusinessUnit = ''
         }
         Invoke-SetupEnvironmentConfigurationWizard `
             -Title "Configure deployment environment for branch 'main'" `
@@ -5884,6 +5932,7 @@ IsOptional = $true
             -SelectTargetNameAction { 'TEST' } `
             -SelectCredentialsAction { $credential } `
             -SelectServiceAccountAction { $serviceAccount } `
+            -SelectServiceAccountBusinessUnitAction { '' } `
             -HelpDocRelativePath 'docs/setup/automated-setup.md' `
             -HelpRef $script:ALM4DataverseRef
     }

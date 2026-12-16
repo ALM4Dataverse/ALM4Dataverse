@@ -258,16 +258,21 @@ Describe 'alm4d provider adapters in isolation' {
 
         It 'updates and removes GitHub values, including create fallback and secret failures' {
             $script:ghCalls = [System.Collections.Generic.List[object]]::new()
+            $script:ghVariableExists = $false
             Mock Invoke-Alm4dGitHubApi {
                 param($Endpoint, $Method = 'GET', $Body, [switch]$Optional)
                 $script:ghCalls.Add([pscustomobject]@{ Endpoint = $Endpoint; Method = $Method })
-                if ($Method -eq 'PATCH') { return $null }
-                if ($Method -eq 'POST') { return @{} }
-                if ($Method -eq 'DELETE') { return $null }
+                if ($Method -eq 'GET') { if ($script:ghVariableExists) { return @{ name = 'VAR'; value = 'old' } } return $null }
+                if ($Method -eq 'PATCH') { $script:ghVariableExists = $true; return $null }
+                if ($Method -eq 'POST') { $script:ghVariableExists = $true; return @{} }
+                if ($Method -eq 'DELETE') { $script:ghVariableExists = $false; return $null }
                 return @{}
             }
             $target = @{ Provider = 'GitHub'; Repository = 'acme/app'; Owner = 'acme'; RepoName = 'app' }
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Value 'one'
+            ($script:ghCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 1
+            Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Value 'two'
+            ($script:ghCalls | Where-Object { $_.Method -eq 'PATCH' }).Count | Should -Be 1
             ($script:ghCalls | Where-Object { $_.Method -eq 'POST' }).Count | Should -Be 1
             Set-Alm4dProviderValue -Target $target -Environment 'TEST' -Name 'VAR' -Remove
             ($script:ghCalls | Where-Object { $_.Method -eq 'DELETE' }).Count | Should -Be 1
@@ -335,8 +340,22 @@ Describe 'alm4d provider adapters in isolation' {
             Mock Invoke-Alm4dProcess { return [pscustomobject]@{ ExitCode = 0; StdOut = 'tenant-1'; StdErr = ''; Available = $true } }
             $plan = @{ id = 'pln_test'; target = @{ provider = 'GitHub'; repository = 'acme/app'; owner = 'acme'; repoName = 'app'; organization = 'acme'; project = 'proj'; branch = 'main'; defaultBranch = 'main'; mode = 'GitHub' } }
             $target = @{ Config = @{ repository = 'acme/shared'; ref = 'main' }; Path = '' }
-            $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com' } -Target $target
+            $bound = Invoke-Alm4dIdentityBind -Plan $plan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
             $bound.AppId | Should -Be 'app-new'
+            $bound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+            Should -Invoke Invoke-Alm4dGitHubApi -Times 1 -Exactly -ParameterFilter {
+                $Endpoint -eq 'repos/acme/app/environments/TEST/variables/DATAVERSESERVICEACCOUNTBUSINESSUNIT' -and
+                $Method -eq 'PATCH' -and
+                $Body.value -eq 'Contoso'
+            }
+            $azdoPlan = @{ target = @{ provider = 'azDO'; organization = 'acme'; project = 'proj'; repository = 'acme/app'; repoName = 'app'; owner = 'acme' } }
+            Mock Invoke-Alm4dAzDoApi { return @{} }
+            $azdoBound = Invoke-Alm4dIdentityBind -Plan $azdoPlan -Payload @{ name = 'deploy-new'; environment = 'TEST'; serviceAccount = 'svc@example.com'; serviceAccountBusinessUnit = 'Contoso' } -Target $target
+            $azdoBound.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+            Should -Invoke Invoke-Alm4dAzDoApi -Times 1 -Exactly -ParameterFilter {
+                $Method -eq 'POST' -and
+                $Body.variables.DataverseServiceAccountBusinessUnit.value -eq 'Contoso'
+            }
             $ensure = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.ensure'; payload = @{ environment = 'TEST'; dataverseUrl = 'https://example.crm.dynamics.com' } } -Plan $plan -Target $target -StateDir $TestDrive
             $ensure.Summary | Should -Match 'GitHub environment'
             $remove = Invoke-Alm4dPlanAction -Action @{ type = 'provider.environment.remove'; payload = @{ environment = 'TEST' } } -Plan $plan -Target $target -StateDir $TestDrive

@@ -2657,6 +2657,7 @@ Describe 'Setup wizard navigation menu' {
         $result.Url | Should -Be 'https://test.example.com'
         $result.Credentials | Should -Be $credential
         $result.ServiceAccountUPN | Should -Be 'service@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be ''
         $result.BaselineRelease | Should -Be '@PROD'
         $script:wizardMenuItems[0] | Should -Contain '• Target name - Not configured'
         $script:wizardMenuItems[1] | Should -Contain '✓ Dataverse environment - Test (https://test.example.com)'
@@ -2823,6 +2824,61 @@ Describe 'Setup wizard navigation menu' {
         $script:wizardSelections.Count | Should -Be 0
     }
 
+    It 'adds an optional service account business unit step that accepts root and named values' {
+        $script:capturedSteps = @()
+        $script:seenBusinessUnit = 'not-called'
+        Mock Invoke-SetupWizard {
+            $script:capturedSteps = @($Steps)
+            $businessUnitStep = @($Steps | Where-Object { $_.Name -eq 'Service account business unit' })[0]
+            $script:businessUnitStep = $businessUnitStep
+            $null = & $businessUnitStep.Action
+            return & $ApplyAction
+        }
+        $initialConfiguration = [pscustomobject]@{
+            ShortName                  = 'TEST'
+            FriendlyName               = 'Test'
+            Url                        = 'https://test.example.com'
+            Credentials                = [pscustomobject]@{ ApplicationId = 'app'; TenantId = 't'; AuthType = 'WIF' }
+            ServiceAccountUPN          = 'service@example.com'
+            ServiceAccountBusinessUnit = ''
+        }
+
+        $result = Invoke-SetupEnvironmentConfigurationWizard `
+            -Title 'Configure deployment environment' `
+            -InitialConfiguration $initialConfiguration `
+            -SelectDataverseEnvironmentAction { throw 'No Dataverse selection should be needed.' } `
+            -SelectCredentialsAction { $initialConfiguration.Credentials } `
+            -SelectServiceAccountAction { $initialConfiguration.ServiceAccountUPN } `
+            -SelectServiceAccountBusinessUnitAction {
+                param($environmentState)
+                $script:seenBusinessUnit = $environmentState.ServiceAccountBusinessUnit
+                ' Contoso '
+            }
+
+        $script:capturedSteps.Name | Should -Contain 'Service account business unit'
+        $script:seenBusinessUnit | Should -Be ''
+        $result.ServiceAccountBusinessUnit | Should -Be 'Contoso'
+
+        & $script:businessUnitStep.Summary | Should -Be 'Contoso'
+        $script:businessUnitStep.IsComplete | Should -BeTrue
+        $script:businessUnitStep = $null
+
+        Mock Invoke-SetupWizard {
+            $businessUnitStep = @($Steps | Where-Object { $_.Name -eq 'Service account business unit' })[0]
+            & $businessUnitStep.Summary | Should -Be 'Root business unit (default)'
+            return & $ApplyAction
+        }
+        $rootConfiguration = [pscustomobject]@{ ShortName = 'TEST'; ServiceAccountUPN = 'service@example.com'; ServiceAccountBusinessUnit = '' }
+        $rootResult = Invoke-SetupEnvironmentConfigurationWizard `
+            -Title 'Configure deployment environment' `
+            -InitialConfiguration $rootConfiguration `
+            -SelectDataverseEnvironmentAction { throw 'No Dataverse selection should be needed.' } `
+            -SelectCredentialsAction { $initialConfiguration.Credentials } `
+            -SelectServiceAccountAction { $initialConfiguration.ServiceAccountUPN } `
+            -SelectServiceAccountBusinessUnitAction { '' }
+        $rootResult.ServiceAccountBusinessUnit | Should -Be ''
+    }
+
     It 'returns null when the DEV enable step is declined' {
         $script:wizardSelections.Enqueue(0)
         $script:wizardSelections.Enqueue(1)
@@ -2897,6 +2953,7 @@ Describe 'Setup wizard navigation menu' {
             Url = 'https://old.example.com'
             Credentials = $oldCredential
             ServiceAccountUPN = 'old-service@example.com'
+            ServiceAccountBusinessUnit = 'OldBU'
         }
 
         $result = Invoke-SetupEnvironmentConfigurationWizard `
@@ -2919,6 +2976,7 @@ Describe 'Setup wizard navigation menu' {
         $result.Url | Should -Be 'https://new.example.com'
         $result.Credentials | Should -Be $newCredential
         $result.ServiceAccountUPN | Should -Be 'new-service@example.com'
+        $result.ServiceAccountBusinessUnit | Should -Be ''
         $script:wizardSelections.Count | Should -Be 0
     }
 
@@ -5433,11 +5491,25 @@ Describe 'Dataverse principal change planning' {
         }
         Test-SetupDataversePrincipalsChanged -Configuration $changedApplication -ExistingConfiguration $existing | Should -BeTrue
 
+        $existingWithBusinessUnit = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $existingWithBusinessUnit -ExistingConfiguration $existing | Should -BeTrue
+
         $changedServiceAccount = [pscustomobject]@{
             Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
             ServiceAccountUPN = 'different@example.com'
         }
         Test-SetupDataversePrincipalsChanged -Configuration $changedServiceAccount -ExistingConfiguration $existing | Should -BeTrue
+
+        $sameBusinessUnit = [pscustomobject]@{
+            Credentials = [pscustomobject]@{ ApplicationId = 'app-id' }
+            ServiceAccountUPN = 'automation@example.com'
+            ServiceAccountBusinessUnit = ' contoso '
+        }
+        Test-SetupDataversePrincipalsChanged -Configuration $sameBusinessUnit -ExistingConfiguration $existingWithBusinessUnit | Should -BeFalse
     }
 
     It 'plans missing application and service-account users and their role grants' {
@@ -5450,7 +5522,7 @@ Describe 'Dataverse principal change planning' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         return $null
                     }
-                    [pscustomobject]@{ systemuserid = 'service-account-user' }
+                    [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
                 }
                 'systemuserroles' { return $null }
             }
@@ -5481,10 +5553,10 @@ Describe 'Dataverse principal change planning' {
                 'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
-                        [pscustomobject]@{ systemuserid = 'application-user' }
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
                     }
                     else {
-                        [pscustomobject]@{ systemuserid = 'service-account-user' }
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
                     }
                 }
                 'systemuserroles' { [pscustomobject]@{ systemuserid = $FilterValues.systemuserid } }
@@ -5544,6 +5616,165 @@ Describe 'Dataverse principal change planning' {
                 -ServiceAccountUPN automation@example.com `
                 -TenantId example.com
         } | Should -Throw '*System Administrator role was not found*'
+    }
+
+    It 'plans named business unit creation, movement, and role lookup for the service account' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        $script:serviceAccountInNamedBusinessUnit = $true
+        $script:principalQueries = [System.Collections.Generic.List[object]]::new()
+        Mock Get-DataverseRecord {
+            $script:principalQueries.Add([pscustomobject]@{ Table = $TableName; Filter = $FilterValues })
+            switch ($TableName) {
+                'businessunit' {
+                    if ($FilterValues.ContainsKey('name') -and $FilterValues.name -eq 'Contoso') {
+                        [pscustomobject]@{ businessunitid = 'contoso-business-unit'; name = 'Contoso' }
+                    }
+                    else {
+                        [pscustomobject]@{ businessunitid = 'root-business-unit'; name = 'Root' }
+                    }
+                }
+                'role' {
+                    if ($FilterValues.businessunitid -eq 'contoso-business-unit') {
+                        [pscustomobject]@{ roleid = 'contoso-admin-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    elseif ($script:serviceAccountInNamedBusinessUnit) {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    }
+                }
+                'systemuserroles' {
+                    if (
+                        ($FilterValues.systemuserid -eq 'service-account-user' -and $FilterValues.roleid -eq 'contoso-admin-role') -or
+                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -eq 'root-admin-role')
+                    ) {
+                        [pscustomobject]@{ systemuserroleid = 'association-id' }
+                    }
+                }
+            }
+        }
+
+        $existingChanges = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com)
+        $existingChanges.Count | Should -Be 1
+        $existingChanges[0].Action | Should -Be 'Update'
+        $existingChanges[0].Resource | Should -Be 'Dataverse service-account user'
+        $existingChanges[0].Details | Should -Be "Move existing service-account user 'automation@example.com' to business unit 'Contoso'."
+        ($script:principalQueries | Where-Object { $_.Table -eq 'role' -and $_.Filter.businessunitid -eq 'contoso-business-unit' }).Count | Should -Be 1
+        ($script:principalQueries | Where-Object { $_.Table -eq 'systemuserroles' -and $_.Filter.roleid -eq 'contoso-admin-role' }).Count | Should -Be 1
+
+        $script:serviceAccountInNamedBusinessUnit = $false
+        $script:principalQueries.Clear()
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com)
+        $createChange = @($changes | Where-Object Resource -eq 'Dataverse service-account user')[0]
+        $createChange.Action | Should -Be 'Create'
+        $createChange.Details | Should -Be "Create service-account user 'automation@example.com' in business unit 'Contoso'."
+        $roleChange = @($changes | Where-Object { $_.Resource -eq 'Dataverse System Administrator role' -and $_.Details -like '*service-account user*' })[0]
+        $roleChange.Details | Should -Be "Assign the System Administrator role in business unit 'Contoso' to the new service-account user 'automation@example.com'."
+    }
+
+    It 'fails closed when the named service account business unit role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' {
+                    if ($FilterValues.ContainsKey('name')) {
+                        [pscustomobject]@{ businessunitid = 'contoso-business-unit'; name = 'Contoso' }
+                    }
+                    else {
+                        [pscustomobject]@{ businessunitid = 'root-business-unit'; name = 'Root' }
+                    }
+                }
+                'role' {
+                    if ($FilterValues.businessunitid -eq 'root-business-unit') {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit 'Contoso' `
+                -TenantId example.com
+        } | Should -Throw "*System Administrator role for business unit 'Contoso' was not found*"
+    }
+}
+
+Describe 'Service account business unit selection' {
+    It 'resolves root and named business units and rejects missing or ambiguous names' {
+        Mock Get-DataverseRecord {
+            if ($TableName -ne 'businessunit') { return }
+            if ($FilterValues.ContainsKey('name')) {
+                switch ($FilterValues.name) {
+                    'Missing' { return }
+                    'Duplicate' {
+                        [pscustomobject]@{ businessunitid = 'bu-1'; name = 'Duplicate' }
+                        [pscustomobject]@{ businessunitid = 'bu-2'; name = 'Duplicate' }
+                        return
+                    }
+                    'Contoso' { return [pscustomobject]@{ businessunitid = 'bu-contoso'; name = 'Contoso' } }
+                }
+            }
+            [pscustomobject]@{ businessunitid = 'bu-root'; name = 'Root' }
+        }
+
+        $root = Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName ''
+        $root.Id | Should -Be 'bu-root'
+        $root.Name | Should -Be 'Root'
+        $root.IsRoot | Should -BeTrue
+        $root.DisplayName | Should -Be 'the root business unit'
+
+        $named = Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName ' Contoso '
+        $named.Id | Should -Be 'bu-contoso'
+        $named.Name | Should -Be 'Contoso'
+        $named.IsRoot | Should -BeFalse
+        $named.DisplayName | Should -Be "business unit 'Contoso'"
+
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName 'Missing' } | Should -Throw "*business unit 'Missing' was not found*"
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName 'Duplicate' } | Should -Throw "*Multiple business units named 'Duplicate' were found*"
+
+        Mock Get-DataverseRecord { }
+        { Resolve-SetupDataverseBusinessUnit -Connection ([pscustomobject]@{}) -BusinessUnitName '' } | Should -Throw '*root business unit was not found*'
+    }
+
+    It 'selects kept, root, and manually entered service account business units' {
+        Mock Select-FromMenu { 0 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue 'Contoso' | Should -Be 'Contoso'
+
+        Mock Select-FromMenu { 1 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue 'Contoso' | Should -Be ''
+
+        Mock Select-FromMenu { 0 }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' | Should -Be ''
+
+        Mock Select-FromMenu { 1 }
+        Mock Read-TextWithDefault { ' Fabrikam ' }
+        Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' | Should -Be 'Fabrikam'
+
+        Mock Select-FromMenu { $null }
+        { Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' } | Should -Throw '*No service account business unit selected*'
     }
 }
 

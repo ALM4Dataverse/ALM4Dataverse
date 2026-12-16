@@ -289,7 +289,7 @@ Describe 'Setup screenshot capture infrastructure' {
         ($scenes | Where-Object Name -eq 'azdo-apply-changes').ExpectedText |
             Should -Be 'Apply changes (preview changes first) - Not ready'
         ($scenes | Where-Object Name -eq 'github-apply-confirmation').ExpectedText |
-            Should -Be 'Apply these 20 reviewed actions now?'
+            Should -Be 'Apply these 21 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'azdo-apply-confirmation').ExpectedText |
             Should -Be 'Apply these 22 reviewed actions now?'
         ($scenes | Where-Object Name -eq 'github-repository-creation-confirmation').ExpectedText |

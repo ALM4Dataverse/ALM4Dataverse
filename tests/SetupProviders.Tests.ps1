@@ -697,6 +697,7 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
         $ast = Get-SetupProviderAst -RepositoryRoot $repoRoot -EntryPoint 'setup-azdo.ps1'
         foreach ($name in @(
                 'Get-AzDoDataverseVariableGroupSeedVariables'
+                'Get-AzDoVariableGroupVariable'
                 'Set-AzDoEnvironmentConfiguration'
                 'Initialize-AzDoVariableGroup'
                 'Update-AzDoVariableGroup'
@@ -761,6 +762,80 @@ Describe 'Azure DevOps Dataverse runtime value storage' {
             $VariablesToDelete -contains 'DataverseEnvVar_contoso_APIEndpoint' -and
             $VariablesToDelete -contains 'DataverseEnvVar_contoso_APIKey'
         }
+    }
+
+    It 'seeds and updates the service account business unit variable group value' {
+        $environment = [pscustomobject]@{
+            ShortName                    = 'DEV'
+            Url                          = 'https://dev.example.invalid'
+            ServiceAccountUPN            = 'service@example.invalid'
+            ServiceAccountBusinessUnit   = 'Contoso'
+            IsDevelopmentEnvironment     = $true
+            Credentials                  = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType                    = 'WIF'
+                ApplicationId               = 'example-application-id'
+                TenantId                    = 'example-tenant-id'
+            }
+        }
+        $script:initializedVariables = $null
+        Mock Initialize-AzDoVariableGroup {
+            $script:initializedVariables = $Variables
+            [pscustomobject]@{
+                id        = 7
+                variables = [pscustomobject]@{
+                    DataverseServiceAccountBusinessUnit = [pscustomobject]@{ value = 'Fabrikam'; isSecret = $false }
+                }
+            }
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        $script:initializedVariables['DataverseServiceAccountBusinessUnit'] | Should -Be 'Contoso'
+        Should -Invoke Initialize-DataverseServiceAccountUser -Times 1 -Exactly -ParameterFilter {
+            $ServiceAccountUPN -eq 'service@example.invalid' -and $BusinessUnitName -eq 'Contoso'
+        }
+        Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter {
+            $Variables['DataverseServiceAccountBusinessUnit'] -eq 'Contoso'
+        }
+    }
+
+    It 'leaves an existing root business unit variable group value unchanged when both are empty' {
+        $environment = [pscustomobject]@{
+            ShortName                  = 'DEV'
+            Url                        = 'https://dev.example.invalid'
+            ServiceAccountUPN          = 'service@example.invalid'
+            ServiceAccountBusinessUnit = ''
+            IsDevelopmentEnvironment   = $true
+            Credentials                = [pscustomobject]@{
+                IsExistingServiceConnection = $true
+                AuthType                    = 'WIF'
+                ApplicationId               = 'example-application-id'
+                TenantId                    = 'example-tenant-id'
+            }
+        }
+        Mock Initialize-AzDoVariableGroup {
+            [pscustomobject]@{
+                id        = 7
+                variables = [pscustomobject]@{
+                    DataverseServiceAccountBusinessUnit = [pscustomobject]@{ value = ''; isSecret = $false }
+                }
+            }
+        }
+
+        Set-AzDoEnvironmentConfiguration `
+            -EnvironmentConfiguration $environment `
+            -OrganizationName org `
+            -ProjectName project `
+            -RuntimeValueRequirements @() `
+            -Confirm:$false
+
+        Should -Invoke Update-AzDoVariableGroup -Times 0 -Exactly
     }
 }
 
@@ -2520,7 +2595,7 @@ Describe 'GitHub Dataverse runtime value storage' {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Empty mock command signature; Pester owns the provider mutation.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingPlainTextForPassword', 'Credentials', Justification = 'Mock command signature; Pester inspects these arguments without handling credential contents.')]
-            param($Owner, $Repo, $EnvironmentName, $Credentials, $DataverseUrl, $ServiceAccountUPN, $UseEnvironmentPrefix)
+            param($Owner, $Repo, $EnvironmentName, $Credentials, $DataverseUrl, $ServiceAccountUPN, $ServiceAccountBusinessUnit, $UseEnvironmentPrefix)
         }
         function Invoke-GhApi {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]

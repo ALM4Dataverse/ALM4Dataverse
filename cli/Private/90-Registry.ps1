@@ -447,7 +447,7 @@ function Initialize-Alm4dCommandRegistry {
         @('environment remove', 'Remove a deployment environment.', @{ branch = 'String' }, 1, 1),
         @('identity add', 'Create or register an application identity.', @{ auth = 'String'; 'app-id' = 'String'; tenant = 'String' }, 1, 1),
         @('identity set', 'Update an identity.', @{ auth = 'String'; 'app-id' = 'String'; tenant = 'String' }, 1, 1),
-        @('identity bind', 'Bind an identity to an environment.', @{ environment = 'String'; 'service-account' = 'String' }, 1, 1),
+        @('identity bind', 'Bind an identity to an environment.', @{ environment = 'String'; 'service-account' = 'String'; 'service-account-business-unit' = 'String' }, 1, 1),
         @('identity remove', 'Remove an identity.', @{}, 1, 1),
         @('identity secret rotate', 'Rotate an application client secret.', @{ environment = 'String' }, 1, 1),
         @('value set', 'Set a provider variable or secret.', @{ environment = 'String'; value = 'String'; secret = 'Switch'; 'secret-file' = 'String'; 'secret-stdin' = 'Switch' }, 1, 1),

@@ -409,6 +409,8 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
                     'DATAVERSE_URL' { if ($EnvironmentName -eq 'Dev-main') { 'https://dev.example.com' } else { 'https://test.example.com' } }
                     'DATAVERSESERVICEACCOUNTUPN' { 'service@example.com' }
                     'DATAVERSE_SERVICE_ACCOUNT_UPN' { 'service@example.com' }
+                    'DATAVERSESERVICEACCOUNTBUSINESSUNIT' { '' }
+                    'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT' { '' }
                     default { $null }
                 }
             }
@@ -2144,7 +2146,12 @@ Describe 'Provider setup artifact preview scopes' {
         Mock Get-GitHubEnvironmentState { return $script:githubEnvironmentState }
         Mock Get-GitHubActionsVariableValue { return $script:githubVariableValues[$VariableName] }
         Mock Test-GitHubActionSecretExistence { return $false }
+        $script:previewServiceAccountBusinessUnits = @()
         Mock Get-SetupDataversePrincipalChanges {
+            $script:previewServiceAccountBusinessUnits += [pscustomobject]@{
+                Environment  = $EnvironmentName
+                BusinessUnit = $ServiceAccountBusinessUnit
+            }
             return @(
                 [pscustomobject]@{
                     Action = 'Create'
@@ -2195,6 +2202,7 @@ Describe 'Provider setup artifact preview scopes' {
                         Url = 'https://prod.example.invalid'
                         Credentials = $secretCredentials
                         ServiceAccountUPN = 'automation@example.invalid'
+                        ServiceAccountBusinessUnit = 'Contoso'
                     })
             })
 
@@ -2217,6 +2225,13 @@ Describe 'Provider setup artifact preview scopes' {
         $environmentChanges.Resource | Should -Contain 'Dataverse System Administrator role'
         ($environmentChanges | Where-Object { $_.Target -eq 'owner/repo/PROD' -and $_.Resource -eq 'GitHub environment' }).Details | Should -Match 'reviewer ID'
         ($environmentChanges | Where-Object { $_.Target -eq 'owner/repo/PROD' -and $_.Resource -eq 'GitHub environment secret' }).Action | Should -Be 'Create'
+        ($environmentChanges | Where-Object {
+                $_.Target -eq 'owner/repo/PROD' -and
+                $_.Resource -eq 'GitHub environment variable' -and
+                $_.Details -like '*DATAVERSESERVICEACCOUNTBUSINESSUNIT*'
+            }).Details | Should -Be 'Set variable ''DATAVERSESERVICEACCOUNTBUSINESSUNIT'' to "Contoso".'
+        ($script:previewServiceAccountBusinessUnits | Where-Object { $_.Environment -eq 'PROD' -and $_.BusinessUnit -eq 'Contoso' }).Count |
+            Should -BeGreaterThan 0
 
         $repositoryVariableChanges = @(Get-GitHubSetupResourceChange `
                 -BranchStates $branchStates `
@@ -2328,6 +2343,7 @@ Describe 'Provider setup artifact preview scopes' {
             AZURE_TENANT_ID = 'example.invalid'
             DATAVERSE_URL = 'https://previous.example.invalid'
             DATAVERSESERVICEACCOUNTUPN = 'automation@example.invalid'
+            DATAVERSESERVICEACCOUNTBUSINESSUNIT = ''
         }
         $singleVariableChange = @(Get-GitHubSetupResourceChange `
                 -BranchStates @([pscustomobject]@{
@@ -2502,7 +2518,12 @@ Describe 'Provider setup artifact preview scopes' {
             Id = '20'
             Repository = [pscustomobject]@{ Name = 'ALM4Dataverse'; Id = '20' }
         }
+        $script:previewServiceAccountBusinessUnits = @()
         Mock Get-SetupDataversePrincipalChanges {
+            $script:previewServiceAccountBusinessUnits += [pscustomobject]@{
+                Environment  = $EnvironmentName
+                BusinessUnit = $ServiceAccountBusinessUnit
+            }
             return @(
                 [pscustomobject]@{
                     Action = 'Create'
@@ -2560,6 +2581,7 @@ Describe 'Provider setup artifact preview scopes' {
                         Url = 'https://prod.example.invalid'
                         Credentials = $secretCredentials
                         ServiceAccountUPN = 'automation@example.invalid'
+                        ServiceAccountBusinessUnit = 'Contoso'
                     })
             })
 
@@ -2628,6 +2650,10 @@ Describe 'Provider setup artifact preview scopes' {
             Should -Match 'DATAVERSECONNREF_example_uniquename.*connectionid'
         $productionVariableGroupChange.Details |
             Should -Match 'DataverseServiceAccountUPN.*automation@example\.invalid'
+        $productionVariableGroupChange.Details |
+            Should -Match 'DataverseServiceAccountBusinessUnit.*Contoso'
+        ($script:previewServiceAccountBusinessUnits | Where-Object { $_.Environment -eq 'PROD' -and $_.BusinessUnit -eq 'Contoso' }).Count |
+            Should -BeGreaterThan 0
         ($changes | Where-Object { $_.Resource -eq 'Azure DevOps YAML pipeline' -and $_.Target -like '*DEPLOY-main' }).Details |
             Should -Match 'pipelines/DEPLOY-main.yml'
         ($changes | Where-Object { $_.Target -eq 'example-project/Build-main' -and $_.Resource -eq 'Azure DevOps service connection' }).Action |
@@ -2658,6 +2684,11 @@ Describe 'Provider setup artifact preview scopes' {
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps variable group'
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps ExclusiveLock check'
         $existingGroupChanges.Resource | Should -Not -Contain 'Azure DevOps approval check'
+        ($existingGroupChanges | Where-Object {
+                $_.Target -eq 'example-project/Environment-PROD' -and
+                $_.Resource -eq 'Azure DevOps variable group variable' -and
+                $_.Details -like '*DataverseServiceAccountBusinessUnit*'
+            }).Details | Should -Be 'Set variable ''DataverseServiceAccountBusinessUnit'' to "Contoso".'
 
         $sharedRepositoryChanges = @(Get-AzDoSetupResourceChange `
                 -BranchStates $branchStates `

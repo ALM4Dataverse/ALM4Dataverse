@@ -103,7 +103,8 @@ function New-AzDoBranchSetupState {
 
 function Get-AzDoEnvironmentConfiguration {
     # Collect credentials/ownership, normalize URL and return setup metadata with DEV/BUILD
-    # role flags. This prompts (and may create credentials), but does not provision Dataverse roles.
+    # role flags. The service account business unit is optional and empty means root; this
+    # prompts (and may create credentials), but does not provision Dataverse roles.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$EnvironmentName,
@@ -116,6 +117,7 @@ function Get-AzDoEnvironmentConfiguration {
         [Parameter()][bool]$UseAlm4DataverseExtension = $true,
         [Parameter()][object]$ExistingCredential,
         [Parameter()][string]$ExistingServiceAccountUPN,
+        [Parameter()][AllowEmptyString()][string]$ExistingServiceAccountBusinessUnit = '',
         [Parameter()][bool]$IsDevelopmentEnvironment = $false,
         [Parameter()][bool]$IsBuildValidationEnvironment = $false
     )
@@ -134,14 +136,18 @@ function Get-AzDoEnvironmentConfiguration {
         -ExistingValue $ExistingServiceAccountUPN `
         -EnvironmentUrl $EnvironmentUrl `
         -TenantId $TenantId
+    $serviceAccountBusinessUnit = Read-ServiceAccountBusinessUnit `
+        -EnvironmentName $EnvironmentName `
+        -ExistingValue $ExistingServiceAccountBusinessUnit
 
     return [pscustomobject]@{
-        ShortName            = $EnvironmentName
-        FriendlyName         = $(if ([string]::IsNullOrWhiteSpace($FriendlyName)) { $EnvironmentName } else { $FriendlyName })
-        Url                  = (ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl)
-        Credentials          = $creds
-        ServiceAccountUPN    = $serviceAccountUPN
-        IsDevelopmentEnvironment = $IsDevelopmentEnvironment
+        ShortName                    = $EnvironmentName
+        FriendlyName                 = $(if ([string]::IsNullOrWhiteSpace($FriendlyName)) { $EnvironmentName } else { $FriendlyName })
+        Url                          = (ConvertTo-NormalizedEnvironmentUrl -Url $EnvironmentUrl)
+        Credentials                  = $creds
+        ServiceAccountUPN            = $serviceAccountUPN
+        ServiceAccountBusinessUnit   = $serviceAccountBusinessUnit
+        IsDevelopmentEnvironment     = $IsDevelopmentEnvironment
         IsBuildValidationEnvironment = $IsBuildValidationEnvironment
     }
 }
@@ -152,9 +158,9 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         Edits an Azure DevOps Dataverse target through the shared detail menu.
     .DESCRIPTION
         Dataverse selection, editable target names, credentials, service-account
-        ownership, and an optional BUILD baseline are separate sequential steps.
-        Changing the Dataverse environment invalidates credentials and ownership
-        selected for a different URL.
+        ownership, an optional service-account business unit, and an optional BUILD
+        baseline are separate sequential steps. Changing the Dataverse environment
+        invalidates credentials and ownership selected for a different URL.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'DataverseEnvironmentPrompt', Justification = 'Captured by the nested Dataverse-selection callback.')]
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ExcludedUrl', Justification = 'Captured by the nested Dataverse-selection callback.')]
@@ -203,6 +209,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
     $normalizeEnvironmentUrlCommand = Get-SetupCommandBinding -Name ConvertTo-NormalizedEnvironmentUrl
     $selectCredentialsCommand = Get-SetupCommandBinding -Name Get-PowerPlatformSCCredential
     $selectServiceAccountCommand = Get-SetupCommandBinding -Name Get-DataverseServiceAccountUPN
+    $selectServiceAccountBusinessUnitCommand = Get-SetupCommandBinding -Name Read-ServiceAccountBusinessUnit
 
     $selectDataverseEnvironment = {
         param($environmentState)
@@ -241,6 +248,16 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
             -EnvironmentUrl $environmentState.Url `
             -TenantId $TenantId
     }.GetNewClosure()
+    $selectServiceAccountBusinessUnit = {
+        param($environmentState)
+        $existingBusinessUnit = ''
+        if ($environmentState.PSObject.Properties.Name -contains 'ServiceAccountBusinessUnit') {
+            $existingBusinessUnit = [string]$environmentState.ServiceAccountBusinessUnit
+        }
+        & $selectServiceAccountBusinessUnitCommand `
+            -EnvironmentName $environmentState.ShortName `
+            -ExistingValue $existingBusinessUnit
+    }.GetNewClosure()
 
     $environmentConfiguration = Invoke-SetupEnvironmentConfigurationWizard `
         -Title $Title `
@@ -252,6 +269,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         -TargetNameIsFixed:$TargetNameIsFixed `
         -SelectCredentialsAction $selectCredentials `
         -SelectServiceAccountAction $selectServiceAccount `
+        -SelectServiceAccountBusinessUnitAction $selectServiceAccountBusinessUnit `
         -SelectBaselineAction $SelectBaselineAction `
         -InitialBaselineRelease $InitialBaselineRelease `
         -BaselineConfigured:$BaselineConfigured `
@@ -274,6 +292,7 @@ function Invoke-AzDoEnvironmentConfigurationWizard {
         Url = [string]$environmentConfiguration.Url
         Credentials = $environmentConfiguration.Credentials
         ServiceAccountUPN = [string]$environmentConfiguration.ServiceAccountUPN
+        ServiceAccountBusinessUnit = ([string](Get-OptionalObjectPropertyValue -InputObject $environmentConfiguration -PropertyName 'ServiceAccountBusinessUnit')).Trim()
         IsDevelopmentEnvironment = $IsDevelopmentEnvironment
         IsBuildValidationEnvironment = $IsBuildValidationEnvironment
         ConfigurationPending = $false
@@ -346,13 +365,14 @@ function Get-DataverseEnvironmentsSelection {
                     }
 
                     $resolvedExistingEnvironments += [pscustomobject]@{
-                        ShortName            = $name
-                        FriendlyName         = $(if (-not [string]::IsNullOrWhiteSpace($existingEnvironmentState.FriendlyName)) { $existingEnvironmentState.FriendlyName } else { "$name (Existing)" })
-                        Url                  = $existingEnvironmentUrl
-                        Credentials          = $existingEnvironmentState.Credentials
-                        ServiceAccountUPN    = $existingEnvironmentState.ServiceAccountUPN
-                        IsDevelopmentEnvironment = $false
-                        ConfigurationPending = (($null -eq $existingEnvironmentState.Credentials) -or [string]::IsNullOrWhiteSpace($existingEnvironmentState.ServiceAccountUPN))
+                        ShortName                  = $name
+                        FriendlyName               = $(if (-not [string]::IsNullOrWhiteSpace($existingEnvironmentState.FriendlyName)) { $existingEnvironmentState.FriendlyName } else { "$name (Existing)" })
+                        Url                        = $existingEnvironmentUrl
+                        Credentials                = $existingEnvironmentState.Credentials
+                        ServiceAccountUPN          = $existingEnvironmentState.ServiceAccountUPN
+                        ServiceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $existingEnvironmentState -PropertyName 'ServiceAccountBusinessUnit')
+                        IsDevelopmentEnvironment   = $false
+                        ConfigurationPending       = (($null -eq $existingEnvironmentState.Credentials) -or [string]::IsNullOrWhiteSpace($existingEnvironmentState.ServiceAccountUPN))
                     }
                 }
 
@@ -581,12 +601,13 @@ function Get-DataverseEnvironmentsSelection {
         }
         else {
             $completedEnvironment = [pscustomobject]@{
-                ShortName         = $selectedEnvironment.ShortName
-                FriendlyName      = $resolvedFriendlyName
-                Url               = $resolvedEnvironmentUrl
-                Credentials       = $selectedEnvironment.Credentials
-                ServiceAccountUPN = $selectedEnvironment.ServiceAccountUPN
-                IsDevelopmentEnvironment = $false
+                ShortName                  = $selectedEnvironment.ShortName
+                FriendlyName               = $resolvedFriendlyName
+                Url                        = $resolvedEnvironmentUrl
+                Credentials                = $selectedEnvironment.Credentials
+                ServiceAccountUPN          = $selectedEnvironment.ServiceAccountUPN
+                ServiceAccountBusinessUnit = [string](Get-OptionalObjectPropertyValue -InputObject $selectedEnvironment -PropertyName 'ServiceAccountBusinessUnit')
+                IsDevelopmentEnvironment   = $false
             }
         }
 
