@@ -729,6 +729,7 @@ function Get-CmrApiAppList {
 }
 
 function New-CmrNativeApp {
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([System.Collections.IDictionary])]
     param(
         [Parameter(Mandatory)]
@@ -738,6 +739,9 @@ function New-CmrNativeApp {
         [string]$DisplayName
     )
 
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create CMR native app')) {
+        return
+    }
     $project = Invoke-CmrApi `
         -EnvironmentId $EnvironmentId `
         -Method POST `
@@ -773,6 +777,7 @@ function New-CmrNativeApp {
 }
 
 function New-CmrExternalArtifactApp {
+    [CmdletBinding(SupportsShouldProcess = $true)]
     [OutputType([System.Collections.IDictionary])]
     param(
         [Parameter(Mandatory)]
@@ -786,6 +791,9 @@ function New-CmrExternalArtifactApp {
     # repository, which is the target model for artifact deployment. The public API
     # currently forwards this request to a project service that rejects service
     # principals with HTTP 502, so explain the supported workaround when that happens.
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create CMR external artifact app')) {
+        return
+    }
     try {
         $app = Invoke-CmrApi `
             -EnvironmentId $EnvironmentId `
@@ -1180,13 +1188,11 @@ function Export-CmrApp {
         $localConfigPath = Join-Path $entry.AppPath 'ms.config.json'
         $sourceAppId = $entry.ConfiguredAppId
         $sourceEnvironmentId = ''
-        $sourceCloud = Resolve-CmrCloud -ConfiguredCloud ([string]$Config['cloud'])
         if (Test-Path -LiteralPath $entry.AppPath -PathType Container) {
             if (Test-Path -LiteralPath $localConfigPath -PathType Leaf) {
                 $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cloud'])
                 $sourceAppId = $localDefinition.AppId
                 $sourceEnvironmentId = $localDefinition.EnvironmentId
-                $sourceCloud = [string]$localDefinition.Cloud
             }
             elseif (@(Get-ChildItem -LiteralPath $entry.AppPath -Force).Count -gt 0) {
                 throw "CMR app path '$($entry.RelativePath)' contains files but no ms.config.json."
