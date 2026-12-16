@@ -59,6 +59,13 @@ Describe 'Validation coverage routing' {
         Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
     }
 
+    It 'skips coverage for automated upstream update branches even before labels appear' {
+        $eventPath = Join-Path $TestDrive 'upstream-branch-pr.json'
+        Set-Content -LiteralPath $eventPath -Value (@{ pull_request = @{ labels = @(); head = @{ ref = 'update/upstream-release/v1.2.3' } } } | ConvertTo-Json -Depth 5)
+
+        Test-CoverageEnforcementRequired -EventName 'pull_request' -EventPath $eventPath | Should -BeFalse
+    }
+
     It 'skips coverage for non-pull-request events without reading a payload' -ForEach @(
         @{ EventName = 'push' }
         @{ EventName = 'workflow_dispatch' }

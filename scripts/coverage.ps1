@@ -27,6 +27,11 @@ function Test-CoverageEnforcementRequired {
     }
     $payload = Get-Content -LiteralPath $EventPath -Raw | ConvertFrom-Json
     $pullRequest = if ($null -ne $payload.PSObject.Properties['pull_request']) { $payload.pull_request } else { $null }
+    if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['head'] -and $null -ne $pullRequest.head -and
+        $null -ne $pullRequest.head.PSObject.Properties['ref'] -and
+        ([string]$pullRequest.head.ref).StartsWith('update/upstream-release/', [StringComparison]::Ordinal)) {
+        return $false
+    }
     $labels = @()
     if ($null -ne $pullRequest -and $null -ne $pullRequest.PSObject.Properties['labels'] -and $null -ne $pullRequest.labels) {
         $labels = @($pullRequest.labels | ForEach-Object { [string]$_.name })

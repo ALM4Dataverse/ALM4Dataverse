@@ -481,8 +481,9 @@ people reading the history. The commit that records a baseline also carries an
 stored can still be followed up without `current-tag`.
 
 Both platform adapters apply the `upstream-release` label to the pull request. Repository
-Validation uses that label to skip command coverage for automated update pull requests;
-syntax, analyzer and Pester checks still run.
+Validation uses that label or the `update/upstream-release/` head branch prefix to skip
+command coverage for automated update pull requests; syntax, analyzer and Pester checks
+still run.
 
 The pull-request marker is a JSON object with `baseline`, `contentHash` (SHA-256 of the
 title and of the description without the marker), `head` (the commit the run pushed) and,

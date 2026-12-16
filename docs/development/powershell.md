@@ -246,8 +246,9 @@ Local runs include staged, unstaged, and non-ignored untracked changes against
 ```
 
 CI enforces the coverage gate on pull requests only. It compares the pull request base
-commit with the checked-out head commit. Pull requests labeled `upstream-release`, which
-the [upstream release tracking](../usage/updating.md#track-upstream-releases) automation
+commit with the checked-out head commit. Pull requests labeled `upstream-release` or
+opened from an `update/upstream-release/` branch, which the
+[upstream release tracking](../usage/updating.md#track-upstream-releases) automation
 opens, skip command coverage, as do pushes to `main`, version tag pushes and manual
 workflow dispatches; those runs still perform syntax, analyzer and Pester checks.
 

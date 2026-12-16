@@ -56,7 +56,7 @@ Describe 'Workflow and pipeline YAML validation' {
 
     It 'routes PowerShell command coverage through the tested pull request helper' {
         $workflow = ConvertFrom-Yaml -Yaml (Get-Content -LiteralPath (Join-Path $repoRoot '.github/workflows/validation.yml') -Raw)
-        $step = @($workflow.jobs.'validate-powershell'.steps | Where-Object { $_.name -eq 'Run PowerShell validation suite' })
+        $step = @($workflow.jobs.'validate-powershell'.steps | Where-Object { $_.ContainsKey('name') -and $_['name'] -eq 'Run PowerShell validation suite' })
 
         $step.Count | Should -Be 1
         $step[0].run | Should -Match '(?m)^\s*\. \./scripts/coverage\.ps1$'
