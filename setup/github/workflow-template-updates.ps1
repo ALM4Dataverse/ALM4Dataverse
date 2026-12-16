@@ -1152,7 +1152,7 @@ function Update-EnvironmentAnalysisWorkflowInRepoClone {
         $lines.Add('')
         $lines.Add("      - name: 'Upload environment analysis report'")
         $lines.Add("        if: always() && hashFiles('environment-analysis-report.json') != ''")
-        $lines.Add('        uses: actions/upload-artifact@v4')
+        $lines.Add('        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2')
         $lines.Add('        with:')
         $lines.Add("          name: '$($target.ArtifactName)'")
         $lines.Add('          path: environment-analysis-report.json')

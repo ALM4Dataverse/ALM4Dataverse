@@ -50,6 +50,13 @@ workflow definitions exist on the default branch. Review
 permissions, job environments, OIDC subjects, selected secret mappings, and promotion
 conditions when adopting newer workflows.
 
+Shared workflows pin third-party actions to full commit SHAs with a trailing release
+comment. Treat each pin as a supply-chain choice: when you change owners, keep the SHA
+and its comment together, and review a newer action release, its licence and its SHA
+deliberately. Dependency Review can show these actions as unknown licences even though
+their repositories publish MIT licences; verify the licence at the reviewed tag before
+changing a pin or adding a licence exception.
+
 ### Azure DevOps
 
 Fetch and review upstream changes in the shared Azure Repos repository, then merge them

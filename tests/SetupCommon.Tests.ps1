@@ -10531,3 +10531,101 @@ Describe 'SharePoint PnP setup configuration' {
         $secondEdit.Issues | Should -HaveCount 0
     }
 }
+
+Describe 'Setup documentation source resolution' {
+    BeforeEach {
+        Remove-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    AfterEach {
+        Remove-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue
+        Remove-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue
+    }
+
+    It 'falls back to the public repository and stable ref when no source is known' {
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'stable'
+        Get-Alm4DataverseDocUrl -RelativePath '/docs\config' | Should -Be 'https://alm4dataverse.github.io/stable/config/'
+    }
+
+    It 'uses a custom fork repository and running ref, then updates after repository selection' {
+        $script:ALM4DataverseRef = 'feature/setup-guide'
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref $script:ALM4DataverseRef
+
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'contoso/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'feature/setup-guide'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/setup/automated-setup.md' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/setup-guide/docs/setup/automated-setup.md'
+
+        Set-Alm4DataverseDocumentationSource -Repository 'fabrikam/shared-alm' -Ref 'release/2026.12'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' |
+            Should -Be 'https://github.com/fabrikam/shared-alm/tree/release/2026.12/docs/usage/deploying.md'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/usage/deploying.md' -Repository 'explicit/fork' -Ref 'main' |
+            Should -Be 'https://github.com/explicit/fork/tree/main/docs/usage/deploying.md'
+    }
+
+    It 'prefers the resolved documentation ref over the initial setup ref in prompt help links' {
+        $script:ALM4DataverseRef = 'stable'
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'main'
+
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'stable' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/main/docs/setup/automated-setup.md'
+        Get-SetupPromptHelpUrl -DocRelativePath 'docs/setup/automated-setup.md' -Ref 'release/1.x' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/release/1.x/docs/setup/automated-setup.md'
+    }
+
+    It 'uses the setup ref fallback and validates explicit repository values' {
+        $script:ALM4DataverseRef = 'v1.2.3'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'v1.2.3'
+        Get-Alm4DataverseDocumentationRef -Ref 'explicit' | Should -Be 'explicit'
+        Get-Alm4DataverseDocumentationRepository -Repository 'not-a-repository' | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRepository -Repository 'https://evil.example/owner/repo' | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'main'
+        Set-Alm4DataverseDocumentationSource -Repository 'evil.example/owner?next=1'
+        Get-Alm4DataverseDocumentationRepository | Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Get-Alm4DataverseDocumentationRef | Should -Be 'main'
+
+        Set-Alm4DataverseDocumentationSource -Ref ''
+        Get-Alm4DataverseDocumentationRef | Should -Be 'v1.2.3'
+    }
+
+    It 'encodes ref and path segments so values cannot inject URL structure' {
+        Set-Alm4DataverseDocumentationSource -Repository 'contoso/ALM4Dataverse' -Ref 'feature/a#frag?query'
+        Get-Alm4DataverseDocUrl -RelativePath 'docs/a b/c#d' |
+            Should -Be 'https://github.com/contoso/ALM4Dataverse/tree/feature/a%23frag%3Fquery/docs/a%20b/c%23d'
+    }
+
+    It 'resolves a documentation repository from repository text, GitHub URL and local origin' {
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'contoso/ALM4Dataverse' |
+            Should -Be 'contoso/ALM4Dataverse'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com/fabrikam/alm.git' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com/fabrikam/alm' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'git@github.com:fabrikam/alm.git' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://evil.example/github.com/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com.evil.example/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'not valid' |
+            Should -Be 'ALM4Dataverse/ALM4Dataverse'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'invalid/owner?next=1' |
+            Should -Be 'ALM4Dataverse/ALM4Dataverse'
+
+        $localRepository = Join-Path $TestDrive 'documentation-source-origin'
+        New-Item -ItemType Directory -Path $localRepository -Force | Out-Null
+        & git -C $localRepository init --quiet
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to initialize the documentation source test repository.' }
+        & git -C $localRepository remote add origin 'https://github.com/contoso/local-fork.git'
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to add the documentation source test origin.' }
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $localRepository |
+            Should -Be 'contoso/local-fork'
+    }
+}

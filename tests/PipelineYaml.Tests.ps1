@@ -261,4 +261,35 @@ Describe 'Workflow and pipeline YAML validation' {
         $action = Get-Content -LiteralPath (Join-Path $repoRoot '.github/actions/build/action.yml') -Raw
         $action | Should -Match ([regex]::Escape('validate-replacement-workflows.ps1'))
     }
+
+    It 'pins every maintainer workflow and composite action reference to a full release commit' {
+        $failures = [System.Collections.Generic.List[string]]::new()
+        foreach ($root in @('.github/workflows', '.github/actions')) {
+            $files = Get-ChildItem -LiteralPath (Join-Path $repoRoot $root) -Recurse -File |
+                Where-Object { $_.Extension -in '.yml', '.yaml' }
+            foreach ($file in $files) {
+                $relativePath = [System.IO.Path]::GetRelativePath($repoRoot, $file.FullName)
+                $lineNumber = 0
+                foreach ($line in Get-Content -LiteralPath $file.FullName) {
+                    $lineNumber++
+                    $match = [regex]::Match($line, '^\s*(?:-\s+)?uses:\s*(?<target>[^\s#]+)(?:\s+#\s*(?<comment>.+?))?\s*$')
+                    if (-not $match.Success) {
+                        continue
+                    }
+                    $target = $match.Groups['target'].Value
+                    if ($target.StartsWith('./') -or $target.StartsWith('docker://')) {
+                        continue
+                    }
+                    $at = $target.LastIndexOf('@')
+                    $ref = if ($at -ge 0) { $target.Substring($at + 1) } else { '' }
+                    $comment = $match.Groups['comment'].Value
+                    if ($at -lt 0 -or $ref -notmatch '^[0-9a-f]{40}$' -or $comment -notmatch '^v\d+\.\d+\.\d+$') {
+                        $failures.Add(('{0}:{1}: {2}' -f $relativePath, $lineNumber, $line.Trim()))
+                    }
+                }
+            }
+        }
+
+        $failures | Should -BeNullOrEmpty
+    }
 }

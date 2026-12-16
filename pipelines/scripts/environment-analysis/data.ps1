@@ -633,10 +633,11 @@ function Get-AnalysisDataImpact {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ArtifactsPath,
-        [Parameter(Mandatory)]$Connection
+        [Parameter(Mandatory)]$Connection,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$Config
     )
 
-    $config = Import-PowerShellDataFile -LiteralPath (Join-Path $ArtifactsPath 'alm-config.psd1')
+    $config = if ($null -ne $Config) { $Config } else { Get-AnalysisArtifactConfiguration -ArtifactsPath $ArtifactsPath }
     $entries = @(Get-AlmDataEntry -Config $config)
     $operations = [System.Collections.Generic.List[object]]::new()
     $unsupported = [System.Collections.Generic.List[object]]::new()

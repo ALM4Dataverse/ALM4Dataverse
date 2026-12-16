@@ -375,6 +375,96 @@ Describe 'Deployment options' {
         Should -Invoke Invoke-DataverseSolutionUpgrade -Times 0 -Exactly
     }
 
+    It 'applies JSON-only and conflicting connection-reference values with JSON precedence' {
+        $savedEnvironment = @{}
+        foreach ($name in @('DataverseConnRef_contoso_jsononly', 'DataverseConnRef_contoso_conflict', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS')) {
+            $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+            Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+        }
+        try {
+            Write-DeploymentConfig
+            [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_conflict', 'prefixed-connection-id', 'Process')
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_jsononly":"json-only-connection-id","contoso_conflict":"json-winning-connection-id"}'
+
+            & $script:deployScript -ArtifactsPath $TestDrive
+
+            Should -Invoke Import-DataverseSolution -Times 1 -Exactly -ParameterFilter {
+                $ConnectionReferences['contoso_jsononly'] -eq 'json-only-connection-id' -and
+                $ConnectionReferences['contoso_conflict'] -eq 'json-winning-connection-id'
+            }
+        }
+        finally {
+            foreach ($name in $savedEnvironment.Keys) {
+                if ($null -eq $savedEnvironment[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                }
+                else {
+                    [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+                }
+            }
+        }
+    }
+
+    It 'keeps resolved infrastructure module parameters out of hook context and default logs' {
+        $hookPath = Join-Path $TestDrive 'capture-context.ps1'
+        $contextPath = Join-Path $TestDrive 'hook-context.json'
+        $savedHookContextPath = $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT
+        $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT = $contextPath
+        $savedModuleEnvironment = @{}
+        foreach ($name in @('ALM4DATAVERSE_TEST_MODULE_SUB', 'ALM4DATAVERSE_TEST_MODULE_RG', 'ALM4DATAVERSE_TEST_MODULE_SECRET')) {
+            $savedModuleEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_SUB', 'resolved-subscription', 'Process')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_RG', 'resolved-resource-group', 'Process')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_MODULE_SECRET', 'resolved-super-secret', 'Process')
+        Set-Content -LiteralPath $hookPath -Value @'
+param([hashtable]$Context)
+$Context.Config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT
+'@
+        $escapedHookPath = $hookPath.Replace("'", "''")
+        Set-Content -LiteralPath (Join-Path $TestDrive 'alm-config.psd1') -Value @"
+@{
+    solutions = @(@{ name = 'Example' })
+    build = @{ parallel = `$false; versionCollisionGuard = `$false }
+    hooks = @{ preDeploy = @('$escapedHookPath') }
+    modules = @(
+        @{
+            name = 'infrastructure'
+            type = 'bicep'
+            path = 'infrastructure/main.bicep'
+            scope = @{ type = 'resourceGroup'; subscriptionId = 'ALM4DATAVERSE_TEST_MODULE_SUB'; resourceGroup = 'ALM4DATAVERSE_TEST_MODULE_RG' }
+            parameters = @{ secretValue = 'ALM4DATAVERSE_TEST_MODULE_SECRET' }
+        }
+    )
+}
+"@
+        Mock Invoke-AlmInfrastructureModule {}
+        try {
+            $output = @(& $script:deployScript -ArtifactsPath $TestDrive 6>&1)
+            $outputText = $output | Out-String
+            $hookContext = Get-Content -LiteralPath $contextPath -Raw
+            $hookContext | Should -Match 'ALM4DATAVERSE_TEST_MODULE_SECRET'
+            $hookContext | Should -Not -Match 'resolved-super-secret|resolved-subscription|resolved-resource-group'
+            $outputText | Should -Not -Match 'resolved-super-secret|resolved-subscription|resolved-resource-group'
+            Should -Invoke Invoke-AlmInfrastructureModule -Times 1 -Exactly -ParameterFilter {
+                $Modules[0].Parameters.secretValue -eq 'resolved-super-secret' -and
+                $Modules[0].Scope.subscriptionId -eq 'resolved-subscription'
+            }
+        }
+        finally {
+            if ($null -eq $savedHookContextPath) { Remove-Item Env:ALM4DATAVERSE_TEST_HOOK_CONTEXT -ErrorAction SilentlyContinue }
+            else { $env:ALM4DATAVERSE_TEST_HOOK_CONTEXT = $savedHookContextPath }
+            foreach ($name in $savedModuleEnvironment.Keys) {
+                if ($null -eq $savedModuleEnvironment[$name]) {
+                    Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+                }
+                else {
+                    [Environment]::SetEnvironmentVariable($name, $savedModuleEnvironment[$name], 'Process')
+                }
+            }
+        }
+    }
+
     It 'patches configured code apps into solution packages before importing by default' {
         $codeAppPath = Join-Path $TestDrive 'apps/Portal'
         New-Item -ItemType Directory -Path $codeAppPath -Force | Out-Null

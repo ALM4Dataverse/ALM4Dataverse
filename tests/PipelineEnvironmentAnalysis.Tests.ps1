@@ -149,7 +149,9 @@ BeforeAll {
         }
         New-Item -ItemType Directory -Path (Join-Path $Path 'solutions') -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $Path 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example' }) }"
-        New-AnalysisTestPackage -Path (Join-Path $Path 'solutions/Example.zip') -Version $Version -Components $Components -Content $Content -MissingDependencies $MissingDependencies -PackageFiles $PackageFiles
+        foreach ($fileName in @('Example.zip', 'Example_managed.zip')) {
+            New-AnalysisTestPackage -Path (Join-Path $Path "solutions/$fileName") -Version $Version -Components $Components -Content $Content -MissingDependencies $MissingDependencies -PackageFiles $PackageFiles
+        }
     }
 }
 
@@ -240,6 +242,7 @@ Describe 'Read-only Dataverse environment analysis' {
     }
 
     It 'reports version drift, unmanaged layers and candidate component changes without writes' {
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -BaselineBuildId 100 -CandidateBuildId 200 -ReportPath $script:reportPath
 
         $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
@@ -281,6 +284,88 @@ Describe 'Read-only Dataverse environment analysis' {
         Should -Invoke Remove-DataverseRecord -Times 0 -Exactly
     }
 
+    It 'analyses the managed package DEPLOY imports by default and reports its kind and path' {
+        New-AnalysisTestPackage -Path (Join-Path $script:baselinePath 'solutions/Example_managed.zip') -Version '1.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-baseline'
+        New-AnalysisTestPackage -Path (Join-Path $script:baselinePath 'solutions/Example.zip') -Version '9.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-baseline'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @(
+            [pscustomobject]@{ Type = '29'; Name = 'managed_flow' }
+            [pscustomobject]@{ Type = '29'; Name = 'new_managed_flow' }
+        ) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '9.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $report = $reportText | ConvertFrom-Json
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].BaselineVersion | Should -Be '1.0.0.0'
+        $report.Solutions[0].CandidateVersion | Should -Be '1.1.0.0'
+        $report.DeploymentImpact.Solutions[0].PackageKind | Should -Be 'Managed'
+        $report.DeploymentImpact.Solutions[0].PackagePath | Should -Be 'solutions/Example_managed.zip'
+        $summary | Should -Match 'Deployment selects the \*\*Managed\*\* \(`solutions/Example_managed\.zip`\) package\.'
+        $report.Solutions[0].PossibleRisks.Kind | Should -Not -Contain 'CandidatePackageContentDiffersFromLive'
+        $reportText | Should -Not -Match 'unmanaged_flow|managed-baseline|unmanaged-baseline'
+    }
+
+    It 'selects the unmanaged package for a solution configured with deployUnmanaged' {
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '2.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Managed'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example_managed.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidateVersion | Should -Be '2.0.0.0'
+        $summary | Should -Match 'Deployment selects the \*\*Unmanaged\*\* \(`solutions/Example\.zip`\) package\.'
+    }
+
+    It 'forces unmanaged packages for every analyzed solution with UseUnmanagedSolutions' {
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example_managed.zip') -Version '1.1.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'managed_flow' }) -Content 'managed-candidate'
+        New-AnalysisTestPackage -Path (Join-Path $script:candidatePath 'solutions/Example.zip') -Version '3.0.0.0' -Components @([pscustomobject]@{ Type = '29'; Name = 'unmanaged_flow' }) -Content 'unmanaged-candidate'
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$false }) }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath -UseUnmanagedSolutions
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.Solutions[0].BaselinePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].BaselinePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidatePackageKind | Should -Be 'Unmanaged'
+        $report.Solutions[0].CandidatePackagePath | Should -Be 'solutions/Example.zip'
+        $report.Solutions[0].CandidateVersion | Should -Be '3.0.0.0'
+    }
+
+    It 'loads candidate and baseline configuration through merged artifact defaults' {
+        $defaultsText = Get-Content -LiteralPath (Join-Path $repoRoot 'alm-config-defaults.psd1') -Raw
+        $baselineDefaults = $defaultsText -replace '(?s)\}\s*$', "    hooks = @{ postDeploy = @('hooks/removed.ps1') }`n}`n"
+        $candidateDefaults = $defaultsText -replace 'organizationSettings = @\{\}', "organizationSettings = @{ inheritedsetting = 'inherited-setting-value' }"
+        $candidateDefaults = $candidateDefaults -replace '(?s)\}\s*$', "    hooks = @{ preDeploy = @('hooks/inherited.ps1') }`n}`n"
+        foreach ($artifactPath in @($script:baselinePath, $script:candidatePath)) {
+            New-Item -ItemType Directory -Path (Join-Path $artifactPath 'alm') -Force | Out-Null
+        }
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm/alm-config-defaults.psd1') -Value $baselineDefaults
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm/alm-config-defaults.psd1') -Value $candidateDefaults
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $hookPaths = @($report.DeploymentImpact.Hooks.Operations.Path)
+        $hookPaths | Should -Contain 'hooks/inherited.ps1'
+        $hookPaths | Should -Contain 'hooks/removed.ps1'
+        @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'DeploymentHook').Name | Should -Contain 'hooks/inherited.ps1'
+        @($report.DeploymentImpact.Settings.Operations.Name) | Should -Contain 'inheritedsetting'
+        $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+        $reportText | Should -Not -Match 'inherited-setting-value'
+    }
+
     It 'links mapped package-file changes to one existing manifest component' {
         $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{
@@ -298,6 +383,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/example_flow/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'Folder'; source = 'webresources/example_flow'; destination = 'WebResources' }
@@ -331,6 +417,7 @@ Describe 'Read-only Dataverse environment analysis' {
         $components = @([pscustomobject]@{ Type = '29'; Name = 'example_flow' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'baseline-file' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $components -Content 'live-export' -PackageFiles @{ 'PluginAssemblies/example_flow.dll' = 'candidate-file' }
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true }) }"
 
         & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
 
@@ -352,6 +439,7 @@ Describe 'Read-only Dataverse environment analysis' {
     solutions = @(
         @{
             name = 'Example'
+            deployUnmanaged = $true
             mappings = @(
                 @{ type = 'FileToFile'; source = 'plugins/first/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
                 @{ type = 'FileToFile'; source = 'plugins/second/example_flow.dll'; destination = 'PluginAssemblies/example_flow.dll' }
@@ -1610,11 +1698,53 @@ Describe 'Read-only Dataverse environment analysis' {
         }
     }
 
+    It 'resolves conflicting connection-reference inputs with the same JSON precedence as DEPLOY' {
+        $savedConnectionReference = [Environment]::GetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', 'Process')
+        $savedReferencesJson = $env:DATAVERSE_CONNECTION_REFS
+        $savedLegacyReferencesJson = $env:DATAVERSE_CONN_REFS
+        try {
+            [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', 'prefixed-connection-id', 'Process')
+            $env:DATAVERSE_CONNECTION_REFS = '{"contoso_sharedconnection":"json-connection-id"}'
+            Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue
+            Mock Get-DataverseRecord {
+                switch ($TableName) {
+                    'solution' { return [pscustomobject]@{ solutionid = 'solution-id'; uniquename = 'Example'; version = '1.0.1.0'; ismanaged = $false } }
+                    'solutioncomponent' { return @() }
+                    'connectionreference' {
+                        return [pscustomobject]@{
+                            connectionreferenceid = 'connection-ref-id'
+                            connectionreferencelogicalname = 'contoso_sharedconnection'
+                            connectionid = 'json-connection-id'
+                            connectorid = 'connector-id'
+                        }
+                    }
+                    default { throw "Unexpected read query: $TableName" }
+                }
+            }
+
+            & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+            $reportText = Get-Content -LiteralPath $script:reportPath -Raw
+            $report = $reportText | ConvertFrom-Json
+            $report.DeploymentImpact.RuntimeValues.Status | Should -Be 'Assessed'
+            @($report.DeploymentImpact.RuntimeValues.Operations).Count | Should -Be 0
+            $reportText | Should -Not -Match 'json-connection-id|prefixed-connection-id'
+        }
+        finally {
+            if ($null -eq $savedConnectionReference) { Remove-Item Env:DataverseConnRef_contoso_sharedconnection -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable('DataverseConnRef_contoso_sharedconnection', $savedConnectionReference, 'Process') }
+            if ($null -eq $savedReferencesJson) { Remove-Item Env:DATAVERSE_CONNECTION_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONNECTION_REFS = $savedReferencesJson }
+            if ($null -eq $savedLegacyReferencesJson) { Remove-Item Env:DATAVERSE_CONN_REFS -ErrorAction SilentlyContinue }
+            else { $env:DATAVERSE_CONN_REFS = $savedLegacyReferencesJson }
+        }
+    }
+
     It 'reports Code App package file updates against the live exported solution' {
         $component = @(@{ Type = '300'; Id = 'canvas-app-id'; Name = 'example_codeapp' })
         New-AnalysisTestArtifact -Path $script:baselinePath -Version '1.0.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         New-AnalysisTestArtifact -Path $script:candidatePath -Version '1.1.0.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'candidate app content' }
-        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; codeApps = @('apps/client') }) }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ solutions = @(@{ name = 'Example'; deployUnmanaged = `$true; codeApps = @('apps/client') }) }"
         Mock Export-DataverseSolution {
             New-AnalysisTestPackage -Path $OutFile -Version '1.0.1.0' -Components $component -PackageFiles @{ 'CanvasApps/example_CodeAppPackages/app.js' = 'baseline app content' }
         }

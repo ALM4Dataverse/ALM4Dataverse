@@ -62,7 +62,7 @@ jobs:
       - name: Create fork token from GitHub App
         id: fork-app-token
         if: vars.UPSTREAM_TRACKING_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.UPSTREAM_TRACKING_APP_CLIENT_ID }}
           private-key: ${{ secrets.UPSTREAM_TRACKING_APP_PRIVATE_KEY }}
@@ -74,7 +74,7 @@ jobs:
       - name: Create upstream read token from GitHub App
         id: upstream-app-token
         if: vars.UPSTREAM_TRACKING_APP_CLIENT_ID != '' && vars.UPSTREAM_REPOSITORY_PRIVATE == 'true'
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.UPSTREAM_TRACKING_APP_CLIENT_ID }}
           private-key: ${{ secrets.UPSTREAM_TRACKING_APP_PRIVATE_KEY }}
@@ -83,7 +83,7 @@ jobs:
           permission-contents: read
 
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           # The script authenticates each fetch and push itself, so that the fork token

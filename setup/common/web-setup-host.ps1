@@ -1218,6 +1218,7 @@ function Write-SetupLauncherHandshake {
         provider              = Get-SetupLauncherProviderKey -Provider ([string]$webHost.Provider)
         setupVersion          = [string]$webHost.Version
         sharedRef             = [string]$webHost.Reference
+        sharedRepository      = if ($webHost.PSObject.Properties.Name -contains 'DocumentationRepository') { [string]$webHost.DocumentationRepository } else { '' }
         browserAccess         = [string]$webHost.BrowserAccess
         url                   = if ($stopped) { '' } else { [string]$webHost.Url }
         token                 = if ($stopped) { '' } else { [string]$webHost.Token }
@@ -1334,6 +1335,9 @@ function Initialize-SetupWebHost {
         Browser page title and setup heading.
     .PARAMETER Reference
         Shared-code ref shown in the UI and used for documentation links.
+    .PARAMETER DocumentationRepository
+        GitHub owner/repository used for documentation links. Invalid values fall back to
+        the public ALM4Dataverse repository; the application repository is published separately.
     .PARAMETER DefaultHelpDocRelativePath
         Documentation path used when a prompt has no more specific page.
     .PARAMETER Port
@@ -1371,6 +1375,7 @@ function Initialize-SetupWebHost {
         [Parameter()][string]$ProductVersion = 'Development',
         [Parameter()][string]$Title = 'ALM4Dataverse setup',
         [Parameter()][string]$Reference = 'stable',
+        [Parameter()][Alias('Repository', 'SharedRepository')][string]$DocumentationRepository,
         [Parameter()][string]$DefaultHelpDocRelativePath,
         [Parameter()][ValidateRange(0, 65535)][int]$Port = 0,
         [Parameter()][switch]$NoBrowser,
@@ -1451,6 +1456,13 @@ function Initialize-SetupWebHost {
             Write-Warning "The launcher handshake folder could not be created: $($_.Exception.Message) Continuing without launcher discovery."
         }
     }
+    if ($PSBoundParameters.ContainsKey('DocumentationRepository')) {
+        Set-Alm4DataverseDocumentationSource -Repository $DocumentationRepository -Ref $Reference
+    }
+    else {
+        Set-Alm4DataverseDocumentationSource -Ref $Reference
+    }
+
     $webHost = [pscustomobject]@{
         Server               = $server
         Port                 = [int]$server.Port
@@ -1460,6 +1472,7 @@ function Initialize-SetupWebHost {
         Title                = $Title
         Version              = $ProductVersion
         Reference            = $Reference
+        DocumentationRepository = Get-Alm4DataverseDocumentationRepository
         Repository           = ''
         RepositoryUrl        = ''
         BrowserAccess        = [string]$BrowserAccess
@@ -1622,13 +1635,28 @@ function Publish-SetupWebIdentity {
     .PARAMETER ProductVersion
         Version shown beside the logo.
     .PARAMETER Reference
-        Shared-code ref used by the UI.
+        Shared-code ref used by the UI and documentation links.
+    .PARAMETER Repository
+        GitHub owner/repository used for documentation links. Alias of
+        DocumentationRepository; it does not replace the application repository chip.
     #>
     [CmdletBinding()]
     param(
         [Parameter()][string]$ProductVersion,
-        [Parameter()][string]$Reference
+        [Parameter()][string]$Reference,
+        [Parameter()][Alias('DocumentationRepository', 'SharedRepository')][string]$Repository
     )
+
+    if (-not [string]::IsNullOrWhiteSpace($Reference) -or -not [string]::IsNullOrWhiteSpace($Repository)) {
+        $sourceParameters = @{}
+        if (-not [string]::IsNullOrWhiteSpace($Reference)) {
+            $sourceParameters['Ref'] = $Reference
+        }
+        if (-not [string]::IsNullOrWhiteSpace($Repository)) {
+            $sourceParameters['Repository'] = $Repository
+        }
+        Set-Alm4DataverseDocumentationSource @sourceParameters
+    }
 
     $webHost = Get-SetupWebHost
     if ($null -eq $webHost) {
@@ -1639,6 +1667,9 @@ function Publish-SetupWebIdentity {
     }
     if (-not [string]::IsNullOrWhiteSpace($Reference)) {
         $webHost.Reference = $Reference
+    }
+    if ($webHost.PSObject.Properties.Name -contains 'DocumentationRepository') {
+        $webHost.DocumentationRepository = Get-Alm4DataverseDocumentationRepository
     }
     Publish-SetupWebState -Force
 }
@@ -1728,6 +1759,7 @@ function Get-SetupWebStatePayload {
         title    = if ($null -ne $webHost) { [string]$webHost.Title } else { 'ALM4Dataverse setup' }
         version  = if ($null -ne $webHost) { [string]$webHost.Version } else { 'Development' }
         ref      = if ($null -ne $webHost) { [string]$webHost.Reference } else { '' }
+        documentationRepository = if ($null -ne $webHost -and $webHost.PSObject.Properties.Name -contains 'DocumentationRepository') { [string]$webHost.DocumentationRepository } else { '' }
         repository = if ($null -ne $webHost) { [string]$webHost.Repository } else { '' }
         repositoryUrl = if ($null -ne $webHost) { [string]$webHost.RepositoryUrl } else { '' }
         section  = [string](Get-Variable -Name 'SetupWebSection' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)

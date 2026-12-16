@@ -51,7 +51,7 @@ runs:
 
     # self is the source/configuration tree; implementation is taken from this action.
     - name: Checkout source code
-      uses: actions/checkout@v4
+      uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       with:
         path: self
         fetch-depth: 0
@@ -92,7 +92,7 @@ runs:
 
     - name: Cache PowerShell modules
       if: steps.dependency-cache.outputs.module_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.module_cache_key }}
         path: |
@@ -100,7 +100,7 @@ runs:
 
     - name: Cache PAC CLI
       if: steps.dependency-cache.outputs.pac_cache_enabled == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
@@ -124,7 +124,7 @@ runs:
 
     # Empty client secret selects OIDC; otherwise consume the mapper's credentials.
     - name: Log in to Azure
-      uses: azure/login@v3
+      uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
       env:
         AZURE_CORE_OUTPUT: none
       with:

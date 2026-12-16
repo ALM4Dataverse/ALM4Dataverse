@@ -498,6 +498,17 @@ function Get-GitHubActionsVariableValue {
 }
 
 function Initialize-GitHubDataverseRuntimeValueState {
+    <#
+    .SYNOPSIS
+        Seeds Dataverse runtime value state from existing GitHub variables and secrets.
+    .DESCRIPTION
+        Sensitive requirements are checked as environment secrets. Non-sensitive
+        requirements are read from the location that Apply writes: an unprefixed
+        environment variable when GitHub environments are enabled, or a repository
+        variable whose environment prefix is applied only when environments are
+        disabled. In unprefixed repository-variable mode, a missing value falls back
+        to the environment-prefixed repository variable for legacy storage.
+    #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][object]$EnvironmentConfiguration,
@@ -533,11 +544,10 @@ function Initialize-GitHubDataverseRuntimeValueState {
         }
 
         $environmentPrefixedVariableName = "$(Get-GitHubEnvironmentPrefix -EnvironmentName ([string]$EnvironmentConfiguration.ShortName))$runtimeName"
-        $variableName = if ($UseRepositoryVariablePrefix) { $environmentPrefixedVariableName } else { $runtimeName }
-        $environmentName = [string]$EnvironmentConfiguration.ShortName
-        if (-not $UseGitHubEnvironments) {
-            $environmentName = ''
-        }
+        # Repository-variable prefixes never apply to environment-scoped variables.
+        $usePrefixedRepositoryVariable = -not $UseGitHubEnvironments -and $UseRepositoryVariablePrefix
+        $variableName = if ($usePrefixedRepositoryVariable) { $environmentPrefixedVariableName } else { $runtimeName }
+        $environmentName = if ($UseGitHubEnvironments) { [string]$EnvironmentConfiguration.ShortName } else { '' }
         $value = Get-GitHubActionsVariableValue `
             -Owner $Owner `
             -Repo $Repo `
@@ -548,6 +558,8 @@ function Initialize-GitHubDataverseRuntimeValueState {
             -not $UseGitHubEnvironments -and
             -not $UseRepositoryVariablePrefix
         ) {
+            # Preserve discovery of legacy prefixed repository values when setup
+            # writes unprefixed repository variables.
             $value = Get-GitHubActionsVariableValue `
                 -Owner $Owner `
                 -Repo $Repo `

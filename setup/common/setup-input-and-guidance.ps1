@@ -1193,9 +1193,117 @@ function Read-ServiceAccountUPN {
     }
 }
 
+function ConvertTo-Alm4DataverseDocumentationRepository {
+    # Accepts only GitHub owner/repository text that is safe as two URL path segments.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Repository
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Repository)) {
+        return $null
+    }
+
+    $trimmed = $Repository.Trim()
+    if ($trimmed -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $trimmed.Contains('..')) {
+        return $null
+    }
+
+    $parts = $trimmed.Split('/', 2)
+    if ($parts[0].Length -gt 100 -or $parts[1].Length -gt 100 -or $parts[0] -eq '.' -or $parts[1] -eq '.') {
+        return $null
+    }
+
+    return $trimmed
+}
+
+function Get-Alm4DataverseDocumentationRepository {
+    # Explicit Repository wins over the setup-resolved source, then the public fallback.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Repository
+    )
+
+    $explicitRepository = ConvertTo-Alm4DataverseDocumentationRepository -Repository $Repository
+    if ($explicitRepository) {
+        return $explicitRepository
+    }
+
+    $resolvedRepository = $null
+    try {
+        $resolvedRepository = Get-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
+    }
+    catch {
+        $resolvedRepository = $null
+    }
+
+    $normalizedRepository = ConvertTo-Alm4DataverseDocumentationRepository -Repository $resolvedRepository
+    if ($normalizedRepository) {
+        return $normalizedRepository
+    }
+
+    return 'ALM4Dataverse/ALM4Dataverse'
+}
+
+function Resolve-Alm4DataverseDocumentationRepositoryFromSource {
+    <#
+    .SYNOPSIS
+        Resolves a GitHub owner/repository from a URL, owner/repository text or local git checkout.
+    .DESCRIPTION
+        Local checkouts are inspected through remote.origin.url without changing the checkout.
+        Unrecognized input and unreadable origins use Fallback, or the public ALM4Dataverse
+        repository when Fallback is not a valid owner/repository.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Source,
+        [Parameter()][string]$Fallback = 'ALM4Dataverse/ALM4Dataverse'
+    )
+
+    $fallbackRepository = ConvertTo-Alm4DataverseDocumentationRepository -Repository $Fallback
+    if (-not $fallbackRepository) {
+        $fallbackRepository = 'ALM4Dataverse/ALM4Dataverse'
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($Source)) {
+        $trimmed = $Source.Trim()
+        $candidate = ConvertTo-Alm4DataverseDocumentationRepository -Repository $trimmed
+        if ($candidate) {
+            return $candidate
+        }
+
+        if ($trimmed -match '^(?:https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$') {
+            $candidate = ConvertTo-Alm4DataverseDocumentationRepository -Repository "$($Matches[1])/$($Matches[2])"
+            if ($candidate) {
+                return $candidate
+            }
+        }
+
+        if (Test-Path -LiteralPath $trimmed) {
+            try {
+                $originUrl = (& git -C $trimmed config --get remote.origin.url 2>$null).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($originUrl) -and $originUrl -match '^(?:https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$') {
+                    $candidate = ConvertTo-Alm4DataverseDocumentationRepository -Repository "$($Matches[1])/$($Matches[2])"
+                    if ($candidate) {
+                        return $candidate
+                    }
+                }
+            }
+            catch {
+                Write-Verbose 'Could not resolve the local repository origin; using the fallback repository.'
+            }
+        }
+    }
+
+    return $fallbackRepository
+}
+
 function Get-Alm4DataverseDocumentationRef {
-    # Explicit Ref wins over script ALM4DataverseRef; blank/missing state uses stable.
-    # Refs are returned as supplied, without trimming, validation or URL encoding.
+    # Explicit Ref wins over the setup-resolved source and script ALM4DataverseRef;
+    # blank/missing state uses stable. URL construction encodes each ref segment.
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -1208,10 +1316,19 @@ function Get-Alm4DataverseDocumentationRef {
 
     $resolvedRef = $null
     try {
-        $resolvedRef = Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
+        $resolvedRef = Get-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
     }
     catch {
         $resolvedRef = $null
+    }
+
+    if ([string]::IsNullOrWhiteSpace($resolvedRef)) {
+        try {
+            $resolvedRef = Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Value
+        }
+        catch {
+            $resolvedRef = $null
+        }
     }
 
     if ([string]::IsNullOrWhiteSpace($resolvedRef)) {
@@ -1221,49 +1338,111 @@ function Get-Alm4DataverseDocumentationRef {
     return $resolvedRef
 }
 
+function Set-Alm4DataverseDocumentationSource {
+    <#
+    .SYNOPSIS
+        Records the shared repository and ref used by setup documentation links.
+    .DESCRIPTION
+        Only bound parameters update the source so callers can change the repository or ref
+        independently. Invalid repository text is discarded so URL construction falls back
+        to the public ALM4Dataverse repository. When a browser setup host exists, its identity
+        and published state are refreshed together with the documentation source.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates only in-memory setup documentation link state.')]
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowEmptyString()][string]$Repository,
+        [Parameter()][AllowEmptyString()][string]$Ref
+    )
+
+    if ($PSBoundParameters.ContainsKey('Repository')) {
+        $normalizedRepository = ConvertTo-Alm4DataverseDocumentationRepository -Repository $Repository
+        if ($normalizedRepository) {
+            $script:Alm4DataverseDocumentationRepository = $normalizedRepository
+        }
+        else {
+            Remove-Variable -Name 'Alm4DataverseDocumentationRepository' -Scope Script -ErrorAction SilentlyContinue
+        }
+    }
+
+    if ($PSBoundParameters.ContainsKey('Ref')) {
+        if ([string]::IsNullOrWhiteSpace($Ref)) {
+            Remove-Variable -Name 'Alm4DataverseDocumentationRef' -Scope Script -ErrorAction SilentlyContinue
+        }
+        else {
+            $script:Alm4DataverseDocumentationRef = $Ref
+        }
+    }
+
+    $webHost = Get-Variable -Name 'SetupWebHost' -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+    if ($null -ne $webHost) {
+        if ($webHost.PSObject.Properties.Name -contains 'DocumentationRepository') {
+            $webHost.DocumentationRepository = Get-Alm4DataverseDocumentationRepository
+        }
+        if ($PSBoundParameters.ContainsKey('Ref')) {
+            $webHost.Reference = Get-Alm4DataverseDocumentationRef
+        }
+        if (Get-Command -Name 'Publish-SetupWebState' -CommandType Function -ErrorAction SilentlyContinue) {
+            Publish-SetupWebState -Force
+        }
+    }
+}
+
 function Get-Alm4DataverseDocUrl {
-    # Links to the versioned documentation site for the running release or branch.
-    # Release tags use /vX.Y.Z/, stable uses /stable/, and development refs use
-    # the main preview at /latest/. Callers supply trusted docs-relative paths.
+    # Official ALM4Dataverse links open the versioned documentation site for the
+    # running release or branch: release tags use /vX.Y.Z/, stable uses /stable/,
+    # and development refs use /latest/. Fork repositories keep repository tree
+    # links with each repository, ref and path segment URL-encoded.
     [CmdletBinding()]
     [OutputType([string])]
     param(
         [Parameter(Mandatory)][string]$RelativePath,
-        [Parameter()][string]$Ref
+        [Parameter()][string]$Ref,
+        [Parameter()][string]$Repository
     )
 
     $effectiveRef = (Get-Alm4DataverseDocumentationRef -Ref $Ref).Trim()
-    $versionSegment = switch -Regex ($effectiveRef) {
-        '^v\d+\.\d+\.\d+(?:\.\d+)?$' { $effectiveRef; break }
-        '^\d+\.\d+\.\d+(?:\.\d+)?$' { "v$effectiveRef"; break }
-        '^stable$' { 'stable'; break }
-        default { 'latest' }
+    $documentationRepository = Get-Alm4DataverseDocumentationRepository -Repository $Repository
+    $normalizedPath = $RelativePath.TrimStart('/').Replace('\', '/')
+    if ($documentationRepository -ieq 'ALM4Dataverse/ALM4Dataverse') {
+        $versionSegment = switch -Regex ($effectiveRef) {
+            '^v\d+\.\d+\.\d+(?:\.\d+)?$' { $effectiveRef; break }
+            '^\d+\.\d+\.\d+(?:\.\d+)?$' { "v$effectiveRef"; break }
+            '^stable$' { 'stable'; break }
+            default { 'latest' }
+        }
+
+        $normalizedPath = $normalizedPath.Trim()
+        $fragment = ''
+        $hashIndex = $normalizedPath.IndexOf('#')
+        if ($hashIndex -ge 0) {
+            $fragment = $normalizedPath.Substring($hashIndex)
+            $normalizedPath = $normalizedPath.Substring(0, $hashIndex)
+        }
+        $normalizedPath = $normalizedPath.Trim('/')
+        if ($normalizedPath -eq 'docs') {
+            $normalizedPath = ''
+        }
+        elseif ($normalizedPath.StartsWith('docs/')) {
+            $normalizedPath = $normalizedPath.Substring(5)
+        }
+        $normalizedPath = ($normalizedPath -replace '\.md$', '').Trim('/')
+        if ($normalizedPath -in @('index', 'README')) {
+            $normalizedPath = ''
+        }
+        $encodedSitePath = (@($normalizedPath.Split('/')) | Where-Object { $_ } | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+        $baseUrl = "https://alm4dataverse.github.io/$versionSegment"
+        if ($encodedSitePath) {
+            return "$baseUrl/$encodedSitePath/$fragment"
+        }
+        return "$baseUrl/$fragment"
     }
 
-    $normalizedPath = $RelativePath.Trim().TrimStart('/').Replace('\', '/')
-    $fragment = ''
-    $hashIndex = $normalizedPath.IndexOf('#')
-    if ($hashIndex -ge 0) {
-        $fragment = $normalizedPath.Substring($hashIndex)
-        $normalizedPath = $normalizedPath.Substring(0, $hashIndex)
-    }
-    $normalizedPath = $normalizedPath.Trim('/')
-    if ($normalizedPath -eq 'docs') {
-        $normalizedPath = ''
-    }
-    elseif ($normalizedPath.StartsWith('docs/')) {
-        $normalizedPath = $normalizedPath.Substring(5)
-    }
-    $normalizedPath = ($normalizedPath -replace '\.md$', '').Trim('/')
-    if ($normalizedPath -in @('index', 'README')) {
-        $normalizedPath = ''
-    }
-
-    $baseUrl = "https://alm4dataverse.github.io/$versionSegment"
-    if ($normalizedPath) {
-        return "$baseUrl/$normalizedPath/$fragment"
-    }
-    return "$baseUrl/$fragment"
+    $repositoryParts = $documentationRepository.Split('/', 2)
+    $encodedRepository = (@($repositoryParts[0], $repositoryParts[1]) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $encodedRef = (@($effectiveRef.Split('/')) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    $encodedPath = (@($normalizedPath.Split('/')) | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+    return "https://github.com/$encodedRepository/tree/$encodedRef/$encodedPath"
 }
 
 function Get-SetupGuidanceHeaderMarkup {
