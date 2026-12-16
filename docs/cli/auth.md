@@ -16,17 +16,15 @@ Interactive sign-in commands call `gh auth login` or `az login`. Unattended auto
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d auth login` | none | --method <value>, --provider <value> |
-| `alm4d auth logout` | none | --provider <value> |
+| `alm4d auth login` | none | `--provider <github\|azdo>` (default `github`): provider CLI to sign in to. `--method <value>`: GitHub sign-in method; `browser` (default) requests browser-based sign-in with `gh auth login --web`, another value lets the CLI use its default flow. Ignored for Azure DevOps (`az login`). |
+| `alm4d auth logout` | none | `--provider <github\|azdo>` (default `github`): provider CLI to sign out of. |
 | `alm4d auth status` | none | none |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

@@ -2,7 +2,8 @@
 
 Guided setup includes an optional **Security assignments** editor under **Advanced**. It
 writes `securityAssignments` to `alm-config.psd1`; DEPLOY and IMPORT apply it later.
-Setup does not assign anything in Dataverse.
+Setup does not assign anything in Dataverse. Every rule targets one Dataverse user or
+team, called a **principal** below.
 
 See [Security assignments](../usage/security-assignments.md) for operating guidance and
 [ALM configuration](../config/alm-config.md#security-assignments) for every property.
@@ -55,15 +56,17 @@ confirmation because it affects every user in that business unit.
 ## Add A Team Membership Rule
 
 1. Choose **Add team membership rule**.
-2. Select a regular owner team. Default/system-managed teams, access teams, and Microsoft
-   Entra group teams are not offered.
+2. Select a regular Dataverse owner team. Default/system-managed teams, access teams and
+   Microsoft Entra group teams are not offered for membership rules.
 3. Select one user.
 
-Membership is additive. Manage group-team membership in Entra ID.
+Membership is additive. To change who belongs to a Microsoft Entra group team, manage the
+group's membership in the Microsoft Entra admin center (or Entra ID) instead. Entra group
+teams can still be the target of role and column security profile rules.
 
 ## Choose A Principal
 
-Every rule targets one user or team.
+Every rule targets one **principal**: a Dataverse user or team.
 
 - Users are selected by UPN from DEV, or typed manually.
 - Teams show their business unit and type in the picker.
@@ -74,7 +77,7 @@ Every rule targets one user or team.
 
 Discovery reads DEV only. Each target environment must contain the same names. Prefer
 Entra group teams or identical team names across environments. Use a `postDeploy` hook
-when names genuinely differ per target.
+when names genuinely differ per target; see [hooks](../config/alm-config.md#hooks).
 
 ## Set Options
 
@@ -82,8 +85,9 @@ when names genuinely differ per target.
 principal always run sequentially. The default is `1`.
 
 **Excluded environments** is a list of case-insensitive wildcard patterns matched against
-`ALM_ENVIRONMENT_NAME`. Add patterns such as `BUILD-*`, `DEV-*`, or a specific validation
-environment name. An empty list excludes nothing.
+the target's environment short name, which jobs pass as `ALM_ENVIRONMENT_NAME` (for
+example `TEST-main`, `PROD`, `Dev-main` or `Build-main`). Add patterns such as `BUILD-*`,
+`DEV-*`, or one specific name such as `Build-main`. An empty list excludes nothing.
 
 ## Review And Apply
 

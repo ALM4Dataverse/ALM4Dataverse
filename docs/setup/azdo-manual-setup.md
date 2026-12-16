@@ -4,7 +4,7 @@ Use this guide to create the Azure DevOps resources yourself. The
 [automated setup](automated-setup.md) performs the same steps interactively. Both
 routes generate the pipelines automatically from `alm-config.psd1` at the end;
 this guide covers the resource creation only. For GitHub, use
-[GitHub automated setup](automated-setup.md).
+[GitHub manual setup](github-manual-setup.md).
 
 ## Before You Start
 
@@ -66,24 +66,27 @@ pull requests for you.
 
 ### Application Repository
 
-Create or clone the application repository and copy these items from the same shared
+Create or clone the application repository. Copy these static files from the same shared
 release:
 
-| Source | Destination |
-| --- | --- |
-| [Configuration template](../../copy-to-your-repo/alm-config.psd1) | `alm-config.psd1` at the root |
-| [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the root |
+| Source | Destination | Purpose |
+| --- | --- | --- |
+| [Configuration template](../../copy-to-your-repo/alm-config.psd1) | `alm-config.psd1` at the root | Your application configuration; edit and commit this file. |
+| [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the root | Instructions for AI coding agents. |
+| [APPLY-CONFIG pipeline](../../copy-to-your-repo/pipelines/APPLY-CONFIG.yml) | `pipelines/APPLY-CONFIG.yml` | Static starter that regenerates the other pipeline files from committed configuration. |
+| [CLI launcher](../../copy-to-your-repo/alm4d.ps1) | `alm4d.ps1` at the root | Optional launcher for the `alm4d` command-line interface. |
 
-The pipelines that call the shared automation are generated from `alm-config.psd1`, not copied or edited by hand:
-applying the configuration writes `pipelines/BUILD.yml`, `pipelines/EXPORT.yml`,
-`pipelines/IMPORT.yml` and `pipelines/DEPLOY-<branch>.yml` (the static
-`APPLY-CONFIG.yml` is the only pipeline copied from the shared scaffold). Set the setup metadata in
-`alm-config.psd1` — `provider = 'azDO'`, the shared repository name in `repository`, its
-branch in `ref`, and the application branches with their environments under `branches` —
-commit it, then create the APPLY-CONFIG pipeline described in
-[pipeline creation](#8-pipeline-creation). Follow the steps to
+The other pipeline files are **generated** from `alm-config.psd1`, not copied or edited by
+hand: applying the configuration writes `pipelines/BUILD.yml`, `pipelines/EXPORT.yml`,
+`pipelines/IMPORT.yml`, `pipelines/COMPARE.yml` and `pipelines/DEPLOY-<branch>.yml`.
+Set the setup metadata in `alm-config.psd1` — `provider = 'azDO'`, the shared repository
+name in `repository`, its branch in `ref`, and the application branches with their
+environments under `branches` — commit it, then create the APPLY-CONFIG pipeline described
+in [pipeline creation](#8-pipeline-creation). Follow the steps to
 [run APPLY-CONFIG on Azure DevOps](apply-committed-config.md#run-on-azure-devops) or
-[apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation). See
+[apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation).
+APPLY-CONFIG writes all generated pipeline files, including the DEPLOY pipeline for each
+configured deployment branch. See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
 and [setup script parameters](../config/pipelines.md#setup-script-parameters).
 
@@ -151,22 +154,33 @@ are in the [variable-group reference](../config/azdo-environment-variable-group.
 Connections must already exist in the target; settings do not create them or grant
 access.
 
-Add an **Exclusive lock** check for shared targets. Add **Approvals** for controlled
-deployment targets, with designated approvers. Normal development and disposable BUILD
-validation should not use production approval requirements. Review existing checks when
-reusing a group because setup does not remove them.
+Add an **Exclusive lock** check for shared targets. For controlled deployment targets,
+add an **Approvals** check with your designated approvers; automated setup names this team
+`<environment> deployment approvers`. Normal development and disposable BUILD validation
+should not use production approval requirements. Review existing checks when reusing a
+group because setup does not remove them.
 
 ## 7. Environments And Approvals
 
 In **Pipelines > Environments**, create an environment for each DEPLOY target with the
 exact `environmentName` and no resource unless you need one for another purpose. The
-deployment job uses it to record history. Configure any additional approvals, branch
-controls or exclusive locks required by your policy.
+deployment job uses it to record history. Configure any additional branch controls or
+checks required by your policy.
+
+Where a check lives changes which runs it pauses. Choose one approval location for each
+deployment target to avoid requiring two approvals:
+
+| Check location | Recommended use | What to know |
+| --- | --- | --- |
+| Variable group `Environment-<name>` | **Recommended for deployment approval** (matches automated setup) and for an **Exclusive lock** on shared targets | Applies whenever a pipeline uses the group. Approvals use your deployment approvers team. |
+| Azure DevOps environment `<environmentName>` | Additional branch controls, approvals or exclusive locks required by your policy | Applies only to deployment jobs targeting that environment. Adding an approval here as well as on the variable group pauses the stage twice. |
+
+Variable-group approvals protect access to the group's settings and secrets; they do not
+limit who can edit pipelines, templates or hooks.
 
 > [!NOTE]
-> Variable-group checks and environment checks are separate and can both pause a stage.
-> Choose where approval lives to avoid accidental duplicates. The Dataverse environment is
-> the external target; the Azure DevOps environment is a CI resource.
+> The Dataverse environment is the external target. The Azure DevOps environment is a CI
+> resource used to record deployment history and checks.
 
 ## 8. Pipeline Creation
 
@@ -179,14 +193,16 @@ for each pipeline file in the application repository:
 | `<repository>-BUILD` | `/pipelines/BUILD.yml` | Branch pushes, or manual |
 | `<repository>-EXPORT` | `/pipelines/EXPORT.yml` | Manual, with commit message |
 | `<repository>-IMPORT` | `/pipelines/IMPORT.yml` | Manual |
+| `<repository>-COMPARE` | `/pipelines/COMPARE.yml` | Daily and manual target selection |
 | `<repository>-DEPLOY-main` | `/pipelines/DEPLOY-main.yml` | Matching BUILD completion, or manual |
 
 `<repository>` is the application repository name.
 
 Create the APPLY-CONFIG pipeline first, authorize the shared repository resource at its
 first run, and run it: it applies the committed `alm-config.psd1` and commits the
-generated pipeline files to the default branch. After that, create the BUILD, EXPORT,
-IMPORT and DEPLOY pipelines from the generated files.
+generated pipeline files (including the DEPLOY pipeline for each configured deployment
+branch) to the default branch. After that, create the BUILD, EXPORT, IMPORT, COMPARE and
+DEPLOY pipelines from the generated files.
 
 Create one DEPLOY pipeline per configured deployment branch. Qualify every pipeline name
 with the application repository name, as shown, because pipeline completion triggers
@@ -198,9 +214,16 @@ solution folders do not exist yet.
 
 ## 9. Pipeline Permissions
 
-Use the actual project-scoped Build Service identity unless your organization uses a
-different job authorization scope. Resource authorization and repository Git permissions
-are separate controls.
+Pipelines run as an Azure DevOps **Build Service** identity. By default, job
+authorization is limited to the current project, so the identity is
+`<Project> Build Service (<Organization>)`. If your organization's job authorization
+scope is wider (for example, organization or collection scope), pipelines use the
+organization-wide build identity instead and may have broader access than this guide
+assumes. Check the job authorization scope in organization **Pipelines > Settings** and
+grant permissions to the identity your pipelines actually use. See
+[Azure DevOps job authorization scope](https://learn.microsoft.com/en-us/azure/devops/pipelines/security/security-overview?view=azure-devops)
+and [pipeline permissions for troubleshooting](../usage/troubleshooting.md). Resource
+authorization and repository Git permissions are separate controls.
 
 | Resource | Access to arrange |
 | --- | --- |
@@ -269,8 +292,12 @@ Use the exact names configured in [service connections](#5-service-connections) 
 `@<deployment-environment>`; the baseline source is separate from the validation
 target. See [BUILD validation](../usage/building-releases.md#build-validation).
 
-After changing and committing `alm-config.psd1`, run `setup-azdo.ps1 -ApplyConfig` again
-to regenerate the pipeline files; they are never edited by hand. See
+After changing and committing `alm-config.psd1`, run the APPLY-CONFIG pipeline or apply
+the configuration from a workstation: see
+[run APPLY-CONFIG on Azure DevOps](apply-committed-config.md#run-on-azure-devops) or
+[apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation).
+APPLY-CONFIG writes all generated pipeline files, including `pipelines/DEPLOY-<branch>.yml`
+for each configured deployment branch; never edit them by hand. See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
 and the [template reference](../config/pipelines.md#azure-devops-templates).
 

@@ -36,13 +36,27 @@ selected pipeline resource artifact.
 > or incorrect. Verify important findings in the target environment before making
 > deployment decisions.
 
+### Pre-Deployment Checklist
+
+1. Select a successful build from the intended source branch and record its exact identity.
+2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.
+3. Review solution removals, data migrations, organization settings, Dynamics 365 app installs or upgrades, and other hooks in that build. App package installation cannot be rolled back; managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.
+4. Check that no other import is still running against the target and that approval/concurrency controls are configured.
+5. Take or confirm the appropriate environment backup and test a recovery plan for production changes.
+
+> [!NOTE]
+> Changing source configuration after BUILD does not change an existing package. Build
+> a new release to change its solutions, hooks, defaults, or dependencies. Runtime target
+> settings remain external and can change the effect of redeploying the same package.
+
 For a read-only comparison of an environment with the last deployed build and a
-proposed build, run `COMPARE` in GitHub Actions or Azure Pipelines. It runs daily
-and can also be started manually for a branch and environment. The proposed build
-is the latest successful build for the selected branch. The report shows differences
-from the last deployment, when available, and possible changes in the proposed build.
-The COMPARE run fails when confirmed drift is found, but it does not change the
-environment or gate separate DEPLOY runs. See the
+proposed build, run `COMPARE` in GitHub Actions or Azure Pipelines. Scheduled analysis
+is off by default; when enabled during setup, `COMPARE` runs daily only for the
+branch/environment pairs opted in. It can also be started manually for any configured
+branch and environment. The proposed build is the latest successful build for the
+selected branch. The report shows differences from the last deployment, when available,
+and possible changes in the proposed build. A `COMPARE` run fails when confirmed drift
+is found, but it does not change the environment or gate separate DEPLOY runs. See the
 [environment analysis reference](../config/pipelines.md#environment-analysis).
 
 ### Review the Environment Analysis Report
@@ -97,7 +111,7 @@ sources, and may briefly acquire its normal state lock. Only use it with trusted
 Terraform code. SharePoint PnP template files are listed but are not compared with a
 live SharePoint site.
 
-Scheduled COMPARE runs are off by default. During setup, opt in each deployment
+Scheduled analysis is off by default. During setup, opt in each deployment
 environment that should be checked daily. A scheduled or manual run fails when it
 finds confirmed environment drift, while deployment-impact risks alone do not fail
 the run. Manual runs can select one configured environment even when it is not
@@ -310,17 +324,6 @@ For details, see the
 and [GitHub secrets guidance](../config/github-secrets.md) for permissions and
 runtime-value configuration.
 
-1. Select a successful build from the intended source branch and record its exact identity.
-2. Verify target credentials, connections, Dataverse values, and the process-owner UPN. Connections and users must already exist.
-3. Review solution removals, data migrations, organization settings, Dynamics 365 app installs or upgrades, and other hooks in that build. App package installation cannot be rolled back; managed deployments can overwrite unmanaged customizations and upgrades can remove components/data.
-4. Check that no other import is still running against the target and that approval/concurrency controls are configured.
-5. Take or confirm the appropriate environment backup and test a recovery plan for production changes.
-
-> [!NOTE]
-> Changing source configuration after BUILD does not change an existing package. Build
-> a new release to change its solutions, hooks, defaults, or dependencies. Runtime target
-> settings remain external and can change the effect of redeploying the same package.
-
 ## Choose A Build And Target
 
 **Azure DevOps:** open the branch's DEPLOY pipeline and choose **Run pipeline**. In
@@ -385,34 +388,79 @@ separately with the same build identity.
 
 ## Deployment Sequence
 
-- **The pipeline waits for all configured policies to be met.**
-  For instance the exclusive lock and approval steps.
-- **The deployment assets are resolved.** GitHub Actions tries the matching
-  Release's `artifacts.zip` first, then downloads the selected BUILD Actions
-  artifact if the Release asset is unavailable. Azure DevOps downloads the
-  selected pipeline artifact.
-- **The name of the deployment job matches the release number.**
-- **Environment settings are read from the configuration associated with the environment** (Azure DevOps: variable group; GitHub Actions: GitHub environment values or repository variables, with optional environment prefixes; secrets are selected explicitly in `secrets-json`), matching with those required by each solution.
-- **Configured Bicep and Terraform modules are deployed after `preDeploy` and before solution staging.** BUILD validates local modules and packages their files; DEPLOY uses the locked Azure CLI, Bicep CLI and Terraform versions. A failed infrastructure deployment stops the release.
-- **Solutions are deployed if needed in the configured dependency order**:
-  - If the solution is already present with the same version, the import is skipped.
-  - If the solution is not currently present in the environment, the 'Import' method is used
-  - If there's a pending unmerged upgrade with a different version, an error is thrown with details asking you to resolve it. This is not automated because it can result in data loss. You either need to remove (warning - data loss) or apply the prior upgrade before retrying.
-  - If there's a pending upgrade for the same version, the 'Stage for upgrade' is skipped
-  - If the solution is already present with a different version the 'Update' (if Major.Minor matches) or 'Stage for Upgrade' method is used
-- **If you've configured any `dataMigrations` hook extensions in `alm-config.psd1`, these will be executed**.
-  This stage is designed to let you run steps that need both the old and new components to be present. For instance, moving data from an old/obsolete column (which is no longer present in the solution version being upgraded to) and into a new column.
-- **Solutions that have a pending upgrade then have them applied in reverse dependency order**.
-- **Processes are assigned to the configured service-account user and activated.** Custom per-solution owner keys can select different users.
-- **Managed identity solution components are validated before import, and their application and tenant IDs are replaced for the target environment.** After import, deployment verifies the record, its component binding and the managed layer, then prints the federated identity credential values. See [Deploy plug-in managed identities](managed-identities.md).
-- **Code apps are deployed with their solution changes, configured [`data`](versioning-configuration-data.md) records are created or updated, then `postDeploy` hooks run.** By default, built files are patched into existing solution components before import; set `codeAppPublishMethod = 'pac'` to push with PAC after customizations are published. Code apps are configured per solution using the [`codeApps` setting](../config/alm-config.md#solutions).
-- **Configured security assignments run after `postDeploy` and before post-deployment settings.** Role, column security profile, and owner-team membership rules resolve users and teams in the target. Rules for one principal run in configured order; distinct principals can run in parallel. Environments matching `securityAssignments.excludeEnvironments` skip the step. See [Security assignments](security-assignments.md).
-- **Power Pages sites are uploaded after customizations are published.** Classic sites use the deployment profile mapped to the environment and apply the deletions recorded in `.portalconfig/manifest.yml`; code sites are uploaded with `pac pages upload-code-site`. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
-- **The workflow or pipeline records deployment success only after these steps complete.** Azure DevOps updates the environment pointer; GitHub updates the environment pointer in both promotion modes and writes a per-build success gate only in `manual-gate-tag` mode.
+`DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence.
+They differ in their target and package selection: `DEPLOY` deploys the selected build to
+a deployment environment, `IMPORT` builds from source and deploys unmanaged packages to
+a development environment, and BUILD validation deploys to its validation environment.
 
-`preDeploy` runs before staging. The default is managed deployment; `deployUnmanaged`
-selects a solution's unmanaged package. IMPORT uses the same deployment script with a
-global unmanaged override and different import flags.
+1. **Wait for configured controls.** The workflow or pipeline waits for configured checks
+   and approvals, such as the Azure DevOps exclusive lock and approval, or GitHub
+   environment protection.
+2. **Resolve deployment assets.** GitHub Actions tries the matching Release's
+   `artifacts.zip` first, then falls back to the selected BUILD Actions artifact. Azure
+   DevOps downloads the selected BUILD pipeline artifact.
+3. **Use the selected build's identity.** The deployment job name matches the release
+   or build identity.
+4. **Read environment settings.** Settings come from the configuration associated with
+   the environment: the Azure DevOps variable group, GitHub environment values, or GitHub
+   repository variables with optional environment prefixes. Secrets are selected
+   explicitly in `secrets-json` or `secretVariables` and matched to the values each
+   solution requires.
+5. **Check Dynamics 365 app requirements and apply pre-deployment settings.** Configured
+   Dynamics 365 app minimum versions are checked, and missing or older apps are installed
+   or upgraded before other deployment changes. Configured pre-deployment organization
+   and Power Platform settings are applied before `preDeploy`.
+6. **Run `preDeploy` and deploy infrastructure modules.** Configured Bicep and Terraform
+   modules deploy after `preDeploy` and before solution staging. BUILD validates local
+   modules and packages their files; DEPLOY uses the locked Azure CLI, Bicep CLI and
+   Terraform versions. A failed infrastructure deployment stops the release.
+7. **Stage and deploy solutions in dependency order.** `preDeploy` runs before staging.
+   The default is a managed package, or an unmanaged package when the solution sets
+   `deployUnmanaged` or the operation is `IMPORT`. Deployment decides what to do for each
+   solution from the target state:
+
+   | Target state | Deployment action |
+   | --- | --- |
+   | Solution is not installed | Imports the solution. |
+   | Same version is installed | Skips the import. |
+   | A different version is installed with the same Major.Minor | Applies an update. |
+   | A different version is installed with a different Major.Minor | Stages the solution for upgrade. |
+   | A pending upgrade exists for the same version | Skips staging the upgrade again. |
+   | A pending, unmerged upgrade exists for a different version | Stops with an error and asks you to resolve the pending upgrade first. Apply it or remove it (which can lose data) before retrying; this is not automated because it can cause data loss. |
+
+   Code Apps using the default `codeAppPublishMethod = 'solution'` are patched into the
+   existing solution package before staging. Managed identity components are validated and
+   their application and tenant IDs are replaced for the target environment before import;
+   after import, deployment verifies the record, its component binding and the managed
+   layer, then prints the federated identity credential values. See
+   [Deploy plug-in managed identities](managed-identities.md).
+8. **Run data migrations and apply staged upgrades.** Configured `dataMigrations` hooks
+   run after staging and before upgrades apply. Use them for steps that need both the old
+   and new components, such as moving data from an obsolete column into a new column.
+   Solutions with a pending upgrade are then applied in reverse dependency order.
+9. **Assign and activate processes.** Processes are assigned to the configured
+   service-account user and activated. Custom per-solution owner keys can select
+   different users.
+10. **Publish customizations and Power Pages sites.** Deployment publishes all
+    customizations after process activation. Classic Power Pages sites use the deployment
+    profile mapped to the environment and apply the deletions recorded in
+    `.portalconfig/manifest.yml`; code sites upload with `pac pages upload-code-site`.
+    Code Apps using `codeAppPublishMethod = 'pac'` push built files after customizations
+    are published. See [Power Pages sites](adding-dataverse-components.md#power-pages-sites).
+11. **Deploy configuration data and SharePoint templates.** Configured
+    [`data`](versioning-configuration-data.md) records are created or updated, deletion
+    markers are processed, and configured SharePoint PnP template sets deploy.
+12. **Run `postDeploy`, security assignments, and post-deployment settings.**
+    `postDeploy` hooks run after data. Configured security assignments run after
+    `postDeploy` and before post-deployment organization and Power Platform settings. Role,
+    column security profile, and owner-team membership rules resolve users and teams in
+    the target. Rules for one principal run in configured order; distinct principals can
+    run in parallel. Environments matching `securityAssignments.excludeEnvironments` skip
+    the step. See [Security assignments](security-assignments.md).
+13. **Record deployment success.** The workflow or pipeline records success only after
+    these steps complete. Azure DevOps updates the environment pointer; GitHub updates
+    the environment pointer in both promotion modes and writes a per-build success gate
+    only in `manual-gate-tag` mode.
 
 > [!IMPORTANT]
 > **Advanced: single-solution migrations.** A single solution uses `Auto` import mode,
@@ -427,8 +475,8 @@ which workflows create or update them.
 
 | Tag | Meaning |
 | --- | --- |
-| Source build tag | Identifies the source commit used by a numbered build. Characters invalid in Git refs are sanitized. |
-| `deployed/<build-name>/<environment>` | GitHub success/gate tag for that build and target, created and checked only in `manual-gate-tag` mode. |
+| `v<major>.<minor>.<run>-<branch>` | Source build tag that identifies the source commit used by a numbered build. Characters invalid in Git refs are sanitized. |
+| `deployed/<build-key>/<environment>` | GitHub success/gate tag for that build and target, created and checked only in `manual-gate-tag` mode. |
 | `deployed/<environment>` | Movable annotated pointer to the last successfully deployed source commit and BUILD run; GitHub also records the Release tag and updates this pointer in both promotion modes. |
 | `alm4dataverse/metadata/<release-tag>` | GitHub cleanup's durable identity record for a removed Release, not an asset backup. |
 

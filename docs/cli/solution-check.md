@@ -13,16 +13,14 @@ Show or update PAC Solution Checker settings applied during BUILD.
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d solution-check set` | none | --enabled <on\|off>, --excluded-file <value> (repeatable), --fail-threshold <value>, --geo <value>, --max-parallel <int>, --rule-set <value> |
+| `alm4d solution-check set` | none | `--enabled <on\|off>`: enable or disable Solution Checker. `--geo <region>`: PAC checker geography such as `Europe`, `UnitedStates` or `Japan`. `--fail-threshold <severity>`: minimum severity that fails BUILD: `Critical` (default), `High`, `Medium`, `Low` or `Informational`. `--rule-set <value>`: rule set name, GUID or `none` to omit the rule-set option. `--max-parallel <int>`: maximum solutions checked at once (default `4`). `--excluded-file <glob>` (repeatable): exclusion pattern. |
 | `alm4d solution-check show` | none | none |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

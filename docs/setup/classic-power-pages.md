@@ -32,8 +32,8 @@ answer:
    ([site choice](./screenshots/classic-power-pages-site-choice.png)); otherwise type the
    GUID ([website id prompt](./screenshots/classic-power-pages-website-id.png)). Code
    sites are not listed because they belong to a solution.
-4. **Data model** – standard (`1`, the default for classic sites) or enhanced (`2`),
-   passed to PAC as `--modelVersion`. Picking a site from the list fills this in.
+4. **Data model** – standard (`1`, the default for classic sites) or enhanced (`2`).
+   Picking a site from the list fills this in.
 
    ![Data model prompt](./screenshots/classic-power-pages-data-model.png)
 5. **Per-environment deployment profiles** – optional. Setup asks whether to set them
@@ -54,9 +54,8 @@ publishes.
 ![Edit site form with current values and direct edit actions](./screenshots/classic-power-pages-edit-site.png)
 
 Removing a site asks for confirmation after you choose **Remove site**
-([site actions](./screenshots/classic-power-pages-remove.png)). Removing a site only
-stops exporting and deploying it; the folder stays.
-Unknown keys you added by hand inside an entry are preserved.
+([site actions](./screenshots/classic-power-pages-remove.png)). Unknown keys you added
+by hand inside an entry are preserved.
 
 ```powershell
 classicPowerPagesSites = @(
@@ -73,12 +72,18 @@ classicPowerPagesSites = @(
 ## Per-environment deployment profiles
 
 PAC reads settings that differ per environment from
-`<folder>/deployment-profiles/<profile>.deployment.yml`. Setup asks for a profile name
-for each deployment environment of your branches, plus a `*` row used by every other
-environment. Leave a row blank to skip it. When a row already has a profile, press Enter to keep it or type `-` to remove it. Profile names may use letters, numbers, `.`, `_` and `-`. Setup reports an error until each mapped profile's file exists in the site's `deployment-profiles` folder, because BUILD and DEPLOY fail on a missing file. With no mapping, DEPLOY uses a profile named
-after the lower-cased environment if that file exists, otherwise PAC's default. Profile
-files can hold `${OS.VARIABLE}` placeholders, which DEPLOY fills from environment
-variables on the runner, so keep secrets out of the files.
+`<folder>/deployment-profiles/<profile>.deployment.yml`.
+
+- Setup asks for a profile name for each deployment environment of your branches, plus a
+  `*` row used by every other environment. Leave a row blank to skip it.
+- When a row already has a profile, press Enter to keep it or type `-` to remove it.
+- Profile names may use letters, numbers, `.`, `_` and `-`.
+- Setup reports an error until each mapped profile's file exists in the site's
+  `deployment-profiles` folder, because BUILD and DEPLOY fail on a missing file.
+- With no mapping, DEPLOY uses a profile named after the lower-cased environment if that
+  file exists; otherwise it uses PAC's default.
+- Profile files can hold `${OS.VARIABLE}` placeholders, which DEPLOY fills from
+  environment variables on the runner, so keep secrets out of the files.
 
 ## How deletions work
 

@@ -1,13 +1,15 @@
 # Alternative Setup Launch Options
 
-If you have reviewed and trust the release, you can run one command instead of
-downloading the script first:
+If you have reviewed and trust the release, you can download and run the setup script
+in one command instead of saving the script first. These commands fetch the released
+script and run it immediately, so only use them after reviewing the release or its
+source code.
 
 <details>
 <summary>GitHub Actions</summary>
 
 ```powershell
-iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1).TrimStart([char]0xFEFF))
+iex (irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-github.ps1)
 ```
 
 </details>
@@ -16,7 +18,7 @@ iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/downloa
 <summary>Azure DevOps</summary>
 
 ```powershell
-iex ((irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1).TrimStart([char]0xFEFF))
+iex (irm https://github.com/ALM4Dataverse/ALM4Dataverse/releases/latest/download/setup-azdo.ps1)
 ```
 
 </details>

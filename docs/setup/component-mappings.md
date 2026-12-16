@@ -40,21 +40,36 @@ Unmapped Code Sites appear in the table with their solution and mapping status:
 
 ### Locating source files
 
-Each guided mapping first lets the user browse existing repository files, add files to
-the temporary setup checkout and refresh, enter a relative path or an absolute or
-`%VARIABLE%` source, or skip the mapping.
+Each guided mapping lets you browse files already in the repository, add files while
+setup is open, enter a repository-relative path or an absolute/`%VARIABLE%` source, or
+skip the mapping.
 
-**Browser setup** opens a visual repository picker instead of a menu: clickable
-breadcrumbs, a filter box, an editable path field, up/refresh/fetch actions, and folder or
-file tiles with project, Code App and Code Site badges. When the picker allows files,
-**Upload file** adds a local file to the current repository folder and selects it;
-uploads are limited to 8 MB, existing files are not overwritten and files ignored by
-`.gitignore` are rejected because they would not be published. Uploaded files are
-included when setup publishes the repository. **Console setup**
-renders the current folder as a table above a searchable choice list, with the same
-markers and actions. Both rescan the live working tree, so files added in another window
-appear after **Refresh**. Remote refresh fast-forwards only when the checkout has no local
-changes.
+**Browser setup** opens a visual repository picker: clickable breadcrumbs, a filter box,
+an editable path field, refresh actions, and folder or file tiles with project, Code App
+and Code Site badges.
+
+**Console setup** shows the current folder as a table above a searchable choice list, with
+the same markers and actions.
+
+Setup works in a temporary clone of the selected application repository. To add files
+while setup is open:
+
+- **Browser setup:** in the repository picker, open the target repository folder and choose
+  **Upload file**. Uploads are limited to 8 MB, existing files are not overwritten, and
+  files ignored by `.gitignore` are rejected because they would not be published. The
+  uploaded file is selected and included when setup publishes the repository.
+- **Console setup:** add the file to the application repository at the repository-relative
+  path you plan to map (for example `plugins/Contoso.Plugin/bin/Release/Contoso.Plugin.dll`),
+  then choose **Refresh folder list from disk**. If you committed and pushed the file from
+  another clone, choose **Fetch `<branch>` from remote and refresh** instead.
+
+**Refresh** (browser) and **Refresh folder list from disk** (console) rescan the working
+tree, so files added in another window appear. Remote refresh fast-forwards only a clean
+checkout and refuses to overwrite local changes. A typed relative path must exist below the
+repository root before Apply; an absolute or `%VARIABLE%` source is accepted without
+browsing because it exists only during BUILD.
+
+![Repository folder browser with refresh action](./screenshots/component-mapping-browser.png)
 
 ### Mapping type
 
@@ -108,53 +123,37 @@ selection is visible before you edit it.
 Leaving the step with **Done** or **Back** keeps the mappings added in that visit; nothing
 is written until setup publishes the repository change.
 
-### Folder browser and refresh
-
-The browser rescans the filesystem every time it renders. **Refresh** (console:
-**Refresh folder list from disk**) detects files added while setup is running. A separate remote-refresh action
-fast-forwards a clean checkout after changes were committed and pushed elsewhere; it
-refuses to overwrite local changes.
-
-![Repository folder browser with refresh action](./screenshots/component-mapping-browser.png)
-
 ## Discovery and matching
 
-Setup queries the selected DEV environment for:
+Setup queries the selected DEV environment for candidate components:
 
 - Plug-in packages and traditional plug-in assemblies.
-- Canvas Apps whose `canvasapptype` is `4` (Code Apps).
-- Code web resources grouped by their shared name prefix so a bundle can be mapped by
-  one folder directive.
-- Power Pages code sites: rows of the enhanced data model `powerpagesite` table whose
-  `powerpagesitetype` is `2` (single-page-application sites) and that belong to a
-  selected solution. Classic sites are not discovered here; add them in
+- Code Apps, identified from the app's metadata.
+- Code web resources that share a name prefix, grouped so one folder mapping can cover a
+  bundle.
+- Power Pages code sites (single-page-application sites) that belong to a selected
+  solution. Classic Power Pages sites are not discovered here; add them in
   [Configure classic Power Pages sites](classic-power-pages.md).
 
-Existing `mappings`, `codeApps`, `codeSites`, and unrelated solution properties are
-retained when solution selection is refreshed. A Code App is considered mapped when its
-configured project contains `power.config.json` with an `appDisplayName` matching the
-discovered component. A Code Site is mapped when a configured project's
-`powerpages.config.json` has a `siteName` matching the discovered site name (ignoring
-case). Plug-in and web-resource candidates are matched to configured mapping source
-or destination text; the runtime remains the final validator for package paths and
-build output.
+Setup checks whether each candidate is already mapped:
 
-## Adding files while setup is open
+- A Code App is mapped when a configured project contains `power.config.json` with an
+  `appDisplayName` matching the discovered app.
+- A Code Site is mapped when a configured project's `powerpages.config.json` has a
+  `siteName` matching the discovered site name (ignoring case).
+- Plug-ins and web resources are matched against the source or destination text in
+  configured mappings.
 
-Setup uses a temporary clone or working tree of the selected application repository.
-Users can:
-
-1. Place files in that working tree and choose **Refresh** (console: **Refresh folder
-   list from disk**).
-2. Commit and push files from another checkout, then choose **Fetch `<branch>` from
-   remote and refresh**.
-3. Enter a repository-relative path manually after the files exist.
-
-Configured source folders are preserved while publication resets and cleans the
-temporary setup clone. They are therefore included in the generated repository change
+Existing mappings, Code App paths, Code Site paths and unrelated solution settings are
+retained when you change solution selection. Matching is only a guide: the runtime
+remains the final validator for package paths and build output. Configured source folders
+are preserved when setup publishes, so they are included in the repository change
 alongside the updated `alm-config.psd1`.
 
 ## Generated configuration
+
+<details>
+<summary>Advanced: examples of generated alm-config.psd1 entries</summary>
 
 Plug-ins and web resources use ordered SolutionPackager mappings:
 
@@ -177,7 +176,8 @@ solutions = @(
 )
 ```
 
-Code Apps use the existing project-path configuration:
+Code Apps use project paths and an optional publish method (`solution` patches the
+solution package before import, the default; `code` uses PAC code push after import):
 
 ```powershell
 solutions = @(
@@ -189,9 +189,6 @@ solutions = @(
 )
 ```
 
-See the [configuration reference](../config/alm-config.md#guided-component-mappings)
-for validation and all supported mapping options.
-
 Power Pages code sites list their project folders in `codeSites`:
 
 ```powershell
@@ -202,3 +199,8 @@ solutions = @(
     }
 )
 ```
+
+</details>
+
+See the [configuration reference](../config/alm-config.md#guided-component-mappings)
+for validation and all supported mapping options.

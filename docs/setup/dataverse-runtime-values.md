@@ -33,20 +33,36 @@ Setup writes non-sensitive values to provider variables and sensitive environmen
 values to provider secrets. Values are never written to `alm-config.psd1` or generated
 pipeline files.
 
-- **GitHub:** values are saved to the target GitHub environment. Setup generates the
-  explicit `secrets-json` mappings needed to pass sensitive values to the actions.
-  Without GitHub environments, the repository-variable prefix setting controls
-  whether non-sensitive Dataverse values are target-specific or shared across targets.
-  Enable the prefix when targets need independent values.
+- **GitHub environments (normal case):** values are saved as variables and secrets on the
+  target GitHub environment. GitHub Actions does not pass secrets to workflows
+  automatically, so setup adds the explicit secret mappings the shared actions need. See
+  the [mapping example](../config/github-secrets.md#per-solution-environment-variable-values)
+  for exact names and mapping syntax.
 - **Azure DevOps:** values are saved to the target `Environment-<name>` variable group.
-  Setup adds selected sensitive variable names to the generated callers' `secretVariables`
-  lists so Azure DevOps exposes them to the deployment tasks.
+  Setup adds selected sensitive variable names to the generated pipelines so Azure DevOps
+  exposes them to the deployment tasks. See the
+  [variable-group reference](../config/azdo-environment-variable-group.md) for manual
+  configuration.
 
 Sensitive values are entered with masked input. Setup can confirm that a provider secret
 exists, but it cannot display its contents. Choose to keep an existing secret or replace
-it. For the exact variable names and manual configuration options, see the
-[GitHub secrets and variables reference](../config/github-secrets.md) and
-[Azure DevOps variable-group reference](../config/azdo-environment-variable-group.md).
+it.
 
-Use the connection ID from the target environment, not the Dataverse connection-reference
-record ID. Confirm each value belongs to the intended target before applying setup.
+> [!NOTE]
+> **Advanced: GitHub repository-variable storage.** If you configure GitHub without
+> environments (repository-variable storage), the repository-variable prefix setting
+> controls whether non-sensitive Dataverse values are target-specific or shared across
+> targets. Enable the prefix when targets need independent values. Sensitive repository
+> secrets still need an explicit mapping to runtime names; see
+> [repository variables and secrets](../config/github-secrets.md#approach-3-repository-variables-and-secrets).
+
+## Connection IDs And Record IDs
+
+Connection references need the **connection ID** of the connection in the target Power
+Platform environment. You can find it in the Power Platform admin center under
+**Data > Connections**: open the connection for the intended target and copy its ID. Do
+not use the ID of the **connection reference record** stored in the solution (the
+`connectionreference` table row in Dataverse), which is a different identifier. Likewise,
+Dataverse environment-variable values are identified by their schema name and supplied as
+the value the target should use, not by a record ID. Confirm each value belongs to the
+intended target before applying setup.

@@ -161,18 +161,16 @@ and phase. Failures include the actual error in the standard log.
 
 The final summary reports each solution's completed packages and elapsed export
 time, including on failure. Export duration is elapsed time, not the sum of
-concurrent package durations. Package counts and export durations are unavailable
-in sequential mode.
+concurrent package durations. Sequential mode does not collect per-package timings;
+the summary reports only the overall export duration.
 
 Detailed logs, `summary.json`, and parallel package `timings.json` are retained
 under `export-logs` in the artifact staging directory. Azure DevOps publishes
 the `export-logs` artifact, and GitHub Actions uploads it even if export fails.
 Local runs retain the same files.
 
-For local measurements, `pipelines/scripts/export.ps1 -PassThru` returns
-`Parallel`, `TotalSeconds`, and `WorkerTimings`. Authentication and dependency
-installation are outside this measurement. This switch does not disable source
-changes, environment version updates, or hooks.
+For local script options and return values, see
+[Direct PowerShell Usage](../config/pipelines.md#direct-powershell-usage).
 
 ## Viewing Exported Changes
 

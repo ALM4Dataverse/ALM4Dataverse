@@ -45,13 +45,21 @@ a team.
 
 ## Replace Direct Roles In One Business Unit
 
+Add a `Replace` rule to `securityRoles` in `securityAssignments`, keeping any other rules
+you already have:
+
 ```powershell
+securityAssignments = @{
+    securityRoles = @(
+        # Keep other securityRoles rules here.
         @{
             mode             = 'Replace'
             roleBusinessUnit = 'Contoso'
             roles            = @('Contoso App User', 'Contoso Reader', 'Basic User')
             principal        = @{ type = 'User'; name = 'maker@contoso.com' }
         }
+    )
+}
 ```
 
 `Replace` makes the listed roles the only **direct** roles for that principal in
@@ -67,13 +75,21 @@ Each business unit has its own copy of a role. To manage two business units, dec
 
 ## Remove Listed Roles
 
+Add a `Remove` rule to `securityRoles` in `securityAssignments`, keeping any other rules
+you already have:
+
 ```powershell
+securityAssignments = @{
+    securityRoles = @(
+        # Keep other securityRoles rules here.
         @{
             mode             = 'Remove'
             roleBusinessUnit = 'Contoso'
             roles            = @('Legacy App User')
             principal        = @{ type = 'User'; name = 'former@contoso.com' }
         }
+    )
+}
 ```
 
 `Remove` removes only the listed direct roles. Removing a role that is not assigned is a
@@ -98,13 +114,19 @@ always serialized. The default is `1`.
 
 ## Assign A Column Security Profile
 
+Add `columnSecurityProfiles` inside `securityAssignments`, keeping any other rules you
+already have:
+
 ```powershell
+securityAssignments = @{
+    # Keep any securityRoles and teamMemberships entries here.
     columnSecurityProfiles = @(
         @{
             name      = 'Contoso Field Security'
             principal = @{ type = 'Team'; name = 'Contoso App Team' }
         }
     )
+}
 ```
 
 Profile assignments are additive. Assigning a profile to the default team of a business
@@ -113,13 +135,19 @@ the impact.
 
 ## Add Users To An Owner Team
 
+Add `teamMemberships` inside `securityAssignments`, keeping any other rules you already
+have:
+
 ```powershell
+securityAssignments = @{
+    # Keep any securityRoles and columnSecurityProfiles entries here.
     teamMemberships = @(
         @{
             team      = @{ name = 'Contoso App Team'; businessUnit = 'Contoso' }
             principal = @{ type = 'User'; name = 'maker@contoso.com' }
         }
     )
+}
 ```
 
 Membership is additive. Only regular owner teams are supported. Default/system-managed

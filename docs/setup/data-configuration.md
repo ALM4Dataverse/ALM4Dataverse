@@ -45,18 +45,18 @@ import a CMT package, or create, change or delete any record files under `data`.
 
 ![Converting a CMT schema into data entries](./screenshots/data-cmt-schema.png)
 
-The conversion adds one entry per CMT entity, in CMT `entityImportOrder` when present.
-Each entry keeps the selected columns, a FetchXML query built from the entity filter, and
-the fields marked `updateCompare` as `matchOn`. `skipupdate` becomes `noUpdate` and
-`forcecreate` becomes `createOnly`. Converted entries use `onDelete = 'none'` because CMT
-does not track removed records. Tables already configured in `data` are skipped so the
-conversion does not overwrite your entries.
+The conversion adds one data entry per CMT entity, following CMT's entity import order
+when present. Each entry keeps the selected columns, a FetchXML query built from the
+entity filter, the columns CMT used to compare updates as the matching columns, and CMT's
+update behavior (skip update becomes no-update; force create becomes create-only).
+Converted entries keep removed records because CMT does not track deletions. Tables
+already configured in `data` are skipped so conversion does not overwrite your entries.
 
-CMT settings that `data` cannot express, such as relationships and `disableplugins`, are
-reported as warnings for manual review. Review the added entries before choosing **Done**;
-existing CMT packages and record folders remain untouched. See
+CMT settings that `data` cannot express, such as relationships and disabling plug-ins,
+are reported as warnings for manual review. Review the added entries before choosing
+**Done**; existing CMT packages and record folders remain untouched. See
 [Convert from a CMT schema](../usage/versioning-configuration-data.md#convert-from-a-cmt-schema)
-for the property mapping.
+for the full property mapping.
 
 ## Configure Data Scheduling
 
@@ -137,22 +137,23 @@ will fail again unless the environment changes.
 
 ## Advanced Fields
 
-Choose **Advanced query, matching and deletion fields** for typed editors that cover the
-remaining documented entry properties:
+Choose **Advanced query, matching and deletion fields** to edit less common options with
+typed editors:
 
-- export filters (`excludeColumns`, `filterValues`, `excludeFilterValues`,
-  `excludeFilterOr`, `activeOnly`), ordering and `top`;
-- target matching (`matchOn`, including fallback match sets), `lookupColumns`,
-  `ignoreProperties` and `noUpdateColumns`;
-- write behavior (`noCreate`, `noUpdate`, `createOnly`, `upsert`);
-- deactivation `deleteState` and a custom `onDelete` scriptblock;
-- `exportParameters`, `deployParameters` and `deleteParameters` overrides.
+| Area | What you can change |
+| --- | --- |
+| Export query | Exclude or filter rows and columns, limit the number of rows, sort results, and export only active records. Export options are hidden when the entry uses FetchXML because FetchXML controls the query. |
+| Matching target records | Choose which columns identify an existing record, add fallback match columns, map lookup columns, and ignore or skip updating selected properties. |
+| Write behavior | Allow or block create and update operations, update only existing records, create only missing records, or choose upsert behavior. |
+| Deletion | Set the state and status values used when deactivating a removed record, or supply a custom deletion scriptblock. |
+| Runtime parameters | Override the parameters passed to export, deployment and deletion commands. |
 
-Export rows are hidden when the entry uses FetchXML because FetchXML owns its query.
 Each read-only field shows its current value with a direct Edit action. Enter
 `--remove--` in a field editor to remove an override. Scriptblocks and nested maps are
 entered as PowerShell data text, parsed without execution, and validated by the same
-entry checks used before apply.
+entry checks used before apply. See the
+[configuration data reference](../config/alm-config.md#configuration-data) for every
+property and its meaning.
 
 ## Advanced Editing
 

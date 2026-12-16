@@ -14,7 +14,7 @@ These variable groups are used by the pipelines to:
 - Provide settings for custom hooks
 
 > [!NOTE]
-> **Advanced: custom workflows.** EXPORT and IMPORT pipelines attach the development group,
+> **Advanced: custom pipelines.** EXPORT and IMPORT pipelines attach the development group,
 > DEPLOY uses each target group, and optional BUILD validation uses its own group.
 > Preserve those declarations when customizing pipelines; the shared export/import
 > templates do not attach the group themselves.
@@ -170,7 +170,7 @@ secretVariables:
   - DataverseEnvVar_contoso_APIKey
 ```
 
-Setup preserves these per-target lists when regenerating the workflow. The analysis
+Setup preserves these per-target lists when regenerating the pipeline. The analysis
 compares supplied environment-variable values and connection IDs with the current
 Dataverse values using the same connection-reference precedence as DEPLOY, but never
 includes the values in its report. Non-secret values in the selected environment group

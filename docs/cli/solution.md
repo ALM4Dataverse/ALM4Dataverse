@@ -24,25 +24,23 @@ Component mappings belong to their parent solution. Use `solution mapping add` w
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d solution add` | 1 required | --check <on\|off>, --code-app <value> (repeatable), --code-site <value> (repeatable), --folder <value>, --publish-method <value>, --service-account-key <value>, --unmanaged <on\|off> |
+| `alm4d solution add` | `<name>` (required): Dataverse solution unique name. | `--unmanaged <on\|off>`: set `deployUnmanaged`. `--service-account-key <key>`: set `serviceAccountUpnConfigKey`. `--publish-method <solution\|pac>`: set `codeAppPublishMethod`. `--check <on\|off>`: enable or disable per-solution Solution Checker. `--code-app <path>` (repeatable): code app project paths. `--code-site <path>` (repeatable): code site project paths. `--folder <path>`: source folder option listed by the schema; solution source remains under `solutions/<name>`. |
 | `alm4d solution list` | none | none |
-| `alm4d solution mapping add` | 1 required | --build-arguments <value> (repeatable), --build-executable <value>, --build-name <value>, --build-parallel <on\|off>, --build-working-directory <value>, --destination <value>, --source <value>, --type <value> |
-| `alm4d solution mapping list` | 1 required | none |
-| `alm4d solution mapping remove` | 1 required | --source <value> |
-| `alm4d solution mapping set` | 1 required | --build-arguments <value> (repeatable), --build-executable <value>, --build-name <value>, --build-parallel <on\|off>, --build-working-directory <value>, --destination <value>, --source <value>, --type <value> |
-| `alm4d solution mapping show` | 1 to 2 | none |
-| `alm4d solution move` | 1 required | --after <value>, --before <value>, --index <int> |
-| `alm4d solution remove` | 1 required | none |
-| `alm4d solution set` | 1 required | --check <on\|off>, --code-app <value> (repeatable), --code-site <value> (repeatable), --folder <value>, --publish-method <value>, --service-account-key <value>, --unmanaged <on\|off> |
-| `alm4d solution show` | 1 required | none |
+| `alm4d solution mapping add` | `<solution-name>` (required): configured solution name. | `--type <Folder\|FileToFile\|FileToPath>` (required), `--source <path>` (required) and `--destination <path>` (required): mapping rule. Optional build command: `--build-executable <executable>`, `--build-arguments <arg>` (repeatable), `--build-name <label>`, `--build-working-directory <path>`, `--build-parallel <on\|off>`. |
+| `alm4d solution mapping list` | `<solution-name>` (required): configured solution name. | none |
+| `alm4d solution mapping remove` | `<solution-name>` (required): configured solution name. | `--source <path>` (required): mapping source path identifying the mapping to remove. |
+| `alm4d solution mapping set` | `<solution-name>` (required): configured solution name. | `--source <path>` (required): mapping source path identifying the mapping to update. `--type <Folder\|FileToFile\|FileToPath>`, `--destination <path>` and the build command options update supplied fields. |
+| `alm4d solution mapping show` | `<solution-name>` (required) and optional `[source]`: solution name and optional mapping source filter. | none |
+| `alm4d solution move` | `<solution-name>` (required): configured solution name to move. | Use one of `--before <solution-name>`, `--after <solution-name>` or `--index <int>` (1-based position) to choose the new position. |
+| `alm4d solution remove` | `<solution-name>` (required): configured solution name to remove. | none |
+| `alm4d solution set` | `<solution-name>` (required): configured solution name to update. | Same options as `solution add`; only supplied properties change. |
+| `alm4d solution show` | `<solution-name>` (required): configured solution name to show. | none |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

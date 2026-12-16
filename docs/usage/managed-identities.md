@@ -14,9 +14,11 @@ The platform combines five pieces:
 
 ALM4Dataverse automates the Dataverse side and reports the exact Entra values each
 environment needs. It does not create Azure resources or role assignments. Managed
-identity deployment requires ALM4Dataverse v1.37.1 or a moving branch that uses the
-same capabilities; older supported versions report configured `managedIdentities`
-entries as unsupported.
+identity deployment is available in ALM4Dataverse v1.37.1 and later supported releases,
+and on supported moving branches (`main`, `master`, `stable`, `latest` or `current`).
+Earlier fixed versions such as `v1.28.0` do not support it: guided setup disables the
+Managed identities editor and deployment reports configured `managedIdentities` entries
+as unsupported. Upgrade the shared version before using this feature.
 
 ## Prerequisites
 
@@ -78,7 +80,30 @@ rejects `.pfx` and `.p12` paths.
 
 ## Step 4: Create the Dataverse record in DEV
 
-Create the record and add it to the unmanaged solution in the same request by using the
+Create the `managedidentity` record and bind it to its plug-in component with the PAC
+CLI while you are developing:
+
+```powershell
+pac managed-identity create `
+  --component-id '00000000-0000-0000-0000-000000000000' `
+  --component-type PluginPackage `
+  --application-id '00000000-0000-0000-0000-000000000000' `
+  --tenant-id '00000000-0000-0000-0000-000000000000' `
+  --environment 'https://org.crm.dynamics.com'
+```
+
+Add the `managedidentity` record to the unmanaged solution if the command did not add
+it, then export the solution. The exported source contains the DEV application ID;
+ALM4Dataverse replaces it during deployment. Use the solution's unique name when adding
+the record to the solution.
+
+For a package, bind the package, not the underlying assembly. The link does not carry
+between the two component types.
+
+### Alternative: create the record with the Web API
+
+Use the Web API directly only when the PAC command is unavailable. Create the record and
+add it to the unmanaged solution in the same request by using the
 `MSCRM.SolutionUniqueName` optional header. This avoids creating the record in the default
 solution and forgetting to add it.
 
@@ -92,17 +117,24 @@ Content-Type: application/json
   "applicationid": "<dev-application-client-id>",
   "credentialsource": 2,
   "subjectscope": 1,
+  "identitytype": 0,
   "tenantid": "<tenant-id>",
   "version": 2
 }
 ```
 
-`credentialsource` must be `2` (IsManaged), `subjectscope` must be `1`
-(EnvironmentScope), and `identitytype` must be `0` (App Registration). The feature validates
-these values.
+| Field | Required value | Meaning |
+| --- | --- | --- |
+| `name` | Record name | Must match the `name` in the `managedIdentities` configuration. |
+| `applicationid` | Application (client) ID | Development environment application ID; replaced for each target during deployment. |
+| `tenantid` | Tenant ID | Entra tenant ID. |
+| `credentialsource` | `2` | Managed identity (`IsManaged`). The feature validates this value. |
+| `subjectscope` | `1` | Environment scope. The feature validates this value. |
+| `identitytype` | `0` | App Registration. The feature validates this value. |
+| `version` | `0`, `1` or `2` | FIC format version. Use `2` unless maintaining a legacy record. |
 
-Bind the record to the plug-in package. Use the `pluginpackages` endpoint for a package, or
-`pluginassemblies` for a traditional assembly:
+Bind the record to the plug-in package. Use the `pluginpackages` endpoint for a package,
+or `pluginassemblies` for a traditional assembly:
 
 ```http
 PATCH https://<org>.crm.dynamics.com/api/data/v9.0/pluginpackages(<package-id>)
@@ -113,49 +145,30 @@ Content-Type: application/json
 }
 ```
 
-For a package, bind the package, not the underlying assembly. The link does not carry
-between the two component types.
-
-The PAC CLI can also create and link the record while you are developing:
-
-```powershell
-pac managed-identity create `
-  --component-id '00000000-0000-0000-0000-000000000000' `
-  --component-type PluginPackage `
-  --application-id '00000000-0000-0000-0000-000000000000' `
-  --tenant-id '00000000-0000-0000-0000-000000000000' `
-  --environment 'https://org.crm.dynamics.com'
-```
-
-Add the `managedidentity` record to the solution if you used the PAC command, then export
-the solution. The exported source contains the DEV application ID; ALM4Dataverse replaces
-it during deployment.
-
 ## Step 5: Configure the solution
 
-Add `managedIdentities` to the solution entry in `alm-config.psd1`:
+Add `managedIdentities` to the existing `ContosoPlugins` entry inside your `solutions`
+array in `alm-config.psd1`; keep your other solutions and solution properties:
 
 ```powershell
-solutions = @(
-    @{
-        name = 'ContosoPlugins'
-        managedIdentities = @(
-            @{
-                name             = 'contoso-keyvault'
-                applicationId    = '$(CONTOSO_KEYVAULT_APP_ID)'
-                tenantId         = '$(AZURE_TENANT_ID)'
-                certificatePath  = 'certs/contoso-plugin-signing.cer'
-                certificateType  = 'TrustedIssuer'
-                version          = 2
-                component        = @{
-                    type = 'PluginPackage'
-                    name = 'contoso_Contoso.Plugins'
-                }
-                federatedCredentialCheck = 'warn'
+@{
+    name = 'ContosoPlugins'
+    managedIdentities = @(
+        @{
+            name             = 'contoso-keyvault'
+            applicationId    = '$(CONTOSO_KEYVAULT_APP_ID)'
+            tenantId         = '$(AZURE_TENANT_ID)'
+            certificatePath  = 'certs/contoso-plugin-signing.cer'
+            certificateType  = 'TrustedIssuer'
+            version          = 2
+            component        = @{
+                type = 'PluginPackage'
+                name = 'contoso_Contoso.Plugins'
             }
-        )
-    }
-)
+            federatedCredentialCheck = 'warn'
+        }
+    )
+}
 ```
 
 Use guided setup's **Advanced settings** for the solution and select **Managed identities**
