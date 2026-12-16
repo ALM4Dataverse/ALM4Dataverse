@@ -2593,6 +2593,152 @@ Describe 'GitHub Dataverse runtime value storage' {
         }
     }
 
+    It 'reads unprefixed environment variables when environments and repository prefixes are enabled' {
+        $script:variableLookups = @()
+        Mock Get-GitHubActionsVariableValue {
+            $script:variableLookups += [pscustomobject]@{
+                VariableName    = [string]$VariableName
+                EnvironmentName = [string]$EnvironmentName
+            }
+            if ($VariableName -eq 'DataverseConnRef_contoso_sharedsharepointonline' -and $EnvironmentName -eq 'TEST') {
+                return '00000000-0000-0000-0000-000000000001'
+            }
+            return ''
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+        $requirements = @([pscustomobject]@{
+                RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                IsSensitive = $false
+            })
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements $requirements `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$true `
+            -UseRepositoryVariablePrefix:$true
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline'
+        $state.IsConfigured | Should -BeTrue
+        $state.Value | Should -Be '00000000-0000-0000-0000-000000000001'
+        $script:variableLookups.Count | Should -Be 1
+        $script:variableLookups[0].VariableName | Should -Be 'DataverseConnRef_contoso_sharedsharepointonline'
+        $script:variableLookups[0].EnvironmentName | Should -Be 'TEST'
+
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements $requirements
+        $writeSet.Variables['DataverseConnRef_contoso_sharedsharepointonline'] | Should -Be '00000000-0000-0000-0000-000000000001'
+        $writeSet.VariablesToDelete | Should -Not -Contain 'DataverseConnRef_contoso_sharedsharepointonline'
+    }
+
+    It 'reads environment-prefixed repository variables when environments are disabled and prefixes are enabled' {
+        $script:variableLookups = @()
+        Mock Get-GitHubActionsVariableValue {
+            $script:variableLookups += [pscustomobject]@{
+                VariableName    = [string]$VariableName
+                EnvironmentName = [string]$EnvironmentName
+            }
+            if ($VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline' -and [string]::IsNullOrWhiteSpace([string]$EnvironmentName)) {
+                return '00000000-0000-0000-0000-000000000002'
+            }
+            return ''
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$false `
+            -UseRepositoryVariablePrefix:$true
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline'
+        $state.IsConfigured | Should -BeTrue
+        $state.Value | Should -Be '00000000-0000-0000-0000-000000000002'
+        $script:variableLookups.Count | Should -Be 1
+        $script:variableLookups[0].VariableName | Should -Be 'TEST_DataverseConnRef_contoso_sharedsharepointonline'
+        $script:variableLookups[0].EnvironmentName | Should -Be ''
+    }
+
+    It 'falls back to the prefixed repository variable when environments and prefixes are disabled' {
+        $script:variableLookups = @()
+        Mock Get-GitHubActionsVariableValue {
+            $script:variableLookups += [pscustomobject]@{
+                VariableName    = [string]$VariableName
+                EnvironmentName = [string]$EnvironmentName
+            }
+            if ($VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline') {
+                return '00000000-0000-0000-0000-000000000003'
+            }
+            return ''
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$false `
+            -UseRepositoryVariablePrefix:$false
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline'
+        $state.IsConfigured | Should -BeTrue
+        $state.Value | Should -Be '00000000-0000-0000-0000-000000000003'
+        $script:variableLookups.Count | Should -Be 2
+        $script:variableLookups[0].VariableName | Should -Be 'DataverseConnRef_contoso_sharedsharepointonline'
+        $script:variableLookups[1].VariableName | Should -Be 'TEST_DataverseConnRef_contoso_sharedsharepointonline'
+    }
+
+    It 'does not fall back to prefixed repository variables when environments are enabled' {
+        $script:variableLookups = @()
+        Mock Get-GitHubActionsVariableValue {
+            $script:variableLookups += [pscustomobject]@{
+                VariableName    = [string]$VariableName
+                EnvironmentName = [string]$EnvironmentName
+            }
+            if ($VariableName -eq 'TEST_DataverseConnRef_contoso_sharedsharepointonline') {
+                throw 'Prefixed repository variables must not be read when environments are enabled.'
+            }
+            return ''
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'DataverseConnRef_contoso_sharedsharepointonline'
+                    IsSensitive = $false
+                }) `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$true `
+            -UseRepositoryVariablePrefix:$true
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'DataverseConnRef_contoso_sharedsharepointonline'
+        $state.IsConfigured | Should -BeFalse
+        $script:variableLookups.Count | Should -Be 1
+        $script:variableLookups[0].VariableName | Should -Be 'DataverseConnRef_contoso_sharedsharepointonline'
+        $script:variableLookups[0].EnvironmentName | Should -Be 'TEST'
+    }
+
     It 'retains a configured GitHub secret without asking to replace it' {
         $script:runtimeValueEditorSelections = [System.Collections.Generic.Queue[int]]::new()
         $script:runtimeValueEditorSelections.Enqueue(0)
