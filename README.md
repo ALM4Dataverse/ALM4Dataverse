@@ -116,8 +116,10 @@ dashboard; results may be incomplete or incorrect. See
 
 ![Comparison of ALM4Dataverse, Power Platform Pipelines and hand-crafted Azure DevOps or GitHub pipelines across common Dataverse application ALM capabilities, each marked as standard, by extension, or not present](docs/alm4dataverse-vs-power-platform-pipelines.drawio.png)
 
-For when each approach fits, see
-[Why should I use this instead of Power Platform Pipelines?](docs/faqs.md#why-should-i-use-this-instead-of-power-platform-pipelines).
+For when each approach fits, see the FAQ on
+[Power Platform Pipelines and alternatives](docs/faqs.md#why-should-i-use-this-instead-of-power-platform-pipelines).
+It covers Managed Environment licensing, keeping existing pipelines, using both
+approaches in one organization, and the retirement of the ALM Accelerator.
 
 ## Documentation
 
