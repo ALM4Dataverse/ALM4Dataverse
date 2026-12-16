@@ -616,6 +616,24 @@ function Assert-SetupUploadedRepositoryFilePublishable {
     }
 }
 
+function Assert-SetupUploadedRepositoryFilesPublishable {
+    <#
+    .SYNOPSIS
+        Rejects all tracked uploads that the checked-out branch ignores.
+    .DESCRIPTION
+        Run immediately before staging publication changes, after any checkout of
+        the selected branch, so ignore rules from that branch's .gitignore are
+        respected. Fails on the first ignored uploaded file instead of letting
+        Git add -A silently omit it.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$RepositoryRoot)
+
+    foreach ($uploadedPath in @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot)) {
+        Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $uploadedPath
+    }
+}
+
 function Save-SetupRepositoryUploadedFile {
     <#
     .SYNOPSIS
@@ -727,10 +745,8 @@ function Save-SetupConfiguredSourcePath {
     )
 
     $configuredSourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
+    Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $RepositoryRoot
     $uploadedPaths = @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot)
-    foreach ($uploadedPath in $uploadedPaths) {
-        Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $uploadedPath
-    }
     $sourcePaths = @(@($configuredSourcePaths) + @($uploadedPaths) | Sort-Object -Unique)
     if ($sourcePaths.Count -eq 0) { return $null }
     $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))

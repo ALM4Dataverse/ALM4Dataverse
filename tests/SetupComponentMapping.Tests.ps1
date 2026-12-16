@@ -526,6 +526,35 @@ Describe 'Component mapping status and configuration persistence' {
         { Save-SetupConfiguredSourcePath -RepositoryRoot $root } | Should -Throw '*ignored by .gitignore*'
     }
 
+    It 'rechecks ignored uploads against the checked-out publication branch' {
+        $root = Join-Path $TestDrive 'upload-branch-ignore-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'assets') -Force | Out-Null
+        & git -C $root init --quiet 2>&1 | Out-Null
+        & git -C $root config user.name 'Fixture'
+        & git -C $root config user.email 'fixture@example.invalid'
+        $defaultBranch = (& git -C $root symbolic-ref --short HEAD).Trim()
+        Set-Content -LiteralPath (Join-Path $root 'README.md') -Value 'fixture'
+        & git -C $root add README.md
+        & git -C $root commit --quiet -m 'Initial commit'
+        & git -C $root branch release
+        & git -C $root checkout --quiet release
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.zip'
+        & git -C $root add .gitignore
+        & git -C $root commit --quiet -m 'Ignore archives on release'
+        & git -C $root checkout --quiet $defaultBranch
+
+        Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.zip' -Content ([byte[]]@(1, 2)) |
+            Should -Be 'assets/package.zip'
+        $snapshot = Save-SetupConfiguredSourcePath -RepositoryRoot $root
+        try {
+            & git -C $root checkout --quiet release
+            { Assert-SetupUploadedRepositoryFilesPublishable -RepositoryRoot $root } | Should -Throw '*ignored by .gitignore*'
+        }
+        finally {
+            Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
+        }
+    }
+
     It 'rejects uploads through linked folders that leave the repository' {
         $root = Join-Path $TestDrive 'upload-link-repo'
         $outside = Join-Path $TestDrive 'upload-link-outside'
