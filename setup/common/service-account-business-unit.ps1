@@ -72,6 +72,32 @@ function Resolve-SetupDataverseBusinessUnit {
     }
 }
 
+function Move-SetupDataverseSystemUser {
+    <#
+    .SYNOPSIS
+        Moves an existing Dataverse system user to another business unit.
+    .DESCRIPTION
+        Invokes the SetBusinessSystemUser action so Dataverse applies the required
+        record-reassignment policy. The same user is used as ReassignPrincipal so the
+        service account retains records it already owns while moving. Invalid IDs,
+        permission failures and request failures propagate.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][object]$Connection,
+        [Parameter(Mandatory)][string]$UserId,
+        [Parameter(Mandatory)][string]$BusinessUnitId
+    )
+
+    $userGuid = [guid]$UserId
+    $businessUnitGuid = [guid]$BusinessUnitId
+    $request = New-DataverseSdkObject Microsoft.Crm.Sdk.Messages.SetBusinessSystemUserRequest
+    $request.UserId = $userGuid
+    $request.BusinessId = $businessUnitGuid
+    $request.ReassignPrincipal = New-DataverseSdkObject Microsoft.Xrm.Sdk.EntityReference -ArgumentList @('systemuser', $userGuid)
+    $null = Invoke-DataverseRequest -Connection $Connection -Request $request
+}
+
 function Read-ServiceAccountBusinessUnit {
     <#
     .SYNOPSIS

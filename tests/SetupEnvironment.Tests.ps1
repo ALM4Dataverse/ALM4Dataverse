@@ -44,6 +44,26 @@ BeforeAll {
             if ($PSCmdlet.ShouldProcess($TableName, 'Write Dataverse record')) { throw 'Unexpected live write.' }
         }
     }
+    function New-DataverseSdkObject {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'TypeName', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'ArgumentList', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param([string]$TypeName, [object[]]$ArgumentList)
+        return [pscustomobject]@{
+            TypeName = $TypeName
+            Arguments = @($ArgumentList)
+            UserId = $null
+            BusinessId = $null
+            ReassignPrincipal = $null
+        }
+    }
+    function Invoke-DataverseRequest {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Connection', Justification = 'Pester mock command parameter.')]
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', 'Request', Justification = 'Pester mock command parameter.')]
+        [CmdletBinding()]
+        param($Connection, $Request)
+        throw 'Unexpected live request.'
+    }
 }
 
 Describe '<Provider> credential and environment configuration' -ForEach @(
@@ -584,6 +604,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
                 }
             }
             Mock Set-DataverseRecord { [pscustomobject]@{ Id = 'user-id' } }
+            Mock Move-SetupDataverseSystemUser {}
         }
 
         It 'uses the root business unit when the business unit name is empty' {
@@ -631,8 +652,11 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
 
             Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName 'Contoso'
 
-            Should -Invoke Set-DataverseRecord -Times 1 -Exactly -ParameterFilter {
-                $TableName -eq 'systemuser' -and -not $CreateOnly -and $Id -eq 'user-id' -and $InputObject.businessunitid -eq 'named-business-unit'
+            Should -Invoke Move-SetupDataverseSystemUser -Times 1 -Exactly -ParameterFilter {
+                $UserId -eq 'user-id' -and $BusinessUnitId -eq 'named-business-unit'
+            }
+            Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter {
+                $TableName -eq 'systemuser' -and -not $CreateOnly
             }
             Should -Invoke Get-DataverseRecord -Times 1 -Exactly -ParameterFilter {
                 $TableName -eq 'systemuser' -and $Columns -contains 'businessunitid'
@@ -653,6 +677,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
 
             Initialize-DataverseServiceAccountUser -EnvironmentUrl https://test.example.com -ServiceAccountUPN service@example.com -TenantId example.com -BusinessUnitName 'Contoso'
 
+            Should -Invoke Move-SetupDataverseSystemUser -Times 0 -Exactly
             Should -Invoke Set-DataverseRecord -Times 0 -Exactly -ParameterFilter {
                 $TableName -eq 'systemuser' -and -not $CreateOnly
             }
@@ -1501,6 +1526,7 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
 
     It 'retains existing AzDO endpoint credentials when Entra app metadata is unreadable' -Skip:($Provider -ne 'Azure DevOps') {
         Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+        Mock Get-AzDoVariableGroupByName { $null }
         Mock Resolve-EntraIdApplicationByAppId { $null }
         Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
         Mock Get-VSTeamServiceEndpoint {
@@ -1521,5 +1547,32 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         $result.Credentials.Name | Should -Be 'Existing-TEST'
         $result.Credentials.IsExistingServiceConnection | Should -BeTrue
         $result.Credentials.AuthType | Should -Be 'WIF'
+    }
+
+    It 'propagates AzDO business-unit lookup failures instead of defaulting to root' -Skip:($Provider -ne 'Azure DevOps') {
+        Mock Get-AzDoExistingEnvironmentServiceAccountUPN { 'service@example.com' }
+        Mock Get-AzDoVariableGroupByName { throw 'Forbidden' }
+        Mock Get-VSTeamServiceEndpoint { @() }
+
+        { Get-AzDoExistingEnvironmentState -ProjectName project -EnvironmentName TEST -TenantId example.com } |
+            Should -Throw '*Forbidden*'
+    }
+}
+
+Describe 'Dataverse system user moves' {
+    It 'invokes SetBusinessSystemUser to move a user while retaining owned records' {
+        $script:capturedMoveRequest = $null
+        Mock Invoke-DataverseRequest {
+            $script:capturedMoveRequest = $Request
+        } -ParameterFilter { $Request.TypeName -eq 'Microsoft.Crm.Sdk.Messages.SetBusinessSystemUserRequest' }
+
+        Move-SetupDataverseSystemUser -Connection ([pscustomobject]@{ Id = 'conn' }) -UserId '11111111-1111-1111-1111-111111111111' -BusinessUnitId '22222222-2222-2222-2222-222222222222'
+
+        Should -Invoke Invoke-DataverseRequest -Times 1 -Exactly
+        $script:capturedMoveRequest.UserId | Should -Be ([guid]'11111111-1111-1111-1111-111111111111')
+        $script:capturedMoveRequest.BusinessId | Should -Be ([guid]'22222222-2222-2222-2222-222222222222')
+        $script:capturedMoveRequest.ReassignPrincipal.TypeName | Should -Be Microsoft.Xrm.Sdk.EntityReference
+        $script:capturedMoveRequest.ReassignPrincipal.Arguments[0] | Should -Be systemuser
+        $script:capturedMoveRequest.ReassignPrincipal.Arguments[1] | Should -Be ([guid]'11111111-1111-1111-1111-111111111111')
     }
 }

@@ -699,7 +699,7 @@ function Initialize-DataverseServiceAccountUser {
         Write-Host "Found service account user: $($user.fullname) (ID: $userId)"
         if (-not [string]::Equals([string]$user.businessunitid, [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
             Write-Host "Moving service account '$ServiceAccountUPN' to $($targetBusinessUnit.DisplayName)..."
-            @{ businessunitid = $targetBusinessUnitId } | Set-DataverseRecord -Connection $conn -TableName "systemuser" -Id $userId
+            Move-SetupDataverseSystemUser -Connection $conn -UserId $userId -BusinessUnitId $targetBusinessUnitId
         }
     }
     else {
@@ -763,22 +763,22 @@ function Get-AzDoExistingEnvironmentServiceAccountUPN {
 }
 
 function Get-AzDoExistingEnvironmentServiceAccountBusinessUnit {
-    # Best-effort discovery: a missing group, missing variable, or lookup failure
-    # all yield null, which callers treat as the root business unit default.
+    # A missing group or variable yields null, which callers treat as the root default.
+    # Permission or transient lookup failures propagate so discovery never silently
+    # replaces a configured named unit with root.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$ProjectName,
         [Parameter(Mandatory)][string]$EnvironmentName
     )
 
-    try {
-        $existingVarGroup = Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName "Environment-$EnvironmentName" -ErrorAction SilentlyContinue
-        if ($existingVarGroup -and $existingVarGroup.variables -and $existingVarGroup.variables.PSObject.Properties.Name -contains 'DataverseServiceAccountBusinessUnit') {
-            return $existingVarGroup.variables.DataverseServiceAccountBusinessUnit.value
-        }
-    }
-    catch {
-        return $null
+    $existingVarGroup = Get-AzDoVariableGroupByName -ProjectName $ProjectName -GroupName "Environment-$EnvironmentName" -ErrorAction Stop
+    if (
+        $existingVarGroup -and
+        $existingVarGroup.variables -and
+        $existingVarGroup.variables.PSObject.Properties.Name -contains 'DataverseServiceAccountBusinessUnit'
+    ) {
+        return $existingVarGroup.variables.DataverseServiceAccountBusinessUnit.value
     }
 
     return $null

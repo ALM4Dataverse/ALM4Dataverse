@@ -302,7 +302,7 @@ function Initialize-DataverseServiceAccountUser {
         Write-Host "Found service account: $($user.fullname) (ID: $userId)"
         if (-not [string]::Equals([string]$user.businessunitid, [string]$targetBusinessUnitId, [System.StringComparison]::OrdinalIgnoreCase)) {
             Write-Host "Moving service account '$ServiceAccountUPN' to $($targetBusinessUnit.DisplayName)..." -ForegroundColor Yellow
-            @{ businessunitid = $targetBusinessUnitId } | Set-DataverseRecord -Connection $conn -TableName "systemuser" -Id $userId
+            Move-SetupDataverseSystemUser -Connection $conn -UserId $userId -BusinessUnitId $targetBusinessUnitId
         }
     }
     else {
