@@ -26,8 +26,8 @@ For the complete property rules, see
 > [!NOTE]
 > The experimental Copilot Managed Runtime settings `cloud`, `cmrApps`,
 > `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup but edited manually.
-> CMR app automation uses the Power Platform API with the pipeline identity and has been
-> validated on the public cloud. See
+> CMR app automation uses the Power Platform API with the pipeline identity, including
+> Dataverse table data sources, and has been validated on the public cloud. See
 > [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).
 
 ## Which jobs resolve each dependency

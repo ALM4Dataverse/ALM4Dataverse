@@ -20,12 +20,17 @@ BeforeAll {
             repoType = 'native'
             buildPath = 'dist'
             connectionReferences = @{
-                Dataverse = @{
+                '11111111-2222-3333-4444-555555555555' = @{
                     id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                    displayName = 'Microsoft Dataverse'
+                    dataSources = @('commondataserviceforapps', 'contact')
+                    authenticationType = 'Oauth'
                     dataSets = @{
-                        Default = @{
+                        current = @{
                             dataSources = @{
-                                contacts = @{}
+                                contact = @{
+                                    tableName = 'contacts'
+                                }
                             }
                         }
                     }
@@ -51,8 +56,18 @@ BeforeAll {
             [string]$Cloud = 'public',
             [object[]]$DataSources = @(
                 @{
+                    connectionReferenceName = '11111111-2222-3333-4444-555555555555'
                     connectorId = 'shared_commondataserviceforapps'
-                    tables = @('contacts')
+                    displayName = 'Microsoft Dataverse'
+                    dataSources = @('commondataserviceforapps', 'contact')
+                    tables = @('contact')
+                    tableBindings = @(
+                        @{
+                            logicalName = 'contact'
+                            tableName = 'contacts'
+                            binding = 'current'
+                        }
+                    )
                 }
             )
         )
@@ -69,7 +84,7 @@ BeforeAll {
             Set-Content -LiteralPath (Join-Path $sourceRoot 'src/main.ts') -Value 'export const app = true'
         }
         $manifest = [ordered]@{
-            schemaVersion = 1
+            schemaVersion = 2
             schema = ''
             targetDisplayName = $TargetDisplayName
             deploymentMode = $DeploymentMode
@@ -157,8 +172,14 @@ Describe 'CMR app configuration and build artifacts' {
         $manifestText | Should -Not -Match ([regex]::Escape($appId))
         $manifestText | Should -Not -Match ([regex]::Escape($environmentId))
         $manifest = $manifestText | ConvertFrom-Json
+        $manifest.schemaVersion | Should -Be 2
+        $manifest.dataSources[0].connectionReferenceName | Should -Be '11111111-2222-3333-4444-555555555555'
         $manifest.dataSources[0].connectorId | Should -Be 'shared_commondataserviceforapps'
-        $manifest.dataSources[0].tables | Should -Contain 'contacts'
+        $manifest.dataSources[0].tables | Should -Contain 'contact'
+        $manifest.dataSources[0].dataSources | Should -Contain 'commondataserviceforapps'
+        $manifest.dataSources[0].tableBindings[0].logicalName | Should -Be 'contact'
+        $manifest.dataSources[0].tableBindings[0].tableName | Should -Be 'contacts'
+        $manifest.dataSources[0].tableBindings[0].binding | Should -Be 'current'
         Should -Invoke Invoke-CmrNpmCommand -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'ci' }
         Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'pack' }
     }
@@ -249,6 +270,189 @@ Describe 'CMR app configuration and build artifacts' {
     }
 }
 
+Describe 'CMR Dataverse table data-source metadata' {
+    It 'reads current and organization bindings and defaults omitted data source names' {
+        $plans = @(Get-CmrDataSourcePlan -AppConfig @{
+                connectionReferences = @{
+                    '11111111-2222-3333-4444-555555555555' = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        displayName = 'Microsoft Dataverse'
+                        dataSources = @('commondataserviceforapps', 'contact', 'extra_source')
+                        dataSets = @{
+                            current = @{
+                                dataSources = @{
+                                    contact = @{ tableName = 'contacts' }
+                                }
+                            }
+                            'https://source.crm.dynamics.com/' = @{
+                                dataSources = @{
+                                    account = @{ tableName = 'accounts' }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+
+        $plans.Count | Should -Be 1
+        $plans[0].ConnectionReferenceName | Should -Be '11111111-2222-3333-4444-555555555555'
+        $plans[0].ConnectorId | Should -Be 'shared_commondataserviceforapps'
+        $plans[0].DisplayName | Should -Be 'Microsoft Dataverse'
+        $plans[0].DataSources | Should -Contain 'commondataserviceforapps'
+        $plans[0].DataSources | Should -Contain 'extra_source'
+        $plans[0].DataSources | Should -Contain 'contact'
+        $plans[0].DataSources | Should -Contain 'account'
+        $contactBinding = @($plans[0].TableBindings | Where-Object { $_.LogicalName -eq 'contact' })[0]
+        $contactBinding.TableName | Should -Be 'contacts'
+        $contactBinding.Binding | Should -Be 'current'
+        $accountBinding = @($plans[0].TableBindings | Where-Object { $_.LogicalName -eq 'account' })[0]
+        $accountBinding.TableName | Should -Be 'accounts'
+        $accountBinding.Binding | Should -Be 'organization'
+
+        $defaultPlans = @(Get-CmrDataSourcePlan -AppConfig @{
+                connectionReferences = @{
+                    ref = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        dataSets = @{
+                            current = @{
+                                dataSources = @{
+                                    contact = @{ tableName = 'contacts' }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        $defaultPlans[0].DisplayName | Should -Be 'Microsoft Dataverse'
+        $defaultPlans[0].DataSources | Should -Contain 'commondataserviceforapps'
+        $defaultPlans[0].DataSources | Should -Contain 'contact'
+
+        @(Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{} }).Count | Should -Be 0
+    }
+
+    It 'rejects unsupported connectors, datasets and table metadata' {
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = 'not-a-hashtable' } } |
+            Should -Throw '*connectionReferences must be a hashtable*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = 'not-a-reference' } } } |
+            Should -Throw '*connection reference is invalid*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = 'invalid'; dataSets = @{} } } } } |
+            Should -Throw '*invalid connector identifier*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; dataSets = @{} } } } } |
+            Should -Throw '*is not supported for automated environment provisioning*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps' } } } } |
+            Should -Throw '*has no Dataset metadata*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ Default = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } } } } } } |
+            Should -Throw '*unsupported Dataverse dataset ''Default''*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = 'not-a-hashtable' } } } } } } |
+            Should -Throw '*has no data sources*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{} } } } } } } } |
+            Should -Throw '*valid logical name and entity set name*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ 'bad-name' = @{ tableName = 'contacts' } } } } } } } } |
+            Should -Throw '*valid logical name and entity set name*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }; dataSources = 'contact' } } } } |
+            Should -Throw '*invalid dataSources metadata*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }; dataSources = @('bad-name') } } } } |
+            Should -Throw '*invalid data source name*'
+        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{} } } } } } } |
+            Should -Throw '*no Dataverse table metadata*'
+    }
+
+    It 'rejects conflicting or duplicate Dataverse table bindings' {
+        { Get-CmrDataSourcePlan -AppConfig @{
+                connectionReferences = @{
+                    ref = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        dataSets = @{
+                            current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } }
+                            'https://source.crm.dynamics.com' = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } }
+                        }
+                    }
+                }
+            } } | Should -Throw '*conflicting dataset bindings*'
+
+        { Get-CmrDataSourcePlan -AppConfig @{
+                connectionReferences = @{
+                    one = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }
+                    }
+                    two = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }
+                    }
+                }
+            } } | Should -Throw '*more than one connection reference*'
+    }
+}
+
+Describe 'CMR target project configuration' {
+    It 'writes organization-bound Dataverse tables against DATAVERSE_URL and rejects invalid URLs' {
+        $manifest = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            dataSources = @(
+                @{
+                    connectionReferenceName = '11111111-2222-3333-4444-555555555555'
+                    connectorId = 'shared_commondataserviceforapps'
+                    displayName = 'Microsoft Dataverse'
+                    dataSources = @('commondataserviceforapps', 'contact')
+                    tableBindings = @(
+                        @{ logicalName = 'contact'; tableName = 'contacts'; binding = 'organization' }
+                    )
+                }
+            )
+        }
+        $arguments = @{
+            Manifest = $manifest
+            TargetDisplayName = 'Contacts'
+            AppId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+            EnvironmentId = '12345678-1234-1234-1234-1234567890ab'
+            DeploymentMode = 'artifact'
+        }
+
+        $config = Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://Example.crm.dynamics.com/'
+        $reference = $config['connectionReferences']['11111111-2222-3333-4444-555555555555']
+        $reference['authenticationType'] | Should -Be 'Oauth'
+        $reference.Contains('sharedConnectionId') | Should -BeFalse
+        $reference['dataSets'].Contains('https://example.crm.dynamics.com') | Should -BeTrue
+        $reference['dataSets']['https://example.crm.dynamics.com']['dataSources']['contact']['tableName'] | Should -Be 'contacts'
+
+        { Get-CmrTargetProjectConfig @arguments -DataverseUrl '' } | Should -Throw '*DATAVERSE_URL is required*'
+        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'http://example.crm.dynamics.com' } | Should -Throw '*HTTPS*'
+        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://example.crm.dynamics.com/path' } | Should -Throw '*without a path*'
+        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://user:pass@example.crm.dynamics.com' } | Should -Throw '*credentials*'
+        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://example.crm.dynamics.com:8443' } | Should -Throw '*HTTPS*'
+    }
+
+    It 'rejects unsupported table bindings in build metadata' {
+        $manifest = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            dataSources = @(
+                @{
+                    connectionReferenceName = 'ref'
+                    connectorId = 'shared_commondataserviceforapps'
+                    displayName = ''
+                    tableBindings = @(
+                        @{ logicalName = 'contact'; tableName = 'contacts'; binding = 'other' }
+                    )
+                }
+            )
+        }
+        {
+            Get-CmrTargetProjectConfig -Manifest $manifest -TargetDisplayName 'Contacts' -AppId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -DeploymentMode 'artifact'
+        } | Should -Throw '*unsupported Dataverse table binding*'
+    }
+}
+
 Describe 'CMR app export and deployment' {
     It 'exports platform-managed source without its nested Git metadata' {
         $sourceRoot = Join-Path $TestDrive 'source'
@@ -307,7 +511,6 @@ Describe 'CMR app export and deployment' {
         $targetAppId = [guid]::NewGuid().ToString()
         $environmentId = [guid]::NewGuid().ToString()
         $script:cmrDeployCalls = [System.Collections.Generic.List[object]]::new()
-        $script:cmrCliCalls = [System.Collections.Generic.List[object]]::new()
         $script:cmrZipEntries = @()
         $uploadedCommit = '0123456789abcdef0123456789abcdef01234567'
 
@@ -354,22 +557,23 @@ Describe 'CMR app export and deployment' {
             }
             throw "Unexpected CMR API call $Method $Path"
         }
-        Mock Invoke-CmrCli {
-            $script:cmrCliCalls.Add([pscustomobject]@{
-                Arguments = @($Arguments)
-                WorkingDirectory = $WorkingDirectory
-            })
-            if ($Arguments[1] -eq 'add') {
-                return '{}'
-            }
-            throw "Unexpected CMR CLI call $($Arguments -join ' ')"
-        }
+        Mock Invoke-CmrCli { throw 'The CMR CLI must not run during deployment.' }
 
-        Deploy-CmrApp -Config @{
-            cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
-            cmrCliVersion = '1.2.0'
-            cmrNodeVersion = '24.11.1'
-        } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+        $savedDataverseUrl = $env:DATAVERSE_URL
+        $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        try {
+            $env:DATAVERSE_URL = $null
+            $env:AZURE_CLIENT_SECRET = $null
+            Deploy-CmrApp -Config @{
+                cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+        }
+        finally {
+            $env:DATAVERSE_URL = $savedDataverseUrl
+            $env:AZURE_CLIENT_SECRET = $savedClientSecret
+        }
 
         $script:cmrZipEntries | Should -Contain 'dist/index.html'
         $script:cmrZipEntries | Should -Contain 'ms.config.json'
@@ -377,14 +581,81 @@ Describe 'CMR app export and deployment' {
         $script:cmrZipConfig.appId | Should -Be $targetAppId
         $script:cmrZipConfig.environmentId | Should -Be $environmentId
         $script:cmrZipConfig.repoType | Should -Be 'none'
-        $dataSourceCall = @($script:cmrCliCalls | Where-Object { $_.Arguments[1] -eq 'add' })[0]
-        $dataSourceCall.Arguments | Should -Contain '--use-sso'
-        $dataSourceCall.Arguments | Should -Contain '--dataverse-environment-id'
+        $reference = $script:cmrZipConfig.connectionReferences.'11111111-2222-3333-4444-555555555555'
+        $reference.id | Should -Be '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+        $reference.displayName | Should -Be 'Microsoft Dataverse'
+        $reference.authenticationType | Should -Be 'Oauth'
+        $reference.dataSources | Should -Contain 'commondataserviceforapps'
+        $reference.dataSources | Should -Contain 'contact'
+        @($reference.PSObject.Properties.Name) | Should -Not -Contain 'sharedConnectionId'
+        (@($reference.dataSets.PSObject.Properties.Name) -join ',') | Should -Be 'current'
+        $reference.dataSets.current.dataSources.contact.tableName | Should -Be 'contacts'
         $deployCall = @($script:cmrDeployCalls | Where-Object { $_.Path -like '*/deploy?*' })[0]
         $deployCall.Body['commitSha'] | Should -Be $uploadedCommit
+        Should -Invoke Invoke-CmrCli -Times 0 -Exactly
         Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'POST' -and $Path -like '*/uploadBuild?*'
         }
+    }
+
+    It 'rejects stale or invalid artifact data-source metadata' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-invalid-metadata'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $appPath = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId
+        $manifestPath = Join-Path $appPath 'cmr-app.json'
+        $original = Get-Content -LiteralPath $manifestPath -Raw
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['schemaVersion'] = 1
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*unsupported schema*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'] = 'contact'
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid dataSources*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0]['connectorId'] = 'shared_office365'
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*unsupported data source*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0]['connectionReferenceName'] = ''
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid or duplicate connection reference name*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0]['dataSources'] = @('bad-name')
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid data source names*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0].Remove('tableBindings')
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid Dataverse table bindings*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0]['tableBindings'][0]['binding'] = 'other'
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid Dataverse table binding*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['dataSources'][0]['tableBindings'] = @(
+            $manifest['dataSources'][0]['tableBindings'][0],
+            $manifest['dataSources'][0]['tableBindings'][0]
+        )
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*duplicate Dataverse table ''contact''*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $duplicateReference = $manifest['dataSources'][0].Clone()
+        $duplicateReference['tableBindings'] = @(
+            @{ logicalName = 'account'; tableName = 'accounts'; binding = 'current' }
+        )
+        $manifest['dataSources'] = @($manifest['dataSources'][0], $duplicateReference)
+        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid or duplicate connection reference name*'
     }
 
     It 'rejects an artifact built for a different cloud than the configuration' {

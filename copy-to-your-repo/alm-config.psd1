@@ -792,7 +792,9 @@
     #
     # Experimental: Copilot Managed Runtime (CMR) apps.
     # EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity;
-    # the CMR CLI is used only to pack the local client build output.
+    # the CMR CLI is used only to pack the local client build output. DEPLOY writes
+    # SSO Dataverse table connection references directly, so Dataverse table data
+    # sources also work with workload identity federation (WIF).
     # Optional CMR app IDs, or hashtables with appId, deploymentMode
     # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
     # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name

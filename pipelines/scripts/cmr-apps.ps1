@@ -234,8 +234,15 @@ function Get-CmrDataSourcePlan {
         throw 'CMR connectionReferences must be a hashtable.'
     }
 
+    $tableIdentifierPattern = '^[A-Za-z][A-Za-z0-9_]*$'
     $plans = [System.Collections.Generic.List[object]]::new()
-    foreach ($reference in $connectionReferences.Values) {
+    $allLogicalNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($referenceEntry in $connectionReferences.GetEnumerator()) {
+        $referenceName = [string]$referenceEntry.Key
+        $reference = $referenceEntry.Value
+        if ([string]::IsNullOrWhiteSpace($referenceName) -or $reference -isnot [System.Collections.IDictionary]) {
+            throw 'A CMR connection reference is invalid.'
+        }
         $connectorPath = [string]$reference['id']
         if ($connectorPath -notmatch '/apis/([^/]+)$') {
             throw 'A CMR connection reference has an invalid connector identifier.'
@@ -245,27 +252,94 @@ function Get-CmrDataSourcePlan {
             throw "CMR connector '$connectorId' is not supported for automated environment provisioning; use Dataverse table data sources."
         }
 
-        $tables = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $dataSets = $reference['dataSets']
-        if ($dataSets -is [System.Collections.IDictionary]) {
-            foreach ($dataSet in $dataSets.Values) {
-                $dataSources = $dataSet['dataSources']
-                if ($dataSources -is [System.Collections.IDictionary]) {
-                    foreach ($tableName in $dataSources.Keys) {
-                        if (-not [string]::IsNullOrWhiteSpace([string]$tableName)) {
-                            $null = $tables.Add([string]$tableName)
-                        }
+        if ($dataSets -isnot [System.Collections.IDictionary]) {
+            throw "CMR connection reference '$referenceName' has no Dataset metadata for Dataverse tables."
+        }
+        $tablesByLogicalName = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($dataSetEntry in $dataSets.GetEnumerator()) {
+            $datasetKey = [string]$dataSetEntry.Key
+            $binding = if ($datasetKey -ieq 'current') {
+                'current'
+            }
+            else {
+                $datasetUri = $null
+                if (-not [System.Uri]::TryCreate($datasetKey, [System.UriKind]::Absolute, [ref]$datasetUri) -or
+                    $datasetUri.Scheme -ne 'https' -or
+                    [string]::IsNullOrWhiteSpace($datasetUri.Host) -or
+                    $datasetUri.UserInfo -or $datasetUri.Query -or $datasetUri.Fragment -or
+                    $datasetUri.AbsolutePath -notin @('', '/')) {
+                    throw "CMR connection reference '$referenceName' has unsupported Dataverse dataset '$datasetKey'. Use a current-environment binding or an HTTPS Dataverse organization URL."
+                }
+                'organization'
+            }
+            $dataSet = $dataSetEntry.Value
+            if ($dataSet -isnot [System.Collections.IDictionary] -or $dataSet['dataSources'] -isnot [System.Collections.IDictionary]) {
+                throw "CMR connection reference '$referenceName' dataset '$datasetKey' has no data sources."
+            }
+            foreach ($dataSourceEntry in $dataSet['dataSources'].GetEnumerator()) {
+                $logicalName = [string]$dataSourceEntry.Key
+                $tableMetadata = $dataSourceEntry.Value
+                $tableName = if ($tableMetadata -is [System.Collections.IDictionary]) { [string]$tableMetadata['tableName'] } else { '' }
+                if ($logicalName -notmatch $tableIdentifierPattern -or $tableName -notmatch $tableIdentifierPattern) {
+                    throw "CMR Dataverse table '$logicalName' in connection reference '$referenceName' must include a valid logical name and entity set name ('tableName')."
+                }
+                $existingBinding = $null
+                if ($tablesByLogicalName.TryGetValue($logicalName, [ref]$existingBinding)) {
+                    if ($existingBinding.TableName -ine $tableName -or $existingBinding.Binding -ne $binding) {
+                        throw "CMR Dataverse table '$logicalName' has conflicting dataset bindings in connection reference '$referenceName'."
                     }
+                    continue
+                }
+                if (-not $allLogicalNames.Add($logicalName)) {
+                    throw "CMR Dataverse table '$logicalName' appears in more than one connection reference."
+                }
+                $tablesByLogicalName[$logicalName] = [pscustomobject]@{
+                    LogicalName = $logicalName
+                    TableName   = $tableName
+                    Binding     = $binding
                 }
             }
         }
-        if ($tables.Count -eq 0) {
+        if ($tablesByLogicalName.Count -eq 0) {
             throw "CMR connector '$connectorId' has no Dataverse table metadata to provision."
         }
 
+        $dataSourceNameList = [System.Collections.Generic.List[string]]::new()
+        $dataSourceNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $null = $dataSourceNames.Add('commondataserviceforapps')
+        $dataSourceNameList.Add('commondataserviceforapps')
+        $sourceDataSources = $reference['dataSources']
+        if ($null -ne $sourceDataSources) {
+            if ($sourceDataSources -is [string] -or $sourceDataSources -isnot [System.Collections.IList]) {
+                throw "CMR connection reference '$referenceName' has invalid dataSources metadata."
+            }
+            foreach ($dataSourceName in $sourceDataSources) {
+                $entryName = [string]$dataSourceName
+                if ($entryName -notmatch $tableIdentifierPattern) {
+                    throw "CMR connection reference '$referenceName' has an invalid data source name '$entryName'."
+                }
+                if ($dataSourceNames.Add($entryName)) {
+                    $dataSourceNameList.Add($entryName)
+                }
+            }
+        }
+        foreach ($logicalName in ($tablesByLogicalName.Keys | Sort-Object)) {
+            if ($dataSourceNames.Add([string]$logicalName)) {
+                $dataSourceNameList.Add([string]$logicalName)
+            }
+        }
+
+        $displayName = [string]$reference['displayName']
+        if ([string]::IsNullOrWhiteSpace($displayName)) {
+            $displayName = 'Microsoft Dataverse'
+        }
         $plans.Add([pscustomobject]@{
-            ConnectorId = $connectorId
-            Tables = @($tables | Sort-Object)
+            ConnectionReferenceName = $referenceName
+            ConnectorId             = $connectorId
+            DisplayName             = $displayName
+            DataSources             = @($dataSourceNameList.ToArray())
+            TableBindings           = @($tablesByLogicalName.Values | Sort-Object -Property LogicalName)
         })
     }
 
@@ -912,13 +986,14 @@ function Invoke-CmrApiDeploy {
 function Invoke-CmrCli {
     <#
     .SYNOPSIS
-        Runs the pinned CMR CLI for local packing and CLI-only operations.
+        Runs the pinned CMR CLI for local packing and developer commands.
     .DESCRIPTION
         The CMR API operations used by the pipelines call the Power Platform API
-        directly. This wrapper remains for local app packing, which needs no cloud
-        credentials, and CLI-only commands such as adding a Dataverse table data
-        source. CLI authentication supports service-principal client secrets only;
-        it cannot use workload identity federation.
+        directly, and DEPLOY writes target Dataverse connection references itself.
+        This wrapper remains for local app packing, which needs no cloud credentials,
+        and commands run locally by developers. CLI authentication supports
+        service-principal client secrets only; it cannot use workload identity
+        federation.
     #>
     [OutputType([string])]
     param(
@@ -1318,7 +1393,7 @@ function Copy-CmrBuildOutput {
     }
 
     $manifest = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 2
         schema = $Definition.Schema
         targetDisplayName = $Definition.TargetDisplayName
         deploymentMode = $Definition.DeploymentMode
@@ -1329,8 +1404,18 @@ function Copy-CmrBuildOutput {
         version = $Definition.Version
         dataSources = @($Definition.DataSources | ForEach-Object {
                 [ordered]@{
+                    connectionReferenceName = $_.ConnectionReferenceName
                     connectorId = $_.ConnectorId
-                    tables = @($_.Tables)
+                    displayName = $_.DisplayName
+                    dataSources = @($_.DataSources)
+                    tables = @($_.TableBindings | ForEach-Object { $_.LogicalName })
+                    tableBindings = @($_.TableBindings | ForEach-Object {
+                            [ordered]@{
+                                logicalName = $_.LogicalName
+                                tableName = $_.TableName
+                                binding = $_.Binding
+                            }
+                        })
                 }
             })
     }
@@ -1489,7 +1574,7 @@ function Read-CmrArtifactManifest {
     catch {
         throw "CMR build metadata at '$manifestPath' is invalid JSON. $($_.Exception.Message)"
     }
-    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 1) {
+    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 2) {
         throw "CMR build metadata at '$manifestPath' has an unsupported schema. Rebuild the artifact with a current ALM4Dataverse version."
     }
 
@@ -1523,12 +1608,38 @@ function Read-CmrArtifactManifest {
     elseif ($dataSources -isnot [array]) {
         throw "CMR build metadata at '$manifestPath' has invalid dataSources."
     }
+    $tableIdentifierPattern = '^[A-Za-z][A-Za-z0-9_]*$'
+    $referenceNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $logicalNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($dataSource in $manifest['dataSources']) {
         if ($dataSource -isnot [System.Collections.IDictionary] -or
-            [string]$dataSource['connectorId'] -ne 'shared_commondataserviceforapps' -or
-            $dataSource['tables'] -isnot [array] -or
-            @($dataSource['tables'] | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
-            throw "CMR build metadata at '$manifestPath' contains an unsupported data source."
+            [string]$dataSource['connectorId'] -ne 'shared_commondataserviceforapps') {
+            throw "CMR build metadata at '$manifestPath' contains an unsupported data source. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        $referenceName = [string]$dataSource['connectionReferenceName']
+        if ([string]::IsNullOrWhiteSpace($referenceName) -or -not $referenceNames.Add($referenceName)) {
+            throw "CMR build metadata at '$manifestPath' has an invalid or duplicate connection reference name. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        if ($null -ne $dataSource['dataSources'] -and
+            ($dataSource['dataSources'] -isnot [array] -or
+                @($dataSource['dataSources'] | Where-Object { $_ -isnot [string] -or [string]$_ -notmatch $tableIdentifierPattern }).Count -gt 0)) {
+            throw "CMR build metadata at '$manifestPath' has invalid data source names. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        $tableBindings = $dataSource['tableBindings']
+        if ($tableBindings -isnot [array] -or $tableBindings.Count -eq 0) {
+            throw "CMR build metadata at '$manifestPath' has invalid Dataverse table bindings. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        foreach ($tableBinding in $tableBindings) {
+            if ($tableBinding -isnot [System.Collections.IDictionary] -or
+                [string]$tableBinding['logicalName'] -notmatch $tableIdentifierPattern -or
+                [string]$tableBinding['tableName'] -notmatch $tableIdentifierPattern -or
+                [string]$tableBinding['binding'] -notin @('current', 'organization')) {
+                throw "CMR build metadata at '$manifestPath' contains an invalid Dataverse table binding. Rebuild the artifact with a current ALM4Dataverse version."
+            }
+            $logicalName = [string]$tableBinding['logicalName']
+            if (-not $logicalNames.Add($logicalName)) {
+                throw "CMR build metadata at '$manifestPath' contains duplicate Dataverse table '$logicalName'."
+            }
         }
     }
     return $manifest
@@ -1584,6 +1695,26 @@ function Get-CmrTargetApp {
     }
 }
 
+function ConvertTo-CmrDataverseEnvironmentUrl {
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$DataverseUrl
+    )
+
+    if ([string]::IsNullOrWhiteSpace($DataverseUrl)) {
+        throw 'DATAVERSE_URL is required to deploy CMR apps with organization-bound Dataverse table data sources.'
+    }
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($DataverseUrl.Trim(), [System.UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne 'https' -or
+        [string]::IsNullOrWhiteSpace($uri.Host) -or
+        -not $uri.IsDefaultPort -or
+        $uri.UserInfo -or $uri.Query -or $uri.Fragment -or
+        $uri.AbsolutePath -notin @('', '/')) {
+        throw 'DATAVERSE_URL must be an HTTPS Dataverse environment URL without a path, query or credentials.'
+    }
+    return "$($uri.Scheme)://$($uri.Host)".ToLowerInvariant()
+}
+
 function Get-CmrTargetProjectConfig {
     param(
         [Parameter(Mandatory)]
@@ -1599,7 +1730,9 @@ function Get-CmrTargetProjectConfig {
         [string]$EnvironmentId,
 
         [Parameter(Mandatory)]
-        [string]$DeploymentMode
+        [string]$DeploymentMode,
+
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$DataverseUrl = ''
     )
 
     $projectConfig = [ordered]@{}
@@ -1617,7 +1750,69 @@ function Get-CmrTargetProjectConfig {
     $projectConfig['repoType'] = if ($DeploymentMode -eq 'source') { 'native' } else { 'none' }
     $projectVersion = [string]$Manifest['version']
     $projectConfig['version'] = if ([string]::IsNullOrWhiteSpace($projectVersion)) { '0.0' } else { $projectVersion }
-    $projectConfig['connectionReferences'] = @{}
+
+    $connectionReferences = [ordered]@{}
+    $targetOrganizationUrl = ''
+    foreach ($dataSource in @($Manifest['dataSources'])) {
+        if ($dataSource -isnot [System.Collections.IDictionary]) {
+            throw 'CMR build metadata contains an invalid data source.'
+        }
+        $referenceName = [string]$dataSource['connectionReferenceName']
+        $connectorId = [string]$dataSource['connectorId']
+        $displayName = [string]$dataSource['displayName']
+        if ([string]::IsNullOrWhiteSpace($displayName)) {
+            $displayName = 'Microsoft Dataverse'
+        }
+        $dataSets = [ordered]@{}
+        foreach ($tableBinding in @($dataSource['tableBindings'])) {
+            $logicalName = [string]$tableBinding['logicalName']
+            $tableName = [string]$tableBinding['tableName']
+            $binding = [string]$tableBinding['binding']
+            $datasetKey = 'current'
+            if ($binding -eq 'organization') {
+                if ([string]::IsNullOrWhiteSpace($targetOrganizationUrl)) {
+                    $targetOrganizationUrl = ConvertTo-CmrDataverseEnvironmentUrl -DataverseUrl $DataverseUrl
+                }
+                $datasetKey = $targetOrganizationUrl
+            }
+            elseif ($binding -ne 'current') {
+                throw "CMR build metadata has unsupported Dataverse table binding '$binding'."
+            }
+            if (-not $dataSets.Contains($datasetKey)) {
+                $dataSets[$datasetKey] = [ordered]@{ dataSources = [ordered]@{} }
+            }
+            $dataSets[$datasetKey]['dataSources'][$logicalName] = [ordered]@{ tableName = $tableName }
+        }
+
+        $dataSourceNames = [System.Collections.Generic.List[string]]::new()
+        $dataSourceNameSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $null = $dataSourceNameSet.Add('commondataserviceforapps')
+        $dataSourceNames.Add('commondataserviceforapps')
+        $sourceDataSources = $dataSource['dataSources']
+        if ($null -ne $sourceDataSources) {
+            foreach ($name in @($sourceDataSources)) {
+                $entryName = [string]$name
+                if ($dataSourceNameSet.Add($entryName)) {
+                    $dataSourceNames.Add($entryName)
+                }
+            }
+        }
+        foreach ($tableBinding in @($dataSource['tableBindings'])) {
+            $logicalName = [string]$tableBinding['logicalName']
+            if ($dataSourceNameSet.Add($logicalName)) {
+                $dataSourceNames.Add($logicalName)
+            }
+        }
+
+        $connectionReferences[$referenceName] = [ordered]@{
+            id                 = "/providers/Microsoft.PowerApps/apis/$connectorId"
+            displayName        = $displayName
+            dataSources        = @($dataSourceNames.ToArray())
+            authenticationType = 'Oauth'
+            dataSets           = $dataSets
+        }
+    }
+    $projectConfig['connectionReferences'] = if ($connectionReferences.Count -eq 0) { @{} } else { $connectionReferences }
     return $projectConfig
 }
 
@@ -1732,7 +1927,6 @@ function Deploy-CmrApp {
     if ($entries.Count -eq 0) {
         return
     }
-    $Config['cmrCliVersion'] = Resolve-CmrCliVersion -VersionSpecifier ([string]$Config.cmrCliVersion) -NodeVersion ([string]$Config.cmrNodeVersion)
     $environmentId = Resolve-CmrEnvironmentId -EnvironmentContext $EnvironmentContext
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
@@ -1828,33 +2022,17 @@ function Deploy-CmrApp {
                 Copy-CmrSourceArtifact -AppArtifactPath $appArtifactPath -TargetProjectPath $workspace
             }
 
+            # Write SSO Dataverse connection references directly. The CLI data-source
+            # command only authenticates with a client secret and cannot run under WIF.
             $projectConfig = Get-CmrTargetProjectConfig `
                 -Manifest $manifest `
                 -TargetDisplayName $targetDisplayName `
                 -AppId $targetApp.AppId `
                 -EnvironmentId $environmentId `
-                -DeploymentMode ([string]$manifest['deploymentMode'])
+                -DeploymentMode ([string]$manifest['deploymentMode']) `
+                -DataverseUrl ([string]$env:DATAVERSE_URL)
             $targetConfigPath = Join-Path $workspace 'ms.config.json'
             $projectConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $targetConfigPath -Encoding utf8
-
-            foreach ($dataSource in $manifest['dataSources']) {
-                foreach ($tableName in $dataSource['tables']) {
-                    $null = Invoke-CmrCli `
-                        -Arguments @(
-                            'app', 'add', 'data-source',
-                            '--connector', [string]$dataSource['connectorId'],
-                            '--as', 'table',
-                            '--table', [string]$tableName,
-                            '--dataverse-environment-id', $environmentId,
-                            '--cloud', [string]$manifest['cloud'],
-                            '--use-sso',
-                            '--non-interactive', '--json'
-                        ) `
-                        -WorkingDirectory $workspace `
-                        -CliVersion ([string]$Config.cmrCliVersion) `
-                        -NodeVersion ([string]$Config.cmrNodeVersion)
-                }
-            }
 
             if ([string]$manifest['deploymentMode'] -eq 'source') {
                 $gitPath = Join-Path $workspace '.git'

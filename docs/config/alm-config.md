@@ -901,12 +901,19 @@ environment files in a remote build.
 DEPLOY creates a separate target app when needed and supported, or reuses the app with
 the resolved target display name in the connected environment. Names must be unique
 within the target environment. Artifact mode requires an externally provided build
-target app; source mode uses a platform-managed Git-backed target app. Automated target
-connection provisioning currently supports Dataverse table data sources only; it
-creates/reuses an SSO connection bound to the target environment rather than carrying
-the source connection ID forward. The CLI command used for those bindings,
-`ms app add data-source`, still requires client-secret CLI authentication in CMR CLI
-1.2.0; CMR apps without configured data sources support WIF.
+target app; source mode uses a platform-managed Git-backed target app.
+
+Automated target connection provisioning supports Dataverse table data sources only.
+BUILD reads each table's logical name, entity set name and binding from the source
+app's `ms.config.json`. Each table entry must include its `tableName` entity set name,
+which `ms app add data-source` writes when you develop the source app. DEPLOY writes
+the target `ms.config.json` connection references directly as per-user SSO bindings
+(`authenticationType = 'Oauth'`, with no shared connection ID), using the pipeline
+identity. Current-environment tables keep the `dataSets.current` binding and do not
+require `DATAVERSE_URL`. Organization-bound tables target the connected environment's
+`DATAVERSE_URL`. Other connectors and unsupported dataset shapes fail at BUILD or
+DEPLOY. No CLI data-source command or client secret is needed, so WIF works for CMR
+apps with Dataverse table data sources.
 
 For artifact mode, enable **AllowExternalArtifactDeployment** (the Copilot governance
 setting key is `ManagedApps_AllowExternalArtifactDeploy`) on every target environment.
