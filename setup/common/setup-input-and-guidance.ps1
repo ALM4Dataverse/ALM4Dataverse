@@ -1222,8 +1222,9 @@ function Get-Alm4DataverseDocumentationRef {
 }
 
 function Get-Alm4DataverseDocUrl {
-    # Builds a repository tree link, not a raw-content URL. Path separators are
-    # normalized but refs and paths are not URL-encoded; callers supply trusted paths.
+    # Links to the versioned documentation site for the running release or branch.
+    # Release tags use /vX.Y.Z/, stable uses /stable/, and development refs use
+    # the main preview at /latest/. Callers supply trusted docs-relative paths.
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -1231,9 +1232,38 @@ function Get-Alm4DataverseDocUrl {
         [Parameter()][string]$Ref
     )
 
-    $effectiveRef = Get-Alm4DataverseDocumentationRef -Ref $Ref
-    $normalizedPath = $RelativePath.TrimStart('/').Replace('\', '/')
-    return "https://github.com/ALM4Dataverse/ALM4Dataverse/tree/$effectiveRef/$normalizedPath"
+    $effectiveRef = (Get-Alm4DataverseDocumentationRef -Ref $Ref).Trim()
+    $versionSegment = switch -Regex ($effectiveRef) {
+        '^v\d+\.\d+\.\d+(?:\.\d+)?$' { $effectiveRef; break }
+        '^\d+\.\d+\.\d+(?:\.\d+)?$' { "v$effectiveRef"; break }
+        '^stable$' { 'stable'; break }
+        default { 'latest' }
+    }
+
+    $normalizedPath = $RelativePath.Trim().TrimStart('/').Replace('\', '/')
+    $fragment = ''
+    $hashIndex = $normalizedPath.IndexOf('#')
+    if ($hashIndex -ge 0) {
+        $fragment = $normalizedPath.Substring($hashIndex)
+        $normalizedPath = $normalizedPath.Substring(0, $hashIndex)
+    }
+    $normalizedPath = $normalizedPath.Trim('/')
+    if ($normalizedPath -eq 'docs') {
+        $normalizedPath = ''
+    }
+    elseif ($normalizedPath.StartsWith('docs/')) {
+        $normalizedPath = $normalizedPath.Substring(5)
+    }
+    $normalizedPath = ($normalizedPath -replace '\.md$', '').Trim('/')
+    if ($normalizedPath -in @('index', 'README')) {
+        $normalizedPath = ''
+    }
+
+    $baseUrl = "https://alm4dataverse.github.io/$versionSegment"
+    if ($normalizedPath) {
+        return "$baseUrl/$normalizedPath/$fragment"
+    }
+    return "$baseUrl/$fragment"
 }
 
 function Get-SetupGuidanceHeaderMarkup {
