@@ -869,7 +869,7 @@ Describe 'Browser prompt readers' {
         (Get-SetupWebStatePayload).section | Should -Be 'Configure solutions'
         $guidance = Get-SetupWebPendingGuidance
         $guidance.Lines | Should -Contain 'Pick solutions.'
-        $guidance.HelpUrl | Should -Match 'docs/config/alm-config.md'
+        $guidance.HelpUrl | Should -Match 'https://alm4dataverse\.github\.io/stable/config/alm-config/'
 
         Show-SetupWebPromptGuidance -PromptText 'Prompt help' -GuidanceLines @('Prompt-specific help.') -DocRelativePath 'docs/config/alm-config.md'
         (Get-SetupWebPendingGuidance).Lines | Should -Contain 'Prompt-specific help.'
