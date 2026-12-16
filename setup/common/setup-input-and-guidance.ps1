@@ -1275,7 +1275,7 @@ function Resolve-Alm4DataverseDocumentationRepositoryFromSource {
             return $candidate
         }
 
-        if ($trimmed -match 'github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$') {
+        if ($trimmed -match '^(?:https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$') {
             $candidate = ConvertTo-Alm4DataverseDocumentationRepository -Repository "$($Matches[1])/$($Matches[2])"
             if ($candidate) {
                 return $candidate
@@ -1285,7 +1285,7 @@ function Resolve-Alm4DataverseDocumentationRepositoryFromSource {
         if (Test-Path -LiteralPath $trimmed) {
             try {
                 $originUrl = (& git -C $trimmed config --get remote.origin.url 2>$null).Trim()
-                if (-not [string]::IsNullOrWhiteSpace($originUrl) -and $originUrl -match 'github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$') {
+                if (-not [string]::IsNullOrWhiteSpace($originUrl) -and $originUrl -match '^(?:https?://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+)/([^/\s]+?)(?:\.git)?/?$') {
                     $candidate = ConvertTo-Alm4DataverseDocumentationRepository -Repository "$($Matches[1])/$($Matches[2])"
                     if ($candidate) {
                         return $candidate

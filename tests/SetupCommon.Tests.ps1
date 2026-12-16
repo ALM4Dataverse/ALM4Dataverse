@@ -10602,6 +10602,12 @@ Describe 'Setup documentation source resolution' {
             Should -Be 'fabrikam/alm'
         Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com/fabrikam/alm' |
             Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'git@github.com:fabrikam/alm.git' |
+            Should -Be 'fabrikam/alm'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://evil.example/github.com/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
+        Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'https://github.com.evil.example/fabrikam/alm' -Fallback 'fallback/repo' |
+            Should -Be 'fallback/repo'
         Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'fallback/repo' |
             Should -Be 'fallback/repo'
         Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source 'unrecognized' -Fallback 'not valid' |

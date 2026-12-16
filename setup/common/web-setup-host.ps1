@@ -1338,6 +1338,8 @@ function Initialize-SetupWebHost {
     .PARAMETER DocumentationRepository
         GitHub owner/repository used for documentation links. Invalid values fall back to
         the public ALM4Dataverse repository; the application repository is published separately.
+    .PARAMETER DefaultHelpDocRelativePath
+        Documentation path used when a prompt has no more specific page.
     .PARAMETER Port
         Optional fixed loopback port; zero chooses an available port, one that the
         Cloud Shell Web preview accepts when BrowserAccess is CloudShell, or the

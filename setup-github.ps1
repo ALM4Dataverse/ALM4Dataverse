@@ -1280,6 +1280,7 @@ $initialSetupSteps += [pscustomobject]@{
             default { @('Rebase', 'Reset', 'LeaveUnchanged') }
         }
 
+        $strategyDocumentationReference = if (-not [string]::IsNullOrWhiteSpace([string]$script:sharedWorkflowRepositoryState.Reference)) { [string]$script:sharedWorkflowRepositoryState.Reference } else { $ALM4DataverseRef }
         $selection = Select-FromMenu `
             -Title "Choose how to update shared workflow repository '$selectedRepository'" `
             -Items $menuItems `
@@ -1289,7 +1290,7 @@ $initialSetupSteps += [pscustomobject]@{
                 'The selected update runs when you choose Apply changes.'
             ) `
             -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
-            -PromptGuidanceRef $ALM4DataverseRef
+            -PromptGuidanceRef $strategyDocumentationReference
         if ($null -eq $selection) {
             Request-SetupWizardBack
         }
