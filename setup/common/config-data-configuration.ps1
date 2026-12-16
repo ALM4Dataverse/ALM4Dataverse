@@ -709,9 +709,19 @@ function ConvertTo-SetupDataCmtFetchXml {
         $entityNode = $fetchDocument.CreateElement('entity')
         $null = $entityNode.SetAttribute('name', $TableName)
         $null = $fetchNode.AppendChild($entityNode)
+        $filterNode = $null
+        if (@($childElements | Where-Object { $_.LocalName -eq 'condition' }).Count -gt 0) {
+            $filterNode = $fetchDocument.CreateElement('filter')
+            $null = $entityNode.AppendChild($filterNode)
+        }
         foreach ($child in @($fragmentRoot.ChildNodes)) {
             $imported = $fetchDocument.ImportNode($child, $true)
-            $null = $entityNode.AppendChild($imported)
+            if ($null -ne $filterNode -and $imported -is [System.Xml.XmlElement] -and $imported.LocalName -eq 'condition') {
+                $null = $filterNode.AppendChild($imported)
+            }
+            else {
+                $null = $entityNode.AppendChild($imported)
+            }
         }
     }
 
@@ -947,7 +957,20 @@ function ConvertFrom-SetupDataCmtSchema {
         $fetchXml = ''
         if ($null -ne $filterNode) {
             $filterChildElements = @($filterNode.ChildNodes | Where-Object { $_.NodeType -eq [System.Xml.XmlNodeType]::Element })
-            $filterContent = if ($filterChildElements.Count -gt 0) { $filterNode.InnerXml.Trim() } else { $filterNode.InnerText.Trim() }
+            $filterContent = if ($filterChildElements.Count -eq 0) {
+                $filterNode.InnerText.Trim()
+            }
+            elseif ($filterChildElements.Count -eq 1 -and $filterChildElements[0].LocalName -eq 'fetch') {
+                $filterNode.InnerXml.Trim()
+            }
+            elseif ($filterNode.Attributes.Count -gt 0 -or @($filterChildElements | Where-Object { $_.LocalName -eq 'condition' }).Count -gt 0) {
+                # Keep the CMT filter element and its attributes such as type="and"
+                # around direct conditions; omitting it makes the query invalid.
+                $filterNode.OuterXml.Trim()
+            }
+            else {
+                $filterNode.InnerXml.Trim()
+            }
             if (-not [string]::IsNullOrWhiteSpace($filterContent)) {
                 $fetchXml = ConvertTo-SetupDataCmtFetchXml -TableName $tableName -Columns $columns.ToArray() -FilterContent $filterContent
             }

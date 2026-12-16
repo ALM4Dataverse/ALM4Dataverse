@@ -510,6 +510,22 @@ Describe 'Component mapping status and configuration persistence' {
         Remove-SetupConfiguredSourcePreservation -PreservationRoot $snapshot -Confirm:$false
     }
 
+    It 'rejects uploads ignored by git before publishing' {
+        $root = Join-Path $TestDrive 'upload-ignored-repo'
+        New-Item -ItemType Directory -Path (Join-Path $root 'assets') -Force | Out-Null
+        & git -C $root init --quiet 2>&1 | Out-Null
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.zip'
+
+        { Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.zip' -Content ([byte[]]@(1, 2)) } |
+            Should -Throw '*ignored by .gitignore*'
+        Test-Path -LiteralPath (Join-Path $root 'assets/package.zip') | Should -BeFalse
+
+        $written = Save-SetupRepositoryUploadedFile -RepositoryRoot $root -RelativePath 'assets/package.json' -Content ([byte[]]@(1, 2))
+        $written | Should -Be 'assets/package.json'
+        Set-Content -LiteralPath (Join-Path $root '.gitignore') -Value '*.json'
+        { Save-SetupConfiguredSourcePath -RepositoryRoot $root } | Should -Throw '*ignored by .gitignore*'
+    }
+
     It 'rejects uploads through linked folders that leave the repository' {
         $root = Join-Path $TestDrive 'upload-link-repo'
         $outside = Join-Path $TestDrive 'upload-link-outside'

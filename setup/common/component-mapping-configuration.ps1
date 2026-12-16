@@ -584,15 +584,47 @@ function Get-SetupRepositoryUploadPath {
     }
 }
 
+function Assert-SetupUploadedRepositoryFilePublishable {
+    <#
+    .SYNOPSIS
+        Rejects uploaded files that Git ignores.
+    .DESCRIPTION
+        Git add -A skips files matched by .gitignore, so an ignored upload would be
+        selected by configuration but omitted from the published repository. When
+        the checkout is a Git working tree, this checks the path with git
+        check-ignore and fails with actionable guidance instead of silently
+        dropping the uploaded file. Non-Git directories such as test fixtures are
+        left unchanged.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+
+    $rootFull = [System.IO.Path]::GetFullPath($RepositoryRoot)
+    if (-not (Test-Path -LiteralPath (Join-Path $rootFull '.git'))) {
+        return
+    }
+    & git -C $rootFull check-ignore --quiet -- $RelativePath 2>$null
+    $exitCode = $LASTEXITCODE
+    if ($exitCode -eq 0) {
+        throw "The uploaded file '$RelativePath' is ignored by .gitignore and would not be published. Update .gitignore or choose a folder that is not ignored."
+    }
+    if ($exitCode -ne 1) {
+        throw "Could not check whether uploaded file '$RelativePath' is ignored by Git."
+    }
+}
+
 function Save-SetupRepositoryUploadedFile {
     <#
     .SYNOPSIS
         Writes an uploaded file atomically inside a repository checkout.
     .DESCRIPTION
-        Validates the target path, then creates the file with CreateNew so an existing
-        file is never replaced even if it appears after path validation. Registers the
-        written path for publication preservation and returns the normalized relative
-        path.
+        Validates the target path and Git ignore rules, then creates the file with
+        CreateNew so an existing file is never replaced even if it appears after path
+        validation. Registers the written path for publication preservation and
+        returns the normalized relative path.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -603,6 +635,7 @@ function Save-SetupRepositoryUploadedFile {
     )
 
     $target = Get-SetupRepositoryUploadPath -RepositoryRoot $RepositoryRoot -RelativePath $RelativePath
+    Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $target.RelativePath
     $stream = $null
     $created = $false
     try {
@@ -682,7 +715,8 @@ function Save-SetupConfiguredSourcePath {
         Copies configured solution and classic Power Pages source folders plus files
         uploaded through browser setup for the same checkout into a temporary
         preservation tree, so publication does not discard uploaded assets or schema
-        files. Returns null when no paths exist.
+        files. Rejects uploads ignored by Git because Git would omit them from the
+        publication commit. Returns null when no paths exist.
     #>
     [CmdletBinding()]
     [OutputType([string])]
@@ -692,8 +726,12 @@ function Save-SetupConfiguredSourcePath {
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$ClassicPowerPagesSites = @()
     )
 
-    $sourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
-    $sourcePaths = @(@($sourcePaths) + @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot) | Sort-Object -Unique)
+    $configuredSourcePaths = @(Get-SetupConfiguredSourcePath -Solutions $Solutions -ClassicPowerPagesSites $ClassicPowerPagesSites)
+    $uploadedPaths = @(Get-SetupUploadedRepositoryFile -RepositoryRoot $RepositoryRoot)
+    foreach ($uploadedPath in $uploadedPaths) {
+        Assert-SetupUploadedRepositoryFilePublishable -RepositoryRoot $RepositoryRoot -RelativePath $uploadedPath
+    }
+    $sourcePaths = @(@($configuredSourcePaths) + @($uploadedPaths) | Sort-Object -Unique)
     if ($sourcePaths.Count -eq 0) { return $null }
     $preservationRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('alm-setup-sources-' + [guid]::NewGuid().ToString('n'))
     New-Item -ItemType Directory -Path $preservationRoot -Force | Out-Null

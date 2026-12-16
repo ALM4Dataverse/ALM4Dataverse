@@ -8583,6 +8583,30 @@ public class AlmSetupDataTestConnection : System.IDisposable
         }
     }
 
+    It 'preserves direct CMT filter wrappers and attributes in FetchXML' {
+        $schemaPath = Join-Path $TestDrive 'direct-filter-schema.xml'
+        Set-Content -LiteralPath $schemaPath -Value @'
+<entities>
+  <entity name="contoso_setting" displayname="Setting" etc="1" primaryidfield="contoso_settingid" primarynamefield="contoso_name">
+    <fields>
+      <field name="contoso_settingid" displayname="Setting" type="guid" primaryKey="true" />
+      <field name="contoso_name" displayname="Name" type="string" />
+    </fields>
+    <filter type="and">
+      <condition attribute="contoso_name" operator="eq" value="Main" />
+    </filter>
+  </entity>
+</entities>
+'@
+        $converted = ConvertFrom-SetupDataCmtSchema -Path $schemaPath
+        [xml]$fetchDocument = $converted.Entries[0].fetchXml
+        $fetchDocument.fetch.entity.filter.type | Should -Be 'and'
+        $fetchDocument.fetch.entity.filter.condition.attribute | Should -Be 'contoso_name'
+        @($fetchDocument.fetch.entity.ChildNodes | Where-Object {
+                $_.NodeType -eq [System.Xml.XmlNodeType]::Element -and $_.LocalName -eq 'condition'
+            }).Count | Should -Be 0
+    }
+
     It 'appends converted CMT entries through the editor without changing record files' {
         $repositoryRoot = Join-Path $TestDrive 'cmt-repo'
         New-Item -ItemType Directory -Path (Join-Path $repositoryRoot 'cmt') -Force | Out-Null

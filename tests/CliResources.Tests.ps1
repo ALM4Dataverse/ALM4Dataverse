@@ -280,6 +280,8 @@ Describe 'alm4d configuration mutations' {
         $widget.onDelete | Should -Be 'none'
         $category = @($config.data | Where-Object { $_.tableName -eq 'contoso_category' })[0]
         $category.fetchXml | Should -Match 'attribute name="contoso_name"'
+        $categoryFetch = [xml]$category.fetchXml
+        $categoryFetch.fetch.entity.filter.condition.attribute | Should -Be 'statecode'
         $category.onDelete | Should -Be 'none'
 
         $missing = Invoke-RichCli -Arguments @('data', 'convert-cmt', (Join-Path $TestDrive 'missing-cmt.xml')) -TargetPath $script:Repo
