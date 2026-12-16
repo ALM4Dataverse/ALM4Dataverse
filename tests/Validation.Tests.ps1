@@ -138,6 +138,27 @@ Describe 'Validation orchestration and coverage enforcement' {
         @(Get-Content (Join-Path $TestDrive 'coverage-files.json') -Raw | ConvertFrom-Json).Count | Should -Be 0
     }
 
+    It 'skips coverage instrumentation, reports and the threshold when requested' {
+        foreach ($reportName in 'coverage-files.json', 'coverage-all-files.json', 'coverage-summary.md', 'coverage-enabled.txt') {
+            Remove-Item -LiteralPath (Join-Path $TestDrive $reportName) -ErrorAction Ignore
+        }
+        Mock Invoke-Pester {
+            [IO.File]::WriteAllText((Join-Path $TestDrive 'coverage-enabled.txt'), [string]$Configuration.CodeCoverage.Enabled.Value)
+            [pscustomobject]@{
+                TotalCount = 4; FailedCount = 0; FailedContainersCount = 0; PassedCount = 4
+                CodeCoverage = @{ CommandsExecuted = @(); CommandsMissed = @([pscustomobject]@{ File = (Join-Path $repoRoot 'pipelines/scripts/common.ps1') }) }
+            }
+        }
+
+        $output = & (Join-Path $repoRoot 'scripts/Test-PowerShell.ps1') -AllFilesCoverage -SkipCoverage
+        $output | Should -Contain 'Passed 4 PowerShell tests.'
+        Get-Content -LiteralPath (Join-Path $TestDrive 'coverage-enabled.txt') -Raw | Should -Be 'False'
+        Test-Path (Join-Path $TestDrive 'coverage-files.json') | Should -BeFalse
+        Test-Path (Join-Path $TestDrive 'coverage-all-files.json') | Should -BeFalse
+        Test-Path (Join-Path $TestDrive 'coverage-summary.md') | Should -BeFalse
+        Get-Content $env:GITHUB_STEP_SUMMARY -Raw | Should -Match 'skipped for this run'
+    }
+
     It 'writes coverage reports before failing under-covered changed files' {
         Mock Invoke-Pester {
             [pscustomobject]@{

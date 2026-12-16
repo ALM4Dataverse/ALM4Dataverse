@@ -480,6 +480,10 @@ people reading the history. The commit that records a baseline also carries an
 `Upstream-Release-Baseline` trailer, so a bootstrap pull request whose marker was never
 stored can still be followed up without `current-tag`.
 
+Both platform adapters apply the `upstream-release` label to the pull request. Repository
+Validation uses that label to skip command coverage for automated update pull requests;
+syntax, analyzer and Pester checks still run.
+
 The pull-request marker is a JSON object with `baseline`, `contentHash` (SHA-256 of the
 title and of the description without the marker), `head` (the commit the run pushed) and,
 once a newer pull request replaces it, `supersededBy`. Before replacing an open update
