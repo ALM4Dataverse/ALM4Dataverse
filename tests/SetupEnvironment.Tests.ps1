@@ -1369,6 +1369,34 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         }
     }
 
+    It 'treats an explicitly empty canonical business-unit variable as root without legacy fallback' -Skip:($Provider -ne 'GitHub') {
+        Mock Resolve-EntraIdApplicationByAppId { $script:identityApp }
+        Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }
+        $script:repositoryVariables = @{
+            AZURE_CLIENT_ID = 'unprefixed-app'
+            AZURE_TENANT_ID = 'example.com'
+            DATAVERSE_URL = 'https://unprefixed.example.com'
+            DATAVERSESERVICEACCOUNTUPN = 'unprefixed@example.com'
+            DATAVERSESERVICEACCOUNTBUSINESSUNIT = ''
+            DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT = 'LegacyNamedUnit'
+        }
+        Mock Get-GitHubActionsVariableValue {
+            if ([string]::IsNullOrWhiteSpace($EnvironmentName) -and $script:repositoryVariables.ContainsKey($VariableName)) {
+                return $script:repositoryVariables[$VariableName]
+            }
+            return $null
+        }
+        Mock Test-GitHubActionSecretExistence { $false }
+
+        $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName 'TEST-main' -TenantId example.com
+        $result.ServiceAccountBusinessUnit | Should -Be ''
+
+        $script:repositoryVariables.Remove('DATAVERSESERVICEACCOUNTBUSINESSUNIT')
+        $script:repositoryVariables['TEST_MAIN_DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'] = ''
+        $result = Get-GitHubExistingEnvironmentState -Owner owner -Repo repo -EnvironmentName 'TEST-main' -TenantId example.com
+        $result.ServiceAccountBusinessUnit | Should -Be ''
+    }
+
     It 'recognizes unprefixed repository variables and prefers active-environment values' -Skip:($Provider -ne 'GitHub') {
         Mock Resolve-EntraIdApplicationByAppId { $script:identityApp }
         Mock Resolve-DataverseEnvironmentFriendlyName { 'Test' }

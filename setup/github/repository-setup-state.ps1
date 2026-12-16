@@ -656,7 +656,7 @@ function Get-GitHubExistingEnvironmentState {
         $repositoryServiceAccount = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSE_SERVICE_ACCOUNT_UPN'
     }
     $repositoryServiceAccountBusinessUnit = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSESERVICEACCOUNTBUSINESSUNIT'
-    if ([string]::IsNullOrWhiteSpace($repositoryServiceAccountBusinessUnit)) {
+    if ($null -eq $repositoryServiceAccountBusinessUnit) {
         $repositoryServiceAccountBusinessUnit = Get-GitHubActionsVariableValue -Owner $Owner -Repo $Repo -VariableName 'DATAVERSE_SERVICE_ACCOUNT_BUSINESS_UNIT'
     }
     $repositorySecretExists = Test-GitHubActionSecretExistence -Owner $Owner -Repo $Repo -SecretName 'AZURE_CLIENT_SECRET'
@@ -664,23 +664,23 @@ function Get-GitHubExistingEnvironmentState {
     $hasEnvironmentValues = -not [string]::IsNullOrWhiteSpace($environmentClientId) -or
         -not [string]::IsNullOrWhiteSpace($environmentUrl) -or
         -not [string]::IsNullOrWhiteSpace($environmentServiceAccount) -or
-        -not [string]::IsNullOrWhiteSpace($environmentServiceAccountBusinessUnit)
+        $null -ne $environmentServiceAccountBusinessUnit
 
     $applicationId = if (-not [string]::IsNullOrWhiteSpace($environmentClientId)) { $environmentClientId } elseif (-not [string]::IsNullOrWhiteSpace($prefixedClientId)) { $prefixedClientId } else { $repositoryClientId }
     $resolvedTenantId = if (-not [string]::IsNullOrWhiteSpace($environmentTenantId)) { $environmentTenantId } elseif (-not [string]::IsNullOrWhiteSpace($prefixedTenantId)) { $prefixedTenantId } else { $repositoryTenantId }
     $environmentUrl = ConvertTo-NormalizedEnvironmentUrl -Url $(if (-not [string]::IsNullOrWhiteSpace($environmentUrl)) { $environmentUrl } elseif (-not [string]::IsNullOrWhiteSpace($prefixedUrl)) { $prefixedUrl } else { $repositoryUrl })
     $serviceAccountUPN = if (-not [string]::IsNullOrWhiteSpace($environmentServiceAccount)) { $environmentServiceAccount } elseif (-not [string]::IsNullOrWhiteSpace($prefixedServiceAccount)) { $prefixedServiceAccount } else { $repositoryServiceAccount }
-    $serviceAccountBusinessUnit = if (-not [string]::IsNullOrWhiteSpace($environmentServiceAccountBusinessUnit)) { $environmentServiceAccountBusinessUnit } elseif (-not [string]::IsNullOrWhiteSpace($prefixedServiceAccountBusinessUnit)) { $prefixedServiceAccountBusinessUnit } else { $repositoryServiceAccountBusinessUnit }
+    $serviceAccountBusinessUnit = if ($null -ne $environmentServiceAccountBusinessUnit) { $environmentServiceAccountBusinessUnit } elseif ($null -ne $prefixedServiceAccountBusinessUnit) { $prefixedServiceAccountBusinessUnit } else { $repositoryServiceAccountBusinessUnit }
     $hasExistingSecret = $environmentSecretExists -or $prefixedSecretExists -or $repositorySecretExists
 
     $hasPrefixedRepositoryValues = -not [string]::IsNullOrWhiteSpace($prefixedClientId) -or
         -not [string]::IsNullOrWhiteSpace($prefixedUrl) -or
         -not [string]::IsNullOrWhiteSpace($prefixedServiceAccount) -or
-        -not [string]::IsNullOrWhiteSpace($prefixedServiceAccountBusinessUnit)
+        $null -ne $prefixedServiceAccountBusinessUnit
     $hasUnprefixedRepositoryValues = -not [string]::IsNullOrWhiteSpace($repositoryClientId) -or
         -not [string]::IsNullOrWhiteSpace($repositoryUrl) -or
         -not [string]::IsNullOrWhiteSpace($repositoryServiceAccount) -or
-        -not [string]::IsNullOrWhiteSpace($repositoryServiceAccountBusinessUnit)
+        $null -ne $repositoryServiceAccountBusinessUnit
 
     $storageScope = if ($hasEnvironmentValues) {
         'Environment'

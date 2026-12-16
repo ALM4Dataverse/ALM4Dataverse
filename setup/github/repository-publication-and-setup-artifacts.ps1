@@ -1316,7 +1316,9 @@ function Get-GitHubSetupResourceChange {
                 $variableParameters.EnvironmentName = $variableEnvironmentName
             }
             $existingValue = Get-GitHubActionsVariableValue @variableParameters
-            if (-not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
+            # A missing variable must still be created when the desired value is empty
+            # (for example the root business-unit override that shadows a stale fallback).
+            if ($null -eq $existingValue -or -not [string]::Equals([string]$existingValue, [string]$desiredVariables[$variableName], [System.StringComparison]::Ordinal)) {
                 $valueDisplay = ConvertTo-Json -InputObject ([string]$desiredVariables[$variableName]) -Compress
                 $changes.Add([pscustomobject]@{
                         Action   = if ($null -eq $existingValue) { 'Create' } else { 'Update' }
