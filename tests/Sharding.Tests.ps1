@@ -86,6 +86,8 @@ Describe 'two' { It 'also passes' { 2 | Should -Be 2 } }
         $result.FailedCount | Should -Be 0
         @($result.Tests).Count | Should -Be 0
         @($result.CodeCoverage.CommandsExecuted).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath (Join-Path $root 'TestResults') -Filter 'shard-*-coverage.*').Count | Should -Be 0
+        Test-Path -LiteralPath (Join-Path $root 'TestResults/shard-instrumented.txt') | Should -BeFalse
         $report = [xml](Get-Content -LiteralPath (Join-Path $root 'TestResults/powershell.xml') -Raw)
         $report.'test-results'.total | Should -Be '2'
         $report.'test-results'.failures | Should -Be '0'
