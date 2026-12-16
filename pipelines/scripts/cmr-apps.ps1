@@ -228,7 +228,7 @@ function Get-CmrDataSourcePlan {
 
     $connectionReferences = $AppConfig['connectionReferences']
     if ($null -eq $connectionReferences) {
-        return ,@()
+        return
     }
     if ($connectionReferences -isnot [System.Collections.IDictionary]) {
         throw 'CMR connectionReferences must be a hashtable.'
@@ -269,7 +269,7 @@ function Get-CmrDataSourcePlan {
         })
     }
 
-    return ,$plans.ToArray()
+    return $plans.ToArray()
 }
 
 function Get-CmrAppDefinition {

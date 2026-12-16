@@ -163,6 +163,37 @@ Describe 'CMR app configuration and build artifacts' {
         Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'pack' }
     }
 
+    It 'records no data sources when the source app has no connection references' {
+        $sourceRoot = Join-Path $TestDrive 'no-datasource-source'
+        $artifactRoot = Join-Path $TestDrive 'no-datasource-artifacts'
+        $appId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId $environmentId
+        $configPath = Join-Path $appPath 'ms.config.json'
+        $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json -AsHashtable
+        $config['connectionReferences'] = @{}
+        $config | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $configPath
+        New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
+        Mock Invoke-CmrNpmCommand {}
+        Mock Invoke-CmrCli {
+            $buildPath = Join-Path $WorkingDirectory 'dist'
+            New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $buildPath 'index.html') -Value '<html>built</html>'
+            '{}'
+        }
+
+        Build-CmrApp -Config @{
+            cmrApps = @($appId)
+            cmrCliVersion = '1.2.0'
+            cmrNodeVersion = '24.11.1'
+        } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot
+
+        $manifestPath = Join-Path (Join-Path $artifactRoot (Join-Path 'cmr-apps' $appId)) 'cmr-app.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        @($manifest['dataSources']).Count | Should -Be 0
+    }
+
     It 'stages filtered source files when source deployment is configured' {
         $sourceRoot = Join-Path $TestDrive 'source'
         $artifactRoot = Join-Path $TestDrive 'artifacts'
