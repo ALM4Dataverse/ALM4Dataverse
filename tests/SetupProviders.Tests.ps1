@@ -2117,6 +2117,8 @@ Describe 'Generated GitHub workflow files' {
         $content | Should -Match "if: github.event_name == 'schedule' \|\| \(github.event_name == 'workflow_dispatch' && inputs.target == 'release/1.0 / QA'\)"
         $content | Should -Not -Match 'matrix\.'
         $content | Should -Match 'uses: owner/shared/.github/actions/analyze-environment@stable'
+        $content | Should -Match '(?m)^\s+uses: actions/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$'
+        $content | Should -Not -Match 'uses: actions/upload-artifact@v\d+'
         $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
         $workflow = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
         $workflow.jobs['analyze_1'].environment.name | Should -Be 'TEST'
