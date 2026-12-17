@@ -61,7 +61,7 @@ function Get-AnalysisUnsupportedConfiguredComponent {
                 $appKey = [string]$cmrApp
             }
             $name = if ([string]::IsNullOrWhiteSpace($displayName)) { $appKey } else { $displayName }
-            & $addItem 'CmrApp' "cmrApps[$cmrIndex]" $name 'CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files with the environment.'
+            & $addItem 'CmrApp' "cmrApps[$cmrIndex]" $name 'CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files, metadata overrides, app settings or resolved configuration files with the environment.'
         }
     }
     for ($solutionIndex = 0; $solutionIndex -lt $solutions.Count; $solutionIndex++) {

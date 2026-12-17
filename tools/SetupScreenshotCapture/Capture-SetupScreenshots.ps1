@@ -1608,6 +1608,34 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'cmr-connection-reference-overrides'
+            Provider = 'common'
+            ExpectedText = 'Connection reference overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-dataset-overrides'
+            Provider = 'common'
+            ExpectedText = 'Dataset overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-app-settings-overrides'
+            Provider = 'common'
+            ExpectedText = 'App settings overrides'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-configuration-files'
+            Provider = 'common'
+            ExpectedText = 'Configuration files'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'sharepoint-pnp-menu'
             Provider = 'common'
             ExpectedText = 'Configure SharePoint PnP templates'
@@ -4178,21 +4206,37 @@ switch ($scene) {
             }
         }
     }
-    { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor') } {
+    { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor', 'cmr-connection-reference-overrides', 'cmr-dataset-overrides', 'cmr-app-settings-overrides', 'cmr-configuration-files') } {
         $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
             requiresDataverse = $false
             cmrCliVersion     = '1.2.0'
             cmrNodeVersion    = '24.11.1'
             cmrApps           = @(
                 @{
-                    key               = 'contoso-portal'
-                    sourceNamePattern = '^Contoso Portal(?: \(Legacy\))?$'
-                    deploymentMode    = 'source'
-                    displayName       = 'Contoso Portal - $(ALM_ENVIRONMENT_NAME)'
-                    roleAssignments   = @(
+                    key                          = 'contoso-portal'
+                    sourceNamePattern            = '^Contoso Portal(?: \(Legacy\))?$'
+                    deploymentMode               = 'source'
+                    displayName                  = 'Contoso Portal - $(ALM_ENVIRONMENT_NAME)'
+                    roleAssignments              = @(
                         @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
                         @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
                     )
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            authenticationType = 'ServicePrincipalOauth'
+                            allowedActions     = @('$(CONTOSO_CMR_ACTION)')
+                            dataSets           = @{
+                                current = @{
+                                    datasetName = '$(CONTOSO_CMR_DATASET)'
+                                    dataSources = @{
+                                        contact = @{ tableName = '$(CONTOSO_CMR_CONTACT_TABLE)'; allowedActions = @('get') }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    appSettings                  = @{ showHeader = '$(CONTOSO_CMR_SHOW_HEADER)' }
+                    configurationFiles           = @(@{ path = 'public/appsettings.json'; buildPath = 'appsettings.json' })
                 }
             )
         }
@@ -4321,6 +4365,40 @@ switch ($scene) {
             -Configuration $script:captureCmrConfiguration `
             -InitialEditTarget ([pscustomobject]@{ Kind = 'App'; Index = 0 }) `
             -Defaults $script:captureCmrDefaults `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-connection-reference-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrConnectionReferenceOverridesEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-dataset-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        $captureCmrOverride = @($captureCmrApp.connectionReferenceOverrides.Values)[0]
+        Invoke-SetupCmrDataSetOverridesEditor `
+            -ReferenceOverride $captureCmrOverride `
+            -AppKey 'contoso-portal' `
+            -ReferenceName 'shared-ref' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-app-settings-overrides' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrAppSettingsEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-configuration-files' {
+        $captureCmrApp = @($script:captureCmrConfiguration.Apps)[0]
+        Invoke-SetupCmrConfigurationFilesEditor `
+            -App $captureCmrApp `
+            -AppKey 'contoso-portal' `
             -HelpDocRelativePath 'docs/setup/cmr.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }

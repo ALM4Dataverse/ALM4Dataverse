@@ -89,7 +89,7 @@ BeforeAll {
             Set-Content -LiteralPath (Join-Path $sourceRoot 'src/main.ts') -Value 'export const app = true'
         }
         $manifest = [ordered]@{
-            schemaVersion = 3
+            schemaVersion = 4
             schema = ''
             targetDisplayName = $TargetDisplayName
             deploymentMode = $DeploymentMode
@@ -193,7 +193,7 @@ Describe 'CMR app configuration and build artifacts' {
         $manifestText | Should -Not -Match ([regex]::Escape($appId))
         $manifestText | Should -Not -Match ([regex]::Escape($environmentId))
         $manifest = $manifestText | ConvertFrom-Json
-        $manifest.schemaVersion | Should -Be 3
+        $manifest.schemaVersion | Should -Be 4
         $manifest.connectionReferences[0].name | Should -Be '11111111-2222-3333-4444-555555555555'
         $manifest.connectionReferences[0].connectorId | Should -Be 'shared_commondataserviceforapps'
         $manifest.connectionReferences[0].usedSharedConnection | Should -BeFalse
@@ -1733,6 +1733,388 @@ Describe 'CMR app export and deployment' {
                 cmrNodeVersion = '24.11.1'
             } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
         } | Should -Throw '*Enable that environment setting*'
+    }
+}
+
+Describe 'CMR per-environment app configuration overrides' {
+    It 'validates and records overrides, app settings and configuration files in the build manifest' {
+        $sourceRoot = Join-Path $TestDrive 'override-build-source'
+        $artifactRoot = Join-Path $TestDrive 'override-build-artifacts'
+        $appId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        New-Item -ItemType Directory -Path $artifactRoot -Force | Out-Null
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId $environmentId
+        $configPath = Join-Path $appPath 'ms.config.json'
+        $appConfig = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json -AsHashtable
+        $appConfig['appSettings'] = @{ showHeader = $true; nested = @{ a = 1 } }
+        $appConfig['iconPath'] = 'public/icon.png'
+        $appConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $configPath
+        New-Item -ItemType Directory -Path (Join-Path $appPath 'public'), (Join-Path $appPath 'dist') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $appPath 'public/appsettings.json') -Value '{"api":"$(CMR_API_URL)"}'
+
+        Mock Invoke-CmrNpmCommand {}
+        Mock Invoke-CmrCli {
+            $buildPath = Join-Path $WorkingDirectory 'dist'
+            New-Item -ItemType Directory -Path $buildPath -Force | Out-Null
+            Set-Content -LiteralPath (Join-Path $buildPath 'index.html') -Value '<html>built</html>'
+            Set-Content -LiteralPath (Join-Path $buildPath 'appsettings.json') -Value '{"api":"$(CMR_API_URL)"}'
+            '{}'
+        }
+
+        $overrideConfig = @{
+            key               = $appId
+            deploymentMode    = 'artifact'
+            connectionReferenceOverrides = @{
+                '11111111-2222-3333-4444-555555555555' = @{
+                    authenticationType = '$(CMR_AUTH_TYPE)'
+                    allowedActions     = @('get')
+                    dataSets           = @{
+                        current = @{
+                            datasetName = '$(CMR_DATASET)'
+                            dataSources = @{
+                                contact = @{ tableName = '$(CMR_CONTACT_TABLE)' }
+                            }
+                        }
+                    }
+                }
+            }
+            appSettings       = @{
+                showHeader = '$(CMR_SHOW_HEADER)'
+                nested     = @{ b = '$(CMR_NESTED)' }
+            }
+            configurationFiles = @(@{ path = 'public/appsettings.json'; buildPath = 'appsettings.json' })
+        }
+        Build-CmrApp -Config @{
+            cmrApps        = @($overrideConfig)
+            cmrCliVersion  = '1.2.0'
+            cmrNodeVersion = '24.11.1'
+        } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot
+
+        $manifestPath = Join-Path (Join-Path $artifactRoot (Join-Path 'cmr-apps' $appId)) 'cmr-app.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        $manifest['schemaVersion'] | Should -Be 4
+        $manifest['iconPath'] | Should -Be 'public/icon.png'
+        $manifest['appSettings']['showHeader'] | Should -BeTrue
+        $manifest['appSettings']['nested']['a'] | Should -Be 1
+        $manifest['appSettingsOverrides']['showHeader'] | Should -Be '$(CMR_SHOW_HEADER)'
+        $manifest['connectionReferenceOverrides']['11111111-2222-3333-4444-555555555555']['dataSets']['current']['datasetName'] | Should -Be '$(CMR_DATASET)'
+        @($manifest['configurationFiles']).Count | Should -Be 1
+        $manifest['configurationFiles'][0]['path'] | Should -Be 'public/appsettings.json'
+        $manifest['configurationFiles'][0]['buildPath'] | Should -Be 'appsettings.json'
+
+        $badOverrideConfig = @{
+            key            = $appId
+            deploymentMode = 'artifact'
+            connectionReferenceOverrides = @{
+                '11111111-2222-3333-4444-555555555555' = @{ id = '/providers/Microsoft.PowerApps/apis/shared_sql' }
+            }
+        }
+        { Build-CmrApp -Config @{ cmrApps = @($badOverrideConfig); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot } |
+            Should -Throw "*cannot override field 'id'*Connector identity fields*"
+
+        $missingFileConfig = @{
+            key                = $appId
+            deploymentMode     = 'artifact'
+            configurationFiles = @(@{ path = 'public/appsettings.json'; buildPath = 'missing.json' })
+        }
+        { Build-CmrApp -Config @{ cmrApps = @($missingFileConfig); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot } |
+            Should -Throw "*configurationFiles build path 'missing.json' does not exist in the build output*"
+    }
+
+    It 'applies resolved metadata and appSettings overrides while preserving fixed connector identity' {
+        $manifest = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            iconPath = 'public/icon.png'
+            appSettings = @{ showHeader = $true; nested = @{ a = 1 } }
+            connectionReferences = @(
+                @{
+                    name = 'ref-dataverse'
+                    connectorId = 'shared_commondataserviceforapps'
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        displayName = 'Microsoft Dataverse'
+                        dataSources = @('commondataserviceforapps', 'contact')
+                        authenticationType = 'Oauth'
+                        dataSets = @{
+                            current = @{
+                                dataSources = @{
+                                    contact = @{ tableName = 'contacts'; allowedActions = @('get') }
+                                }
+                            }
+                        }
+                    }
+                }
+            )
+        }
+        $arguments = @{
+            Manifest = $manifest
+            TargetDisplayName = 'Contacts'
+            AppId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+            EnvironmentId = '12345678-1234-1234-1234-1234567890ab'
+            DeploymentMode = 'artifact'
+            AppKey = 'contacts'
+            ConnectionReferenceMetadataOverrides = @{
+                'ref-dataverse' = @{
+                    authenticationType = 'ServicePrincipalOauth'
+                    dataSets = @{
+                        current = @{
+                            datasetName = 'target-dataset'
+                            dataSources = @{
+                                contact = @{ tableName = 'contacts_test'; allowedActions = @('get', 'post') }
+                            }
+                        }
+                    }
+                }
+            }
+            AppSettingsOverrides = @{
+                showHeader = $false
+                nested = @{ b = 2 }
+            }
+        }
+        $config = Get-CmrTargetProjectConfig @arguments
+        $config['appSettings']['showHeader'] | Should -BeFalse
+        $config['appSettings']['nested']['a'] | Should -Be 1
+        $config['appSettings']['nested']['b'] | Should -Be 2
+        $config['iconPath'] | Should -Be 'public/icon.png'
+        $reference = $config['connectionReferences']['ref-dataverse']
+        $reference['id'] | Should -Be '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+        $reference['displayName'] | Should -Be 'Microsoft Dataverse'
+        $reference['dataSources'] | Should -Contain 'contact'
+        $reference['authenticationType'] | Should -Be 'ServicePrincipalOauth'
+        $reference['dataSets']['target-dataset']['dataSources']['contact']['tableName'] | Should -Be 'contacts_test'
+        $reference['dataSets']['target-dataset']['dataSources']['contact']['allowedActions'] | Should -Contain 'post'
+
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceMetadataOverrides @{ 'ref-dataverse' = @{ id = '/changed' } } } |
+            Should -Throw "*cannot override field 'id'*"
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceMetadataOverrides @{ 'missing-ref' = @{ authenticationType = 'Oauth' } } } |
+            Should -Throw '*references connection reference ''missing-ref'', which is not present in the built artifact*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceMetadataOverrides @{ 'ref-dataverse' = @{ dataSets = @{ missing = @{ dataSources = @{} } } } } } |
+            Should -Throw '*overrides dataset ''missing'', which is not present in the exported source metadata*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceMetadataOverrides @{ 'ref-dataverse' = @{ dataSets = @{ current = @{ dataSources = @{ contact = @{ missingField = 'x' } } } } } } } |
+            Should -Throw "*cannot override field 'missingField'*not present in the exported source metadata*"
+    }
+
+    It 'resolves metadata overrides, app settings and configuration files during artifact deployment' {
+        $artifactRoot = Join-Path $TestDrive 'override-deploy-artifacts'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $appPath = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId
+        Set-Content -LiteralPath (Join-Path $appPath 'dist/settings.json') -Value '{"api":"$(CMR_API_URL)","table":"$(CMR_TEST_TABLE)"}'
+        $manifestPath = Join-Path $appPath 'cmr-app.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        $manifest['appSettings'] = @{ showHeader = $true }
+        $manifest['appSettingsOverrides'] = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+        $manifest['connectionReferenceOverrides'] = @{
+            '11111111-2222-3333-4444-555555555555' = @{
+                dataSets = @{
+                    current = @{
+                        dataSources = @{ contact = @{ tableName = '$(CMR_TEST_TABLE)' } }
+                    }
+                }
+            }
+        }
+        $manifest['configurationFiles'] = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+
+        $targetAppId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $uploadedCommit = '0123456789abcdef0123456789abcdef01234567'
+        $script:overrideDeployCalls = [System.Collections.Generic.List[object]]::new()
+        $script:overrideZipSettings = $null
+        $script:overrideZipConfig = $null
+        Mock Invoke-CmrApi {
+            $script:overrideDeployCalls.Add([pscustomobject]@{ Method = $Method; Path = $Path })
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') { return @{ value = @() } }
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                return @{ id = $targetAppId; displayName = 'Contacts (ALM4Dataverse)'; environmentId = $environmentId; repoType = 'ExternallyProvidedBuild'; cloneUrl = '' }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/uploadBuild?api-version=1") {
+                $archive = [System.IO.Compression.ZipFile]::OpenRead([string]$InFile)
+                try {
+                    $configEntry = $archive.GetEntry('ms.config.json')
+                    $reader = [System.IO.StreamReader]::new($configEntry.Open())
+                    try { $script:overrideZipConfig = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+                    $settingsEntry = $archive.GetEntry('dist/settings.json')
+                    $reader = [System.IO.StreamReader]::new($settingsEntry.Open())
+                    try { $script:overrideZipSettings = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                }
+                finally { $archive.Dispose() }
+                return @{ commitSha = $uploadedCommit }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") { return $null }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        $savedApiUrl = $env:CMR_API_URL
+        $savedTable = $env:CMR_TEST_TABLE
+        $savedShow = $env:CMR_SHOW_HEADER
+        try {
+            $env:CMR_API_URL = 'https://test.example/api'
+            $env:CMR_TEST_TABLE = 'contacts_test'
+            $env:CMR_SHOW_HEADER = 'false'
+            $overrideEntry = @{
+                key               = $sourceAppId
+                displayName       = 'Contacts (ALM4Dataverse)'
+                connectionReferenceOverrides = @{
+                    '11111111-2222-3333-4444-555555555555' = @{
+                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_TEST_TABLE)' } } } }
+                    }
+                }
+                appSettings       = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                configurationFiles = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+            }
+            Deploy-CmrApp -Config @{
+                cmrApps = @($overrideEntry)
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+        }
+        finally {
+            $env:CMR_API_URL = $savedApiUrl
+            $env:CMR_TEST_TABLE = $savedTable
+            $env:CMR_SHOW_HEADER = $savedShow
+        }
+
+        $script:overrideZipConfig.appSettings.showHeader | Should -BeFalse
+        $script:overrideZipConfig.connectionReferences.'11111111-2222-3333-4444-555555555555'.dataSets.current.dataSources.contact.tableName | Should -Be 'contacts_test'
+        $script:overrideZipSettings | ConvertFrom-Json | ForEach-Object { $_.api | Should -Be 'https://test.example/api'; $_.table | Should -Be 'contacts_test' }
+    }
+
+    It 'fails before creating the target when an override placeholder is missing or configuration changed' {
+        $artifactRoot = Join-Path $TestDrive 'override-failure-artifacts'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $appPath = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId
+        $manifestPath = Join-Path $appPath 'cmr-app.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        $manifest['connectionReferenceOverrides'] = @{
+            '11111111-2222-3333-4444-555555555555' = @{
+                dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_MISSING_TABLE)' } } } }
+            }
+        }
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        $script:overrideFailureCalls = 0
+        Mock Invoke-CmrApi { $script:overrideFailureCalls++; throw 'Should not call CMR API.' }
+
+        $savedMissingTable = $env:CMR_MISSING_TABLE
+        try {
+            $env:CMR_MISSING_TABLE = $null
+            $entry = @{
+                key            = $sourceAppId
+                displayName    = 'Contacts (ALM4Dataverse)'
+                connectionReferenceOverrides = @{
+                    '11111111-2222-3333-4444-555555555555' = @{
+                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_MISSING_TABLE)' } } } }
+                    }
+                }
+            }
+            { Deploy-CmrApp -Config @{ cmrApps = @($entry); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() } } |
+                Should -Throw "*Environment variable 'CMR_MISSING_TABLE' required*"
+            $script:overrideFailureCalls | Should -Be 0
+
+            $changedEntry = @{
+                key            = $sourceAppId
+                displayName    = 'Contacts (ALM4Dataverse)'
+                connectionReferenceOverrides = @{
+                    '11111111-2222-3333-4444-555555555555' = @{ authenticationType = 'Oauth' }
+                }
+            }
+            { Deploy-CmrApp -Config @{ cmrApps = @($changedEntry); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() } } |
+                Should -Throw '*Configured connectionReferenceOverrides*does not match the built artifact*'
+        }
+        finally {
+            $env:CMR_MISSING_TABLE = $savedMissingTable
+        }
+    }
+
+    It 'resolves configuration files and metadata overrides in source deployment mode' {
+        $artifactRoot = Join-Path $TestDrive 'override-source-artifacts'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $appPath = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'source'
+        New-Item -ItemType Directory -Path (Join-Path $appPath 'source/public') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $appPath 'source/public/settings.json') -Value '{"api":"$(CMR_API_URL)","table":"$(CMR_TEST_TABLE)"}'
+        $manifestPath = Join-Path $appPath 'cmr-app.json'
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
+        $manifest['appSettings'] = @{ showHeader = $true }
+        $manifest['appSettingsOverrides'] = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+        $manifest['connectionReferenceOverrides'] = @{
+            '11111111-2222-3333-4444-555555555555' = @{
+                dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_TEST_TABLE)' } } } }
+            }
+        }
+        $manifest['configurationFiles'] = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+
+        $targetAppId = [guid]::NewGuid().ToString()
+        $projectId = [guid]::NewGuid().ToString()
+        $repositoryId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $cloneUrl = 'https://target.environment.api.powerplatform.com/appframework/projects/11111111-2222-3333-4444-555555555555/git/repositories/66666666-7777-8888-9999-000000000000'
+        $commitSha = '0123456789abcdef0123456789abcdef01234567'
+        $script:sourceOverrideSettings = $null
+        $script:sourceOverrideConfig = $null
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') { return @{ value = @() } }
+            if ($Method -eq 'POST' -and $Path -eq '/managedprojects/projects?api-version=1') { return @{ projectId = $projectId; repositoryId = $repositoryId; cloneUrl = $cloneUrl; repoType = 'Native'; environmentId = $environmentId } }
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') { return @{ id = $targetAppId; displayName = 'Contacts (ALM4Dataverse)'; environmentId = $environmentId; repoType = 'Native'; cloneUrl = $cloneUrl; projectId = $projectId; repositoryId = $repositoryId } }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/build?api-version=1") { return $null }
+            if ($Method -eq 'GET' -and $Path -eq "/appframework/apps/$targetAppId/commitBuildOperations/${commitSha}?api-version=1") { return @{ status = 'Succeeded' } }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") { return $null }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+        Mock Invoke-CmrGitCommand {
+            if ($Arguments[0] -eq 'clone') {
+                $clonePath = [string]$Arguments[3]
+                New-Item -ItemType Directory -Path (Join-Path $clonePath '.git') -Force | Out-Null
+                return @()
+            }
+            if ($Arguments[0] -eq 'add') {
+                $script:sourceOverrideSettings = Get-Content -LiteralPath (Join-Path $WorkingDirectory 'public/settings.json') -Raw
+                $script:sourceOverrideConfig = Get-Content -LiteralPath (Join-Path $WorkingDirectory 'ms.config.json') -Raw | ConvertFrom-Json
+                return @()
+            }
+            if ($Arguments[0] -eq 'status') { return ' M src/main.ts' }
+            if ($Arguments[0] -eq 'branch') { return 'main' }
+            if ($Arguments[0] -eq 'rev-parse') { return $commitSha }
+            return @()
+        }
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-access-token' }
+
+        $savedApiUrl = $env:CMR_API_URL
+        $savedTable = $env:CMR_TEST_TABLE
+        $savedShow = $env:CMR_SHOW_HEADER
+        try {
+            $env:CMR_API_URL = 'https://source.example/api'
+            $env:CMR_TEST_TABLE = 'contacts_source'
+            $env:CMR_SHOW_HEADER = 'false'
+            $entry = @{
+                key            = $sourceAppId
+                displayName    = 'Contacts (ALM4Dataverse)'
+                deploymentMode = 'source'
+                connectionReferenceOverrides = @{
+                    '11111111-2222-3333-4444-555555555555' = @{
+                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_TEST_TABLE)' } } } }
+                    }
+                }
+                appSettings       = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                configurationFiles = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+            }
+            Deploy-CmrApp -Config @{ cmrApps = @($entry); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+        }
+        finally {
+            $env:CMR_API_URL = $savedApiUrl
+            $env:CMR_TEST_TABLE = $savedTable
+            $env:CMR_SHOW_HEADER = $savedShow
+        }
+
+        $script:sourceOverrideSettings | ConvertFrom-Json | ForEach-Object { $_.api | Should -Be 'https://source.example/api'; $_.table | Should -Be 'contacts_source' }
+        $script:sourceOverrideConfig.appSettings.showHeader | Should -BeFalse
+        $script:sourceOverrideConfig.connectionReferences.'11111111-2222-3333-4444-555555555555'.dataSets.current.dataSources.contact.tableName | Should -Be 'contacts_source'
     }
 }
 

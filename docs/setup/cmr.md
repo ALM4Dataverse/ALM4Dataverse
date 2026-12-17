@@ -69,6 +69,71 @@ Each app has:
   environment at DEPLOY, for example `Customer Contacts - $(ALM_ENVIRONMENT_NAME)`.
   Leave empty to use the matched source app name plus `(ALM4Dataverse)`.
 - **Role assignment rules** (`roleAssignments`): optional desired-state assignments.
+- **Connection reference overrides** (`connectionReferenceOverrides`): optional
+  per-environment overrides for existing connection-reference metadata.
+- **App settings overrides** (`appSettings`): optional overrides merged over the
+  exported source CMR `appSettings`.
+- **Configuration files** (`configurationFiles`): optional app configuration files
+  whose `$(ENV_VAR)` placeholders resolve at DEPLOY.
+
+## Configure connection reference overrides
+
+Select **Connection reference overrides** in the app editor to add, edit or remove
+metadata overrides. Each override is keyed by a connection reference name from the
+exported source `ms.config.json`. Use the row's **Remove** action to delete an override.
+
+For each connection reference, the editor exposes:
+
+- **Authentication type override**: optional non-empty string, which may use
+  `$(ENV_VAR)` placeholders.
+- **Connector allowed actions**: optional comma-separated connector-level action list
+  for connectors that expose actions rather than tables.
+- **Data set overrides**: a table of source dataset overrides. Select a dataset row to:
+  - set an optional **Target dataset name** placeholder to rename the dataset key;
+  - edit **Data source overrides**, a table of existing data source metadata fields
+    such as `tableName` or `allowedActions`. Select a metadata row to edit its value
+    and use **Add metadata override** to add another field.
+
+Connector identity fields (`id`, `displayName`, `dataSources`) and
+`sharedConnectionId` are fixed and cannot be overridden. Keep using
+`CMR_CONNECTION_REF_<app-key>` for target shared connection IDs. Override values are
+PowerShell data values (strings, numbers, Booleans, arrays or hashtables) and strings
+may contain `$(ENV_VAR)` and filtered placeholders. Guided setup rejects unknown
+fields, scriptblocks and invalid shapes. BUILD validates override references, datasets,
+data sources and fields against the exported source `ms.config.json` before building.
+
+![Connection reference metadata overrides](./screenshots/cmr-connection-reference-overrides.png)
+
+![Dataset and data source metadata overrides](./screenshots/cmr-dataset-overrides.png)
+
+## Configure app settings overrides
+
+Select **App settings overrides** in the app editor to add or edit CMR `appSettings`
+values. Enter the setting name (for example `showHeader`) and a PowerShell data value;
+strings may contain `$(ENV_VAR)` placeholders. Values are merged over the source
+`appSettings` at DEPLOY. When the source setting is Boolean or numeric, a resolved
+placeholder string must match that type. Select a row to update its value or use its
+**Remove** action to delete the override.
+
+![CMR app settings overrides](./screenshots/cmr-app-settings-overrides.png)
+
+## Configure configuration files
+
+Select **Configuration files** in the app editor to declare app files whose
+placeholders resolve per target environment at DEPLOY. Each row shows its source path
+and build output path:
+
+- **Source path**: path relative to the CMR app project, used by source deployment.
+- **Build output path**: path relative to the build output folder, used by artifact
+  deployment. Leave it empty when adding a file to default to the source path.
+
+Select a row to edit either path, or use its **Remove** action to delete the
+declaration. Paths cannot point outside the app project or build output or at
+`ms.config.json`. Add or update the files in the CMR source repository so EXPORT keeps
+them. DEPLOY resolves `$(ENV_VAR)` and filtered placeholders from the target
+environment's provider variables or secrets before packaging or pushing.
+
+![CMR configuration files](./screenshots/cmr-configuration-files.png)
 
 ## Configure role assignment rules
 
@@ -97,9 +162,10 @@ Setup checks provider storage where it can and warns when a prerequisite is miss
 
 - When `requiresDataverse = $false`, `POWER_PLATFORM_ENVIRONMENT_ID` is required in
   each configured environment.
-- Each `$(ENV_VAR)` placeholder used in `roleAssignments` or `displayName` is required
-  per environment. Setup detects both ordinary provider variables and existing provider
-  secrets.
+- Each `$(ENV_VAR)` placeholder used in `roleAssignments`, `displayName`,
+  `connectionReferenceOverrides`, `appSettings` or a declared `configurationFiles`
+  source file is required per environment. Setup detects both ordinary provider
+  variables and existing provider secrets.
 - `CMR_CONNECTION_REF_<app-key>` is required when the exported source app metadata
   (`cmr-apps/<key>/ms.config.json`) uses shared connections. Its JSON value maps
   connection reference names to target connection IDs. Setup can only check this after
@@ -125,11 +191,19 @@ Preview and apply validate the same rules before writing `alm-config.psd1`, incl
 - non-empty display-name templates are unique;
 - each role rule uses a valid platform role name, has no duplicate role, and repository
   roles appear only in `source` mode;
-- principals are valid emails, object IDs or `$(ENV_VAR)` placeholders.
+- principals are valid emails, object IDs or `$(ENV_VAR)` placeholders;
+- `connectionReferenceOverrides` contain only supported fields for existing
+  references, datasets and data sources, with valid types and no scriptblocks;
+- `appSettings` is a hashtable with non-executable values;
+- `configurationFiles` entries use safe relative source and build output paths with no
+  duplicates.
 
 Setup still discovers and configures provider environment resources for each branch.
 `POWER_PLATFORM_ENVIRONMENT_ID`, `CMR_CONNECTION_REF_<app-key>` and placeholder values
-used by display names or role assignments remain ordinary provider environment variables
-or secrets and are checked and listed under each environment's **Environment values**
-item. See [GitHub variables and secrets](../config/github-secrets.md) and
+used by display names, role assignments, connection reference overrides, app settings
+or configuration files remain ordinary provider environment variables or secrets and
+are checked and listed under each environment's **Environment values** item. Setup
+warns while a declared configuration file is absent from the repository, because it
+cannot check that file's placeholders until it is present. See
+[GitHub variables and secrets](../config/github-secrets.md) and
 [Azure DevOps variable groups](../config/azdo-environment-variable-group.md).

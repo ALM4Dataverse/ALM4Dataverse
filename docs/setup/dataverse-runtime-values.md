@@ -7,7 +7,8 @@ and deployment targets.
 
 Configured CMR apps also contribute environment prerequisites to the same list:
 `POWER_PLATFORM_ENVIRONMENT_ID` when `requiresDataverse = $false`, each
-`$(ENV_VAR)` placeholder used by CMR display names or role assignments, and one
+`$(ENV_VAR)` placeholder used by CMR display names, role assignments, connection
+reference overrides, app settings or declared configuration files, and one
 `CMR_CONNECTION_REF_<app-key>` JSON variable per app when the exported source app
 metadata uses shared connections. Setup checks provider variables and secrets where it
 can and warns when any prerequisite is missing.
@@ -32,8 +33,10 @@ it from provider storage and use the solution default.
 CMR prerequisites can be stored as normal provider variables or as provider
 secrets; setup detects either. Each app with shared source connections has one
 `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection reference names to target
-connection IDs. `POWER_PLATFORM_ENVIRONMENT_ID` identifies the target Power Platform
-environment when Dataverse is not required.
+connection IDs. Placeholders used by connection reference metadata overrides, app
+settings and configuration files are stored the same way and resolved per target
+environment at DEPLOY. `POWER_PLATFORM_ENVIRONMENT_ID` identifies the target Power
+Platform environment when Dataverse is not required.
 
 ![Environment menu with a missing required value](./screenshots/dataverse-runtime-values-menu.png)
 
