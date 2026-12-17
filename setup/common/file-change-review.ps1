@@ -1408,15 +1408,20 @@ function Get-SetupReviewActionPlan {
     $actionCount = @($items | Where-Object { -not $_.IsOptionalAction -and -not $_.IsReviewOnly }).Count
     $optionalActionCount = @($items | Where-Object { $_.IsOptionalAction }).Count
     $reviewOnlyCount = @($items | Where-Object { $_.IsReviewOnly }).Count
+    $unassessedDataverseAccessTargets = @($items | Where-Object {
+            $_.IsReviewOnly -and $_.Resource -eq 'Dataverse environment access'
+        } | ForEach-Object { [string]$_.Target } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     return [pscustomobject]@{
-        PublicationTarget   = $PublicationTarget
-        Items               = $items
-        AllItems            = $allItems.ToArray()
-        Groups              = $groups.ToArray()
-        ActionCount         = $actionCount
-        OptionalActionCount = $optionalActionCount
-        AlreadyAppliedItems = $alreadyAppliedItems
-        ReviewOnlyCount     = $reviewOnlyCount
+        PublicationTarget                  = $PublicationTarget
+        Items                              = $items
+        AllItems                           = $allItems.ToArray()
+        Groups                             = $groups.ToArray()
+        ActionCount                        = $actionCount
+        OptionalActionCount                = $optionalActionCount
+        AlreadyAppliedItems                = $alreadyAppliedItems
+        ReviewOnlyCount                    = $reviewOnlyCount
+        UnassessedDataverseAccessCount     = $unassessedDataverseAccessTargets.Count
+        UnassessedDataverseAccessTargets   = $unassessedDataverseAccessTargets
     }
 }
 

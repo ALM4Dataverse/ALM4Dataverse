@@ -359,7 +359,8 @@ exists or can be created with **System Administrator** in its target business un
 Choose **Retry** to check the
 environment again, or **Continue without checking** to keep the plan with a review-only
 item. Every later Preview checks that environment again, and Apply still attempts the
-Dataverse user and role changes.
+Dataverse user and role changes. Apply confirmation warns when these unassessed writes
+are not included in the reviewed action count.
 
 ![Warning when Preview cannot check Dataverse access for an environment](./screenshots/preview-dataverse-access-warning.png)
 

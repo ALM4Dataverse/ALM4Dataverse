@@ -1057,6 +1057,11 @@ Describe 'Setup access token preauthentication' {
         Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
             $ResourceUrl -eq 'https://test.example.com' -and $TenantId -eq 'example.com'
         }
+
+        Get-SetupAccessToken -ResourceUrl 'https://test.example.com' -SilentOnly | Should -Be 'fake-token'
+        Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
+            $ResourceUrl -eq 'https://test.example.com' -and $SilentOnly
+        }
     }
 
     It 'rejects invalid resources and missing access tokens' {
@@ -4863,6 +4868,34 @@ Describe 'Setup repository change review' {
         Should -Invoke Read-YesNo -Times 1 -Exactly -ParameterFilter {
             $Prompt -eq 'Apply these 1 reviewed action now?'
         }
+    }
+
+    It 'warns about unassessed Dataverse writes in the Apply confirmation' {
+        Mock Read-YesNo {
+            param($Prompt, $PromptGuidanceLines)
+            $script:unassessedApplyPrompt = $Prompt
+            $script:unassessedApplyGuidance = @($PromptGuidanceLines)
+            $true
+        }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'owner/repo' `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action   = 'Review'
+                    Resource = 'Dataverse environment access'
+                    Target   = 'E2E (https://e2e-unlisted.invalid)'
+                    Details  = 'Could not inspect Dataverse users and roles.'
+                }
+            )
+
+        $confirmation.Confirmed | Should -BeTrue
+        $confirmation.ActionCount | Should -Be 0
+        $confirmation.UnassessedDataverseAccessCount | Should -Be 1
+        $script:unassessedApplyPrompt | Should -Be 'Apply these 0 reviewed actions and attempt the unassessed Dataverse writes now?'
+        $guidance = $script:unassessedApplyGuidance -join "`n"
+        $guidance | Should -Match 'Preview could not assess Dataverse user and role changes for 1 environment \(E2E \(https://e2e-unlisted\.invalid\)\)'
+        $guidance | Should -Match 'not included in the reviewed action count'
     }
 
     It 'counts the pull-request action from the reviewed publication target' {

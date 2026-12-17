@@ -243,7 +243,7 @@ function Get-SetupDataversePrincipalChanges {
 
     $connection = Get-DataverseConnection `
         -Url $EnvironmentUrl `
-        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId)
+        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId -SilentOnly)
     if (-not $connection) {
         throw "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl); the review cannot determine the changes."
     }
