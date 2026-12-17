@@ -140,6 +140,10 @@ Describe 'CMR app configuration and build artifacts' {
         } | Should -Throw '*Duplicate CMR app key*'
 
         {
+            Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'customer-contacts' }, @{ key = 'customer_contacts' }) } -BaseDirectory $sourceRoot -AllowMissingProject
+        } | Should -Throw "*both use provider variable 'CMR_CONNECTION_REF_customer_contacts'*"
+
+        {
             Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '[' }) } -BaseDirectory $sourceRoot -AllowMissingProject
         } | Should -Throw '*not a valid regular expression*'
 
@@ -1561,6 +1565,23 @@ Describe 'CMR app export and deployment' {
                 cloud = 'public'
             } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() }
         } | Should -Throw '*was built for cloud ''test'' but the configuration selects ''public''*'
+
+        Should -Invoke Invoke-CmrApi -Times 0 -Exactly
+    }
+
+    It 'rejects an artifact built for a different deployment mode than the configuration' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-mode-mismatch'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'artifact'
+        Mock Invoke-CmrApi { throw 'The CMR API must not run for a mismatched artifact deployment mode.' }
+
+        {
+            Deploy-CmrApp -Config @{
+                cmrApps = @(@{ key = $sourceAppId; displayName = 'Contacts (ALM4Dataverse)'; deploymentMode = 'source' })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = [guid]::NewGuid().ToString() }
+        } | Should -Throw "*Configured deploymentMode 'source'*does not match the built artifact 'artifact'*rebuild*"
 
         Should -Invoke Invoke-CmrApi -Times 0 -Exactly
     }

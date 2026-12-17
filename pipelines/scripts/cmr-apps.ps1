@@ -229,6 +229,7 @@ function Get-CmrAppEntry {
     }
 
     $seenKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenConnectionVariables = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $seenDisplayNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($configuredApp in $configuredApps) {
@@ -249,6 +250,11 @@ function Get-CmrAppEntry {
         if (-not $seenKeys.Add($key)) {
             throw "Duplicate CMR app key '$key'."
         }
+        $connectionVariableName = Get-CmrConnectionReferenceVariableName -AppKey $key
+        if ($seenConnectionVariables.ContainsKey($connectionVariableName)) {
+            throw "CMR app keys '$($seenConnectionVariables[$connectionVariableName])' and '$key' both use provider variable '$connectionVariableName' after characters outside letters, digits and underscores are replaced with underscores. Use keys that remain distinct."
+        }
+        $seenConnectionVariables[$connectionVariableName] = $key
 
         $sourceNamePatternValue = $appSettings['sourceNamePattern']
         if ($null -ne $sourceNamePatternValue -and $sourceNamePatternValue -isnot [string]) {
@@ -2471,11 +2477,15 @@ function Deploy-CmrApp {
     foreach ($entry in $entries) {
         $appArtifactPath = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $ArtifactsPath -Path $entry.AppPath
         $manifest = Read-CmrArtifactManifest -AppArtifactPath $appArtifactPath
+        $manifestDeploymentMode = [string]$manifest['deploymentMode']
+        if ($entry.DeploymentMode -ne $manifestDeploymentMode) {
+            throw "Configured deploymentMode '$($entry.DeploymentMode)' for '$($entry.RelativePath)' does not match the built artifact '$manifestDeploymentMode'; rebuild after changing cmrApps."
+        }
         $connectionReferenceOverrides = Get-CmrConnectionReferenceMap -Key $entry.Key
         $liquidVersion = Get-AlmNuGetDependencyVersion -Config $Config -PackageId 'DotLiquid' -DefaultVersion '2.3.260'
         $roleAssignmentPlan = Get-CmrAppRoleAssignmentPlan `
             -AppKey $entry.Key `
-            -DeploymentMode ([string]$manifest['deploymentMode']) `
+            -DeploymentMode $manifestDeploymentMode `
             -RoleAssignmentRules @($entry.RoleAssignmentRules) `
             -LiquidVersion $liquidVersion
         # The artifact travels between jobs and can be edited or stale. Never let its

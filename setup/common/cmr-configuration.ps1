@@ -177,6 +177,7 @@ function Test-SetupCmrConfiguration {
     }
 
     $seenKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenConnectionVariables = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $seenDisplayNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $appIndex = 0
     foreach ($app in @(Get-OptionalObjectPropertyValue -InputObject $Configuration -PropertyName 'Apps')) {
@@ -187,6 +188,15 @@ function Test-SetupCmrConfiguration {
         }
         elseif (-not $seenKeys.Add($keyValue)) {
             $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "CMR app key '$keyValue' is duplicated." })
+        }
+        else {
+            $connectionVariableName = Get-SetupCmrConnectionReferenceVariableName -AppKey $keyValue
+            if ($seenConnectionVariables.ContainsKey($connectionVariableName)) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "CMR app keys '$($seenConnectionVariables[$connectionVariableName])' and '$keyValue' both use provider variable '$connectionVariableName' after characters outside letters, digits and underscores are replaced with underscores. Use keys that remain distinct." })
+            }
+            else {
+                $seenConnectionVariables[$connectionVariableName] = $keyValue
+            }
         }
 
         $sourceNamePatternValue = Get-OptionalObjectPropertyValue -InputObject $app -PropertyName 'sourceNamePattern'

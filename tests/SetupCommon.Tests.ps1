@@ -11638,6 +11638,14 @@ Describe 'Setup CMR configuration' {
                     displayName     = 42
                     roleAssignments = 'bad'
                 }
+                [ordered]@{
+                    key            = 'customer-contacts'
+                    deploymentMode = 'artifact'
+                }
+                [ordered]@{
+                    key            = 'customer_contacts'
+                    deploymentMode = 'artifact'
+                }
             )
         }
         $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
@@ -11651,6 +11659,7 @@ Describe 'Setup CMR configuration' {
         ($issues.Message -join "`n") | Should -Match "CMR displayName 'Duplicate' is duplicated"
         ($issues.Message -join "`n") | Should -Match 'displayName must be a string'
         ($issues.Message -join "`n") | Should -Match "CMR app key 'DUPLICATE' is duplicated"
+        ($issues.Message -join "`n") | Should -Match "CMR app keys 'customer-contacts' and 'customer_contacts' both use provider variable 'CMR_CONNECTION_REF_customer_contacts'"
         ($issues.Message -join "`n") | Should -Match 'has unknown properties: extra'
         ($issues.Message -join "`n") | Should -Match "repository role 'RepositoryContributor' with artifact deploymentMode"
         ($issues.Message -join "`n") | Should -Match 'more than once'
