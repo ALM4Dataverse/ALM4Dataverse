@@ -1398,6 +1398,17 @@ function Confirm-SetupApplyPlan {
         }
         $optionalNotes += $optionalActionGuidance
     }
+    $unassessedDataverseCount = [int]$actionPlan.UnassessedDataverseAccessCount
+    if ($unassessedDataverseCount -gt 0) {
+        $unassessedTargets = @($actionPlan.UnassessedDataverseAccessTargets) -join '; '
+        $environmentLabel = if ($unassessedDataverseCount -eq 1) {
+            '1 environment'
+        }
+        else {
+            "$unassessedDataverseCount environments"
+        }
+        $optionalNotes += "Preview could not assess Dataverse user and role changes for $environmentLabel ($unassessedTargets). Apply will still attempt those writes, which are not included in the reviewed action count."
+    }
 
     $seenEnvironmentUrls = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $environmentNames = [System.Collections.Generic.List[string]]::new()
@@ -1422,16 +1433,23 @@ function Confirm-SetupApplyPlan {
         'Setup can leave partial changes if it fails or is interrupted.'
         'You are responsible for being able to roll back any changes if needed; check your backups before proceeding.'
     )
+    $applyPrompt = if ($actionPlan.ActionCount -eq 0 -and $unassessedDataverseCount -gt 0) {
+        'Apply these 0 reviewed actions and attempt the unassessed Dataverse writes now?'
+    }
+    else {
+        "Apply these $($actionPlan.ActionCount) reviewed $actionUnit now?"
+    }
     $confirmed = Read-SetupApplyConfirmation `
-        -Prompt "Apply these $($actionPlan.ActionCount) reviewed $actionUnit now?" `
+        -Prompt $applyPrompt `
         -ActionPlan $actionPlan `
         -Context $context `
         -PlanNotes $optionalNotes `
         -Warnings $warnings
 
     return [pscustomobject]@{
-        Confirmed       = [bool]$confirmed
-        ActionCount     = [int]$actionPlan.ActionCount
+        Confirmed                          = [bool]$confirmed
+        ActionCount                        = [int]$actionPlan.ActionCount
+        UnassessedDataverseAccessCount     = $unassessedDataverseCount
     }
 }
 

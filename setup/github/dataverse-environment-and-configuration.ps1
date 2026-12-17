@@ -98,13 +98,14 @@ function Get-DataverseEnvironmentCatalog {
 function Select-DataverseEnvironment {
     <#
     .SYNOPSIS
-        Selects a discovered environment with normalized preferred/excluded URL handling.
+        Selects a discovered environment or enters an environment URL manually.
     .DESCRIPTION
         Exclusion applies before preference. The preferred shortcut returns an
         environment-shaped object with UseExistingConfiguration true; ordinary rows
         return discovery objects. KeepPreferredInList retains an ordinary row too,
-        allowing reconfiguration of the same target. Menu cancellation returns null;
-        no selectable environments throws.
+        allowing reconfiguration of the same target. When discovery fails or omits
+        the target, the user can use the saved preferred URL or enter another URL
+        that does not require discovery access. Menu cancellation returns null.
     #>
     [CmdletBinding()]
     param(
@@ -120,7 +121,17 @@ function Select-DataverseEnvironment {
 
     Write-Host ""
 
-    $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    $environments = @()
+    try {
+        $environments = @(Get-DataverseEnvironmentCatalog -ShowStatus)
+    }
+    catch {
+        if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+            throw
+        }
+        Write-Host "Could not retrieve Dataverse environments: $($_.Exception.Message)" -ForegroundColor Yellow
+        Write-Host 'You can still enter an environment URL manually.' -ForegroundColor Yellow
+    }
 
     $normalizedExcludeUrl = ConvertTo-NormalizedEnvironmentUrl -Url $ExcludeUrl
     $normalizedPreferredUrl = ConvertTo-NormalizedEnvironmentUrl -Url $PreferredUrl
@@ -131,14 +142,16 @@ function Select-DataverseEnvironment {
         })
     }
 
-    if ($environments.Count -eq 0) {
-        throw "No selectable Dataverse environments found (all were excluded)."
-    }
-
     $menuItems = @()
     $menuActions = @()
 
-    if (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+    if (
+        -not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl) -and
+        (
+            [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+            $normalizedPreferredUrl -ne $normalizedExcludeUrl
+        )
+    ) {
         $preferredEnvironment = $environments | Where-Object {
             (ConvertTo-NormalizedEnvironmentUrl -Url $_.Endpoints['WebApplication']) -eq $normalizedPreferredUrl
         } | Select-Object -First 1
@@ -165,6 +178,29 @@ function Select-DataverseEnvironment {
                 })
             }
         }
+        elseif (-not [string]::IsNullOrWhiteSpace($normalizedPreferredUrl)) {
+            $preferredMenuItem = "Use existing environment: $normalizedPreferredUrl"
+            if (-not [string]::IsNullOrWhiteSpace($PreferredSelectionSummary)) {
+                $preferredMenuItem += " | $PreferredSelectionSummary"
+            }
+            $preferredUri = $null
+            $preferredName = if ([System.Uri]::TryCreate($normalizedPreferredUrl, [System.UriKind]::Absolute, [ref]$preferredUri)) {
+                $preferredUri.Host
+            }
+            else {
+                $normalizedPreferredUrl
+            }
+
+            $menuItems += $preferredMenuItem
+            $menuActions += [pscustomobject]@{
+                Environment = [pscustomobject]@{
+                    FriendlyName             = $preferredName
+                    UniqueName               = $preferredName
+                    Endpoints                = @{ WebApplication = $normalizedPreferredUrl }
+                    UseExistingConfiguration = $true
+                }
+            }
+        }
     }
 
     foreach ($environment in $environments) {
@@ -172,6 +208,8 @@ function Select-DataverseEnvironment {
         $menuActions += [pscustomobject]@{ Environment = $environment }
     }
 
+    $manualEntryIndex = $menuItems.Count
+    $menuItems += 'Enter an environment URL'
     $index = Select-FromMenu `
         -Title $Prompt `
         -Items $menuItems `
@@ -179,6 +217,41 @@ function Select-DataverseEnvironment {
         -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
         -PromptGuidanceRef $PromptGuidanceRef
     if ($null -eq $index) { return $null }
+    if ($index -eq $manualEntryIndex) {
+        $manualGuidanceLines = @(
+            'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+            'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+        )
+        while ($true) {
+            $manualUrl = Read-SetupDataverseEnvironmentUrl `
+                -PromptGuidanceLines $manualGuidanceLines `
+                -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+                -PromptGuidanceRef $PromptGuidanceRef
+            if (
+                [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+                -not [string]::Equals($manualUrl, $normalizedExcludeUrl, [System.StringComparison]::OrdinalIgnoreCase)
+            ) {
+                break
+            }
+            $manualGuidanceLines = @(
+                "The URL '$manualUrl' is excluded for this target. Enter a different environment URL."
+                'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+                'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+            )
+        }
+        $manualUri = $null
+        $manualName = if ([System.Uri]::TryCreate($manualUrl, [System.UriKind]::Absolute, [ref]$manualUri)) {
+            $manualUri.Host
+        }
+        else {
+            $manualUrl
+        }
+        return [pscustomobject]@{
+            FriendlyName = $manualName
+            UniqueName   = $manualName
+            Endpoints    = @{ WebApplication = $manualUrl }
+        }
+    }
 
     return $menuActions[$index].Environment
 }

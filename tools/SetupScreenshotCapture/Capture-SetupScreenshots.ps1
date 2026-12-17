@@ -2166,6 +2166,14 @@ function Get-CaptureScene {
             HasPromptHelp = $false
         },
         [pscustomobject]@{
+            Name = 'preview-dataverse-access-warning'
+            Provider = 'common'
+            ExpectedText = 'Warning: could not check Dataverse access'
+            Rows = 32
+            Interactions = @()
+            WebWaitText = 'Warning: could not check Dataverse access'
+        },
+        [pscustomobject]@{
             Name = 'setup-change-side-by-side-diff'
             Provider = 'common'
             HasPromptHelp = $false
@@ -5616,6 +5624,17 @@ IsOptional = $true
                     -OutcomeMessage $outcomeMessage
             }
         }
+    }
+    'preview-dataverse-access-warning' {
+        function script:Get-SetupDataversePrincipalChanges {
+            throw 'HTTP 403 Forbidden: the signed-in account cannot read users and roles in this environment.'
+        }
+        Get-SetupDataversePrincipalChangePlan `
+            -EnvironmentUrl 'https://contoso-production.crm.dynamics.com' `
+            -EnvironmentName 'PROD' `
+            -ApplicationId 'example-app' `
+            -ServiceAccountUPN 'automation@example.invalid' `
+            -TenantId 'example.invalid' | Out-Null
     }
     'setup-change-side-by-side-diff' {
         Show-SetupSideBySideDiff -Title 'Repository file changes' -FileChanges @(

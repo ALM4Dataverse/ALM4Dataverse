@@ -221,12 +221,15 @@ function Get-SetupDataversePrincipalChanges {
     .SYNOPSIS
         Plans Dataverse application and service-account user and role changes.
     .DESCRIPTION
-        Always targets the root business unit for the application user. The service
+        Always targets the root business unit for the application user and checks both
+        its System Administrator and System Customizer role assignments. The service
         account targets ServiceAccountBusinessUnit when supplied, otherwise the root
-        business unit. Each target resolves its own System Administrator role ID.
-        Existing service-account users in another business unit plan a move before
-        the target business unit role association is checked. Missing or ambiguous
-        business units and missing roles throw rather than guessing.
+        business unit, and checks its System Administrator role there. Existing
+        service-account users in another business unit plan a move before the target
+        business unit role association is checked. Missing or ambiguous business units
+        and missing roles throw rather than guessing.
+    .PARAMETER SilentOnly
+        Uses only a cached Dataverse token instead of prompting for interactive sign-in.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the pending principal and role changes for one environment.')]
     [CmdletBinding()]
@@ -237,12 +240,20 @@ function Get-SetupDataversePrincipalChanges {
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = '',
+        [Parameter()][switch]$SilentOnly
     )
 
+    $tokenParameters = @{
+        ResourceUrl = $EnvironmentUrl
+        TenantId    = $TenantId
+    }
+    if ($SilentOnly) {
+        $tokenParameters.SilentOnly = $true
+    }
     $connection = Get-DataverseConnection `
         -Url $EnvironmentUrl `
-        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId)
+        -AccessToken (Get-SetupAccessTokenCallback @tokenParameters)
     if (-not $connection) {
         throw "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl); the review cannot determine the changes."
     }
@@ -265,17 +276,21 @@ function Get-SetupDataversePrincipalChanges {
         }
     }
 
-    $rootRole = Get-DataverseRecord `
-        -Connection $connection `
-        -TableName 'role' `
-        -FilterValues @{ name = 'System Administrator'; businessunitid = $rootBusinessUnit.Id } `
-        -Columns 'roleid' |
-        Select-Object -First 1
-    if (-not $rootRole) {
-        throw "${inspectionPrefix}: the root business unit System Administrator role was not found."
+    $rootRoles = @{}
+    foreach ($rootRoleName in @('System Administrator', 'System Customizer')) {
+        $rootRole = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'role' `
+            -FilterValues @{ name = $rootRoleName; businessunitid = $rootBusinessUnit.Id } `
+            -Columns 'roleid' |
+            Select-Object -First 1
+        if (-not $rootRole) {
+            throw "${inspectionPrefix}: the root business unit $rootRoleName role was not found."
+        }
+        $rootRoles[$rootRoleName] = $rootRole
     }
 
-    $serviceRole = $rootRole
+    $serviceRole = $rootRoles['System Administrator']
     if (-not [string]::Equals($serviceBusinessUnit.Id, $rootBusinessUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)) {
         $serviceRole = Get-DataverseRecord `
             -Connection $connection `
@@ -296,7 +311,10 @@ function Get-SetupDataversePrincipalChanges {
             Identifier       = $ApplicationId
             Filter           = @{ applicationid = $ApplicationId }
             TargetUnit       = $rootBusinessUnit
-            Role             = $rootRole
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $rootRoles['System Administrator'] }
+                [pscustomobject]@{ Name = 'System Customizer'; Record = $rootRoles['System Customizer'] }
+            )
             IsServiceAccount = $false
         }
         [pscustomobject]@{
@@ -304,44 +322,32 @@ function Get-SetupDataversePrincipalChanges {
             Identifier       = $ServiceAccountUPN
             Filter           = @{ domainname = $ServiceAccountUPN }
             TargetUnit       = $serviceBusinessUnit
-            Role             = $serviceRole
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $serviceRole }
+            )
             IsServiceAccount = $true
         }
     )
 
     foreach ($principal in $principals) {
         $targetUnit = $principal.TargetUnit
-        $roleDescription = if ($targetUnit.IsRoot) {
-            'the root-business-unit System Administrator role'
-        }
-        else {
-            "the System Administrator role in $($targetUnit.DisplayName)"
-        }
-
         $user = Get-DataverseRecord `
             -Connection $connection `
             -TableName 'systemuser' `
             -FilterValues $principal.Filter `
             -Columns 'systemuserid', 'businessunitid' |
             Select-Object -First 1
+        $userExists = $null -ne $user
 
-        if (-not $user) {
+        if (-not $userExists) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create'
                     Resource = "Dataverse $($principal.Label)"
                     Target   = $target
                     Details  = "Create $($principal.Label) '$($principal.Identifier)' in $($targetUnit.DisplayName)."
                 })
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
-                    Target   = $target
-                    Details  = "Assign $roleDescription to the new $($principal.Label) '$($principal.Identifier)'."
-                })
-            continue
         }
-
-        if (
+        elseif (
             $principal.IsServiceAccount -and
             -not [string]::Equals([string]$user.businessunitid, [string]$targetUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)
         ) {
@@ -353,22 +359,141 @@ function Get-SetupDataversePrincipalChanges {
                 })
         }
 
-        $association = Get-DataverseRecord `
-            -Connection $connection `
-            -TableName 'systemuserroles' `
-            -FilterValues @{ systemuserid = $user.systemuserid; roleid = $principal.Role.roleid } `
-            -Top 1
-        if (-not $association) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
-                    Target   = $target
-                    Details  = "Assign $roleDescription to existing $($principal.Label) '$($principal.Identifier)'."
-                })
+        foreach ($requiredRole in @($principal.Roles)) {
+            $roleName = [string]$requiredRole.Name
+            $roleDescription = if ($targetUnit.IsRoot) {
+                "the root-business-unit $roleName role"
+            }
+            else {
+                "the $roleName role in $($targetUnit.DisplayName)"
+            }
+
+            if (-not $userExists) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to the new $($principal.Label) '$($principal.Identifier)'."
+                    })
+                continue
+            }
+
+            $association = Get-DataverseRecord `
+                -Connection $connection `
+                -TableName 'systemuserroles' `
+                -FilterValues @{ systemuserid = $user.systemuserid; roleid = $requiredRole.Record.roleid } `
+                -Top 1
+            if (-not $association) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to existing $($principal.Label) '$($principal.Identifier)'."
+                    })
+            }
         }
     }
 
     return @($changes.ToArray())
+}
+
+function Get-SetupDataversePrincipalChangePlan {
+    <#
+    .SYNOPSIS
+        Plans Dataverse user and role changes, warning when a target environment cannot be inspected.
+    .DESCRIPTION
+        Calls Get-SetupDataversePrincipalChanges for one environment on every call; results
+        are not cached. The first attempt uses a cached Dataverse token; choosing Retry allows
+        interactive sign-in when no cached token exists. On any inspection error the user sees
+        the access and target-environment requirements and can retry or continue. Continuing
+        returns a Review resource change so Preview and Apply still disclose the unassessed
+        environment. Headless runs record the warning and continue without prompting.
+    .PARAMETER EnvironmentUrl
+        Dataverse environment URL to inspect.
+    .PARAMETER EnvironmentName
+        Short environment name used in warnings and the resource target.
+    .PARAMETER ApplicationId
+        Entra application ID planned as a Dataverse application user.
+    .PARAMETER ServiceAccountUPN
+        Service account UPN planned as a Dataverse user.
+    .PARAMETER ServiceAccountBusinessUnit
+        Optional business unit for the service account. Empty uses the root business unit.
+    .PARAMETER TenantId
+        Entra tenant used by setup authentication.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][string]$EnvironmentUrl,
+        [Parameter(Mandatory)][string]$EnvironmentName,
+        [Parameter(Mandatory)][string]$ApplicationId,
+        [Parameter(Mandatory)][string]$ServiceAccountUPN,
+        [Parameter(Mandatory)][string]$TenantId,
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
+    )
+
+    $requirementLines = @(
+        "The signed-in setup user needs access to '$EnvironmentName' ($EnvironmentUrl)."
+        'To assess changes, the user needs read access to business units, security roles, users and role assignments (System Administrator or equivalent).'
+        'To apply changes, the user needs permission to manage application users and assign the System Administrator and System Customizer roles.'
+        'In the target environment, the deployment application user (service principal) must exist or be creatable, with the System Administrator and System Customizer roles.'
+        'In the target environment, the service account must be an enabled licensed user that exists or can be created, with the System Administrator role in its target business unit.'
+    )
+    $requirementText = $requirementLines -join ' '
+    $silentOnly = $true
+    while ($true) {
+        $parameters = @{
+            EnvironmentUrl             = $EnvironmentUrl
+            EnvironmentName            = $EnvironmentName
+            ApplicationId              = $ApplicationId
+            ServiceAccountUPN          = $ServiceAccountUPN
+            ServiceAccountBusinessUnit = $ServiceAccountBusinessUnit
+            TenantId                   = $TenantId
+            SilentOnly                 = $silentOnly
+        }
+        try {
+            return @(Get-SetupDataversePrincipalChanges @parameters)
+        }
+        catch {
+            if ((Test-IsSetupWizardBackException -Exception $_.Exception) -or (Test-IsUserInterruptException -Exception $_.Exception)) {
+                throw
+            }
+
+            $failure = "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl): $($_.Exception.Message)"
+            $guidanceLines = @($failure) + $requirementLines
+            $headlessMode = [bool](Get-Variable -Name 'headlessMode' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+            if ($headlessMode) {
+                Write-Host "Warning: $failure Continuing without checking this environment." -ForegroundColor Yellow
+            }
+            else {
+                Write-Host "Warning: $failure" -ForegroundColor Yellow
+                $choice = Select-FromMenu `
+                    -Title "Warning: could not check Dataverse access for '$EnvironmentName'" `
+                    -Items @('Retry', 'Continue without checking') `
+                    -PromptGuidanceLines $guidanceLines `
+                    -PromptGuidanceDocRelativePath 'docs/setup/automated-setup.md' `
+                    -PromptGuidanceRef (Get-Variable -Name 'ALM4DataverseRef' -Scope Script -ValueOnly -ErrorAction SilentlyContinue) `
+                    -PreserveExistingContent
+                if ($null -eq $choice) {
+                    throw "Dataverse access check for '$EnvironmentName' was cancelled."
+                }
+                if ($choice -eq 0) {
+                    $silentOnly = $false
+                    continue
+                }
+                if ($choice -ne 1) {
+                    throw "Unrecognized Dataverse access warning choice: $choice"
+                }
+            }
+
+            return @([pscustomobject]@{
+                    Action   = 'Review'
+                    Resource = 'Dataverse environment access'
+                    Target   = "$EnvironmentName ($EnvironmentUrl)"
+                    Details  = "$failure $requirementText Setup will still attempt to create application and service-account users and assign roles when you apply. Grant access and preview again to include the exact Dataverse user and role changes in this plan."
+                })
+        }
+    }
 }
 
 function Get-RepoChangePublishPlan {

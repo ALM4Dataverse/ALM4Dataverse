@@ -16,7 +16,11 @@ yourself, see [GitHub manual setup](github-manual-setup.md) or
 Have the following ready:
 
 - A development Dataverse environment and at least one non-production deployment
-  environment, with permission to manage application users.
+  environment, with permission to manage application users. Setup lists environments
+  from Dataverse discovery, but you can also enter an environment URL for a deployment
+  or BUILD validation target that is not listed or that your account cannot access;
+  Preview warns when it cannot inspect that environment. A DEV environment still needs
+  access when you use **Configure solutions** to discover solutions.
 - An Entra application for each target, or permission to create one and configure its
   authentication. Prefer workload identity federation (WIF) over a client secret.
 - A licensed user in each environment to own and activate flows and other processes.
@@ -227,6 +231,12 @@ Open **Choose branches and environments**:
 
    ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
+   The menu lists environments returned by discovery. Choose **Enter an environment URL**
+   to enter a full `https://` Dataverse environment URL without embedded credentials for
+   an environment that is not listed. Use the organization host from the supported
+   Dataverse cloud domains (for example `https://contoso.crm.dynamics.com`). Setup also
+   offers a saved environment URL when discovery does not return it. To discover solutions
+   from DEV in **Configure solutions**, your account needs access to that environment.
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes. Optionally
    choose the Dataverse business unit for that service account; leave it empty for the
@@ -237,6 +247,9 @@ Open **Choose branches and environments**:
    ![Choosing the optional service account business unit](./screenshots/service-account-business-unit.png)
 4. Add a non-production deployment environment, give it a short name such as `TEST`, and
    configure its identity and service account. Add further targets in promotion order.
+   For a deployment or BUILD validation target, choose **Enter an environment URL** if it
+   is not listed or your account cannot access it; Preview warns when it cannot inspect
+   that environment.
 5. For each deployment environment, choose whether scheduled COMPARE runs should check
    it. This is off by default; manual runs can still select any deployment environment.
 
@@ -334,13 +347,34 @@ diffs start collapsed. Preview itself does not change the repository or environm
 successful preview is required before **Apply changes** is enabled; any edit after
 previewing requires a new Preview.
 
+Preview checks Dataverse users and role assignments in every configured environment on
+each run. If it cannot inspect an environment because of missing access or any other
+error, setup shows a warning with the error and the requirements: the signed-in setup
+user needs access to the environment and read access to business units, security roles,
+users and role assignments (System Administrator or equivalent), and permission to
+manage application users and assign the System Administrator and System Customizer roles
+when applying changes. In the target environment, the deployment application user
+(service principal) must exist or be creatable with **System Administrator** and
+**System Customizer**, and the service account must be an enabled licensed user that
+exists or can be created with **System Administrator** in its target business unit.
+Choose **Retry** to check the
+environment again (retrying may prompt for Azure sign-in when no cached token exists), or
+**Continue without checking** to keep the plan with a review-only item. Every later Preview checks that environment again, and Apply still attempts the
+Dataverse user and role changes. Apply confirmation warns when these unassessed writes
+are not included in the reviewed action count.
+
+![Warning when Preview cannot check Dataverse access for an environment](./screenshots/preview-dataverse-access-warning.png)
+
 ![GitHub setup preview showing the repository and external-resource plan](./screenshots/github-setup-change-review.png)
 
 Preview identifies affected variables and secrets by name, never secret values, and
 shows the affected Dataverse environments, tenant, application/client ID, service-account
 UPN and optional business unit. Dataverse role changes are described as ensuring that
 application users have **System Administrator** and **System Customizer**, and service
-accounts have **System Administrator** from their target business unit.
+accounts have **System Administrator** from their target business unit. If an
+environment could not be inspected, the plan lists a review-only **Dataverse environment
+access** item with the error and the requirements instead of its Dataverse user and role
+changes.
 
 Choose **Apply changes** to publish the reviewed files and perform the remaining
 provider and Dataverse changes. Apply asks for a separate default-No confirmation naming
