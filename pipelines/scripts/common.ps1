@@ -2197,9 +2197,10 @@ function Get-DefaultAzureCredentialAccessToken {
     .SYNOPSIS
         Gets an access token through the Dataverse module's DefaultAzureCredential.
     .DESCRIPTION
-        Loads the Azure.Identity dependencies shipped with Az.Accounts, falling back
-        to the Dataverse PowerShell module, and uses the same default credential chain
-        as Get-DataverseConnection. This supports workload identity federation as well
+        Loads the Azure.Identity dependencies shipped with the Dataverse PowerShell
+        module when it is available, falling back to Az.Accounts for
+        Dataverse-independent operations. This uses the same default credential chain
+        as Get-DataverseConnection and supports workload identity federation as well
         as other configured Azure identities. The scope selects the target API; tokens
         are not written to logs.
     .PARAMETER Scope
@@ -2213,29 +2214,30 @@ function Get-DefaultAzureCredentialAccessToken {
 
     if ($null -eq ('Azure.Identity.DefaultAzureCredential' -as [type])) {
         $assemblyDirectory = $null
-        # Az.Accounts ships the same Azure.Core/Azure.Identity assemblies used by
-        # Dataverse-independent WIF runs, where the Dataverse module is not loaded.
-        $azAccountModules = @(
-            @(Get-Module -Name 'Az.Accounts') + @(Get-Module -Name 'Az.Accounts' -ListAvailable) |
-                Where-Object { $null -ne $_ } |
-                Sort-Object Version -Descending
-        )
-        foreach ($azAccountModule in $azAccountModules) {
-            $moduleBase = if ($azAccountModule.PSObject.Properties['ModuleBase']) { [string]$azAccountModule.ModuleBase } else { '' }
-            if ([string]::IsNullOrWhiteSpace($moduleBase)) { continue }
-            $identityFile = Get-ChildItem -LiteralPath $moduleBase -Filter 'Azure.Identity.dll' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($null -ne $identityFile -and (Test-Path -LiteralPath (Join-Path $identityFile.DirectoryName 'Azure.Core.dll') -PathType Leaf)) {
-                $assemblyDirectory = $identityFile.DirectoryName
-                break
+        # When the Dataverse module is loaded, use its Azure.Identity assemblies so they
+        # match the Microsoft.Identity.Client version loaded alongside it. Az.Accounts is
+        # used only as the Dataverse-independent fallback.
+        $dataverseCommand = Get-Command -Name 'Get-DataverseConnection' -ErrorAction SilentlyContinue
+        if ($null -ne $dataverseCommand) {
+            $candidateDirectory = Split-Path -Parent $dataverseCommand.ImplementingType.Assembly.Location
+            if ((Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Identity.dll') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Core.dll') -PathType Leaf)) {
+                $assemblyDirectory = $candidateDirectory
             }
         }
         if ($null -eq $assemblyDirectory) {
-            $dataverseCommand = Get-Command -Name 'Get-DataverseConnection' -ErrorAction SilentlyContinue
-            if ($null -ne $dataverseCommand) {
-                $candidateDirectory = Split-Path -Parent $dataverseCommand.ImplementingType.Assembly.Location
-                if ((Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Identity.dll') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Core.dll') -PathType Leaf)) {
-                    $assemblyDirectory = $candidateDirectory
+            $azAccountModules = @(
+                @(Get-Module -Name 'Az.Accounts') + @(Get-Module -Name 'Az.Accounts' -ListAvailable) |
+                    Where-Object { $null -ne $_ } |
+                    Sort-Object Version -Descending
+            )
+            foreach ($azAccountModule in $azAccountModules) {
+                $moduleBase = if ($azAccountModule.PSObject.Properties['ModuleBase']) { [string]$azAccountModule.ModuleBase } else { '' }
+                if ([string]::IsNullOrWhiteSpace($moduleBase)) { continue }
+                $identityFile = Get-ChildItem -LiteralPath $moduleBase -Filter 'Azure.Identity.dll' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($null -ne $identityFile -and (Test-Path -LiteralPath (Join-Path $identityFile.DirectoryName 'Azure.Core.dll') -PathType Leaf)) {
+                    $assemblyDirectory = $identityFile.DirectoryName
+                    break
                 }
             }
         }
