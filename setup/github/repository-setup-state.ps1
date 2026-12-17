@@ -565,6 +565,28 @@ function Initialize-GitHubDataverseRuntimeValueState {
                 -Repo $Repo `
                 -VariableName $environmentPrefixedVariableName
         }
+        if ([string]::IsNullOrWhiteSpace([string]$value) -and
+            [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'AllowSecret')) {
+            $secretExists = Test-GitHubActionSecretExistence `
+                -Owner $Owner `
+                -Repo $Repo `
+                -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
+                -SecretName $runtimeName
+            if (-not $secretExists) {
+                $secretExists = Test-GitHubActionSecretExistence `
+                    -Owner $Owner `
+                    -Repo $Repo `
+                    -SecretName $runtimeName
+            }
+            if ($secretExists) {
+                Update-SetupDataverseRuntimeValueState `
+                    -EnvironmentConfiguration $EnvironmentConfiguration `
+                    -RuntimeName $runtimeName `
+                    -IsConfigured:$true `
+                    -IsSensitive:$true
+                continue
+            }
+        }
         Update-SetupDataverseRuntimeValueState `
             -EnvironmentConfiguration $EnvironmentConfiguration `
             -RuntimeName $runtimeName `

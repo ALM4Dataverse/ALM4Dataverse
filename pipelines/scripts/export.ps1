@@ -96,10 +96,35 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 
 # Read solutions configuration
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
-# CMR-only repositories support EXPORT without a Dataverse connection and reject
+# Repositories with requiresDataverse false support EXPORT without a Dataverse connection and reject
 # Dataverse-dependent settings before any API or filesystem work starts.
-if (Assert-AlmCmrOnlyConfiguration -Config $solutionsConfig -Operation 'EXPORT') {
+if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operation 'EXPORT') {
+    $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $SourceDirectory)
+    $exportableSharePointPnpSets = @($sharePointPnpSets | Where-Object Export)
+    foreach ($set in $exportableSharePointPnpSets) {
+        $siteUrl = [Environment]::GetEnvironmentVariable($set.SiteUrlEnvironmentVariable)
+        if ([string]::IsNullOrWhiteSpace($siteUrl)) {
+            throw "SharePoint PnP set '$($set.Name)' requires non-empty environment variable '$($set.SiteUrlEnvironmentVariable)' for EXPORT."
+        }
+    }
+    if ($exportableSharePointPnpSets.Count -gt 0) {
+        Assert-AlmSharePointPnpPrerequisite -ForExport
+    }
+    $exportHookContext = @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+        TempDirectory = $TempDirectory
+        EnvironmentName = $EnvironmentName
+    }
+    Invoke-Hook -HookType "preExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext $exportHookContext
+    if ($exportableSharePointPnpSets.Count -gt 0) {
+        Invoke-AlmSharePointPnpExport -Sets $sharePointPnpSets -SourceDirectory $SourceDirectory
+    }
     Export-CmrApp -Config $solutionsConfig -SourceDirectory $SourceDirectory
+    Invoke-Hook -HookType "postExport" -BaseDirectory $SourceDirectory -Config $solutionsConfig -LogContext:$false -AdditionalContext ($exportHookContext + @{
+        SolutionHookResults = @{}
+        ParallelExportSolutionHookResults = @{}
+    })
     Write-Host "##[section]Export completed successfully!"
     $exportClock.Stop()
     if ($PassThru) {

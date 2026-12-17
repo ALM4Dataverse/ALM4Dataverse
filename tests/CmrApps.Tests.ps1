@@ -121,19 +121,27 @@ BeforeAll {
 }
 
 Describe 'CMR app configuration and build artifacts' {
-    It 'rejects malformed or duplicate app IDs and invalid deployment modes' {
+    It 'rejects malformed or duplicate app keys and invalid deployment modes' {
         $sourceRoot = Join-Path $TestDrive 'source'
         New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
 
         @(Get-CmrAppEntry -Config @{ cmrApps = @() } -BaseDirectory $sourceRoot -AllowMissingProject) | Should -HaveCount 0
 
         {
-            Get-CmrAppEntry -Config @{ cmrApps = @('not-a-guid') } -BaseDirectory $sourceRoot -AllowMissingProject
-        } | Should -Throw '*must contain a non-zero appId GUID*'
+            Get-CmrAppEntry -Config @{ cmrApps = @('not a key!') } -BaseDirectory $sourceRoot -AllowMissingProject
+        } | Should -Throw '*must contain a valid key*'
 
         {
-            Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = [guid]::NewGuid().ToString(); deploymentMode = 'unknown' }) } -BaseDirectory $sourceRoot -AllowMissingProject
+            Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'contacts'; deploymentMode = 'unknown' }) } -BaseDirectory $sourceRoot -AllowMissingProject
         } | Should -Throw '*deploymentMode*invalid*'
+
+        {
+            Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'Contacts' }, @{ key = 'contacts' }) } -BaseDirectory $sourceRoot -AllowMissingProject
+        } | Should -Throw '*Duplicate CMR app key*'
+
+        {
+            Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '[' }) } -BaseDirectory $sourceRoot -AllowMissingProject
+        } | Should -Throw '*not a valid regular expression*'
     }
 
     It 'fails explicitly when the CMR CLI returns no output' {
@@ -235,7 +243,7 @@ Describe 'CMR app configuration and build artifacts' {
         Mock Invoke-CmrCli { '{}' }
 
         Build-CmrApp -Config @{
-            cmrApps = @(@{ appId = $appId; deploymentMode = 'source' })
+            cmrApps = @(@{ key = $appId; deploymentMode = 'source' })
             cmrCliVersion = '1.0.1'
             cmrNodeVersion = '24.11.1'
         } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot
@@ -266,7 +274,7 @@ Describe 'CMR app configuration and build artifacts' {
 
         {
             Build-CmrApp -Config @{
-                cmrApps = @(@{ appId = $appId; deploymentMode = 'source' })
+                cmrApps = @(@{ key = $appId; deploymentMode = 'source' })
                 cmrCliVersion = '1.0.1'
                 cmrNodeVersion = '24.11.1'
             } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot
@@ -388,45 +396,44 @@ Describe 'CMR connection reference metadata' {
         }
     }
 
-    It 'reads target connection IDs from CMR_CONNECTION_REFS for the matching app' {
-        $saved = $env:CMR_CONNECTION_REFS
+    It 'reads target connection IDs from the per-app CMR_CONNECTION_REF variable' {
+        $variableName = Get-CmrConnectionReferenceVariableName -AppKey 'customer-contacts'
+        $variableName | Should -Be 'CMR_CONNECTION_REF_customer_contacts'
+        $savedVariable = [Environment]::GetEnvironmentVariable($variableName)
         try {
-            $appId = '11111111-2222-3333-4444-555555555555'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref-one":"target-connection-id","ref-two":" target-connection-two "}}'
-            $connectionIds = Get-CmrConnectionReferenceMap -AppId $appId.ToUpperInvariant()
+            $envVar = $variableName
+            [Environment]::SetEnvironmentVariable($envVar, '{"ref-one":"target-connection-id","ref-two":" target-connection-two "}')
+            $connectionIds = Get-CmrConnectionReferenceMap -Key 'customer-contacts'
             $connectionIds.Count | Should -Be 2
             $connectionIds['ref-one'] | Should -Be 'target-connection-id'
             $connectionIds['ref-two'] | Should -Be 'target-connection-two'
+            (Get-CmrConnectionReferenceMap -Key 'other-app').Count | Should -Be 0
 
-            (Get-CmrConnectionReferenceMap -AppId ([guid]::NewGuid().ToString())).Count | Should -Be 0
+            [Environment]::SetEnvironmentVariable($envVar, '')
+            (Get-CmrConnectionReferenceMap -Key 'customer-contacts').Count | Should -Be 0
 
-            $env:CMR_CONNECTION_REFS = ''
-            (Get-CmrConnectionReferenceMap -AppId $appId).Count | Should -Be 0
-
-            $env:CMR_CONNECTION_REFS = '{"private":"secret-value"'
+            [Environment]::SetEnvironmentVariable($envVar, '{"private":"secret-value"')
             try {
-                Get-CmrConnectionReferenceMap -AppId $appId
+                Get-CmrConnectionReferenceMap -Key 'customer-contacts'
                 throw 'Expected invalid JSON to fail.'
             }
             catch {
-                $_.Exception.Message | Should -Match 'CMR_CONNECTION_REFS is not valid JSON'
+                $_.Exception.Message | Should -Match "$variableName is not valid JSON"
                 $_.Exception.Message | Should -Not -Match 'secret-value'
             }
-            $env:CMR_CONNECTION_REFS = '["private"]'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*must be a JSON object*'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":"not-an-object"}'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*must be a JSON object*'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"":"id"}}'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*empty connection reference name*'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":""}}'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":{"sharedConnectionId":"id"}}}'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
-            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":5}}'
-            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
+            [Environment]::SetEnvironmentVariable($envVar, '["private"]')
+            { Get-CmrConnectionReferenceMap -Key 'customer-contacts' } | Should -Throw "$variableName must be a JSON object*"
+            [Environment]::SetEnvironmentVariable($envVar, '{"":"id"}')
+            { Get-CmrConnectionReferenceMap -Key 'customer-contacts' } | Should -Throw '*empty connection reference name*'
+            [Environment]::SetEnvironmentVariable($envVar, '{"ref":""}')
+            { Get-CmrConnectionReferenceMap -Key 'customer-contacts' } | Should -Throw '*non-empty target connection ID string*'
+            [Environment]::SetEnvironmentVariable($envVar, '{"ref":{"sharedConnectionId":"id"}}')
+            { Get-CmrConnectionReferenceMap -Key 'customer-contacts' } | Should -Throw '*non-empty target connection ID string*'
+            [Environment]::SetEnvironmentVariable($envVar, '{"ref":5}')
+            { Get-CmrConnectionReferenceMap -Key 'customer-contacts' } | Should -Throw '*non-empty target connection ID string*'
         }
         finally {
-            $env:CMR_CONNECTION_REFS = $saved
+            [Environment]::SetEnvironmentVariable($variableName, $savedVariable)
         }
     }
 }
@@ -559,7 +566,7 @@ Describe 'CMR target project configuration' {
         }
 
         { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = 'target-office' } } |
-            Should -Throw '*shared-table*uses a shared connection*source app*CMR_CONNECTION_REFS*'
+            Should -Throw '*shared-table*uses a shared connection*source app*CMR_CONNECTION_REF_*'
         { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = 'target-office'; 'shared-table' = 'target-sql'; 'sso-dataverse' = 'extra-id' } } |
             Should -Throw '*configures a connection ID for ''sso-dataverse''*does not use a shared connection*'
         { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = ''; 'shared-table' = 'target-sql' } } |
@@ -771,46 +778,46 @@ Describe 'CMR target project configuration' {
     }
 }
 
-Describe 'CMR app sharing' {
-    It 'parses and validates configured sharing rules for actual platform roles' {
-        $sourceRoot = Join-Path $TestDrive 'sharing-config'
+Describe 'CMR app role assignments' {
+    It 'parses and validates configured role assignment rules for actual platform roles' {
+        $sourceRoot = Join-Path $TestDrive 'role-assignments-config'
         $appId = [guid]::NewGuid().ToString()
         $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
         Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString())
         $entry = @(Get-CmrAppEntry -Config @{
                 cmrApps = @(@{
-                        appId   = $appId
-                        sharing = @(
+                        key   = $appId
+                        roleAssignments = @(
                             @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', '$(TEST_READERS)') }
                             @{ role = 'MicrosoftAppContributor'; principals = '$(TEST_EDITORS)' }
                         )
                     })
             } -BaseDirectory $sourceRoot)[0]
-        $entry.SharingRules.Count | Should -Be 2
-        $entry.SharingRules[0].Role | Should -Be 'MicrosoftAppReader'
-        @($entry.SharingRules[0].Principals) | Should -Be @('alice@example.com', '$(TEST_READERS)')
-        $entry.SharingRules[1].Role | Should -Be 'MicrosoftAppContributor'
-        @($entry.SharingRules[1].Principals) | Should -Be @('$(TEST_EDITORS)')
+        $entry.RoleAssignmentRules.Count | Should -Be 2
+        $entry.RoleAssignmentRules[0].Role | Should -Be 'MicrosoftAppReader'
+        @($entry.RoleAssignmentRules[0].Principals) | Should -Be @('alice@example.com', '$(TEST_READERS)')
+        $entry.RoleAssignmentRules[1].Role | Should -Be 'MicrosoftAppContributor'
+        @($entry.RoleAssignmentRules[1].Principals) | Should -Be @('$(TEST_EDITORS)')
 
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @{ role = 'MicrosoftAppReader'; principals = 'a@example.com' } }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @{ role = 'MicrosoftAppReader'; principals = 'a@example.com' } }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*must be an array of role rules*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = ''; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = ''; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*actual platform role name*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'Owner'; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'Owner'; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*actual platform role name*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader' }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'MicrosoftAppReader' }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*must specify principals*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @{ x = 1 } }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'MicrosoftAppReader'; principals = @{ x = 1 } }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*must be a string or an array of strings*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('') }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'MicrosoftAppReader'; principals = @('') }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*empty or invalid principal*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com'); extra = 1 }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com'); extra = 1 }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*unknown properties: extra*'
-        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com') }, @{ role = 'microsoftappreader'; principals = @('b@example.com') }) }) } -BaseDirectory $sourceRoot } |
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; roleAssignments = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com') }, @{ role = 'microsoftappreader'; principals = @('b@example.com') }) }) } -BaseDirectory $sourceRoot } |
             Should -Throw '*configures role ''microsoftappreader'' more than once*'
     }
 
-    It 'builds sharing plans from configured static principals and placeholders' {
+    It 'builds role assignment plans from configured static principals and placeholders' {
         $savedPrincipals = $env:ALM_TEST_SHARING_READERS
         $savedEmpty = $env:ALM_TEST_SHARING_EMPTY
         try {
@@ -822,7 +829,7 @@ Describe 'CMR app sharing' {
                 [pscustomobject]@{ Role = 'MicrosoftAppContributor'; Principals = @('$(ALM_TEST_SHARING_EMPTY)') }
                 [pscustomobject]@{ Role = 'RepositoryContributor'; Principals = @('admin@example.com') }
             )
-            $plan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'source' -SharingRules $rules
+            $plan = Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'source' -RoleAssignmentRules $rules
             $reader = @($plan.App['MicrosoftAppReader'])
             $reader.Count | Should -Be 3
             $reader[0].Input | Should -Be 'alice@example.com'
@@ -834,31 +841,31 @@ Describe 'CMR app sharing' {
             $repo.Count | Should -Be 1
             $repo[0].Email | Should -Be 'admin@example.com'
 
-            $artifactPlan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+            $artifactPlan = Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                 [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
             )
             $artifactPlan.App.Count | Should -Be 1
             $artifactPlan.Repository.Count | Should -Be 0
 
-            $emptyPlan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @()
+            $emptyPlan = Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @()
             $emptyPlan.App.Count | Should -Be 0
             $emptyPlan.Repository.Count | Should -Be 0
 
-            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+            { Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                     [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
                     [pscustomobject]@{ Role = 'RepositoryContributor'; Principals = @('admin@example.com') }
                 ) } | Should -Throw '*repository roles apply only to source deployment mode*'
-            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+            { Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                     [pscustomobject]@{ Role = 'Owner'; Principals = @('alice@example.com') }
                 ) } | Should -Throw '*actual platform role name*'
-            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+            { Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                     [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
                     [pscustomobject]@{ Role = 'microsoftappreader'; Principals = @('bob@example.com') }
                 ) } | Should -Throw '*configures role ''microsoftappreader'' more than once*'
 
             $env:ALM_TEST_SHARING_READERS = $null
             try {
-                Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                     [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('$(ALM_TEST_SHARING_READERS)') }
                 )
                 throw 'Expected a missing placeholder variable to fail.'
@@ -868,7 +875,7 @@ Describe 'CMR app sharing' {
                 $_.Exception.Message | Should -Match 'is missing'
             }
 
-            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+            { Get-CmrAppRoleAssignmentPlan -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentRules @(
                     [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('not-a-principal') }
                 ) } | Should -Throw '*must be an email address or Entra object ID*'
         }
@@ -973,12 +980,12 @@ Describe 'CMR app sharing' {
                 RepositoryContributor = @($bob)
             }
         }
-        $result = Invoke-CmrAppSharing `
+        $result = Invoke-CmrAppRoleAssignment `
             -EnvironmentId $environmentId `
             -AppId $appId `
             -DeploymentMode 'source' `
             -RepositoryId $repositoryId `
-            -SharePlan $plan
+            -RoleAssignmentPlan $plan
         $result.Added | Should -Be 3
         $result.Removed | Should -Be 0
         $postCalls = @($script:cmrShareCalls | Where-Object Method -eq 'POST')
@@ -993,12 +1000,12 @@ Describe 'CMR app sharing' {
         $repoPost[0].Body['put'][0]['properties']['principal']['email'] | Should -Be 'bob@example.com'
 
         $script:cmrShareCalls.Clear()
-        (Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId $repositoryId -SharePlan @{}).Added | Should -Be 0
+        (Invoke-CmrAppRoleAssignment -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId $repositoryId -RoleAssignmentPlan @{}).Added | Should -Be 0
         $script:cmrShareCalls.Count | Should -Be 0
 
-        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'artifact' -SharePlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
-            Should -Throw '*repository sharing roles require a source deployment target*'
-        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId '' -SharePlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
+        { Invoke-CmrAppRoleAssignment -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'artifact' -RoleAssignmentPlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
+            Should -Throw '*repository role assignments require a source deployment target*'
+        { Invoke-CmrAppRoleAssignment -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId '' -RoleAssignmentPlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
             Should -Throw '*require the target app repository ID*'
     }
 
@@ -1023,7 +1030,7 @@ Describe 'CMR app sharing' {
 
         { Sync-CmrRoleAssignment -EnvironmentId $environmentId -ResourcePath '/appframework/apps/test' -RoleName 'MicrosoftAppReader' -Principals @('bad') -Operation 'share app' } |
             Should -Throw '*invalid principal*'
-        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId 'test' -DeploymentMode 'artifact' -SharePlan ([pscustomobject]@{ App = [ordered]@{ MicrosoftAppReader = @('bad') }; Repository = [ordered]@{} }) } |
+        { Invoke-CmrAppRoleAssignment -EnvironmentId $environmentId -AppId 'test' -DeploymentMode 'artifact' -RoleAssignmentPlan ([pscustomobject]@{ App = [ordered]@{ MicrosoftAppReader = @('bad') }; Repository = [ordered]@{} }) } |
             Should -Throw '*invalid principal*'
     }
 }
@@ -1038,6 +1045,14 @@ Describe 'CMR app export and deployment' {
         $expectedCloneUrl = 'https://example.environment.api.powerplatform.com/appframework/projects/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e51/git/repositories/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
         $expectedRepositoryId = '3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
         Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{
+                    value = @(
+                        @{ id = [guid]::NewGuid().ToString(); displayName = 'Other app' }
+                        @{ id = $appId; displayName = 'Contacts' }
+                    )
+                }
+            }
             if ($Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$') {
                 return @{
                     id = [regex]::Match($Path, '^/appframework/apps/([0-9a-f-]+)\?').Groups[1].Value
@@ -1069,15 +1084,21 @@ Describe 'CMR app export and deployment' {
             return @()
         }
 
-        Export-CmrApp -Config @{
-            cmrApps = @($appId)
-            cmrCliVersion = '1.2.0'
-            cmrNodeVersion = '24.11.1'
-        } -SourceDirectory $sourceRoot
+        $savedEnvironmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID
+        try {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $environmentId
+            Export-CmrApp -Config @{
+                cmrApps = @(@{ key = $appId; sourceNamePattern = '^contacts$' })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -SourceDirectory $sourceRoot
+        }
+        finally {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $savedEnvironmentId
+        }
 
         Test-Path (Join-Path $appPath 'source.ts') | Should -BeTrue
         Test-Path (Join-Path $appPath '.git') | Should -BeFalse
-        Test-Path (Join-Path $appPath 'cmr-sharing.json') | Should -BeFalse
         Should -Invoke Invoke-CmrGitCommand -Times 1 -Exactly -ParameterFilter {
             $Arguments[0] -eq 'clone' -and
             $GitAuthorizationUrl -eq $expectedCloneUrl -and
@@ -1086,6 +1107,89 @@ Describe 'CMR app export and deployment' {
         Should -Invoke Invoke-CmrApi -Times 1 -Exactly -ParameterFilter {
             $Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$'
         }
+        $entry = @(Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = $appId; sourceNamePattern = '^contacts$' }) } -BaseDirectory $sourceRoot)[0]
+        $entry.SourceNamePattern | Should -Be '^contacts$'
+    }
+
+    It 'matches the source app by regex and rejects missing or ambiguous source matches' {
+        $sourceRoot = Join-Path $TestDrive 'regex-source'
+        New-Item -ItemType Directory -Path $sourceRoot -Force | Out-Null
+        $environmentId = [guid]::NewGuid().ToString()
+        $savedEnvironmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID
+        try {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $environmentId
+            Mock Invoke-CmrApi {
+                if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                    return @{ value = @() }
+                }
+                throw "Unexpected CMR API call $Method $Path"
+            }
+            { Export-CmrApp -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
+                Should -Throw "*No CMR source app for 'contacts' matches sourceNamePattern '^Contacts$'*"
+
+            Mock Invoke-CmrApi {
+                if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                    return @{
+                        value = @(
+                            @{ id = [guid]::NewGuid().ToString(); displayName = 'Contacts' }
+                            @{ id = [guid]::NewGuid().ToString(); displayName = 'Contacts (Legacy)' }
+                        )
+                    }
+                }
+                throw "Unexpected CMR API call $Method $Path"
+            }
+            { Export-CmrApp -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts(?: \(Legacy\))?$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
+                Should -Throw "*Multiple CMR source apps for 'contacts' match sourceNamePattern*"
+        }
+        finally {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $savedEnvironmentId
+        }
+
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' 'contacts')
+        $expectedCloneUrl = 'https://example.environment.api.powerplatform.com/appframework/projects/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e51/git/repositories/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{
+                    value = @(
+                        @{ id = [guid]::NewGuid().ToString(); displayName = 'Other app' }
+                        @{ id = $appId; displayName = 'Contacts (Legacy)' }
+                    )
+                }
+            }
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$') {
+                return @{
+                    id = $appId
+                    repoType = 'Native'
+                    displayName = 'Contacts (Legacy)'
+                    cloneUrl = $expectedCloneUrl
+                    repositoryId = '3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
+                    environmentId = $environmentId
+                }
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-access-token' }
+        Mock Invoke-CmrGitCommand {
+            $clonePath = [string]$Arguments[3]
+            New-Item -ItemType Directory -Path $clonePath -Force | Out-Null
+            Write-CmrTestProject -Path $clonePath -AppId $appId -EnvironmentId $environmentId -DisplayName 'Contacts (Legacy)'
+            return @()
+        }
+        try {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $environmentId
+            Export-CmrApp -Config @{
+                cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts(?: \(Legacy\))?$' })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -SourceDirectory $sourceRoot
+        }
+        finally {
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $savedEnvironmentId
+        }
+
+        Test-Path (Join-Path $appPath 'ms.config.json') | Should -BeTrue
+        (Get-Content -LiteralPath (Join-Path $appPath 'ms.config.json') -Raw | ConvertFrom-Json).appId | Should -Be $appId
     }
 
     It 'deploys a ZIP containing built assets and a target config without the CMR CLI' {
@@ -1145,13 +1249,14 @@ Describe 'CMR app export and deployment' {
 
         $savedDataverseUrl = $env:DATAVERSE_URL
         $savedClientSecret = $env:AZURE_CLIENT_SECRET
-        $savedConnectionRefs = $env:CMR_CONNECTION_REFS
+        $connectionRefVariable = Get-CmrConnectionReferenceVariableName -AppKey $sourceAppId
+        $savedConnectionRefs = [Environment]::GetEnvironmentVariable($connectionRefVariable)
         try {
             $env:DATAVERSE_URL = $null
             $env:AZURE_CLIENT_SECRET = $null
-            $env:CMR_CONNECTION_REFS = $null
+            [Environment]::SetEnvironmentVariable($connectionRefVariable, $null)
             Deploy-CmrApp -Config @{
-                cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
+                cmrApps = @(@{ key = $sourceAppId; displayName = 'Contacts (ALM4Dataverse)' })
                 cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
             } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
@@ -1159,7 +1264,7 @@ Describe 'CMR app export and deployment' {
         finally {
             $env:DATAVERSE_URL = $savedDataverseUrl
             $env:AZURE_CLIENT_SECRET = $savedClientSecret
-            $env:CMR_CONNECTION_REFS = $savedConnectionRefs
+            [Environment]::SetEnvironmentVariable($connectionRefVariable, $savedConnectionRefs)
         }
 
         $script:cmrZipEntries | Should -Contain 'dist/index.html'
@@ -1185,8 +1290,80 @@ Describe 'CMR app export and deployment' {
         }
     }
 
-    It 'applies environment-specific sharing after a successful deployment' {
-        $artifactRoot = Join-Path $TestDrive 'artifacts-sharing'
+    It 'resolves displayName placeholders per target environment and rejects missing values' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-display-name'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -TargetDisplayName 'Contacts - $(CMR_DISPLAY_SUFFIX)'
+        $targetAppId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $uploadedCommit = '0123456789abcdef0123456789abcdef01234567'
+        $script:displayNameCreateCalls = [System.Collections.Generic.List[object]]::new()
+        $script:displayNameZipConfig = $null
+
+        Mock Invoke-CmrApi {
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                $script:displayNameCreateCalls.Add($Body)
+                return @{
+                    id = $targetAppId
+                    displayName = [string]$Body['displayName']
+                    environmentId = $environmentId
+                    repoType = 'ExternallyProvidedBuild'
+                    cloneUrl = ''
+                }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/uploadBuild?api-version=1") {
+                $archive = [System.IO.Compression.ZipFile]::OpenRead([string]$InFile)
+                try {
+                    $reader = [System.IO.StreamReader]::new($archive.GetEntry('ms.config.json').Open())
+                    try {
+                        $script:displayNameZipConfig = $reader.ReadToEnd() | ConvertFrom-Json
+                    }
+                    finally {
+                        $reader.Dispose()
+                    }
+                }
+                finally {
+                    $archive.Dispose()
+                }
+                return @{ commitSha = $uploadedCommit }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") {
+                return $null
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        $savedDisplaySuffix = $env:CMR_DISPLAY_SUFFIX
+        try {
+            $env:CMR_DISPLAY_SUFFIX = 'TEST'
+            Deploy-CmrApp -Config @{
+                cmrApps = @(@{ key = $sourceAppId; displayName = 'Contacts - $(CMR_DISPLAY_SUFFIX)' })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+
+            $script:displayNameCreateCalls.Count | Should -Be 1
+            $script:displayNameCreateCalls[0]['displayName'] | Should -Be 'Contacts - TEST'
+            $script:displayNameZipConfig.appDisplayName | Should -Be 'Contacts - TEST'
+
+            $env:CMR_DISPLAY_SUFFIX = $null
+            { Deploy-CmrApp -Config @{
+                    cmrApps = @(@{ key = $sourceAppId; displayName = 'Contacts - $(CMR_DISPLAY_SUFFIX)' })
+                    cmrCliVersion = '1.2.0'
+                    cmrNodeVersion = '24.11.1'
+                } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId } } |
+                Should -Throw "*Environment variable 'CMR_DISPLAY_SUFFIX' required by setting*is missing*"
+        }
+        finally {
+            $env:CMR_DISPLAY_SUFFIX = $savedDisplaySuffix
+        }
+    }
+
+    It 'applies environment-specific role assignments after a successful deployment' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-role-assignments'
         $sourceAppId = [guid]::NewGuid().ToString()
         $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -ConnectionReferences @()
         $targetAppId = [guid]::NewGuid().ToString()
@@ -1226,15 +1403,16 @@ Describe 'CMR app export and deployment' {
         }
 
         $savedPlaceholder = $env:ALM_TEST_DEPLOY_ADMINS
-        $savedConnectionRefs = $env:CMR_CONNECTION_REFS
+        $connectionRefVariable = Get-CmrConnectionReferenceVariableName -AppKey $sourceAppId
+        $savedConnectionRefs = [Environment]::GetEnvironmentVariable($connectionRefVariable)
         try {
-            $env:CMR_CONNECTION_REFS = $null
+            [Environment]::SetEnvironmentVariable($connectionRefVariable, $null)
             $env:ALM_TEST_DEPLOY_ADMINS = '22222222-3333-4444-5555-666666666666'
             Deploy-CmrApp -Config @{
                 cmrApps = @(@{
-                        appId             = $sourceAppId
-                        targetDisplayName = 'Contacts (ALM4Dataverse)'
-                        sharing           = @(
+                        key               = $sourceAppId
+                        displayName       = 'Contacts (ALM4Dataverse)'
+                        roleAssignments   = @(
                             @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') }
                             @{ role = 'MicrosoftAppContributor'; principals = @('$(ALM_TEST_DEPLOY_ADMINS)') }
                         )
@@ -1245,7 +1423,7 @@ Describe 'CMR app export and deployment' {
         }
         finally {
             $env:ALM_TEST_DEPLOY_ADMINS = $savedPlaceholder
-            $env:CMR_CONNECTION_REFS = $savedConnectionRefs
+            [Environment]::SetEnvironmentVariable($connectionRefVariable, $savedConnectionRefs)
         }
 
         $deployPost = @($script:cmrShareCalls | Where-Object Method -eq 'POST')
@@ -1260,8 +1438,8 @@ Describe 'CMR app export and deployment' {
         Should -Invoke Invoke-CmrApi -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' -and $Path -like '*/roleAssignments?*' }
     }
 
-    It 'fails deployment before creating the target when a sharing placeholder is missing' {
-        $artifactRoot = Join-Path $TestDrive 'artifacts-sharing-missing'
+    It 'fails deployment before creating the target when a role assignment placeholder is missing' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-role-assignments-missing'
         $sourceAppId = [guid]::NewGuid().ToString()
         $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -ConnectionReferences @()
         Mock Invoke-CmrApi { throw 'No CMR API call should occur.' }
@@ -1270,9 +1448,9 @@ Describe 'CMR app export and deployment' {
             $env:ALM_TEST_DEPLOY_ADMINS = $null
             { Deploy-CmrApp -Config @{
                     cmrApps = @(@{
-                            appId             = $sourceAppId
-                            targetDisplayName = 'Contacts (ALM4Dataverse)'
-                            sharing           = @(
+                            key               = $sourceAppId
+                            displayName       = 'Contacts (ALM4Dataverse)'
+                            roleAssignments   = @(
                                 @{ role = 'MicrosoftAppReader'; principals = @('$(ALM_TEST_DEPLOY_ADMINS)') }
                             )
                         })
@@ -1373,7 +1551,7 @@ Describe 'CMR app export and deployment' {
 
         {
             Deploy-CmrApp -Config @{
-                cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
+                cmrApps = @(@{ key = $sourceAppId; displayName = 'Contacts (ALM4Dataverse)' })
                 cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
                 cloud = 'public'
@@ -1455,7 +1633,7 @@ Describe 'CMR app export and deployment' {
         Mock Get-PowerPlatformApiAccessToken { 'pipeline-access-token' }
 
         Deploy-CmrApp -Config @{
-            cmrApps = @(@{ appId = $sourceAppId; deploymentMode = 'source' })
+            cmrApps = @(@{ key = $sourceAppId; deploymentMode = 'source' })
             cmrCliVersion = '1.2.0'
             cmrNodeVersion = '24.11.1'
         } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }

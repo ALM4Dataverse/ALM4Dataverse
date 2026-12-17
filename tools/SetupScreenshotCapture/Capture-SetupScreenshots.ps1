@@ -1587,6 +1587,27 @@ function Get-CaptureScene {
             Interactions = @()
         },
         [pscustomobject]@{
+            Name = 'cmr-step'
+            Provider = 'common'
+            ExpectedText = 'Configure Copilot Managed Runtime apps'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-editor'
+            Provider = 'common'
+            ExpectedText = 'Feature settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
+            Name = 'cmr-app-editor'
+            Provider = 'common'
+            ExpectedText = 'App settings'
+            Rows = 40
+            Interactions = @()
+        },
+        [pscustomobject]@{
             Name = 'sharepoint-pnp-menu'
             Provider = 'common'
             ExpectedText = 'Configure SharePoint PnP templates'
@@ -1967,14 +1988,14 @@ function Get-CaptureScene {
         [pscustomobject]@{
             Name = 'dataverse-runtime-values-menu'
             Provider = 'common'
-            ExpectedText = 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
+            ExpectedText = 'Environment values: action needed (2 missing: DataverseEnvVar_contoso_APIKey, POWER_PLATFORM_ENVIRONMENT_ID)'
             Rows = 36
             Interactions = @()
         },
         [pscustomobject]@{
             Name = 'dataverse-runtime-values-editor'
             Provider = 'common'
-            ExpectedText = 'Dataverse values for'
+            ExpectedText = 'Environment values for'
             Rows = 36
             Interactions = @()
         },
@@ -4094,7 +4115,35 @@ switch ($scene) {
         Set-Content -LiteralPath (Join-Path $captureAssetRoot 'scripts/preDeploy.ps1') -Value 'param($Context)'
         $captureAssetConfiguration = [pscustomobject]@{
             Assets = @('scripts')
-            Hooks  = [ordered]@{ postDeploy = @('scripts/postDeploy.ps1', 'scripts/preDeploy.ps1') }
+            Hooks  = [ordered]@{
+                postDeploy = @(
+                    'scripts/postDeploy.ps1'
+                    [ordered]@{ path = 'scripts/preDeploy.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
+        }
+    }
+    { $_ -in @('cmr-step', 'cmr-editor', 'cmr-app-editor') } {
+        $script:captureCmrConfiguration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.0'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(
+                @{
+                    key               = 'contoso-portal'
+                    sourceNamePattern = '^Contoso Portal(?: \(Legacy\))?$'
+                    deploymentMode    = 'source'
+                    displayName       = 'Contoso Portal - $(ALM_ENVIRONMENT_NAME)'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
+                    )
+                }
+            )
+        }
+        $script:captureCmrDefaults = [pscustomobject]@{
+            CmrCliVersion  = '1.2.0'
+            CmrNodeVersion = '24.11.1'
         }
     }
     { $_ -in @('sharepoint-pnp-menu', 'sharepoint-pnp-editor', 'sharepoint-pnp-default-variable', 'sharepoint-pnp-add-set', 'sharepoint-pnp-set-name', 'sharepoint-pnp-set') } {
@@ -4189,6 +4238,35 @@ switch ($scene) {
             -RepositoryRoot $captureAssetRoot `
             -Configuration $captureAssetConfiguration `
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-step' {
+        $steps = @(
+            [pscustomobject]@{ Name = 'Choose branches and environments'; Summary = 'main'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{ Name = 'Configure solutions'; Summary = '1 solution: ContosoApp'; IsComplete = $true; Action = {} }
+            [pscustomobject]@{
+                Name = 'Configure Copilot Managed Runtime apps'
+                IsOptional = $true
+                Summary = { Get-SetupCmrSummary -Configuration $script:captureCmrConfiguration -Defaults $script:captureCmrDefaults }
+                Action = {}
+            }
+            [pscustomobject]@{ Name = 'Preview changes'; Summary = 'Review generated files'; Action = {} }
+        )
+        Invoke-SetupWizard -Title 'GitHub Actions ALM4Dataverse setup' -Steps $steps -PreviewAction {} -ApplyAction {} | Out-Null
+    }
+    'cmr-editor' {
+        Invoke-SetupCmrEditor `
+            -Configuration $script:captureCmrConfiguration `
+            -Defaults $script:captureCmrDefaults `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
+    'cmr-app-editor' {
+        Invoke-SetupCmrEditor `
+            -Configuration $script:captureCmrConfiguration `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'App'; Index = 0 }) `
+            -Defaults $script:captureCmrDefaults `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
     'configuration-settings-menu' {
@@ -5694,6 +5772,13 @@ IsOptional = $true
                 IsSensitive = $true
                 HasDefaultValue = $false
             }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
+                DisplayName = 'Power Platform environment ID'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
         )
         $branchState = [pscustomobject]@{
             BranchName = 'main'
@@ -5754,6 +5839,11 @@ IsOptional = $true
                     IsConfigured = $false
                     IsSensitive = $true
                 }
+                CONTOSO_CMR_READERS = [pscustomobject]@{
+                    Value = 'reader@contoso.com'
+                    IsConfigured = $true
+                    IsSensitive = $false
+                }
             }
         }
         $requirements = @(
@@ -5776,6 +5866,20 @@ IsOptional = $true
                 RuntimeName = 'DataverseEnvVar_contoso_APIKey'
                 DisplayName = 'API key'
                 IsSensitive = $true
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'POWER_PLATFORM_ENVIRONMENT_ID'
+                DisplayName = 'Power Platform environment ID'
+                IsSensitive = $false
+                HasDefaultValue = $false
+            }
+            [pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'CONTOSO_CMR_READERS'
+                DisplayName = "Principal placeholder for CMR role 'MicrosoftAppReader' on 'Contacts'"
+                IsSensitive = $false
                 HasDefaultValue = $false
             }
         )

@@ -935,12 +935,15 @@ function Initialize-AzDoDataverseRuntimeValueState {
         }
 
         $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'IsSensitive')
+        $allowSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $requirement -PropertyName 'AllowSecret')
         $isConfigured = $false
         $value = $null
         if ($null -ne $variable) {
             $storedValue = Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'value'
-            if ($isSensitive) {
-                $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'isSecret')
+            $storedAsSecret = [bool](Get-OptionalObjectPropertyValue -InputObject $variable -PropertyName 'isSecret')
+            if ($isSensitive -or ($allowSecret -and $storedAsSecret)) {
+                $isConfigured = if ($isSensitive) { $storedAsSecret } else { $true }
+                $isSensitive = $true
             }
             else {
                 $value = $storedValue

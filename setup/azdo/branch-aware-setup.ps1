@@ -209,6 +209,8 @@ function Invoke-AzDoBranchAwareSetup {
         BuildExportTuningChanged = $false
         RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
         ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
+        CmrChanged = $false
         RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1'))
         RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
         RuntimeDependenciesChanged = $false
@@ -312,11 +314,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
                     -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                $runtimeValueRequirements = @(
-                    Get-OptionalObjectPropertyValue `
-                        -InputObject $wizardState.SolutionData `
-                        -PropertyName 'RuntimeValueRequirements'
-                )
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `
                         -EnvironmentConfiguration $environmentConfiguration `
@@ -336,11 +334,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionData $wizardState.SolutionData `
                     -BranchStates @($wizardState.BranchStates) `
                     -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                $runtimeValueRequirements = @(
-                    Get-OptionalObjectPropertyValue `
-                        -InputObject $wizardState.SolutionData `
-                        -PropertyName 'RuntimeValueRequirements'
-                )
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
                 foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                     Initialize-AzDoDataverseRuntimeValueState `
                         -EnvironmentConfiguration $environmentConfiguration `
@@ -375,11 +369,7 @@ function Invoke-AzDoBranchAwareSetup {
                         PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                     }
                 })
-                $runtimeValueRequirements = @(
-                    Get-OptionalObjectPropertyValue `
-                        -InputObject $wizardState.SolutionData `
-                        -PropertyName 'RuntimeValueRequirements'
-                )
+                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
 
                 Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                 $selectedBranchMappings = @(Select-BranchEnvironmentMapping `
@@ -675,11 +665,7 @@ function Invoke-AzDoBranchAwareSetup {
                             throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
                         }
 
-                        $runtimeValueRequirements = @(
-                            Get-OptionalObjectPropertyValue `
-                                -InputObject $wizardState.SolutionData `
-                                -PropertyName 'RuntimeValueRequirements'
-                        )
+                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
                         Initialize-AzDoDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
                             -Requirements $runtimeValueRequirements `
@@ -1007,6 +993,50 @@ function Invoke-AzDoBranchAwareSetup {
                     -HelpRef $ALM4DataverseRef `
                     -InitialEditTarget $menuTarget
                 $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+            }
+        },
+        [pscustomobject]@{
+            Name = 'Configure Copilot Managed Runtime apps'
+            Help = Get-SetupStepHelpText -Name 'Configure Copilot Managed Runtime apps'
+            HelpDocRelativePath = 'docs/setup/cmr.md'
+            IsOptional = $true
+            InputSignature = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+            Summary = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+            Warning = {
+                $warnings = [System.Collections.Generic.List[string]]::new()
+                $issues = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq Error)
+                if ($issues.Count -gt 0) {
+                    $warnings.Add("Fix $($issues.Count) CMR configuration issue(s) before applying: $($issues[0].Message)")
+                }
+                $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot
+                if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
+                if (-not $ApplyConfig) {
+                    try {
+                        $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot)
+                        foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                            Initialize-AzDoDataverseRuntimeValueState `
+                                -EnvironmentConfiguration $environmentConfiguration `
+                                -Requirements $runtimeValueRequirements `
+                                -ProjectName $SelectedProject.Name
+                        }
+                        $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements
+                        if (-not [string]::IsNullOrWhiteSpace($prerequisiteWarning)) { $warnings.Add($prerequisiteWarning) }
+                    }
+                    catch {
+                        $warnings.Add("Could not check CMR environment prerequisites: $($_.Exception.Message)")
+                    }
+                }
+                return ($warnings -join ' ')
+            }
+            Action = {
+                param($menuTarget)
+                $result = Invoke-SetupCmrEditor -Configuration $wizardState.Cmr -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef $ALM4DataverseRef
+                if ($null -eq $result) { return }
+                $wizardState.Cmr = $result.Configuration
+                if ($result.Changed) {
+                    $wizardState.CmrChanged = $true
+                    Set-SetupCmrConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Cmr
+                }
             }
         },
         [pscustomobject]@{
@@ -1416,6 +1446,11 @@ function Invoke-AzDoBranchAwareSetup {
                     Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
                     return $false
                 }
+                $cmrErrors = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq 'Error')
+                if ($cmrErrors.Count -gt 0) {
+                    Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
+                    return $false
+                }
 
                 $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                         -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $MainRepoWorkingRoot 'alm-config.psd1')) `
@@ -1451,6 +1486,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -SolutionCheckerSettings $(if ($wizardState.SolutionCheckerSettingsConfigured) { $wizardState.SolutionCheckerSettings } else { $null }) `
                     -AssetsAndHooks $(if ($wizardState.AssetsAndHooksChanged) { $wizardState.AssetsAndHooks } else { $null }) `
                     -ClassicPowerPagesSites $(if ($wizardState.ClassicPowerPagesSitesChanged) { ,@($wizardState.ClassicPowerPagesSites) } else { $null }) `
+                    -CmrConfiguration $wizardState.Cmr `
                     -RuntimeDependencies $(if ($wizardState.RuntimeDependenciesChanged) { $wizardState.RuntimeDependencies } else { $null }) `
                     -RuntimeDependencyDefaults $wizardState.RuntimeDependencyDefaults `
                     -BuildExportTuning $(if ($wizardState.BuildExportTuningChanged) { $wizardState.BuildExportTuning } else { $null }) `
@@ -1470,7 +1506,7 @@ function Invoke-AzDoBranchAwareSetup {
                             -SharedRepositoryName $SharedRepositoryState.Name `
                             -SharedRepositoryState $SharedRepositoryState `
                             -InstalledExtensionsDuringSetup @($ProviderOptions['InstalledExtensionsDuringSetup']) `
-                            -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'RuntimeValueRequirements') `
+                            -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionData -CmrConfiguration $wizardState.Cmr -RepositoryRoot $MainRepoWorkingRoot) `
                             -IsNewRepository:([bool](Get-OptionalObjectPropertyValue -InputObject $MainRepo -PropertyName 'CreatedDuringSetup')))
                     'The list shows only changes that remain to be made.'
                 }
@@ -1526,6 +1562,7 @@ function Invoke-AzDoBranchAwareSetup {
                         'Solution source branch'    = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                         'Solutions selected'        = [string]$(if ($wizardState.SolutionData) { @($wizardState.SolutionData.Solutions).Count } else { 0 })
                         'Solution checker'          = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
+                        'CMR apps'                  = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
                         'Data configuration'        = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                         'Assets and hooks'          = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                         'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
@@ -1565,6 +1602,7 @@ function Invoke-AzDoBranchAwareSetup {
                         -Configuration $wizardState.RuntimeDependencies `
                         -Defaults $wizardState.RuntimeDependencyDefaults
                     Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
+                    Show-SetupCmrConfigurationTable -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults
                 }
                 Show-SetupChangeReview `
                     -FileChanges @($artifactPreview.FileChanges) `

@@ -337,6 +337,78 @@ Describe 'Export and version changes' {
         Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly
     }
 
+    It 'runs Dataverse-independent hooks and SharePoint PnP export without connecting to Dataverse' {
+        $eventLogPath = Join-Path $TestDrive 'pnp-export-independent-events.txt'
+        $sourceHooks = Join-Path $script:exportSource 'hooks'
+        New-Item -ItemType Directory -Path $sourceHooks, (Join-Path $script:exportSource 'sharepoint/core') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $sourceHooks 'pre.ps1') -Value "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'preExport'"
+        Set-Content -LiteralPath (Join-Path $sourceHooks 'marked.ps1') -Value "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'marked'"
+        Set-Content -LiteralPath (Join-Path $sourceHooks 'post.ps1') -Value "param(`$Context); Add-Content -LiteralPath `$env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'postExport'"
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'sharepoint/core/site.xml') -Value '<pnp:ProvisioningTemplate />'
+        Set-Content -LiteralPath (Join-Path $script:exportSource 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    cmrApps = @()
+    sharepointpnp = @{
+        sets = @(@{ name = 'core'; path = 'sharepoint/core' })
+    }
+    hooks = @{
+        preExport = @('hooks/pre.ps1', @{ path = 'hooks/marked.ps1'; skipWhenDataverseDisabled = $true })
+        postExport = @('hooks/post.ps1')
+    }
+    export = @{ parallel = $false }
+    buildVersion = @{ default = '1.3'; branches = @{} }
+}
+'@
+        $pnpTokenPath = Join-Path $TestDrive 'pnp-federated-token-independent'
+        Set-Content -LiteralPath $pnpTokenPath -Value 'test-token'
+        $pnpEnvironmentNames = @(
+            'SHAREPOINT_SITE_URL'
+            'ALM4DATAVERSE_TEST_EVENT_LOG'
+            'AZURE_FEDERATED_TOKEN_FILE'
+            'AZURE_CLIENT_ID'
+            'AZURE_TENANT_ID'
+            'AZURE_AUTHORITY_HOST'
+            'ACTIONS_ID_TOKEN_REQUEST_URL'
+            'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+            'SYSTEM_OIDCREQUESTURI'
+            'SYSTEM_ACCESSTOKEN'
+            'AZURESUBSCRIPTION_SERVICE_CONNECTION_ID'
+            'AZURESUBSCRIPTION_CLIENT_ID'
+            'AZURESUBSCRIPTION_TENANT_ID'
+        )
+        $previousPnpEnvironment = @{}
+        foreach ($name in $pnpEnvironmentNames) {
+            $previousPnpEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        [Environment]::SetEnvironmentVariable('SHAREPOINT_SITE_URL', 'https://contoso.sharepoint.com/sites/core')
+        [Environment]::SetEnvironmentVariable('ALM4DATAVERSE_TEST_EVENT_LOG', $eventLogPath)
+        [Environment]::SetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE', $pnpTokenPath)
+        [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', 'client-id')
+        [Environment]::SetEnvironmentVariable('AZURE_TENANT_ID', 'tenant-id')
+        [Environment]::SetEnvironmentVariable('AZURE_AUTHORITY_HOST', 'https://login.microsoftonline.com/')
+        Mock Get-Module { [pscustomobject]@{ Version = [version]'3.4.0' } } -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Mock Connect-PnPOnline {}
+        Mock Get-PnPSiteTemplate {
+            Add-Content -LiteralPath $env:ALM4DATAVERSE_TEST_EVENT_LOG -Value 'pnpExport'
+        }
+        Push-Location $script:exportSource
+        try {
+            & $script:exportScript -SourceDirectory $script:exportSource -ArtifactStagingDirectory $script:exportArtifacts -TempDirectory $script:exportTemp -BranchName main -DefaultBranchName main
+        }
+        finally {
+            Pop-Location
+            foreach ($name in $pnpEnvironmentNames) {
+                [Environment]::SetEnvironmentVariable($name, $previousPnpEnvironment[$name])
+            }
+        }
+
+        @(Get-Content -LiteralPath $eventLogPath) | Should -Be @('preExport', 'pnpExport', 'postExport')
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+        Should -Invoke Get-PnPSiteTemplate -Times 1 -Exactly
+    }
+
     It 'increments revision for additive changes and minor version for removals' -ForEach @(
         @{ Additive = $true; ExpectedVersion = '1.2.3.5' }
         @{ Additive = $false; ExpectedVersion = '1.3.3.0' }

@@ -486,15 +486,8 @@ if ($configuredCmrApps.Count -gt 0) {
     Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.cmrNodeVersion)
 }
 
-if (-not (Test-AlmRequiresDataverse -Config $config)) {
-    Write-Host 'requiresDataverse is $false; skipping Dataverse PowerShell modules, PAC CLI and infrastructure dependency installation for CMR-only operations.'
-    Install-AlmConfiguredNuGetDependency -Config $config
-    Write-Host 'Dependencies Installed'
-    Write-Host '##[endgroup]'
-    return
-}
-
-if ($ForBuild) {
+$requiresDataverse = Test-AlmRequiresDataverse -Config $config
+if ($ForBuild -and $requiresDataverse) {
     $configuredCodeApps = @()
     $configuredCodeSites = @()
     foreach ($solution in $config.solutions) {
@@ -517,6 +510,14 @@ if ($ForBuild) {
 # with incompatible versions by other dependency modules. Keep Az modules ahead of
 # Dataverse dependencies to preserve their existing Azure assembly ordering.
 $dependencyModuleNames = @($config.scriptDependencies.Keys)
+if (-not $requiresDataverse) {
+    $skippedModuleNames = @(Get-AlmDataverseDependentPowerShellModules -Config $config)
+    $configuredSkippedModules = @($dependencyModuleNames | Where-Object { $_ -in $skippedModuleNames })
+    if ($configuredSkippedModules.Count -gt 0) {
+        Write-Host "requiresDataverse is `$false; skipping Dataverse PowerShell modules: $($configuredSkippedModules -join ', ')."
+    }
+    $dependencyModuleNames = @($dependencyModuleNames | Where-Object { $_ -notin $skippedModuleNames })
+}
 $dependencyModules = @(
     $dependencyModuleNames | Where-Object { $_ -eq 'PnP.PowerShell' }
     $dependencyModuleNames | Where-Object { $_ -eq 'Az.Accounts' }
@@ -575,6 +576,12 @@ foreach ($module in $dependencyModules) {
 }
 
 Install-AlmConfiguredNuGetDependency -Config $config
+if (-not $requiresDataverse) {
+    Write-Host 'requiresDataverse is $false; skipping PAC CLI and infrastructure dependency installation for Dataverse-independent operations.'
+    Write-Host 'Dependencies Installed'
+    Write-Host '##[endgroup]'
+    return
+}
 if ($config.ContainsKey('modules') -and @($config.modules).Count -gt 0) {
     Install-ConfiguredInfrastructureTool -Config $config
 }

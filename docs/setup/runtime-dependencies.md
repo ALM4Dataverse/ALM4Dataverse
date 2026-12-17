@@ -24,13 +24,15 @@ For the complete property rules, see
 [`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
 
 > [!NOTE]
-> The experimental Copilot Managed Runtime settings `cloud`, `requiresDataverse`,
-> `cmrApps`, `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup; edit
-> them manually. Share connection IDs and sharing rules use the variables or secrets
-> named by their configuration placeholders.
+> The Copilot Managed Runtime settings `requiresDataverse`, `cmrApps`,
+> `cmrCliVersion` and `cmrNodeVersion` are edited in the
+> [Copilot Managed Runtime apps step](cmr.md); `cloud` is edited by setup. Connection
+> IDs and role assignment rules use the variables or secrets named by their
+> configuration placeholders.
 > CMR app automation uses the Power Platform API with the pipeline identity. Connection
 > definitions come from the exported source app, while per-environment target connection
-> IDs come from `CMR_CONNECTION_REFS`. Sharing rules are configured per app with actual
+> IDs come from one `CMR_CONNECTION_REF_<app-key>` JSON variable per app. Role
+> assignment rules are configured per app with actual
 > platform role names and static values or `$(ENV_VAR)` placeholders. This has been
 > validated on the public cloud. See
 > [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).
@@ -93,6 +95,13 @@ as `2.12.1` or `1.0.0-beta.1`. A module that is also a shared default cannot be 
 below the shared version because dependency installation fails that job. Removing an
 override restores the shared default for that module; **Reset module overrides to shared
 defaults** removes every override after confirmation.
+
+When `requiresDataverse` is `$false`, the dependency installer skips only the modules
+named by the shared `dataverseDependentPowerShellModules` default list. By default that
+list contains `Rnwood.Dataverse.Data.PowerShell`; `Az.Accounts` and any other configured
+module, such as `PnP.PowerShell` or a module used by hooks, are still installed and
+loaded. Keep a custom Dataverse-only module out of Dataverse-independent runs by adding
+it to that shared default list in `alm-config-defaults.psd1`.
 
 ## NuGet packages
 

@@ -45,9 +45,37 @@
     cmrApps = @()
 
     # Whether every configured Power Platform environment must include Dataverse.
-    # Set to $false for CMR-only repositories. EXPORT, BUILD and DEPLOY then allow
+    # Set to $false for repositories whose environments omit Dataverse. EXPORT, BUILD and DEPLOY then allow
     # CMR apps and fail clearly when Dataverse-dependent features are configured.
     requiresDataverse = $true
+
+    # Configuration modules that require Dataverse. When requiresDataverse is $false,
+    # EXPORT, BUILD and DEPLOY reject non-empty values for these settings, and pipeline
+    # tooling skips Dataverse-backed work. Add a setting here when a framework module
+    # depends on Dataverse so non-Dataverse validation and reports stay complete.
+    dataverseDependentModules = @(
+        'solutions'
+        'd365Apps'
+        'data'
+        'classicPowerPagesSites'
+        'modules'
+        'securityAssignments'
+        'organizationSettings'
+        'postDeployOrganizationSettings'
+        'orgDbOrgSettings'
+        'postDeployOrgDbOrgSettings'
+        'powerPlatformSettings'
+        'postDeployPowerPlatformSettings'
+    )
+
+    # PowerShell modules in scriptDependencies that are only needed when
+    # requiresDataverse is $true. installdependencies.ps1 skips these modules when
+    # Dataverse is off and still installs and loads the remaining configured modules
+    # (for example PnP.PowerShell or hook dependencies). Az.Accounts stays enabled
+    # because Dataverse-independent WIF token acquisition and hooks can use it.
+    dataverseDependentPowerShellModules = @(
+        'Rnwood.Dataverse.Data.PowerShell'
+    )
 
     # Timeout in seconds for each solution import operation.
     # Increase this value if solution imports time out in large or complex environments.

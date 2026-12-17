@@ -86,6 +86,22 @@ repository root:
 }
 ```
 
+To run a hook only when Dataverse is available, replace its string entry with a
+hashtable that sets `skipWhenDataverseDisabled = $true`:
+
+```powershell
+hooks = @{
+    postDeploy = @(
+        @{ path = 'data/settings/import.ps1'; skipWhenDataverseDisabled = $true }
+    )
+}
+```
+
+Unmarked hooks run regardless of `requiresDataverse`. Marked hooks are still skipped
+with a log message when `requiresDataverse = $false` and run normally when it is
+`$true`. In a Dataverse-independent repository, hooks receive no default Dataverse
+connection or `DATAVERSE_URL`; use environment variables for the values they need.
+
 Export and build hooks run from your source checkout, so registration is enough.
 **Deployment hooks run from the artifact**, so their scripts and any files they read
 must also be inside a folder listed in `assets`. A deployment hook that isn't packaged
@@ -112,7 +128,9 @@ Every connected operation signs in before its hooks run:
 
 Az PowerShell and Azure CLI sessions have no subscription selected. Select one
 explicitly if a hook calls subscription-scoped commands. Without BUILD validation, BUILD
-build hooks run with no Dataverse or Azure connection.
+build hooks run with no Dataverse or Azure connection. When `requiresDataverse = $false`
+the pipeline also runs without a Dataverse connection; mark hooks that need Dataverse
+with `skipWhenDataverseDisabled = $true`.
 
 Extra PowerShell modules come from [`scriptDependencies`](../config/alm-config.md#script-dependencies);
 they are installed and version-locked with the build.

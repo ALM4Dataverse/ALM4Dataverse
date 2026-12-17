@@ -80,16 +80,14 @@ function Get-AnalysisConfiguredHookPath {
 
     $hooks = [System.Collections.Generic.List[object]]::new()
     foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy')) {
-        if (-not $Config['hooks'].Contains($hookType)) { continue }
         $index = 0
-        foreach ($hook in @($Config['hooks'][$hookType])) {
+        foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
             $index++
-            $path = ([string]$hook -replace '\\', '/').Trim()
-            if ([string]::IsNullOrWhiteSpace($path)) { continue }
             $hooks.Add([pscustomobject]@{
                     HookType    = $hookType
                     ConfigIndex = $index - 1
-                    Path        = $path
+                    Path        = $hookEntry.Path.Replace('\', '/')
+                    SkipWhenDataverseDisabled = $hookEntry.SkipWhenDataverseDisabled
                 })
         }
     }
@@ -199,11 +197,26 @@ function Get-AnalysisDeploymentHookImpact {
                     if ($baselineHash -ne $candidateHash) {
                         $change = 'Changed'
                     }
+                    elseif ([bool]$baselineHook.SkipWhenDataverseDisabled -ne [bool]$candidateHook.SkipWhenDataverseDisabled) {
+                        $change = 'Changed'
+                        $reason = if ($candidateHook.SkipWhenDataverseDisabled) {
+                            'The hook file is unchanged but is now marked skipWhenDataverseDisabled, so Dataverse-independent deployments skip it.'
+                        }
+                        else {
+                            'The hook file is unchanged but no longer sets skipWhenDataverseDisabled, so Dataverse-independent deployments run it again.'
+                        }
+                    }
                     else {
                         continue
                     }
                 }
             }
+        }
+
+        if ($null -ne $candidateHook -and
+            [bool]$candidateHook.SkipWhenDataverseDisabled -and
+            -not (Test-AlmRequiresDataverse -Config $CandidateConfig)) {
+            $reason = 'The proposed deployment skips this hook because requiresDataverse is $false and the hook sets skipWhenDataverseDisabled.'
         }
 
         $operations.Add([pscustomobject]@{

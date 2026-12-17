@@ -110,6 +110,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupSharePointPnpEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupCmrEditor {
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote
@@ -1890,7 +1893,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
             }).Target.EnvironmentName | Should -Be 'Dev-main'
         ($branchMenuItems | Where-Object {
                 $_.Target.Kind -eq 'DataverseRuntimeValues'
-                }).Label | Should -Contain 'Dataverse values: action needed (1 missing: DataverseEnvVar_SavedSolution)'
+                }).Label | Should -Contain 'Environment values: action needed (1 missing: DataverseEnvVar_SavedSolution)'
         $script:setupWizardStepSummary['Configure solutions'] | Should -Match 'SavedSolution'
         ($script:setupWizardStepSubItems['Configure solutions'] | ForEach-Object { $_.Label }) |
             Should -Contain 'SavedSolution'

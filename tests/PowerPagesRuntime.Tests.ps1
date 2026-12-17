@@ -189,12 +189,15 @@ Describe 'Classic Power Pages runtime helpers' {
     }
 
     It 'resolves Power Pages sites and profiles in DEPLOY before any environment-changing step' {
+        # The earlier Dataverse-independent branch rejects classic Power Pages sites,
+        # so the invariant applies to the main Dataverse deployment path.
         $deploy = Get-Content -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'pipelines/scripts/deploy.ps1') -Raw
-        $resolved = $deploy.IndexOf('Resolve-ClassicPowerPagesDeploymentProfile -Site')
+        $mainDeploy = $deploy.Substring($deploy.IndexOf('# Validate declarative data and security assignments'))
+        $resolved = $mainDeploy.IndexOf('Resolve-ClassicPowerPagesDeploymentProfile -Site')
 
         $resolved | Should -BeGreaterThan 0
         foreach ($mutation in 'Invoke-ConfiguredOrganizationSettingMap', 'Invoke-PowerPlatformSettingMap', 'Invoke-Hook -HookType "preDeploy"', 'Invoke-AlmInfrastructureModule') {
-            $resolved | Should -BeLessThan $deploy.IndexOf($mutation)
+            $resolved | Should -BeLessThan $mainDeploy.IndexOf($mutation)
         }
     }
 }

@@ -89,10 +89,30 @@ Write-Host "##[section]Deploying "
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
-# CMR-only repositories deploy configured CMR apps without requiring a Dataverse
+# Repositories with requiresDataverse false deploy configured Dataverse-independent apps without requiring a Dataverse
 # connection or any Dataverse-dependent settings.
-if (Assert-AlmCmrOnlyConfiguration -Config $solutionsConfig -Operation 'DEPLOY') {
+if (Assert-AlmDataverseIndependentConfiguration -Config $solutionsConfig -Operation 'DEPLOY') {
+    $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $solutionsConfig -BaseDirectory $ArtifactsPath -RequireSiteUrls -RequirePaths -RequireTemplates)
+    if ($sharePointPnpSets.Count -gt 0) {
+        Assert-AlmSharePointPnpPrerequisite
+        $null = Resolve-AlmSharePointPnpAuthenticationContext
+    }
+    Invoke-Hook -HookType "preDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    Invoke-Hook -HookType "dataMigrations" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
+    if ($sharePointPnpSets.Count -gt 0) {
+        Invoke-AlmSharePointPnpDeploy -Sets $sharePointPnpSets -BaseDirectory $ArtifactsPath
+    }
     Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext @{}
+    Invoke-Hook -HookType "postDeploy" -BaseDirectory $ArtifactsPath -Config $solutionsConfig -AdditionalContext @{
+        ArtifactsPath = $ArtifactsPath
+        UseUnmanagedSolutions = $UseUnmanagedSolutions
+    }
     Write-Host "##[section]Deployment  completed successfully!"
     return
 }

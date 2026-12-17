@@ -710,6 +710,9 @@
     #   - UseUnmanagedSolutions: boolean indicating if unmanaged solutions are being deployed
     #
     hooks = @{
+        # Entries are script paths or hashtables with path and optional
+        # skipWhenDataverseDisabled = $true. Marked hooks are skipped when
+        # requiresDataverse is $false; unmarked hooks run in both modes.
         # Called by `pipelines/scripts/export.ps1` before exporting solutions.
         preExport  = @()
 
@@ -791,9 +794,10 @@
     # cloud = 'public'
     #
     # Whether every configured Power Platform environment must include Dataverse.
-    # Defaults to $true. Set to $false for CMR-only repositories; EXPORT, BUILD and
-    # DEPLOY then allow CMR apps and fail with a clear error for Dataverse-dependent
-    # settings. Setup exposes this as the repository Dataverse requirement.
+    # Defaults to $true. Set to $false for repositories whose environments omit Dataverse; EXPORT, BUILD and
+    # DEPLOY then allow CMR apps, SharePoint PnP templates, assets and supported hooks,
+    # and reject the shared dataverseDependentModules settings list from
+    # alm-config-defaults.psd1. Setup exposes this as the repository Dataverse requirement.
     # requiresDataverse = $true
     #
     # Experimental: Copilot Managed Runtime (CMR) apps.
@@ -801,30 +805,39 @@
     # the CMR CLI is used only to pack the local client build output. DEPLOY writes
     # target connection references directly for any connector, so CMR apps work with
     # workload identity federation (WIF). Connection metadata comes from the exported
-    # source app; only target connection IDs vary per environment. Set the
-    # non-sensitive provider variable CMR_CONNECTION_REFS (JSON keyed by source app ID
-    # and connection reference name with target connection IDs). Missing required
-    # connection IDs fail deployment.
-    # Optional CMR app IDs, or hashtables with appId, deploymentMode
-    # ('artifact' or 'source'), targetDisplayName and optional sharing rules.
-    # sharing is an array of rules using actual platform role names. App roles start
+    # source app; only target connection IDs vary per environment. Set one
+    # CMR_CONNECTION_REF_<app-key> provider variable per app whose connections are
+    # shared, with a JSON object mapping connection reference names to target
+    # connection IDs (characters outside letters, digits and underscores in the app
+    # key become underscores). Missing required connection IDs fail deployment.
+    # Optional CMR app entries are hashtables with a stable key, a sourceNamePattern
+    # regular expression matched case-insensitively against app display names in the
+    # current DEV environment, deploymentMode ('artifact' or 'source'), optional
+    # displayName template and optional role assignment rules. A key string is shorthand
+    # for a key whose sourceNamePattern matches that key exactly.
+    # displayName supports $(ENV_VAR) and filtered $(ENV_VAR | filter) placeholders
+    # resolved per target environment at DEPLOY, so the target app can be named per
+    # environment (for example 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'). When
+    # displayName is omitted, the matched source app name plus '(ALM4Dataverse)' is used.
+    # roleAssignments is an array of rules using actual platform role names. App roles start
     # with MicrosoftApp (for example MicrosoftAppReader, MicrosoftAppContributor);
     # repository roles start with Repository (for example RepositoryContributor) and
     # apply only to source deployment mode. Each rule's principals accepts a static
     # string or list and/or $(ENV_VAR) placeholders resolved from provider variables
     # or secrets. Missing placeholder variables fail deployment; empty variables
     # contribute no principals. Unlisted roles are left untouched.
-    # EXPORT stores source under cmr-apps/<appId>. An omitted targetDisplayName uses
-    # the source app name plus '(ALM4Dataverse)' and is saved with the build. Artifact
-    # mode requires an externally provided build target app (repoType 'none') with
-    # AllowExternalArtifactDeployment enabled; create the target first and match its
+    # EXPORT stores source under cmr-apps/<key>. The source name pattern must match
+    # exactly one app in each DEV environment, allowing an older display name to match.
+    # Artifact mode requires an externally provided build target app (repoType 'none')
+    # with AllowExternalArtifactDeployment enabled; create the target first and match its
     # display name when the pipeline identity cannot create apps.
     # cmrApps = @(
     #     @{
-    #         appId = '<managed-app-id-guid>'
+    #         key = 'customer-contacts'
+    #         sourceNamePattern = '^Customer Contacts(?: \(Legacy\))?$' # Optional; defaults to the key
+    #         displayName = 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)' # Optional
     #         deploymentMode = 'artifact' # or 'source' to use a platform-managed target Git repository
-    #         targetDisplayName = 'Customer Contacts (ALM4Dataverse)' # Optional
-    #         sharing = @( # Optional desired sharing rules
+    #         roleAssignments = @( # Optional desired role assignment rules
     #             @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
     #             @{ role = 'MicrosoftAppContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
     #             @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') } # source mode only

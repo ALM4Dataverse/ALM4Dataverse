@@ -69,6 +69,13 @@ Hooks run in the listed order. Use **Move a script up** and **Move a script down
 change that order before applying. Removing a script or clearing a stage asks for
 confirmation.
 
+The stage table shows each script's **Skipped without Dataverse** value. Select a script
+and choose **Skip when Dataverse is disabled** to mark it with
+`skipWhenDataverseDisabled = $true`; choose **Run when Dataverse is disabled** to remove
+the marker. Marked scripts are skipped when `requiresDataverse = $false` and run normally
+when it is `$true`. Unmarked scripts run in both modes and receive no Dataverse connection
+when Dataverse is disabled.
+
 > [!IMPORTANT]
 > Listing a hook does not package its script. Add the script, or a folder containing it, to
 > `assets` or a `data` folder. Setup reports a hook that is not packaged and blocks Apply

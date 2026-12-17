@@ -40,12 +40,10 @@ function Get-AnalysisUnsupportedConfiguredComponent {
     }
     if ($Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
         foreach ($hookType in @('preDeploy', 'dataMigrations', 'postDeploy')) {
-            if (-not $Config['hooks'].Contains($hookType)) { continue }
             $hookIndex = 0
-            foreach ($hook in @($Config['hooks'][$hookType])) {
+            foreach ($hookEntry in @(Get-AlmHookEntries -Config $Config -HookType $hookType)) {
                 $hookIndex++
-                if ([string]::IsNullOrWhiteSpace([string]$hook)) { continue }
-                & $addItem 'DeploymentHook' "hooks.$hookType[$($hookIndex - 1)]" ([string]$hook) 'The report compares configured hook files between builds but does not run hooks or assess their effects.'
+                & $addItem 'DeploymentHook' "hooks.$hookType[$($hookIndex - 1)]" $hookEntry.Path 'The report compares configured hook files between builds but does not run hooks or assess their effects. Hooks marked skipWhenDataverseDisabled are skipped when requiresDataverse is $false.'
             }
         }
     }
@@ -53,16 +51,16 @@ function Get-AnalysisUnsupportedConfiguredComponent {
         $cmrApps = @($Config['cmrApps'])
         for ($cmrIndex = 0; $cmrIndex -lt $cmrApps.Count; $cmrIndex++) {
             $cmrApp = $cmrApps[$cmrIndex]
-            $appId = ''
-            $targetDisplayName = ''
+            $appKey = ''
+            $displayName = ''
             if ($cmrApp -is [System.Collections.IDictionary]) {
-                $appId = [string]$cmrApp['appId']
-                $targetDisplayName = [string]$cmrApp['targetDisplayName']
+                $appKey = [string]$cmrApp['key']
+                $displayName = [string]$cmrApp['displayName']
             }
             else {
-                $appId = [string]$cmrApp
+                $appKey = [string]$cmrApp
             }
-            $name = if ([string]::IsNullOrWhiteSpace($targetDisplayName)) { $appId } else { $targetDisplayName }
+            $name = if ([string]::IsNullOrWhiteSpace($displayName)) { $appKey } else { $displayName }
             & $addItem 'CmrApp' "cmrApps[$cmrIndex]" $name 'CMR apps are provisioned and deployed outside Dataverse. The report does not inspect the target app or compare its built files with the environment.'
         }
     }

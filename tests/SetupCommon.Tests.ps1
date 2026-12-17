@@ -1813,7 +1813,7 @@ Describe 'Setup selector state transitions' {
         $solutionData.RuntimeValueRequirements.RuntimeName | Should -Be @('DataverseEnvVar_Example')
         (Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $solutionData.RuntimeValueRequirements |
             Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }).Label |
-            Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_Example)'
+            Should -Be 'Environment values: action needed (1 missing: DataverseEnvVar_Example)'
 
         $null = Update-SetupDataverseRuntimeValueRequirementState `
             -SolutionData $solutionData `
@@ -1923,11 +1923,11 @@ Describe 'Setup selector state transitions' {
         $menuItems = @(Get-SetupBranchMenuItem -BranchStates @($branch) -DataverseRuntimeValueRequirements $requirements)
         $runtimeItems = @($menuItems | Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' })
         $runtimeItems.Count | Should -Be 2
-        $runtimeItems[0].Label | Should -Be 'Dataverse values: action needed (2 missing: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey)'
+        $runtimeItems[0].Label | Should -Be 'Environment values: action needed (2 missing: DataverseConnRef_contoso_sharedsharepointonline, DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[0].Depth | Should -Be 3
         $runtimeItems[0].Icon | Should -Be 'warning'
         $runtimeItems[0].Target.EnvironmentKind | Should -Be 'Dev'
-        $runtimeItems[1].Label | Should -Be 'Dataverse values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
+        $runtimeItems[1].Label | Should -Be 'Environment values: action needed (1 missing: DataverseEnvVar_contoso_APIKey)'
         $runtimeItems[1].Icon | Should -Be 'warning'
         $runtimeItems[1].Target.EnvironmentKind | Should -Be 'Deployment'
 
@@ -1947,7 +1947,7 @@ Describe 'Setup selector state transitions' {
                 Where-Object { $_.Target.Kind -eq 'DataverseRuntimeValues' }
         )
         $configuredRuntimeItems | ForEach-Object {
-            $_.Label | Should -Be 'Dataverse values: configured'
+            $_.Label | Should -Be 'Environment values: configured'
             $_.Icon | Should -Be 'runtimevalues'
         }
     }
@@ -9072,6 +9072,41 @@ Describe 'Setup deployment assets and hooks' {
         $changes.ChangedHookStages.Count | Should -Be 0
     }
 
+    It 'loads marked hook entries and validates them without losing the skip marker' {
+        $config = @{
+            assets = @('scripts')
+            hooks  = @{
+                postDeploy = @(
+                    'scripts/post.ps1'
+                    @{ path = 'scripts/pre.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
+        }
+
+        $configuration = Get-SetupDeploymentAssetAndHookConfiguration -Config $config
+
+        @($configuration.Hooks['postDeploy'])[1].path | Should -Be 'scripts/pre.ps1'
+        @($configuration.Hooks['postDeploy'])[1].skipWhenDataverseDisabled | Should -BeTrue
+        @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration) | Should -BeNullOrEmpty
+    }
+
+    It 'reports malformed hook entry shapes and markers' -ForEach @(
+        @{ Entry = @{ path = 'scripts/post.ps1'; requiresDataverse = $true }; Pattern = 'unsupported properties: requiresDataverse' }
+        @{ Entry = @{ path = 'scripts/post.ps1'; skipWhenDataverseDisabled = 'yes' }; Pattern = 'skipWhenDataverseDisabled must be' }
+        @{ Entry = @{ skipWhenDataverseDisabled = $true }; Pattern = 'non-empty path' }
+        @{ Entry = 42; Pattern = 'script path string or a hashtable' }
+    ) {
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{ postDeploy = @($Entry) }
+        }
+
+        $issues = @(Get-SetupDeploymentAssetAndHookIssue -RepositoryRoot $script:assetRepoRoot -Configuration $configuration)
+
+        $issues.Count | Should -Be 1
+        $issues[0].Message | Should -Match $Pattern
+    }
+
     It 'writes assets and hooks while preserving unrelated configuration and comments' {
         $path = Join-Path $TestDrive 'write-assets.psd1'
         Set-Content -LiteralPath $path -Value @'
@@ -9100,6 +9135,27 @@ Describe 'Setup deployment assets and hooks' {
         $written.assets | Should -Be @('scripts')
         $written.hooks['postDeploy'] | Should -Be @('scripts/post.ps1')
         $written.hooks['preBuild'] | Should -Be @('[alm]/custom-hooks/build.ps1')
+    }
+
+    It 'writes marked hook entries with skipWhenDataverseDisabled' {
+        $path = Join-Path $TestDrive 'write-marked-hooks.psd1'
+        Set-Content -LiteralPath $path -Value "@{ hooks = @{ postDeploy = @() }; assets = @() }"
+        $configuration = [pscustomobject]@{
+            Assets = @('scripts')
+            Hooks  = [ordered]@{
+                postDeploy = @(
+                    'scripts/post.ps1'
+                    [ordered]@{ path = 'scripts/pre.ps1'; skipWhenDataverseDisabled = $true }
+                )
+            }
+        }
+
+        Set-AlmDeploymentAssetsAndHooksInFile -ConfigPath $path -Configuration $configuration | Should -BeTrue
+
+        $written = Import-PowerShellDataFile -LiteralPath $path
+        $written.hooks['postDeploy'][0] | Should -Be 'scripts/post.ps1'
+        $written.hooks['postDeploy'][1].path | Should -Be 'scripts/pre.ps1'
+        $written.hooks['postDeploy'][1].skipWhenDataverseDisabled | Should -BeTrue
     }
 
     It 'does not write when WhatIf is requested' {
@@ -9342,6 +9398,49 @@ Describe 'Setup deployment assets and hooks' {
             -Title 'Choose an asset' `
             -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
             -HelpRef 'test' | Should -Be 'scripts'
+    }
+
+    It 'toggles skipWhenDataverseDisabled from the hook stage script menu and shows it in the table' {
+        $script:assetMenuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:assetMenuQueue.Enqueue(1) # Select the configured script row
+        $script:assetMenuQueue.Enqueue(1) # Skip when Dataverse is disabled (after Edit)
+        $script:assetMenuQueue.Enqueue(3) # Back
+        $script:capturedStageMenuSections = $null
+        Mock Write-Section {}
+        Mock Select-FromMenu {
+            if ($Title -eq 'Hook stage: postDeploy' -and $null -eq $script:capturedStageMenuSections) {
+                $script:capturedStageMenuSections = @($MenuSections)
+            }
+            $script:assetMenuQueue.Dequeue()
+        }
+        $configuration = [pscustomobject]@{
+            Assets = @()
+            Hooks  = [ordered]@{ postDeploy = @('scripts/post.ps1') }
+        }
+
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $script:capturedStageMenuSections[1].Columns | Should -Be @('Repository path', 'Skipped without Dataverse')
+        $script:capturedStageMenuSections[1].Rows[0].Cells[1] | Should -Be 'No'
+        $configuration.Hooks['postDeploy'][0].path | Should -Be 'scripts/post.ps1'
+        $configuration.Hooks['postDeploy'][0].skipWhenDataverseDisabled | Should -BeTrue
+
+        $script:assetMenuQueue.Enqueue(1) # Select the script row
+        $script:assetMenuQueue.Enqueue(1) # Run when Dataverse is disabled (after Edit)
+        $script:assetMenuQueue.Enqueue(3) # Back
+        Invoke-SetupDeploymentHookStageMenu `
+            -Stage 'postDeploy' `
+            -RepositoryRoot $script:assetRepoRoot `
+            -Configuration $configuration `
+            -HelpDocRelativePath 'docs/setup/assets-and-hooks.md' `
+            -HelpRef 'test'
+
+        $configuration.Hooks['postDeploy'][0] | Should -Be 'scripts/post.ps1'
     }
 
     It 'removes and clears assets after confirmation' {
@@ -10451,7 +10550,10 @@ Describe 'Configuration ownership reporting' {
             GitHubUseEnvironments = $true
             cloud            = 'test'
             requiresDataverse = $false
+            dataverseDependentModules = @('solutions')
             cmrApps             = @()
+            cmrCliVersion       = '1.2.0'
+            cmrNodeVersion      = '24.11.1'
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
             branches            = @{
                 main = @{
@@ -10505,8 +10607,11 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'd365Apps').Description | Should -Match 'EXPORT fills omitted minimum versions'
         ($ownership | Where-Object Path -eq 'd365Apps[msdyn_SalesApp].futureProperty').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'cloud').Status | Should -Be 'Managed'
-        ($ownership | Where-Object Path -eq 'requiresDataverse').Status | Should -Be 'Preserved'
-        ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'requiresDataverse').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'dataverseDependentModules').Status | Should -Be 'Preserved'
+        ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'cmrCliVersion').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'cmrNodeVersion').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'branches[main].buildValidation.legacyFlag').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'solutions[Core].legacySetting').Status | Should -Be 'Preserved'
@@ -11093,5 +11198,501 @@ Describe 'Setup documentation source resolution' {
         if ($LASTEXITCODE -ne 0) { throw 'Failed to add the documentation source test origin.' }
         Resolve-Alm4DataverseDocumentationRepositoryFromSource -Source $localRepository |
             Should -Be 'contoso/local-fork'
+    }
+}
+
+Describe 'Setup CMR configuration' {
+    BeforeEach {
+        Mock Write-Section {}
+        Mock Write-Host {}
+    }
+
+    It 'reads CMR settings, normalizes apps and rejects invalid shapes' {
+        $defaults = Get-SetupCmrConfiguration -Config @{}
+        $defaults.RequiresDataverse | Should -BeTrue
+        $defaults.CmrCliVersion | Should -BeNullOrEmpty
+        $defaults.CmrNodeVersion | Should -BeNullOrEmpty
+        @($defaults.Apps).Count | Should -Be 0
+
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.3'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(
+                'contacts'
+                @{
+                    key               = 'portal'
+                    sourceNamePattern = '^Customer Portal(?: \(Legacy\))?$'
+                    displayName       = 'Customer Portal - $(ALM_ENVIRONMENT_NAME)'
+                    deploymentMode    = 'source'
+                    customProperty    = 'keep'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = 'alice@example.com'; customRule = 'keep' }
+                    )
+                }
+            )
+        }
+
+        $configuration.RequiresDataverse | Should -BeFalse
+        $configuration.CmrCliVersion | Should -Be '1.2.3'
+        @($configuration.Apps)[0].key | Should -Be 'contacts'
+        @($configuration.Apps)[1].sourceNamePattern | Should -Be '^Customer Portal(?: \(Legacy\))?$'
+        @($configuration.Apps)[1].displayName | Should -Be 'Customer Portal - $(ALM_ENVIRONMENT_NAME)'
+        @($configuration.Apps)[1].customProperty | Should -Be 'keep'
+        @(@($configuration.Apps)[1].roleAssignments)[0].customRule | Should -Be 'keep'
+        @(@($configuration.Apps)[1].roleAssignments)[0].principals | Should -Be @('alice@example.com')
+
+        { Get-SetupCmrConfiguration -Config @{ requiresDataverse = 'no' } } | Should -Throw '*requiresDataverse must be `$true or `$false*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @{} } } | Should -Throw '*cmrApps must be an array*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(42) } } | Should -Throw '*must be an app key string or a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ roleAssignments = 'bad' }) } } | Should -Throw '*roleAssignments must be an array*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ roleAssignments = @('bad') }) } } | Should -Throw '*roleAssignments rule 1 must be a hashtable*'
+    }
+
+    It 'derives per-environment CMR prerequisites from configuration and exported source metadata' {
+        $dataverseConfiguration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    displayName       = 'Contacts - $(CMR_SUFFIX)'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', '$(CMR_READERS)') })
+                })
+        }
+        $dataverseRequirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $dataverseConfiguration -RepositoryRoot $TestDrive)
+        $dataverseRequirements.RuntimeName | Should -Not -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        $dataverseRequirements.RuntimeName | Should -Contain 'CMR_READERS'
+        $dataverseRequirements.RuntimeName | Should -Contain 'CMR_SUFFIX'
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_READERS').PassAsSecret | Should -BeTrue
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_READERS').AllowSecret | Should -BeTrue
+        ($dataverseRequirements | Where-Object RuntimeName -eq 'CMR_SUFFIX').DisplayName | Should -Match 'Display name placeholder'
+
+        $repoRoot = Join-Path $TestDrive 'cmr-prerequisite-repo'
+        $sourcePath = Join-Path $repoRoot (Join-Path 'cmr-apps' 'contacts')
+        New-Item -ItemType Directory -Path $sourcePath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $sourcePath 'ms.config.json') -Value (@{
+                appId                = '11111111-2222-3333-4444-555555555555'
+                connectionReferences = @{
+                    'shared-ref'    = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; sharedConnectionId = 'source-id' }
+                    'credentialref' = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; displayName = 'Dataverse' }
+                }
+            } | ConvertTo-Json -Depth 10)
+        $offlineConfiguration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrApps           = @(
+                @{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    deploymentMode    = 'source'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('$(CMR_READERS)', '$(CMR_READERS | upcase)', 'bob@example.com') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CMR_ADMINS)') }
+                    )
+                }
+            )
+        }
+        $requirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $offlineConfiguration -RepositoryRoot $repoRoot)
+        $requirements.RuntimeName | Should -Contain 'POWER_PLATFORM_ENVIRONMENT_ID'
+        $requirements.RuntimeName | Should -Contain 'CMR_READERS'
+        $requirements.RuntimeName | Should -Contain 'CMR_ADMINS'
+        $requirements.RuntimeName | Should -Contain 'CMR_CONNECTION_REF_contacts'
+        @($requirements | Where-Object RuntimeName -eq 'CMR_READERS').Count | Should -Be 1
+        @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').Count | Should -Be 1
+        @($requirements | Where-Object RuntimeName -eq 'CMR_CONNECTION_REF_contacts').DisplayName | Should -Be "CMR target connection IDs for app 'contacts' (JSON object keyed by connection reference name)"
+        @($requirements | Where-Object RuntimeName -eq 'POWER_PLATFORM_ENVIRONMENT_ID').DisplayName | Should -Be 'Power Platform environment ID'
+
+        $combined = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData ([pscustomobject]@{
+                    RuntimeValueRequirements = @([pscustomobject]@{ RuntimeName = 'CMR_READERS'; Kind = 'Environment variable'; DisplayName = 'Existing'; IsSensitive = $false })
+                }) -CmrConfiguration $offlineConfiguration -RepositoryRoot $repoRoot)
+        @($combined | Where-Object RuntimeName -eq 'CMR_READERS').Count | Should -Be 1
+        ($combined | Where-Object RuntimeName -eq 'CMR_READERS').DisplayName | Should -Be 'Existing'
+        $combined.RuntimeName | Should -Contain 'CMR_CONNECTION_REF_contacts'
+
+        $environmentWithConnection = [pscustomobject]@{ ShortName = 'TEST'; DataverseRuntimeValues = @{} }
+        @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environmentWithConnection -Requirements $requirements) |
+            Should -Contain 'CMR_CONNECTION_REF_contacts'
+        Update-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environmentWithConnection -RuntimeName 'CMR_CONNECTION_REF_contacts' -Value '{"shared-ref":"target-connection-id"}' -IsConfigured:$true -IsSensitive:$false
+        @(Get-SetupMissingDataverseRuntimeValueName -EnvironmentConfiguration $environmentWithConnection -Requirements $requirements) |
+            Should -Not -Contain 'CMR_CONNECTION_REF_contacts'
+
+        Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $repoRoot | Should -Be ''
+        $missingWarning = Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $TestDrive
+        $missingWarning | Should -Match 'cmr-apps/contacts/ms\.config\.json'
+        Set-Content -LiteralPath (Join-Path $sourcePath 'ms.config.json') -Value '{ not valid json'
+        Get-SetupCmrConfigurationWarning -Configuration $offlineConfiguration -RepositoryRoot $repoRoot | Should -Match 'could not be read'
+        @(Get-SetupCmrRuntimeValueRequirement -Configuration $offlineConfiguration -RepositoryRoot $repoRoot).RuntimeName | Should -Not -Contain 'CMR_CONNECTION_REF_contacts'
+        $withoutApps = Get-SetupCmrConfiguration -Config @{}
+        @(Get-SetupCmrRuntimeValueRequirement -Configuration $withoutApps -RepositoryRoot $TestDrive).Count | Should -Be 0
+    }
+
+    It 'validates CMR versions, apps, modes and role assignment rules' {
+        $validConfiguration = Get-SetupCmrConfiguration -Config @{
+            cmrCliVersion  = '1.2.0'
+            cmrNodeVersion = 'v24'
+            cmrApps        = @(
+                @{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts(?: \(Legacy\))?$'
+                    displayName       = 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+                    deploymentMode    = 'source'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee') }
+                        @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_READERS)', 'bob@example.com') }
+                    )
+                }
+            )
+        }
+        @(Test-SetupCmrConfiguration -Configuration $validConfiguration) | Should -BeNullOrEmpty
+        { Assert-SetupCmrConfiguration -Configuration $validConfiguration } | Should -Not -Throw
+
+        $invalidConfiguration = [pscustomobject]@{
+            RequiresDataverse = 'yes'
+            CmrCliVersion     = 'not-a-version'
+            CmrNodeVersion    = 'node'
+            Apps              = @(
+                [ordered]@{ key = 'bad key!'; sourceNamePattern = '['; deploymentMode = 'bad' }
+                [ordered]@{
+                    key               = 'duplicate'
+                    sourceNamePattern = '^Contacts$'
+                    deploymentMode    = 'artifact'
+                    displayName       = 'Duplicate'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('ok@example.com'); extra = 'bad' }
+                        @{ role = 'RepositoryContributor'; principals = @('ok@example.com') }
+                        @{ role = 'MicrosoftAppReader'; principals = @('not a principal') }
+                    )
+                }
+                [ordered]@{
+                    key               = 'DUPLICATE'
+                    sourceNamePattern = 42
+                    deploymentMode    = 'artifact'
+                    displayName       = 'Duplicate'
+                    roleAssignments   = @(
+                        @{ role = 'MicrosoftAppReader'; principals = @('not a principal') }
+                        @{ role = 'OtherRole'; principals = @('alice@example.com') }
+                        @{ role = 'MicrosoftAppContributor'; principals = 42 }
+                        @{ role = 'MicrosoftAppOwner' }
+                    )
+                }
+                [ordered]@{
+                    key             = ''
+                    displayName     = 42
+                    roleAssignments = 'bad'
+                }
+            )
+        }
+        $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
+        ($issues.Message -join "`n") | Should -Match 'requiresDataverse must be'
+        ($issues.Message -join "`n") | Should -Match "cmrCliVersion 'not-a-version' is invalid"
+        ($issues.Message -join "`n") | Should -Match "cmrNodeVersion 'node' is invalid"
+        ($issues.Message -join "`n") | Should -Match 'must specify a valid key'
+        ($issues.Message -join "`n") | Should -Match 'is not a valid regular expression'
+        ($issues.Message -join "`n") | Should -Match 'sourceNamePattern must be a string'
+        ($issues.Message -join "`n") | Should -Match "deploymentMode must be 'artifact' or 'source'"
+        ($issues.Message -join "`n") | Should -Match "CMR displayName 'Duplicate' is duplicated"
+        ($issues.Message -join "`n") | Should -Match 'displayName must be a string'
+        ($issues.Message -join "`n") | Should -Match "CMR app key 'DUPLICATE' is duplicated"
+        ($issues.Message -join "`n") | Should -Match 'has unknown properties: extra'
+        ($issues.Message -join "`n") | Should -Match "repository role 'RepositoryContributor' with artifact deploymentMode"
+        ($issues.Message -join "`n") | Should -Match 'more than once'
+        ($issues.Message -join "`n") | Should -Match 'must use an actual platform role name'
+        ($issues.Message -join "`n") | Should -Match 'principals must be a string or an array'
+        ($issues.Message -join "`n") | Should -Match 'must specify principals'
+        ($issues.Message -join "`n") | Should -Match "principal 'not a principal' must be"
+        ($issues.Message -join "`n") | Should -Match 'roleAssignments must be an array'
+        { Assert-SetupCmrConfiguration -Configuration $invalidConfiguration } | Should -Throw 'CMR configuration is invalid:*'
+
+        $ruleErrors = @(
+            @{ role = ''; principals = @() }
+            @{ role = 'MicrosoftAppReader'; principals = @(@{ name = 'object' }) }
+            @{ role = 'MicrosoftAppReader'; principals = @('') }
+        )
+        foreach ($rule in $ruleErrors) {
+            $candidate = [pscustomobject]@{ RequiresDataverse = $true; Apps = @([ordered]@{ key = 'contacts'; sourceNamePattern = '^Contacts$'; roleAssignments = @($rule) }) }
+            @(Test-SetupCmrConfiguration -Configuration $candidate).Count | Should -BeGreaterThan 0
+        }
+    }
+
+    It 'formats CMR versions and summaries and synchronizes edited settings' {
+        Get-SetupCmrVersionDisplay -Value $null -Default '1.2.0' | Should -Be 'shared default (1.2.0)'
+        Get-SetupCmrVersionDisplay -Value '' -Default '1.2.0' | Should -Be 'latest stable'
+        Get-SetupCmrVersionDisplay -Value ' 24 ' -Default '24.11.1' | Should -Be '24'
+        Get-SetupCmrVersionDisplay -Value $null -Default '' | Should -Be 'not set'
+        $summary = Get-SetupCmrSummary -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false; cmrApps = @('contacts') }) -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        $summary | Should -Match '1 CMR app\(s\); Dataverse not required; CLI shared default \(1.2.0\); Node shared default \(24.11.1\)'
+
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrCliVersion     = '1.2.3'
+            cmrNodeVersion    = '24.11.1'
+            cmrApps           = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    displayName       = 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+                    custom            = 'keep'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $data = ConvertTo-SetupCmrConfigurationData -Configuration $configuration
+        $data.requiresDataverse | Should -BeFalse
+        $data.cmrApps[0].custom | Should -Be 'keep'
+        $data.cmrApps[0].displayName | Should -Be 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+        $data.cmrApps[0].roleAssignments[0].principals | Should -Be @('alice@example.com')
+
+        $settings = [ordered]@{ REQUIRESDATAVERSE = $true; other = 'keep'; CMRAPPS = @(); 'cmrCliVersion' = 'old'; 'cmrNodeVersion' = 'old' }
+        Set-SetupCmrConfigurationSetting -Settings $settings -Configuration $configuration
+        @($settings.Keys | Where-Object { $_ -ceq 'REQUIRESDATAVERSE' }).Count | Should -Be 0
+        @($settings.Keys | Where-Object { $_ -ceq 'CMRAPPS' }).Count | Should -Be 0
+        @($settings.Keys) | Should -Contain 'requiresDataverse'
+        $settings.requiresDataverse | Should -BeFalse
+        $settings.other | Should -Be 'keep'
+        $settings.cmrCliVersion | Should -Be '1.2.3'
+        $settings.cmrNodeVersion | Should -Be '24.11.1'
+        @($settings.cmrApps).Count | Should -Be 1
+
+        $messages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { param($Object); $messages.Add([string]$Object) }
+        Show-SetupCmrConfigurationTable -Configuration $configuration -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' })
+        ($messages -join "`n") | Should -Match 'Requires Dataverse: No'
+        ($messages -join "`n") | Should -Match 'App contacts \[artifact\] -> Contacts - \$\(ALM_ENVIRONMENT_NAME\) with 1 role assignment rule'
+        Show-SetupCmrConfigurationTable -Configuration (Get-SetupCmrConfiguration -Config @{}) -Defaults $null
+    }
+
+    It 'edits the Dataverse requirement and CMR runtime versions in the main editor' {
+        $menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        $textQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($text in @('1.2.3', '24.11.1')) { $textQueue.Enqueue($text) }
+        Mock Select-FromMenu { $menuQueue.Dequeue() }
+        Mock Read-TextWithDefault { $textQueue.Dequeue() }
+        Mock Read-YesNo { $false }
+
+        $result = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -Defaults ([pscustomobject]@{ CmrCliVersion = '1.2.0'; CmrNodeVersion = '24.11.1' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $result.Configuration.RequiresDataverse | Should -BeFalse
+        $result.Configuration.CmrCliVersion | Should -Be '1.2.3'
+        $result.Configuration.CmrNodeVersion | Should -Be '24.11.1'
+        @($result.Issues).Count | Should -Be 0
+    }
+
+    It 'resets CMR runtime versions and returns unchanged when the editor is cancelled' {
+        $configuration = Get-SetupCmrConfiguration -Config @{ cmrCliVersion = '1.2.3'; cmrNodeVersion = '24.11.1' }
+        $menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(1, 2, 4)) { $menuQueue.Enqueue($choice) }
+        Mock Select-FromMenu { $menuQueue.Dequeue() }
+        Mock Read-TextWithDefault { '--reset--' }
+        Mock Read-YesNo { $true }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result.Configuration.CmrCliVersion | Should -BeNullOrEmpty
+        $result.Configuration.CmrNodeVersion | Should -BeNullOrEmpty
+        $result.Changed | Should -BeTrue
+
+        Mock Select-FromMenu { $null }
+        $unchanged = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $unchanged.Changed | Should -BeFalse
+        @($unchanged.Configuration.Apps).Count | Should -Be 0
+        Mock Read-YesNo { $true }
+        $dateResult = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $dateResult.Changed | Should -BeFalse
+    }
+
+    It 'adds a CMR app from the initial edit target and rejects invalid input' {
+        $newKey = 'portal'
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 1 }
+            return 5
+        }
+        $script:addAnswers = @{
+            'CMR app key' = $newKey
+            'Source app display name pattern' = '^Customer Portal(?: \(Legacy\))?$'
+            'Display name template' = 'Portal - $(ALM_ENVIRONMENT_NAME)'
+        }
+        Mock Read-TextWithDefault {
+            foreach ($pattern in $script:addAnswers.Keys) {
+                if ($Prompt -match [regex]::Escape($pattern)) { return $script:addAnswers[$pattern] }
+            }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        @($result.Configuration.Apps).Count | Should -Be 1
+        $result.Configuration.Apps[0].key | Should -Be $newKey
+        $result.Configuration.Apps[0].sourceNamePattern | Should -Be '^Customer Portal(?: \(Legacy\))?$'
+        $result.Configuration.Apps[0].deploymentMode | Should -Be 'source'
+        $result.Configuration.Apps[0].displayName | Should -Be 'Portal - $(ALM_ENVIRONMENT_NAME)'
+
+        $script:addAttempts = [System.Collections.Generic.Queue[string]]::new()
+        $script:addAttempts.Enqueue('not a key')
+        Mock Read-TextWithDefault { $script:addAttempts.Dequeue() }
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 4
+        }
+        $invalidAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $invalidAttempt.Changed | Should -BeFalse
+        @($invalidAttempt.Configuration.Apps).Count | Should -Be 0
+
+        $script:addAttempts.Enqueue($newKey)
+        $script:addAttempts.Enqueue('[')
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 4
+        }
+        $invalidPatternAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{}) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $invalidPatternAttempt.Changed | Should -BeFalse
+        @($invalidPatternAttempt.Configuration.Apps).Count | Should -Be 0
+
+        $script:addAttempts.Enqueue($newKey)
+        Mock Select-FromMenu {
+            if ($Title -eq 'CMR deployment mode') { return 0 }
+            return 5
+        }
+        $duplicateAttempt = Invoke-SetupCmrEditor `
+            -Configuration (Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = $newKey; sourceNamePattern = '^Portal$' }) }) `
+            -InitialEditTarget ([pscustomobject]@{ Kind = 'AddApp' }) `
+            -HelpDocRelativePath 'docs/setup/cmr.md' `
+            -HelpRef 'test'
+        $duplicateAttempt.Changed | Should -BeFalse
+        @($duplicateAttempt.Configuration.Apps).Count | Should -Be 1
+    }
+
+    It 'toggles requiresDataverse off and back on from the main editor' {
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
+        Mock Select-FromMenu { $mainQueue.Dequeue() }
+        Mock Read-YesNo { $false }
+        $off = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $true }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $off.Changed | Should -BeTrue
+        $off.Configuration.RequiresDataverse | Should -BeFalse
+
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(0, 4)) { $mainQueue.Enqueue($choice) }
+        Mock Read-YesNo { $true }
+        $on = Invoke-SetupCmrEditor -Configuration (Get-SetupCmrConfiguration -Config @{ requiresDataverse = $false }) -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $on.Configuration.RequiresDataverse | Should -BeTrue
+        $on.Changed | Should -BeTrue
+    }
+
+    It 'edits app key, source pattern, display name, and an existing role rule in the app editor' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Old Contacts$'
+                    displayName       = 'Old Target'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        $appQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @('Key', 'SourceNamePattern', 'DisplayName', 'Rule', 'Done')) { $appQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') { return $mainQueue.Dequeue() }
+            if ($Title -like "CMR app '*'") {
+                $choice = $appQueue.Dequeue()
+                switch ($choice) {
+                    'Key' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Key:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'SourceNamePattern' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Source name pattern:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'DisplayName' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Display name:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    'Rule' { return @($Items | ForEach-Object { $_.ToString() }) | Where-Object { $_ -like 'Role rule:*' } | ForEach-Object { [array]::IndexOf($Items, $_) } | Select-Object -First 1 }
+                    default { return [array]::IndexOf($Items, 'Done') }
+                }
+            }
+            return $null
+        }
+        $rolePromptCount = 0
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'CMR app key') { return 'renamed-contacts' }
+            if ($Prompt -match 'Source app display name pattern') { return '^Contacts(?: \(Legacy\))?$' }
+            if ($Prompt -match 'Actual platform role name') { $rolePromptCount++; return 'MicrosoftAppContributor' }
+            if ($Prompt -match '^Principals') { return 'carol@example.com' }
+            if ($Prompt -match 'Display name template') { return '' }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $app = @($result.Configuration.Apps)[0]
+        $app.key | Should -Be 'renamed-contacts'
+        $app.sourceNamePattern | Should -Be '^Contacts(?: \(Legacy\))?$'
+        $app.Contains('displayName') | Should -BeFalse
+        @($app.roleAssignments)[0].role | Should -Be 'MicrosoftAppContributor'
+        @(@($app.roleAssignments)[0].principals) | Should -Be @('carol@example.com')
+    }
+
+    It 'blocks Done while the CMR editor has validation errors' {
+        $script:menuQueue = [System.Collections.Generic.Queue[object]]::new()
+        $script:menuQueue.Enqueue(4)
+        $script:menuQueue.Enqueue($null)
+        Mock Select-FromMenu { $script:menuQueue.Dequeue() }
+        $configuration = [pscustomobject]@{
+            RequiresDataverse = $true
+            CmrCliVersion     = 'bad'
+            CmrNodeVersion    = '24.11.1'
+            Apps              = @()
+        }
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $result.Changed | Should -BeFalse
+    }
+
+    It 'edits an existing CMR app, adds a role rule and changes deployment mode' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key               = 'contacts'
+                    sourceNamePattern = '^Contacts$'
+                    roleAssignments   = @(@{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') })
+                })
+        }
+        $mainQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(3, 5)) { $mainQueue.Enqueue($choice) }
+        $appQueue = [System.Collections.Generic.Queue[object]]::new()
+        foreach ($choice in @(2, 3, 'AddRule', 'Done')) { $appQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') { return $mainQueue.Dequeue() }
+            if ($Title -like "CMR app '*'") {
+                $choice = $appQueue.Dequeue()
+                if ($choice -eq 'AddRule') { return [array]::IndexOf($Items, 'Add role assignment rule') }
+                if ($choice -eq 'Done') { return [array]::IndexOf($Items, 'Done') }
+                return $choice
+            }
+            if ($Title -eq 'CMR deployment mode') { return 1 }
+            return $null
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Display name template') { return 'Updated $(ALM_ENVIRONMENT_NAME)' }
+            if ($Prompt -match 'Actual platform role name') { return 'RepositoryContributor' }
+            if ($Prompt -match '^Principals') { return 'bob@example.com, $(CONTRIBUTORS)' }
+            return ''
+        }
+
+        $result = Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+
+        $result.Changed | Should -BeTrue
+        $app = @($result.Configuration.Apps)[0]
+        $app.deploymentMode | Should -Be 'source'
+        $app.displayName | Should -Be 'Updated $(ALM_ENVIRONMENT_NAME)'
+        @($app.roleAssignments).Count | Should -Be 2
+        @($app.roleAssignments)[1].role | Should -Be 'RepositoryContributor'
+        @(@($app.roleAssignments)[1].principals) | Should -Be @('bob@example.com', '$(CONTRIBUTORS)')
     }
 }

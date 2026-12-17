@@ -955,8 +955,25 @@ function Invoke-Alm4dConfigRead {
         }
         'hook' {
             $hooks = Get-Alm4dMapValue -Map $target.Config -Key 'hooks' -Default @{}
-            if ($verb -eq 'show') { $key = @($hooks.Keys | Where-Object { [string]$_ -ieq [string]$Context.Positionals[0] } | Select-Object -First 1); if (-not $key) { Stop-Alm4d -ExitCode 4 -Code 'hook_not_found' -Message "Hook stage '$($Context.Positionals[0])' is not configured." }; $data = @{ stage = [string]$key[0]; scripts = @($hooks[$key[0]]) } }
-            else { $rows = @(foreach ($key in @($hooks.Keys | Sort-Object)) { [ordered]@{ Stage = [string]$key; Scripts = @($hooks[$key]) -join ', ' } }); $data = @{ hooks = ConvertTo-Alm4dJsonCompatible -Value $hooks }; $properties = @('Stage', 'Scripts') }
+            $getHookPath = { param($entry) if ($entry -is [System.Collections.IDictionary]) { [string]$entry['path'] } else { [string]$entry } }
+            if ($verb -eq 'show') {
+                $key = @($hooks.Keys | Where-Object { [string]$_ -ieq [string]$Context.Positionals[0] } | Select-Object -First 1)
+                if (-not $key) { Stop-Alm4d -ExitCode 4 -Code 'hook_not_found' -Message "Hook stage '$($Context.Positionals[0])' is not configured." }
+                $data = @{
+                    stage   = [string]$key[0]
+                    scripts = @($hooks[$key[0]] | ForEach-Object {
+                            if ($_ -is [System.Collections.IDictionary]) {
+                                [ordered]@{ path = [string]$_['path']; skipWhenDataverseDisabled = [bool]($_['skipWhenDataverseDisabled'] ?? $false) }
+                            }
+                            else { [string]$_ }
+                        })
+                }
+            }
+            else {
+                $rows = @(foreach ($key in @($hooks.Keys | Sort-Object)) { [ordered]@{ Stage = [string]$key; Scripts = @($hooks[$key] | ForEach-Object { & $getHookPath $_ }) -join ', ' } })
+                $data = @{ hooks = ConvertTo-Alm4dJsonCompatible -Value $hooks }
+                $properties = @('Stage', 'Scripts')
+            }
         }
         'sharepoint' {
             $root = Get-Alm4dMapValue -Map $target.Config -Key 'sharepointpnp' -Default @{}

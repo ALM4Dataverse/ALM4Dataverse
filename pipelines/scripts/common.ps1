@@ -555,15 +555,102 @@ function Test-AlmRequiresDataverse {
     return [bool]$Config['requiresDataverse']
 }
 
-function Assert-AlmCmrOnlyConfiguration {
+function Get-AlmDataverseDependentSettingList {
     <#
     .SYNOPSIS
-        Rejects Dataverse-dependent settings when requiresDataverse is false.
+        Reads and validates one shared list of Dataverse-dependent names.
     .DESCRIPTION
-        EXPORT, BUILD and DEPLOY support CMR apps only in this mode. Any non-empty
-        Dataverse-dependent setting fails with a clear list so a partial CMR-only
-        deployment cannot silently skip solutions or data. Returns true when
-        CMR-only handling should be used, false for the normal Dataverse path.
+        Shared defaults declare the settings and PowerShell modules that are skipped
+        or rejected when requiresDataverse is $false. Validating the list as unique
+        non-empty names keeps typos from silently leaving a dependency unguarded.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config,
+
+        [Parameter(Mandatory)]
+        [string]$Name
+    )
+
+    if (-not $Config.Contains($Name) -or $null -eq $Config[$Name]) {
+        throw "$Name is missing from the merged configuration. Restore alm-config-defaults.psd1 or rebuild the artifact with the current shared scripts."
+    }
+    $configured = $Config[$Name]
+    if ($configured -is [string] -or $configured -is [System.Collections.IDictionary] -or $configured -isnot [System.Collections.IEnumerable]) {
+        throw "$Name must be an array of names."
+    }
+
+    $values = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in @($configured)) {
+        if ($entry -isnot [string] -or [string]::IsNullOrWhiteSpace($entry)) {
+            throw "$Name entries must be non-empty names."
+        }
+        $value = $entry.Trim()
+        if (-not $seen.Add($value)) {
+            throw "$Name lists '$value' more than once."
+        }
+        $values.Add($value)
+    }
+    return [string[]]@($values.ToArray())
+}
+
+function Get-AlmDataverseDependentModules {
+    <#
+    .SYNOPSIS
+        Returns the configuration modules that require Dataverse.
+    .DESCRIPTION
+        Reads dataverseDependentModules from the merged configuration. The shared
+        defaults define the list so non-Dataverse validation rejects every
+        Dataverse-dependent module without duplicating the list in pipeline scripts.
+    .OUTPUTS
+        System.String[] Configuration property names in declaration order.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the configured Dataverse-dependent module names as one collection.')]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config
+    )
+
+    return [string[]]@(Get-AlmDataverseDependentSettingList -Config $Config -Name 'dataverseDependentModules')
+}
+
+function Get-AlmDataverseDependentPowerShellModules {
+    <#
+    .SYNOPSIS
+        Returns the scriptDependencies modules skipped when Dataverse is disabled.
+    .DESCRIPTION
+        Reads dataverseDependentPowerShellModules from the merged configuration.
+        installdependencies.ps1 skips these modules when requiresDataverse is $false
+        while still installing other configured modules such as PnP.PowerShell.
+    .OUTPUTS
+        System.String[] PowerShell module names in declaration order.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the configured Dataverse-dependent PowerShell module names as one collection.')]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config
+    )
+
+    return [string[]]@(Get-AlmDataverseDependentSettingList -Config $Config -Name 'dataverseDependentPowerShellModules')
+}
+
+function Assert-AlmDataverseIndependentConfiguration {
+    <#
+    .SYNOPSIS
+        Rejects Dataverse-dependent modules when requiresDataverse is false.
+    .DESCRIPTION
+        EXPORT, BUILD and DEPLOY support Dataverse-independent features in this mode. Any non-empty
+        setting named by the shared dataverseDependentModules default fails with a clear list so a
+        partial Dataverse-independent deployment cannot silently skip solutions or data. Hooks run
+        normally unless an individual hook entry sets skipWhenDataverseDisabled = $true. Returns true when
+        Dataverse-independent handling should be used, false for the normal Dataverse path.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -580,7 +667,7 @@ function Assert-AlmCmrOnlyConfiguration {
     }
 
     $dependentKeys = [System.Collections.Generic.List[string]]::new()
-    foreach ($key in @('solutions', 'd365Apps', 'data', 'sharepointpnp', 'classicPowerPagesSites', 'modules', 'assets', 'hooks', 'securityAssignments')) {
+    foreach ($key in @(Get-AlmDataverseDependentModules -Config $Config)) {
         if (-not $Config.Contains($key) -or $null -eq $Config[$key]) {
             continue
         }
@@ -601,13 +688,8 @@ function Assert-AlmCmrOnlyConfiguration {
             $dependentKeys.Add($key)
         }
     }
-    foreach ($mapName in @('organizationSettings', 'postDeployOrganizationSettings', 'orgDbOrgSettings', 'postDeployOrgDbOrgSettings', 'powerPlatformSettings', 'postDeployPowerPlatformSettings')) {
-        if ($Config.Contains($mapName) -and $Config[$mapName] -is [System.Collections.IDictionary] -and $Config[$mapName].Count -gt 0) {
-            $dependentKeys.Add($mapName)
-        }
-    }
     if ($dependentKeys.Count -gt 0) {
-        throw "requiresDataverse is `$false, so $Operation supports only CMR apps. Remove or move these Dataverse-dependent settings before retrying: $($dependentKeys -join ', ')."
+        throw "requiresDataverse is `$false, so $Operation supports only Dataverse-independent features. Remove or move these Dataverse-dependent settings before retrying: $($dependentKeys -join ', ')."
     }
     return $true
 }
@@ -627,7 +709,7 @@ function Assert-AlmRequiresDataverse {
     )
 
     if (-not (Test-AlmRequiresDataverse -Config $Config)) {
-        throw "requiresDataverse is `$false, so $Operation requires Dataverse and is not available. Use only CMR app operations or set requiresDataverse to `$true."
+        throw "requiresDataverse is `$false, so $Operation requires Dataverse and is not available. Use Dataverse-independent operations or set requiresDataverse to `$true."
     }
 }
 
@@ -2115,10 +2197,11 @@ function Get-DefaultAzureCredentialAccessToken {
     .SYNOPSIS
         Gets an access token through the Dataverse module's DefaultAzureCredential.
     .DESCRIPTION
-        Loads the Azure.Identity dependencies shipped with the Dataverse PowerShell
-        module and uses the same default credential chain as Get-DataverseConnection.
-        This supports workload identity federation as well as other configured Azure
-        identities. The scope selects the target API; tokens are not written to logs.
+        Loads the Azure.Identity dependencies shipped with Az.Accounts, falling back
+        to the Dataverse PowerShell module, and uses the same default credential chain
+        as Get-DataverseConnection. This supports workload identity federation as well
+        as other configured Azure identities. The scope selects the target API; tokens
+        are not written to logs.
     .PARAMETER Scope
         OAuth scope such as https://api.powerplatform.com/.default. Empty uses the
         configured cloud's Power Platform API scope.
@@ -2129,8 +2212,36 @@ function Get-DefaultAzureCredentialAccessToken {
     )
 
     if ($null -eq ('Azure.Identity.DefaultAzureCredential' -as [type])) {
-        $dataverseCommand = Get-Command -Name 'Get-DataverseConnection' -ErrorAction Stop
-        $assemblyDirectory = Split-Path -Parent $dataverseCommand.ImplementingType.Assembly.Location
+        $assemblyDirectory = $null
+        # Az.Accounts ships the same Azure.Core/Azure.Identity assemblies used by
+        # Dataverse-independent WIF runs, where the Dataverse module is not loaded.
+        $azAccountModules = @(
+            @(Get-Module -Name 'Az.Accounts') + @(Get-Module -Name 'Az.Accounts' -ListAvailable) |
+                Where-Object { $null -ne $_ } |
+                Sort-Object Version -Descending
+        )
+        foreach ($azAccountModule in $azAccountModules) {
+            $moduleBase = if ($azAccountModule.PSObject.Properties['ModuleBase']) { [string]$azAccountModule.ModuleBase } else { '' }
+            if ([string]::IsNullOrWhiteSpace($moduleBase)) { continue }
+            $identityFile = Get-ChildItem -LiteralPath $moduleBase -Filter 'Azure.Identity.dll' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($null -ne $identityFile -and (Test-Path -LiteralPath (Join-Path $identityFile.DirectoryName 'Azure.Core.dll') -PathType Leaf)) {
+                $assemblyDirectory = $identityFile.DirectoryName
+                break
+            }
+        }
+        if ($null -eq $assemblyDirectory) {
+            $dataverseCommand = Get-Command -Name 'Get-DataverseConnection' -ErrorAction SilentlyContinue
+            if ($null -ne $dataverseCommand) {
+                $candidateDirectory = Split-Path -Parent $dataverseCommand.ImplementingType.Assembly.Location
+                if ((Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Identity.dll') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $candidateDirectory 'Azure.Core.dll') -PathType Leaf)) {
+                    $assemblyDirectory = $candidateDirectory
+                }
+            }
+        }
+        if ($null -eq $assemblyDirectory) {
+            throw 'Azure.Identity dependencies were not found. Install Az.Accounts (included in the shared defaults) or Rnwood.Dataverse.Data.PowerShell, then retry.'
+        }
         if ($null -eq ('Azure.Core.TokenRequestContext' -as [type])) {
             Add-Type -Path (Join-Path $assemblyDirectory 'Azure.Core.dll') -ErrorAction Stop
         }
@@ -5480,6 +5591,81 @@ function Invoke-AlmDataDeploy {
     Invoke-AlmDataJobPhase -Jobs $deleteJobs -Phase 'Delete' -MaxParallel $jobSettings.maxParallel -Connection $null -ModulePath $modulePath -ReverseDependencies
 }
 
+function Get-AlmHookEntries {
+    <#
+    .SYNOPSIS
+        Normalizes one hook stage into ordered path entries.
+    .DESCRIPTION
+        Each hook entry is either a script path string or a hashtable with a non-empty
+        path and an optional Boolean skipWhenDataverseDisabled marker. String entries
+        run in both Dataverse and Dataverse-independent modes. An entry marked
+        skipWhenDataverseDisabled = $true is skipped when the repository sets
+        requiresDataverse = $false instead of failing the run. Unsupported properties
+        and invalid markers fail before a hook executes.
+    .OUTPUTS
+        System.Management.Automation.PSCustomObject[] with Path and SkipWhenDataverseDisabled.
+    #>
+    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the ordered hook entries for one stage as one collection.')]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$HookType
+    )
+
+    if (-not $Config.Contains('hooks') -or $Config['hooks'] -isnot [System.Collections.IDictionary] -or
+        -not $Config['hooks'].Contains($HookType) -or $null -eq $Config['hooks'][$HookType]) {
+        return @()
+    }
+
+    $rawStage = $Config['hooks'][$HookType]
+    $rawEntries = if ($rawStage -is [string] -or $rawStage -is [System.Collections.IDictionary]) {
+        @($rawStage)
+    }
+    elseif ($rawStage -is [System.Collections.IEnumerable]) {
+        @($rawStage)
+    }
+    else {
+        @($rawStage)
+    }
+
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($rawEntry in $rawEntries) {
+        if ($null -eq $rawEntry) { continue }
+        if ($rawEntry -is [string]) {
+            $path = $rawEntry.Trim()
+            if ([string]::IsNullOrWhiteSpace($path)) { continue }
+            $entries.Add([pscustomobject]@{
+                    Path                        = $path
+                    SkipWhenDataverseDisabled    = $false
+                })
+            continue
+        }
+        if ($rawEntry -isnot [System.Collections.IDictionary]) {
+            throw "Hooks.$HookType entries must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled."
+        }
+        $unknownProperties = @($rawEntry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
+        if ($unknownProperties.Count -gt 0) {
+            throw "Hooks.$HookType entry has unsupported properties: $($unknownProperties -join ', '). Supported properties: path, skipWhenDataverseDisabled."
+        }
+        if (-not $rawEntry.Contains('path') -or $rawEntry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($rawEntry['path'])) {
+            throw "Hooks.$HookType entry must specify a non-empty path."
+        }
+        $skipWhenDataverseDisabled = $false
+        if ($rawEntry.Contains('skipWhenDataverseDisabled') -and $null -ne $rawEntry['skipWhenDataverseDisabled']) {
+            if ($rawEntry['skipWhenDataverseDisabled'] -isnot [bool]) {
+                throw "Hooks.$HookType entry skipWhenDataverseDisabled must be `$true or `$false."
+            }
+            $skipWhenDataverseDisabled = [bool]$rawEntry['skipWhenDataverseDisabled']
+        }
+        $entries.Add([pscustomobject]@{
+                Path                        = ([string]$rawEntry['path']).Trim()
+                SkipWhenDataverseDisabled    = $skipWhenDataverseDisabled
+            })
+    }
+    return [object[]]@($entries.ToArray())
+}
+
 function Invoke-Hook {
     <#
     .SYNOPSIS
@@ -5487,9 +5673,11 @@ function Invoke-Hook {
     .DESCRIPTION
         Missing/empty hook configuration is a no-op. Replaces [alm] in each path
         with this library's repository root; other relative paths use the caller's
-        current location, not BaseDirectory. AdditionalContext overwrites matching
-        standard keys. Hook output flows through and missing scripts or failures
-        stop execution; earlier hook side effects are not rolled back.
+        current location, not BaseDirectory. Hook entries marked
+        skipWhenDataverseDisabled are skipped when requiresDataverse is false.
+        AdditionalContext overwrites matching standard keys. Hook output flows
+        through and missing scripts or failures stop execution; earlier hook side
+        effects are not rolled back.
     .PARAMETER LogContext
         Controls diagnostic serialization of Context; disable for sensitive data.
     #>
@@ -5502,12 +5690,15 @@ function Invoke-Hook {
         [bool]$LogContext = $true
     )
 
-    if ($Config.ContainsKey('hooks') -and $Config['hooks'] -is [hashtable] -and $Config['hooks'].ContainsKey($HookType) -and $Config['hooks'][$HookType]) {
-        $hooks = $Config['hooks'][$HookType]
-        if ($hooks -is [string]) {
-            $hooks = @($hooks)
-        }
-        foreach ($hook in $hooks) {
+    $skipDataverseHooks = -not (Test-AlmRequiresDataverse -Config $Config)
+    $hookEntries = @(Get-AlmHookEntries -Config $Config -HookType $HookType)
+    if ($hookEntries.Count -gt 0) {
+        foreach ($hookEntry in $hookEntries) {
+            $hook = $hookEntry.Path
+            if ($hookEntry.SkipWhenDataverseDisabled -and $skipDataverseHooks) {
+                Write-Host "Skipping $HookType hook '$hook' because requiresDataverse is `$false and the hook is marked skipWhenDataverseDisabled."
+                continue
+            }
             Write-Host "##[group] Executing $HookType hook: $hook"
 
             # Hooks receive the same configuration object, not an isolated copy.

@@ -42,7 +42,7 @@ The default development name uses `Dev-<Build.SourceBranchName>`. Azure DevOps u
 | `DataverseEnvVar_<schema-name>` | Each environment variable needing a target value | String value, with sensitive values marked secret. |
 
 Guided setup can discover these requirements from selected solutions and manage the
-values per environment. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
+values per environment. See [Dataverse and CMR environment values](../setup/dataverse-runtime-values.md).
 
 ### Service Account Business Unit
 
@@ -108,25 +108,29 @@ value is applied by DEPLOY and compared by Environment Analysis.
 6. The Connection ID is in the URL: `https://make.powerapps.com/environments/{envid}/connections/{connectiontype}/{connectionid}`
 7. Copy the `{connectionid}` exactly; use the connection identifier, not the Dataverse connection-reference record ID.
 
-### CMR app connection references and sharing
+### CMR app connection references and role assignments
 
-Experimental CMR apps use an additional non-sensitive variable in each target
+Experimental CMR apps use one additional non-sensitive variable per app in each target
 variable group instead of `DataverseConnRef_*`:
 
-- `CMR_CONNECTION_REFS`: JSON keyed by source app ID and connection reference name
-  whose values are target connection IDs. Only references that use a shared connection
-  in the source app need entries.
+- `CMR_CONNECTION_REF_<app-key>`: JSON object mapping connection reference names to
+  target connection IDs for one app. Characters outside letters, digits and underscores
+  in the app key are replaced with underscores in the variable name.
 
-Sharing principal values are configured in each `cmrApps` entry using actual platform
-role names and static values or `$(ENV_VAR)` placeholders. Add each placeholder name
-to the variable group, or map a selected secret to that runtime name with the normal
-variable-group secret mapping. Missing placeholder variables fail deployment; an
-existing empty variable contributes no principals. When `requiresDataverse = $false`,
-provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target variable group so CMR-only
-operations can resolve the environment without a Dataverse URL. Connections must
-already exist in the target environment; these variables supply IDs, not credentials
-or connection creation. See [CMR connection references](../config/alm-config.md#connection-references)
-and [CMR sharing](../config/alm-config.md#sharing).
+Only references that use a shared connection in the source app need entries.
+
+Role assignment principal values and display-name placeholders are configured in each
+`cmrApps` entry using actual platform role names and static values or `$(ENV_VAR)`
+placeholders. Add each placeholder name to the variable group, or map a selected secret
+to that runtime name with the normal variable-group secret mapping. Missing placeholder
+variables fail deployment; an existing empty variable contributes no principals. Guided setup checks each environment's
+variable group and can create or update these values in its **Environment values** item.
+When `requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target
+variable group so Dataverse-independent operations can resolve the environment without a
+Dataverse URL. Connections must already exist in the target environment; these variables
+supply IDs, not credentials or connection creation. See
+[CMR connection references](../config/alm-config.md#connection-references) and
+[CMR role assignments](../config/alm-config.md#role-assignments).
 
 ### Environment Variable Values
 

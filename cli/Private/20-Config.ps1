@@ -277,6 +277,24 @@ function Test-Alm4dConfigData {
         foreach ($stage in @($Config['hooks'].Keys)) {
             if ([string]$stage -notin $validStages) {
                 $issues.Add([pscustomobject]@{ Severity = 'warning'; Path = "hooks.$stage"; Message = "Hook stage '$stage' is not recognized by the runtime and is preserved." })
+                continue
+            }
+            foreach ($entry in @($Config['hooks'][$stage])) {
+                if ($null -eq $entry -or $entry -is [string]) { continue }
+                if ($entry -isnot [System.Collections.IDictionary]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Each hook entry must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled.' })
+                    continue
+                }
+                $unknown = @($entry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
+                if ($unknown.Count -gt 0) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = "Hook entry has unsupported properties: $($unknown -join ', '). Supported properties: path, skipWhenDataverseDisabled." })
+                }
+                elseif (-not $entry.Contains('path') -or $entry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($entry['path'])) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry must specify a non-empty path.' })
+                }
+                elseif ($entry.Contains('skipWhenDataverseDisabled') -and $null -ne $entry['skipWhenDataverseDisabled'] -and $entry['skipWhenDataverseDisabled'] -isnot [bool]) {
+                    $issues.Add([pscustomobject]@{ Severity = 'error'; Path = "hooks.$stage"; Message = 'Hook entry skipWhenDataverseDisabled must be $true or $false.' })
+                }
             }
         }
     }

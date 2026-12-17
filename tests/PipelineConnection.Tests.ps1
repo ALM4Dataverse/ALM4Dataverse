@@ -47,7 +47,7 @@ Describe 'Dataverse pipeline connection' {
     }
 
     It 'skips connecting when requiresDataverse is false' {
-        $configRoot = Join-Path $TestDrive 'cmr-only-connect'
+        $configRoot = Join-Path $TestDrive 'dataverse-independent-connect'
         New-Item -ItemType Directory -Path $configRoot -Force | Out-Null
         Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value '@{ requiresDataverse = $false }'
         Push-Location $configRoot

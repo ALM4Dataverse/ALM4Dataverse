@@ -21,6 +21,7 @@
         'common/sharepoint-pnp-configuration.ps1'
         'common/classic-power-pages-configuration.ps1'
         'common/runtime-dependencies.ps1'
+        'common/cmr-configuration.ps1'
         'common/module-configuration.ps1'
         'common/build-export-tuning.ps1'
         'common/configuration-ownership.ps1'
