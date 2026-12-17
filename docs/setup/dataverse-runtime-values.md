@@ -33,9 +33,10 @@ Setup writes non-sensitive values to provider variables and sensitive environmen
 values to provider secrets. Values are never written to `alm-config.psd1` or generated
 pipeline files.
 
-You can instead configure selected environments in **Configure environment value sources**
-to read non-sensitive values from a repository JSON file (optionally on a branch) and
-secrets from Azure Key Vault; provider storage remains the recommended default. See
+You can instead configure selected environments in **Advanced** >
+**Configure environment value sources** to read non-sensitive values from a repository
+JSON file (optionally on a branch) and secrets from Azure Key Vault; provider storage
+remains the recommended default. See
 [Environment value sources](environment-value-sources.md).
 
 - **GitHub environments (normal case):** values are saved as variables and secrets on the

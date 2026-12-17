@@ -263,7 +263,7 @@ Keep client secrets in the provider's secret store, never in `alm-config.psd1` o
 control. For existing identities, manual creation, validation and provider-specific
 permissions, see [authentication options](authentication-options.md). For optional
 repository-file variables and Azure Key Vault secret sources, see
-[environment value sources](environment-value-sources.md).
+[environment value sources](environment-value-sources.md) under **Advanced**.
 
 ### 3. Choose solutions
 
@@ -301,7 +301,7 @@ the relevant guide:
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
 | Organization and Power Platform settings | [Organization and Power Platform settings](configuration-settings.md) |
-| Repository variables file or Azure Key Vault secret sources | [Environment value sources](environment-value-sources.md) |
+| Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](environment-value-sources.md) |
 | Connection references and environment-variable values | [Dataverse environment values](dataverse-runtime-values.md) |
 | Plug-ins, Code Apps, Power Pages code sites or web resources | [Component mappings](component-mappings.md) |
 | Classic Power Pages sites | [Classic Power Pages sites](classic-power-pages.md) |

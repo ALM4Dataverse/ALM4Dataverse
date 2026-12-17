@@ -325,10 +325,10 @@ secrets = @{
 - The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
   access) on the vault. Provider authentication credentials stay in provider storage so
   Azure login can run before Key Vault secrets are read.
-- Guided setup offers this under **Configure environment value sources**, recommends
-  provider storage, offers accessible vaults and secrets as selectable lists with manual
-  entry when needed, and writes repository file changes through the normal direct-commit
-  or pull-request publication choice. See
+- Guided setup offers this under **Advanced** > **Configure environment value sources**,
+  recommends provider storage, offers accessible vaults and secrets as selectable lists
+  with manual entry when needed, and writes repository file changes through the normal
+  direct-commit or pull-request publication choice. See
   [Environment value sources](../setup/environment-value-sources.md).
 
 ### Setup Metadata and Branch Environments

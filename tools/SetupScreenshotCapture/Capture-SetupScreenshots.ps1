@@ -4499,6 +4499,13 @@ IsOptional = $true
 IsOptional = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -4619,6 +4626,13 @@ IsOptional = $true
                         solutions = @()
                         data = @()
                     }))
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -4936,7 +4950,6 @@ IsOptional = $true
                 'Configure solutions',
                 'Configure Dynamics 365 apps',
                 'Configure environment settings',
-                'Configure environment value sources',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
@@ -4951,7 +4964,6 @@ IsOptional = $true
                 'Configure solutions',
                 'Configure Dynamics 365 apps',
                 'Configure environment settings',
-                'Configure environment value sources',
                 'Configure plug-ins, Code Apps and web resources',
                 'Configure data',
                 'Configure assets and hooks',
@@ -5132,10 +5144,6 @@ IsOptional = $true
                         -InputObject $step `
                         -NotePropertyName 'SubItems' `
                         -NotePropertyValue @(Get-SetupConfigurationSettingMenuItems -Settings $sampleSettings)
-                    Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
-                }
-                elseif ($stepName -eq 'Configure environment value sources') {
-                    Add-Member -InputObject $step -NotePropertyName 'Summary' -NotePropertyValue 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv' -Force
                     Add-Member -InputObject $step -NotePropertyName 'IsOptional' -NotePropertyValue $true
                 }
                 elseif ($stepName -eq 'Configure assets and hooks') {

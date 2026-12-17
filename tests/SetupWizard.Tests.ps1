@@ -1039,6 +1039,18 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:allSetupWizardSteps | Should -Contain 'GitHub OIDC subject format'
     }
 
+    It 'moves environment value source configuration into the Advanced submenu' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:setupWizardSteps | Should -Not -Contain 'Configure environment value sources'
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        $script:allSetupWizardSteps | Should -Contain 'Configure environment value sources'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'environment value sources'
+        $environmentValueSourcesStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure environment value sources' })[0]
+        $environmentValueSourcesStep | Should -Not -BeNullOrEmpty
+        $environmentValueSourcesStep.IsOptional | Should -BeTrue
+    }
+
     It 'exposes runtime dependency editors in the Advanced submenu' {
         $null = & $Wizard @script:wizardParameters
 

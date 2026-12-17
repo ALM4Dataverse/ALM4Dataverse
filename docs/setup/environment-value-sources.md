@@ -7,10 +7,12 @@ variable groups. Guided setup and the shared runtime also let you configure **va
 and **secrets** separately, globally for every environment and with optional
 per-environment overrides.
 
-Open **Configure environment value sources** in guided setup, or use
-`alm4d value-source show/set/remove` from the CLI. The main screen shows the
+In guided setup, open **Advanced** and select **Configure environment value sources**,
+or use `alm4d value-source show/set/remove` from the CLI. The main screen shows the
 default variables source, the default secrets source, and any environment overrides in a
 form and table. Default provider storage is marked as recommended.
+
+![Advanced settings with Configure environment value sources](./screenshots/github-advanced-settings.png)
 
 ![Environment variables and secrets storage screen showing the default sources and an environment override](./screenshots/environment-value-sources-editor.png)
 
