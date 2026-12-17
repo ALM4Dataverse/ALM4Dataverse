@@ -40,7 +40,7 @@ function Test-SetupEnvironmentValueNameIsReserved {
         'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
     )
     if ($reservedNames -contains $Name) { return $true }
-    foreach ($prefix in @('AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
         if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
@@ -315,7 +315,9 @@ function Get-SetupEffectiveEnvironmentValueSource {
                         }
                     }
                     if ($vault.Contains('secrets') -and $vault['secrets'] -is [System.Collections.IDictionary]) {
-                        $secrets.keyVault['secrets'] = Copy-SetupDataValue -Value $vault['secrets']
+                        foreach ($secretName in @($vault['secrets'].Keys)) {
+                            $secrets.keyVault.secrets[[string]$secretName] = Copy-SetupDataValue -Value $vault['secrets'][$secretName]
+                        }
                     }
                 }
             }
@@ -1239,9 +1241,8 @@ function Write-SetupEnvironmentVariablesFiles {
                 $existingContent = [System.IO.File]::ReadAllText($fullPath)
                 if (-not [string]::IsNullOrWhiteSpace($existingContent)) {
                     $parsed = $existingContent | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-                    if ($parsed -is [System.Collections.IDictionary]) {
-                        foreach ($key in @($parsed.Keys | Sort-Object)) { $values[[string]$key] = [string]$parsed[$key] }
-                    }
+                    if (-not $existingContent.Trim().TrimStart([char]0xFEFF).StartsWith('{') -or $parsed -isnot [System.Collections.IDictionary]) { throw 'The file content must be a JSON object.' }
+                    foreach ($key in @($parsed.Keys | Sort-Object)) { $values[[string]$key] = [string]$parsed[$key] }
                 }
             }
             catch { throw "Existing environment variables file '$path' is not valid JSON: $($_.Exception.Message)" }
@@ -1293,12 +1294,13 @@ function Set-SetupKeyVaultSecret {
     if (-not $PSCmdlet.ShouldProcess("$VaultName/$SecretName", 'Set Azure Key Vault secret')) { return }
     $cloud = Get-SetupCloudConfiguration
     $dnsSuffix = if ($cloud.PSObject.Properties['KeyVaultDnsSuffix'] -and -not [string]::IsNullOrWhiteSpace([string]$cloud.KeyVaultDnsSuffix)) { [string]$cloud.KeyVaultDnsSuffix } else { 'vault.azure.net' }
-    $resourceUrl = "https://$VaultName.$dnsSuffix"
-    if ($null -eq $TokenCallback) { $token = Get-SetupAccessToken -ResourceUrl $resourceUrl -TenantId $TenantId } else { $token = [string](& $TokenCallback $resourceUrl) }
+    $vaultResourceUrl = "https://$VaultName.$dnsSuffix"
+    $keyVaultResourceUrl = "https://$dnsSuffix"
+    if ($null -eq $TokenCallback) { $token = Get-SetupAccessToken -ResourceUrl $keyVaultResourceUrl -TenantId $TenantId } else { $token = [string](& $TokenCallback $keyVaultResourceUrl) }
     if ([string]::IsNullOrWhiteSpace($token)) { throw "Could not acquire an access token for Azure Key Vault '$VaultName'." }
     $body = @{ value = $Value; contentType = 'text/plain' } | ConvertTo-Json -Compress
     try {
-        Invoke-RestMethod -Uri "$resourceUrl/secrets/$SecretName`?api-version=7.4" -Method Put -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -ErrorAction Stop | Out-Null
+        Invoke-RestMethod -Uri "$vaultResourceUrl/secrets/$SecretName`?api-version=7.4" -Method Put -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -ErrorAction Stop | Out-Null
     }
     catch { throw "Could not write secret '$SecretName' to Azure Key Vault '$VaultName': $($_.Exception.Message)" }
 }

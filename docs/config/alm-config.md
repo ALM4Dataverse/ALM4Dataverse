@@ -279,7 +279,8 @@ variables = @{
 - JSON keys may include the environment prefix (`TEST_MAIN_DATAVERSE_URL` for
   `TEST-main`); prefixed keys take precedence over unprefixed keys. Shared files receive
   environment-prefixed keys for each environment during Apply. Reserved pipeline
-  credential and control names are rejected.
+  credential and control names (including `ALM_*`, `AZURE_*`, `ARM_*`, `GITHUB_*` and
+  `RUNNER_*`) are rejected.
 
 #### Azure Key Vault secrets
 

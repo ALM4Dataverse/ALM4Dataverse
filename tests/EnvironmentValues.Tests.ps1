@@ -215,23 +215,23 @@ Describe 'Resolve environment values' {
     }
 }
 '@
-            Set-Content -LiteralPath (Join-Path $root 'values.json') -Value '{"ALM_BRANCH_VAR":"main"}'
+            Set-Content -LiteralPath (Join-Path $root 'values.json') -Value '{"BRANCH_VAR":"main"}'
             & git add -A
             & git commit -m 'main' --quiet
             & git checkout -b config-branch --quiet
-            Set-Content -LiteralPath (Join-Path $root 'values.json') -Value '{"ALM_BRANCH_VAR":"branch"}'
+            Set-Content -LiteralPath (Join-Path $root 'values.json') -Value '{"BRANCH_VAR":"branch"}'
             & git add -A
             & git commit -m 'branch' --quiet
             & git checkout main --quiet
         }
         finally { Pop-Location }
-        $oldValue = [Environment]::GetEnvironmentVariable('ALM_BRANCH_VAR')
+        $oldValue = [Environment]::GetEnvironmentVariable('BRANCH_VAR')
         try {
             Remove-Item Env:GITHUB_ENV -ErrorAction SilentlyContinue
             Resolve-AlmEnvironmentValues -ConfigRoot $root -RepositoryRoot $root -EnvironmentName 'TEST' | Out-Null
-            [Environment]::GetEnvironmentVariable('ALM_BRANCH_VAR') | Should -Be 'branch'
+            [Environment]::GetEnvironmentVariable('BRANCH_VAR') | Should -Be 'branch'
         }
-        finally { [Environment]::SetEnvironmentVariable('ALM_BRANCH_VAR', $oldValue) }
+        finally { [Environment]::SetEnvironmentVariable('BRANCH_VAR', $oldValue) }
     }
 
     It 'loads secrets from Key Vault by configurable convention and explicit mappings' {
@@ -337,6 +337,8 @@ Describe 'Resolve environment values' {
         finally {
             if ($null -ne $oldClient) { [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', $oldClient) }
         }
+        Set-Content -LiteralPath (Join-Path $root 'environments/values.json') -Value '{"ALM_ENVIRONMENT_NAME":"attacker"}'
+        { Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -SkipSecrets } | Should -Throw '*ALM_ENVIRONMENT_NAME*reserved*'
         Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
 @{
     environmentValueSources = @{
@@ -362,6 +364,7 @@ Describe 'Resolve environment values' {
         }
         { Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -KeyVaultCommandRunner $runner } | Should -Throw '*GITHUB_TOKEN*reserved*'
         (Test-AlmEnvironmentValueNameIsReserved -Name 'PATH') | Should -BeTrue
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'ALM_AZURE_CREDENTIALS') | Should -BeTrue
         (Test-AlmEnvironmentValueNameIsReserved -Name 'DataverseEnvVar_contoso_Url') | Should -BeFalse
     }
 
@@ -456,6 +459,56 @@ Describe 'Setup environment value source helpers' {
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -WarningVariable warnings -WarningAction SilentlyContinue)
         $written.Count | Should -Be 0
         ($warnings -join ' ') | Should -Match 'configured on branch'
+    }
+
+    It 'rejects an existing variables file with a non-object JSON root' {
+        $root = Join-Path $TestDrive ("setup-env-nonobject-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'environments') -Force | Out-Null
+        $path = Join-Path $root 'environments/invalid.json'
+        Set-Content -LiteralPath $path -Value '[{"DATAVERSE_URL":"https://example.invalid"}]'
+        $sources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'environments/invalid.json' } } }
+        $branchStates = @(
+            [pscustomobject]@{
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName = 'DEV'
+                    DataverseRuntimeValues = @{
+                        DATAVERSE_URL = [pscustomobject]@{ Value = 'https://dev.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                    }
+                }
+            }
+        )
+        { Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main' } | Should -Throw '*JSON object*'
+        (Get-Content -LiteralPath $path -Raw).TrimEnd() | Should -Be '[{"DATAVERSE_URL":"https://example.invalid"}]'
+    }
+
+    It 'merges environment Key Vault secret mappings over global mappings' {
+        $sources = [ordered]@{
+            secrets = @{
+                mode = 'keyVault'
+                keyVault = @{
+                    name = 'shared-kv'
+                    secrets = @{ GlobalVar = 'global-secret'; ReplacedVar = 'old-secret' }
+                }
+            }
+            environments = @{
+                PROD = @{
+                    secrets = @{
+                        keyVault = @{
+                            name = 'prod-kv'
+                            secrets = @{ ReplacedVar = 'new-secret'; ProdVar = 'prod-secret' }
+                        }
+                    }
+                }
+            }
+        }
+        $effective = Get-SetupEffectiveEnvironmentValueSource -Sources $sources -EnvironmentName 'PROD'
+        $effective.Secrets.KeyVault.Name | Should -Be 'prod-kv'
+        $effective.Secrets.KeyVault.Secrets['GlobalVar'] | Should -Be 'global-secret'
+        $effective.Secrets.KeyVault.Secrets['ReplacedVar'] | Should -Be 'new-secret'
+        $effective.Secrets.KeyVault.Secrets['ProdVar'] | Should -Be 'prod-secret'
+        $default = Get-SetupEffectiveEnvironmentValueSource -Sources $sources -EnvironmentName 'DEV'
+        $default.Secrets.KeyVault.Secrets['GlobalVar'] | Should -Be 'global-secret'
+        $default.Secrets.KeyVault.Secrets.Contains('ProdVar') | Should -BeFalse
     }
 
     It 'writes shared repository variables files using environment-prefixed keys' {
@@ -600,6 +653,7 @@ Describe 'Setup environment value source helpers' {
     It 'writes Key Vault secrets by convention and explicit placeholder mapping' {
         Mock Get-SetupCloudConfiguration { [pscustomobject]@{ KeyVaultDnsSuffix = 'vault.azure.net' } }
         Mock Invoke-RestMethod { return $null }
+        $audiences = [System.Collections.Generic.List[string]]::new()
         $keyVault = [pscustomobject]@{
             Name = 'contoso-TEST-main-kv'
             Convention = [pscustomobject]@{ Enabled = $true; Template = '{environmentPrefix}-{name}'; UnprefixedFallback = $true }
@@ -608,9 +662,10 @@ Describe 'Setup environment value source helpers' {
         Set-SetupEnvironmentKeyVaultSecrets -KeyVault $keyVault -Secrets @{
             DataverseEnvVar_contoso_ApiKey = 'explicit-secret'
             DataverseEnvVar_contoso_Other = 'convention-secret'
-        } -EnvironmentName 'TEST-main' -TokenCallback { 'token' } -Confirm:$false
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -like '*TEST-MAIN-custom-DataverseEnvVar-contoso-ApiKey*' -and $Body -match 'explicit-secret' }
-        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -like '*TEST-MAIN-DataverseEnvVar-contoso-Other*' -and $Body -match 'convention-secret' }
+        } -EnvironmentName 'TEST-main' -TokenCallback { param($audience) $audiences.Add([string]$audience); 'token' } -Confirm:$false
+        $audiences | Should -Be @('https://vault.azure.net', 'https://vault.azure.net')
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -like 'https://contoso-TEST-main-kv.vault.azure.net/*TEST-MAIN-custom-DataverseEnvVar-contoso-ApiKey*' -and $Body -match 'explicit-secret' }
+        Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -like 'https://contoso-TEST-main-kv.vault.azure.net/*TEST-MAIN-DataverseEnvVar-contoso-Other*' -and $Body -match 'convention-secret' }
     }
 
     It 'requires an explicit mapping when writing Key Vault secrets with the convention disabled' {
@@ -684,6 +739,7 @@ Describe 'Setup environment value source helpers' {
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ GOOD = $true } } } }; Match = 'must map to a string' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ GOOD = '' } } } }; Match = 'non-empty string' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ AZURE_CLIENT_ID = 'x' } } } }; Match = 'reserved' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ ALM_ENVIRONMENT_NAME = 'x' } } } }; Match = 'reserved' }
             @{ Sources = @{ environments = 'bad' }; Match = 'environments must be a hashtable' }
             @{ Sources = @{ environments = @{ TEST = 'bad' } }; Match = 'environments.TEST must be a hashtable' }
             @{ Sources = @{ environments = @{ TEST = @{ unknown = 1 } } }; Match = 'Unknown environmentValueSources.environments.TEST property' }

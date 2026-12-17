@@ -43,8 +43,9 @@ environmentValueSources = @{
 - JSON keys may carry the environment prefix (`TEST_MAIN_DATAVERSE_URL` for `TEST-main`);
   prefixed keys take precedence over unprefixed keys. Multiple environments can share one
   file; setup writes environment-prefixed keys for each environment in a shared file.
-- Pipeline credential and control names such as `AZURE_*`, `ARM_*`, `GITHUB_*`, `RUNNER_*`,
-  `PATH` or `PSModulePath` are reserved and are rejected from value sources. Example:
+- Pipeline credential and control names such as `ALM_*`, `AZURE_*`, `ARM_*`, `GITHUB_*`,
+  `RUNNER_*`, `PATH` or `PSModulePath` are reserved and are rejected from value sources.
+  Example:
 
 ```json
 {
@@ -56,7 +57,9 @@ environmentValueSources = @{
 Setup updates repository variables files during Apply. Changes follow the normal direct
 commit or pull-request publication choice. If a file names a different branch than the
 publication branch, setup warns and leaves that branch untouched and keeps provider values
-for that environment rather than deleting them. When setup opens a pull request, the
+for that environment rather than deleting them. For a pull-request publication, provider
+variables and secrets remain in place until the pull request is merged so the target branch
+continues to work with its current configuration. When setup opens a pull request, the
 completion action list shows merging it as a **TODO for you** item with a link to the pull
 request.
 
@@ -102,13 +105,16 @@ environmentValueSources = @{
   convention matches. Placeholders are expanded per variable. Runtime names owned by
   pipeline credentials or control variables are reserved and rejected; a variable marked
   `$false` keeps any existing provider secret during setup Apply because no vault secret
-  replaces it.
+  replaces it. Provider variables and secrets are also kept when setup publishes through a
+  pull request, until the pull request is merged.
 - Setup writes sensitive Dataverse values it manages using the configured vault name,
   convention template, and explicit mappings; reading or writing a value with the
   convention disabled requires an explicit mapping for that runtime variable.
 - The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
   access) on the vault. Provider authentication credentials stay in provider storage so
-  Azure login can run before Key Vault secrets are read.
+  Azure login can run before Key Vault secrets are read. Setup acquires Key Vault tokens
+  for the cloud's Key Vault resource audience (`https://vault.azure.net` for the public
+  cloud) while addressing the configured vault for REST calls.
 
 In guided setup, selecting a Key Vault offers vault names listed from the signed-in Azure
 CLI session, with manual entry when listing is unavailable. Secret mappings can be edited

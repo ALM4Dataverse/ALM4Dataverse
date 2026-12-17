@@ -482,6 +482,53 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
         }
     }
 
+    It 'preserves provider values for pull-request publication while still writing Key Vault secrets' {
+        $environment = [pscustomobject]@{
+            ShortName = 'TEST'
+            Url = 'https://test.example.com'
+            Credentials = $script:environmentCredential
+            ServiceAccountUPN = 'service@example.com'
+            ServiceAccountBusinessUnit = 'Contoso'
+            IsDevelopmentEnvironment = $false
+            IsBuildValidationEnvironment = $false
+            DataverseRuntimeValues = @{
+                DataverseEnvVar_contoso_Url = [pscustomobject]@{ Value = 'https://api.test.invalid'; IsConfigured = $true; IsSensitive = $false }
+                DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'api-secret'; IsConfigured = $true; IsSensitive = $true }
+            }
+        }
+        $sources = [ordered]@{
+            variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json' } }
+            secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv'; convention = @{ enabled = $true; template = '{environmentPrefix}-{name}' } } }
+        }
+        Mock Add-EntraIdFederatedCredential {}
+        Mock Initialize-DataverseApplicationUser {}
+        Mock Initialize-DataverseServiceAccountUser {}
+        Mock Set-SetupEnvironmentKeyVaultSecrets {}
+        if ($Provider -eq 'GitHub') {
+            Mock Initialize-GitHubEnvironment {}
+            Mock Set-GitHubEnvironmentVariable {}
+            Mock Set-GitHubEnvironmentSecret {}
+            Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
+            Mock Remove-GitHubActionsSecret {}
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main -PreserveProviderValues
+            Should -Invoke Set-GitHubEnvironmentVariable -Times 1 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' -and $VariableValue -eq 'https://api.test.invalid' }
+            Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly -ParameterFilter { $VariableName -eq 'DataverseEnvVar_contoso_Url' }
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' }
+        }
+        else {
+            Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
+            Mock Initialize-AzDoEnvironment { [pscustomobject]@{ id = 4 } }
+            Mock Initialize-AzDoPipelinePermission {}
+            Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -EnvironmentValueSources $sources -PublishBranch main -PreserveProviderValues
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $Variables.ContainsKey('DataverseEnvVar_contoso_Url') -and $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($VariablesToDelete) -notcontains 'DataverseEnvVar_contoso_Url' -and @($SecretsToDelete) -notcontains 'DataverseEnvVar_contoso_ApiKey' }
+        }
+        Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 1 -Exactly
+    }
+
     It 'continues when a created WIF endpoint has no issuer or subject' -Skip:($Provider -ne 'Azure DevOps') {
         $script:environmentCredential.AuthType = 'WIF'
         $script:environmentCredential.ApplicationObjectId = 'object-id'

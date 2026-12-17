@@ -26,7 +26,8 @@ function Set-AzDoEnvironmentConfiguration {
         [Parameter()][object]$AnalysisPipeline,
         [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources,
-        [Parameter()][AllowEmptyString()][string]$PublishBranch = ''
+        [Parameter()][AllowEmptyString()][string]$PublishBranch = '',
+        [Parameter()][switch]$PreserveProviderValues
     )
 
     if (-not $PSCmdlet.ShouldProcess("$OrganizationName/$ProjectName", 'Configure Azure DevOps deployment environment')) { return }
@@ -211,7 +212,7 @@ function Set-AzDoEnvironmentConfiguration {
         }
     }
     $keyVaultDefinition = if ($null -ne $valueSource -and $valueSource.Secrets.Mode -eq 'keyVault') { $valueSource.Secrets.KeyVault } else { $null }
-    if ($variablesFileActive) {
+    if ($variablesFileActive -and -not $PreserveProviderValues) {
         $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys)
         foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
         $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
@@ -225,9 +226,11 @@ function Set-AzDoEnvironmentConfiguration {
             -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
             -TenantId $tenantId `
             -Confirm:$false
-        $vaultSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
-        foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
-        $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
+        if (-not $PreserveProviderValues) {
+            $vaultSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys | Where-Object { $disabledVaultSecretNames -notcontains [string]$_ })
+            foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
+            $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
+        }
     }
     $variableUpdates = @{}
     foreach ($runtimeVariableName in $runtimeValueWriteSet.Variables.Keys) {
@@ -1413,6 +1416,7 @@ function Invoke-AzDoSetupPostApply {
     $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
     $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
     $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch') } else { '' }
+    $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
     $buildValidationEnabled = @($branchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0
@@ -1524,7 +1528,8 @@ function Invoke-AzDoSetupPostApply {
                         -AnalysisPipeline $analysisPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -EnvironmentValueSources $environmentValueSources `
-                        -PublishBranch $publishBranch
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1566,7 +1571,8 @@ function Invoke-AzDoSetupPostApply {
                         -DeployPipeline $buildPipeline `
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -EnvironmentValueSources $environmentValueSources `
-                        -PublishBranch $publishBranch
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1596,7 +1602,8 @@ function Invoke-AzDoSetupPostApply {
                             -AnalysisPipeline $analysisPipeline `
                             -RuntimeValueRequirements $runtimeValueRequirements `
                             -EnvironmentValueSources $environmentValueSources `
-                            -PublishBranch $publishBranch
+                            -PublishBranch $publishBranch `
+                            -PreserveProviderValues:$preserveProviderValues
                     } | Out-Null
             }
         }
