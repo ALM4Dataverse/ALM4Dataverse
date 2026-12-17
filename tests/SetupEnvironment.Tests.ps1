@@ -1182,6 +1182,9 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
 
         $result.Endpoints.WebApplication | Should -Be 'https://manual.example.com'
         Should -Invoke Read-SetupDataverseEnvironmentUrl -Times 2 -Exactly
+        Should -Invoke Read-SetupDataverseEnvironmentUrl -Times 1 -Exactly -ParameterFilter {
+            ($PromptGuidanceLines -join ' ') -match 'The URL ''https://dev.example.com'' is excluded for this target'
+        }
     }
 
     It 'offers the saved environment URL and manual entry when discovery is empty or filtered' {

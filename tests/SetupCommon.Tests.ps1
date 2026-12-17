@@ -5955,14 +5955,20 @@ Describe 'Dataverse access warnings during preview planning' {
 
     It 'accepts a valid environment URL and re-prompts after invalid input' {
         $script:environmentUrlInputs = [System.Collections.Generic.Queue[string]]::new()
-        @('not-a-url', 'ftp://contoso.example.com', 'https://example-user@contoso.example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
+        @('not-a-url', 'ftp://contoso.example.com', 'http://contoso.example.com', 'https://example-user@contoso.example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
             ForEach-Object { $script:environmentUrlInputs.Enqueue($_) }
-        Mock Read-TextWithDefault { $script:environmentUrlInputs.Dequeue() }
-        Mock Write-Warning {}
+        $script:environmentUrlPromptGuidance = [System.Collections.Generic.List[object]]::new()
+        Mock Read-TextWithDefault {
+            $script:environmentUrlPromptGuidance.Add(@($PromptGuidanceLines))
+            $script:environmentUrlInputs.Dequeue()
+        }
 
-        Read-SetupDataverseEnvironmentUrl | Should -Be 'https://contoso.crm.dynamics.com'
-        Should -Invoke Read-TextWithDefault -Times 4 -Exactly
-        Should -Invoke Write-Warning -Times 3 -Exactly
+        Read-SetupDataverseEnvironmentUrl -PromptGuidanceLines @('Example guidance') | Should -Be 'https://contoso.crm.dynamics.com'
+        Should -Invoke Read-TextWithDefault -Times 5 -Exactly
+        @($script:environmentUrlPromptGuidance[0]) | Should -Contain 'Example guidance'
+        @($script:environmentUrlPromptGuidance[0]) | Should -Not -Contain 'Enter a full HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
+        ($script:environmentUrlPromptGuidance[4] -join ' ') | Should -Match 'Enter a full HTTPS environment URL without embedded credentials'
+        ($script:environmentUrlPromptGuidance[4] -join ' ') | Should -Match 'Example guidance'
     }
 }
 

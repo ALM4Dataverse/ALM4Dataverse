@@ -1118,10 +1118,11 @@ function Read-SetupDataverseEnvironmentUrl {
     .SYNOPSIS
         Prompts for a Dataverse environment URL without requiring discovery access.
     .DESCRIPTION
-        Accepts only absolute HTTP(S) URLs and returns the normalized authority-only
-        form stored in setup configuration. Invalid input re-prompts so callers can
-        configure environments that discovery does not list or the signed-in user
-        cannot access. Escape returns to the previous setup menu or step.
+        Accepts only absolute HTTPS URLs without embedded credentials and returns the
+        normalized authority-only form stored in setup configuration. Invalid input
+        re-prompts so callers can configure environments that discovery does not list
+        or the signed-in user cannot access. Escape returns to the previous setup menu
+        or step.
     .PARAMETER Prompt
         Text label for the URL input prompt.
     .PARAMETER PromptGuidanceLines
@@ -1140,10 +1141,15 @@ function Read-SetupDataverseEnvironmentUrl {
         [Parameter()][string]$PromptGuidanceRef
     )
 
+    $validationMessage = ''
     while ($true) {
+        $effectiveGuidanceLines = @($PromptGuidanceLines | Where-Object { $null -ne $_ })
+        if (-not [string]::IsNullOrWhiteSpace($validationMessage)) {
+            $effectiveGuidanceLines = @($validationMessage) + $effectiveGuidanceLines
+        }
         $value = Read-TextWithDefault `
             -Prompt $Prompt `
-            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceLines $effectiveGuidanceLines `
             -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
             -PromptGuidanceRef $PromptGuidanceRef
         $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $value
@@ -1151,11 +1157,11 @@ function Read-SetupDataverseEnvironmentUrl {
         if (
             [string]::IsNullOrWhiteSpace($normalizedUrl) -or
             -not [System.Uri]::TryCreate($normalizedUrl, [System.UriKind]::Absolute, [ref]$uri) -or
-            $uri.Scheme -notin @('http', 'https') -or
+            $uri.Scheme -ne 'https' -or
             [string]::IsNullOrWhiteSpace($uri.Host) -or
             -not [string]::IsNullOrWhiteSpace($uri.UserInfo)
         ) {
-            Write-Warning "Enter a full HTTP or HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com."
+            $validationMessage = 'Enter a full HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
             continue
         }
 
