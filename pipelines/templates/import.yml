@@ -37,6 +37,7 @@ stages:
             sharedTemplateVersion: ${{ parameters.sharedTemplateVersion }}
 
         - checkout: self
+          persistCredentials: true
           fetchDepth: 1
           displayName: 'Checkout Source Code'
           path: self          

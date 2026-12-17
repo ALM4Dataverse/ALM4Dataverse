@@ -160,6 +160,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(asset|assets)(\s|$)') { return 'assets' }
     if ($command -match '^(hook|hooks)(\s|$)') { return 'hooks' }
     if ($command -match '^(runner)(\s|$)') { return 'runner-configuration' }
+    if ($command -match '^(value-source|environment-value-sources)(\s|$)') { return 'environment-value-sources' }
     if ($command -match '^solution-check(\s|$)') { return 'solution-check' }
     if ($command -match '^(environment|identity|value)(\s|$)') { return 'environments-identities' }
     if ($command -match '^(deployment)(\s|$)') { return 'deployment' }

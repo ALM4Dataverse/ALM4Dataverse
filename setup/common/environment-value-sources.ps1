@@ -1281,7 +1281,15 @@ function Write-SetupEnvironmentVariablesFiles {
                 if (-not [string]::IsNullOrWhiteSpace($existingContent)) {
                     $parsed = $existingContent | ConvertFrom-Json -AsHashtable -ErrorAction Stop
                     if (-not $existingContent.Trim().TrimStart([char]0xFEFF).StartsWith('{') -or $parsed -isnot [System.Collections.IDictionary]) { throw 'The file content must be a JSON object.' }
-                    foreach ($key in @($parsed.Keys | Sort-Object)) { $values[[string]$key] = [string]$parsed[$key] }
+                    foreach ($key in @($parsed.Keys | Sort-Object)) {
+                        $keyText = [string]$key
+                        if ($keyText -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { throw "Variable name '$keyText' is invalid." }
+                        $value = $parsed[$key]
+                        if ($null -eq $value -or $value -is [System.Collections.IDictionary] -or ($value -is [System.Collections.IEnumerable] -and $value -isnot [string])) {
+                            throw "Variable '$keyText' must be a string, number, or boolean."
+                        }
+                        $values[$keyText] = [string]$value
+                    }
                 }
             }
             catch { throw "Existing environment variables file '$path' is not valid JSON: $($_.Exception.Message)" }
@@ -1297,10 +1305,15 @@ function Write-SetupEnvironmentVariablesFiles {
                 $key = if ($shared -and -not [string]::IsNullOrWhiteSpace($prefix.Underscore)) { "$($prefix.Underscore)$runtimeName" } else { [string]$runtimeName }
                 if ($isSensitive -or -not $isConfigured) {
                     if ($values.Contains($key)) { $values.Remove($key) }
+                    if ($shared -and $values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }
                     continue
                 }
                 $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
-                if ($null -eq $value) { if ($values.Contains($key)) { $values.Remove($key) }; continue }
+                if ($null -eq $value) {
+                    if ($values.Contains($key)) { $values.Remove($key) }
+                    if ($shared -and $values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }
+                    continue
+                }
                 $values[$key] = [string]$value
             }
         }

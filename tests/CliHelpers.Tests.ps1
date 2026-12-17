@@ -106,6 +106,7 @@ Describe 'alm4d configuration helpers' {
             (Get-AlmCommandCapability -CommandName 'asset add') | Should -Be 'assets'
             (Get-AlmCommandCapability -CommandName 'hook set') | Should -Be 'hooks'
             (Get-AlmCommandCapability -CommandName 'runner show') | Should -Be 'runner-configuration'
+            (Get-AlmCommandCapability -CommandName 'value-source set') | Should -Be 'environment-value-sources'
             (Get-AlmCommandCapability -CommandName 'solution-check set') | Should -Be 'solution-check'
             (Get-AlmCommandCapability -CommandName 'environment add') | Should -Be 'environments-identities'
             (Get-AlmCommandCapability -CommandName 'deployment set') | Should -Be 'deployment'
@@ -160,6 +161,8 @@ Describe 'alm4d configuration helpers' {
             (Test-AlmSetupFeatureConfigured -Capability 'configuration-data' -Configuration @{ dataJobs = @{ maxParallel = 3 } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'runtime-dependencies' -Configuration @{ nodeVersion = '22' }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'runtime-dependencies' -Configuration @{ scriptDependencies = @{} }) | Should -BeFalse
+            (Test-AlmSetupFeatureConfigured -Capability 'environment-value-sources' -Configuration @{ environmentValueSources = @{ variables = @{ mode = 'repository' } } }) | Should -BeTrue
+            (Test-AlmSetupFeatureConfigured -Capability 'environment-value-sources' -Configuration @{ environmentValueSources = @{} }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ buildVersion = @{ default = '1.0'; branches = @{} }; export = @{ parallel = $true; maxParallel = 2 }; build = @{ parallel = $true; maxParallel = 2; versionCollisionGuard = $true } }) | Should -BeFalse
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ buildVersion = @{ default = '2.0' } }) | Should -BeTrue
             (Test-AlmSetupFeatureConfigured -Capability 'build-tuning' -Configuration @{ build = @{ versionCollisionGuard = $false } }) | Should -BeTrue

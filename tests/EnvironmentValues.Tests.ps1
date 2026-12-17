@@ -536,6 +536,9 @@ Describe 'Setup environment value source helpers' {
         )
         { Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main' } | Should -Throw '*JSON object*'
         (Get-Content -LiteralPath $path -Raw).TrimEnd() | Should -Be '[{"DATAVERSE_URL":"https://example.invalid"}]'
+        Set-Content -LiteralPath $path -Value '{"DATAVERSE_URL":{"nested":true}}'
+        { Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main' } | Should -Throw '*must be a string, number, or boolean*'
+        (Get-Content -LiteralPath $path -Raw).TrimEnd() | Should -Be '{"DATAVERSE_URL":{"nested":true}}'
     }
 
     It 'merges environment Key Vault secret mappings over global mappings' {
@@ -571,6 +574,7 @@ Describe 'Setup environment value source helpers' {
     It 'writes shared repository variables files using environment-prefixed keys' {
         $root = Join-Path $TestDrive ("setup-env-shared-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $root 'environments') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'environments/shared.values.json') -Value '{"KEEP":"yes","DataverseEnvVar_contoso_ApiKey":"legacy-secret","DEV_DataverseEnvVar_contoso_ApiKey":"legacy-prefixed-secret"}'
         $sources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'environments/shared.values.json' } } }
         $branchStates = @(
             [pscustomobject]@{
@@ -578,6 +582,7 @@ Describe 'Setup environment value source helpers' {
                     ShortName = 'DEV'
                     DataverseRuntimeValues = @{
                         DATAVERSE_URL = [pscustomobject]@{ Value = 'https://dev.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                        DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'secret'; IsConfigured = $true; IsSensitive = $true }
                     }
                 }
                 DeploymentEnvironments = @(
@@ -585,6 +590,7 @@ Describe 'Setup environment value source helpers' {
                         ShortName = 'PROD'
                         DataverseRuntimeValues = @{
                             DATAVERSE_URL = [pscustomobject]@{ Value = 'https://prod.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                            DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'secret'; IsConfigured = $true; IsSensitive = $true }
                         }
                     }
                 )
@@ -593,9 +599,13 @@ Describe 'Setup environment value source helpers' {
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main')
         $written.Count | Should -Be 2
         $values = Get-Content -LiteralPath (Join-Path $root 'environments/shared.values.json') -Raw | ConvertFrom-Json -AsHashtable
+        $values['KEEP'] | Should -Be 'yes'
         $values['DEV_DATAVERSE_URL'] | Should -Be 'https://dev.example.invalid'
         $values['PROD_DATAVERSE_URL'] | Should -Be 'https://prod.example.invalid'
         $values.ContainsKey('DATAVERSE_URL') | Should -BeFalse
+        $values.ContainsKey('DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
+        $values.ContainsKey('DEV_DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
+        $values.ContainsKey('PROD_DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
     }
 
     It 'returns disabled Key Vault runtime names' {

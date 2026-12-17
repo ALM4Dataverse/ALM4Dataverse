@@ -704,6 +704,106 @@ function Invoke-Alm4dConfigIntent {
             if (Test-Alm4dIntentOption -Options $o -Name 'immutable-subject') { Set-Alm4dMapValue -Map $Config -Key 'GitHubUseImmutableWifSubject' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'immutable-subject')) }
             if (Test-Alm4dIntentOption -Options $o -Name 'use-extension') { Set-Alm4dMapValue -Map $Config -Key 'azDOUseAlm4DataverseExtension' -Value (ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'use-extension')) }
         }
+        '^value-source set$' {
+            $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
+            $root = Initialize-Alm4dConfigMap -Config $Config -Key 'environmentValueSources'
+            $target = $root
+            $environmentKey = ''
+            $environments = $null
+            if (-not [string]::IsNullOrWhiteSpace($environment)) {
+                $environments = Initialize-Alm4dConfigMap -Config $root -Key 'environments'
+                $existingEnvironment = @($environments.Keys | Where-Object { [string]$_ -ieq $environment } | Select-Object -First 1)
+                $environmentKey = if ($existingEnvironment.Count -gt 0) { [string]$existingEnvironment[0] } else { $environment }
+                $target = if ($environments.Contains($environmentKey) -and $environments[$environmentKey] -is [System.Collections.IDictionary]) { $environments[$environmentKey] } else { [ordered]@{} }
+            }
+            $variablesOptions = @('variables-mode', 'variables-path', 'variables-branch')
+            if (@($variablesOptions | Where-Object { Test-Alm4dIntentOption -Options $o -Name $_ }).Count -gt 0) {
+                $variables = if ($target.Contains('variables') -and $target['variables'] -is [System.Collections.IDictionary]) { $target['variables'] } else { [ordered]@{} }
+                if (Test-Alm4dIntentOption -Options $o -Name 'variables-mode') {
+                    $mode = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-mode')
+                    if ($mode -notin @('provider', 'repository')) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Variables mode must be provider or repository.' }
+                    $variables['mode'] = $mode
+                }
+                if ((Test-Alm4dIntentOption -Options $o -Name 'variables-path') -or (Test-Alm4dIntentOption -Options $o -Name 'variables-branch')) {
+                    $file = if ($variables.Contains('file') -and $variables['file'] -is [System.Collections.IDictionary]) { $variables['file'] } else { [ordered]@{} }
+                    if (Test-Alm4dIntentOption -Options $o -Name 'variables-path') { $file['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-path') }
+                    if (Test-Alm4dIntentOption -Options $o -Name 'variables-branch') {
+                        $branch = [string](Get-Alm4dIntentOption -Options $o -Name 'variables-branch')
+                        if ([string]::IsNullOrWhiteSpace($branch)) {
+                            $warnings.Add("Using the current branch for deployment values is not recommended. Store per-environment values on a separate branch so changing a value does not invalidate artifact versions or labels.")
+                        }
+                        $file['branch'] = $branch.Trim()
+                    }
+                    $variables['file'] = $file
+                    if (-not $variables.Contains('mode')) { $variables['mode'] = 'repository' }
+                }
+                $target['variables'] = $variables
+            }
+            $secretsOptions = @('secrets-mode', 'key-vault', 'convention-enabled', 'convention-template', 'unprefixed-fallback', 'secret-mapping')
+            if (@($secretsOptions | Where-Object { Test-Alm4dIntentOption -Options $o -Name $_ }).Count -gt 0) {
+                $secrets = if ($target.Contains('secrets') -and $target['secrets'] -is [System.Collections.IDictionary]) { $target['secrets'] } else { [ordered]@{} }
+                if (Test-Alm4dIntentOption -Options $o -Name 'secrets-mode') {
+                    $mode = [string](Get-Alm4dIntentOption -Options $o -Name 'secrets-mode')
+                    if ($mode -notin @('provider', 'keyVault')) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message 'Secrets mode must be provider or keyVault.' }
+                    $secrets['mode'] = $mode
+                }
+                if ((Test-Alm4dIntentOption -Options $o -Name 'key-vault') -or (Test-Alm4dIntentOption -Options $o -Name 'convention-enabled') -or (Test-Alm4dIntentOption -Options $o -Name 'convention-template') -or (Test-Alm4dIntentOption -Options $o -Name 'unprefixed-fallback') -or (Test-Alm4dIntentOption -Options $o -Name 'secret-mapping')) {
+                    $keyVault = if ($secrets.Contains('keyVault') -and $secrets['keyVault'] -is [System.Collections.IDictionary]) { $secrets['keyVault'] } else { [ordered]@{} }
+                    if (Test-Alm4dIntentOption -Options $o -Name 'key-vault') {
+                        $keyVault['name'] = [string](Get-Alm4dIntentOption -Options $o -Name 'key-vault')
+                        if (-not $secrets.Contains('mode')) { $secrets['mode'] = 'keyVault' }
+                    }
+                    if ((Test-Alm4dIntentOption -Options $o -Name 'convention-enabled') -or (Test-Alm4dIntentOption -Options $o -Name 'convention-template') -or (Test-Alm4dIntentOption -Options $o -Name 'unprefixed-fallback')) {
+                        $convention = if ($keyVault.Contains('convention') -and $keyVault['convention'] -is [System.Collections.IDictionary]) { $keyVault['convention'] } else { [ordered]@{} }
+                        if (Test-Alm4dIntentOption -Options $o -Name 'convention-enabled') { $convention['enabled'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'convention-enabled') }
+                        if (Test-Alm4dIntentOption -Options $o -Name 'convention-template') { $convention['template'] = [string](Get-Alm4dIntentOption -Options $o -Name 'convention-template') }
+                        if (Test-Alm4dIntentOption -Options $o -Name 'unprefixed-fallback') { $convention['unprefixedFallback'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'unprefixed-fallback') }
+                        $keyVault['convention'] = $convention
+                    }
+                    if (Test-Alm4dIntentOption -Options $o -Name 'secret-mapping') {
+                        $mappings = if ($keyVault.Contains('secrets') -and $keyVault['secrets'] -is [System.Collections.IDictionary]) { $keyVault['secrets'] } else { [ordered]@{} }
+                        foreach ($entry in @(Get-Alm4dIntentArray -Options $o -Name 'secret-mapping')) {
+                            $parts = ([string]$entry).Split('=', 2)
+                            if ($parts.Count -ne 2 -or [string]::IsNullOrWhiteSpace($parts[0])) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Secret mapping '$entry' must use runtimeName=secretName or runtimeName=false." }
+                            $runtimeName = $parts[0].Trim()
+                            $mapping = $parts[1].Trim()
+                            if ($mapping -ieq '$false' -or $mapping -ieq 'false') { $mappings[$runtimeName] = $false }
+                            else { $mappings[$runtimeName] = $mapping }
+                        }
+                        $keyVault['secrets'] = $mappings
+                    }
+                    $secrets['keyVault'] = $keyVault
+                }
+                $target['secrets'] = $secrets
+            }
+            if ($environmentKey) { $environments[$environmentKey] = $target }
+            $sourceIssues = @(Get-SetupEnvironmentValueSourceIssue -Sources $root)
+            $sourceErrors = @($sourceIssues | Where-Object { $_.Severity -eq 'Error' })
+            if ($sourceErrors.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$sourceErrors[0].Message) }
+            foreach ($issue in @($sourceIssues | Where-Object { $_.Severity -eq 'Warning' })) { $warnings.Add([string]$issue.Message) }
+            Set-Alm4dMapValue -Map $Config -Key 'environmentValueSources' -Value $root
+        }
+        '^value-source remove$' {
+            $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
+            $root = Get-Alm4dConfigMap -Config $Config -Key 'environmentValueSources'
+            if ($null -eq $root) { Stop-Alm4d -ExitCode 4 -Code 'value_source_not_found' -Message 'No environmentValueSources configuration is present.' }
+            if (-not [string]::IsNullOrWhiteSpace($environment)) {
+                $environments = Get-Alm4dMapValue -Map $root -Key 'environments'
+                if ($environments -isnot [System.Collections.IDictionary]) { Stop-Alm4d -ExitCode 4 -Code 'environment_not_found' -Message "No environment value source override exists for '$environment'." }
+                $environmentKey = @($environments.Keys | Where-Object { [string]$_ -ieq $environment } | Select-Object -First 1)
+                if ($environmentKey.Count -eq 0) { Stop-Alm4d -ExitCode 4 -Code 'environment_not_found' -Message "No environment value source override exists for '$environment'." }
+                $environments.Remove([string]$environmentKey[0])
+                if ($environments.Count -eq 0) {
+                    foreach ($key in @($root.Keys | Where-Object { [string]$_ -ieq 'environments' })) { $root.Remove($key) }
+                }
+                if ($root.Count -eq 0) {
+                    foreach ($key in @($Config.Keys | Where-Object { [string]$_ -ieq 'environmentValueSources' })) { $Config.Remove($key) }
+                }
+            }
+            else {
+                foreach ($key in @($Config.Keys | Where-Object { [string]$_ -ieq 'environmentValueSources' })) { $Config.Remove($key) }
+            }
+        }
         default {
             Stop-Alm4d -ExitCode 1 -Code 'unsupported_intent' -Message "No configuration handler exists for intent '$type'."
         }
@@ -986,6 +1086,11 @@ function Invoke-Alm4dConfigRead {
                 baselineRelease = [string](Get-Alm4dMapValue -Map (Get-Alm4dMapValue -Map $target.Config -Key 'buildValidation' -Default @{}) -Key 'baselineRelease')
             }
             $human = @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
+        }
+        'value-source' {
+            $environmentValueSources = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'environmentValueSources' -Default @{})
+            $data = [ordered]@{ environmentValueSources = $environmentValueSources }
+            $human = @(($environmentValueSources | ConvertTo-Json -Depth 20) -split "`n")
         }
         'deployment' {
             $data = [ordered]@{

@@ -455,6 +455,7 @@ Describe 'alm4d configuration workflow' {
                 @('tuning', 'set', '--import-timeout', '3600', '--version-default', '1.0.0'),
                 @('deployment', 'set', '--promotion', 'environment-approval'),
                 @('runner', 'set', '--provider', 'GitHub', '--runs-on', 'ubuntu-latest'),
+                @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', 'environments/{environment}.values.json', '--variables-branch', 'main', '--secrets-mode', 'keyVault', '--key-vault', 'contoso-kv', '--convention-template', '{environmentPrefix}-{name}', '--secret-mapping', 'DataverseEnvVar_contoso_ApiKey=TEST-MAIN-custom-api-key'),
                 @('solution-check', 'set', '--enabled', 'on', '--fail-threshold', 'High')
             )) {
             $result = Invoke-CliTest -Arguments ($command + @('--change-set', $changeSetName)) -TargetPath $repo
@@ -471,6 +472,31 @@ Describe 'alm4d configuration workflow' {
         $config.modules[0].type | Should -Be 'bicep'
         $config.pacCliVersion | Should -Be '2.0.0'
         $config.GitHubDeploymentPromotionMode | Should -Be 'environment-approval'
+        $config.environmentValueSources.variables.mode | Should -Be 'repository'
+        $config.environmentValueSources.variables.file.path | Should -Be 'environments/{environment}.values.json'
+        $config.environmentValueSources.variables.file.branch | Should -Be 'main'
+        $config.environmentValueSources.secrets.mode | Should -Be 'keyVault'
+        $config.environmentValueSources.secrets.keyVault.name | Should -Be 'contoso-kv'
+        $config.environmentValueSources.secrets.keyVault.convention.template | Should -Be '{environmentPrefix}-{name}'
+        $config.environmentValueSources.secrets.keyVault.secrets.DataverseEnvVar_contoso_ApiKey | Should -Be 'TEST-MAIN-custom-api-key'
+    }
+
+    It 'shows and removes environment value source overrides through the CLI' {
+        $repo = New-CliTestRepository
+        $setGlobal = Invoke-CliTest -Arguments @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', 'environments/{environment}.values.json', '--variables-branch', 'main', '--yes') -TargetPath $repo
+        $setGlobal.ExitCode | Should -Be 0
+        $setOverride = Invoke-CliTest -Arguments @('value-source', 'set', '--environment', 'PROD', '--variables-mode', 'provider', '--yes') -TargetPath $repo
+        $setOverride.ExitCode | Should -Be 0
+        $shown = Invoke-CliTest -Arguments @('value-source', 'show') -TargetPath $repo
+        $shown.ExitCode | Should -Be 0
+        $shown.Data.environmentValueSources.variables.mode | Should -Be 'repository'
+        $shown.Data.environmentValueSources.environments.PROD.variables.mode | Should -Be 'provider'
+        $removedOverride = Invoke-CliTest -Arguments @('value-source', 'remove', '--environment', 'PROD', '--yes') -TargetPath $repo
+        $removedOverride.ExitCode | Should -Be 0
+        $removedAll = Invoke-CliTest -Arguments @('value-source', 'remove', '--yes') -TargetPath $repo
+        $removedAll.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.ContainsKey('environmentValueSources') | Should -BeFalse
     }
 
     It 'reports validation errors as blockers in the plan' {

@@ -7,7 +7,8 @@ variable groups. Guided setup and the shared runtime also let you configure **va
 and **secrets** separately, globally for every environment and with optional
 per-environment overrides.
 
-Open **Configure environment value sources** in guided setup. The main screen shows the
+Open **Configure environment value sources** in guided setup, or use
+`alm4d value-source show/set/remove` from the CLI. The main screen shows the
 default variables source, the default secrets source, and any environment overrides in a
 form and table. Default provider storage is marked as recommended.
 
