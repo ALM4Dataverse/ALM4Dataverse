@@ -194,7 +194,8 @@ function Get-CmrAppEntry {
         Resolves configured CMR app keys to their derived repository paths and deployment modes.
     .DESCRIPTION
         Each cmrApps entry is a key string or a hashtable with a stable key and optional
-        sourceNamePattern, displayName, deploymentMode and roleAssignments. The key is
+        sourceNamePattern, displayName, deploymentMode, roleAssignments,
+        connectionReferenceOverrides, appSettings and configurationFiles. The key is
         the repository path segment and connection-reference map key; app IDs remain
         per-environment platform metadata in ms.config.json and are not configuration keys.
         A missing sourceNamePattern matches the key literally; source matching is
@@ -295,14 +296,37 @@ function Get-CmrAppEntry {
             throw "cmrApps deploymentMode '$deploymentMode' is invalid; use 'artifact' or 'source'."
         }
 
+        $connectionReferenceOverridesValue = $appSettings['connectionReferenceOverrides']
+        $connectionReferenceOverrides = @{}
+        if ($null -ne $connectionReferenceOverridesValue) {
+            if ($connectionReferenceOverridesValue -isnot [System.Collections.IDictionary]) {
+                throw "cmrApps connectionReferenceOverrides for app '$key' must be a hashtable keyed by connection reference name."
+            }
+            $connectionReferenceOverrides = Copy-CmrPlainDataValue -Value $connectionReferenceOverridesValue -Context "cmrApps connectionReferenceOverrides for app '$key'"
+        }
+
+        $appSettingsOverridesValue = $appSettings['appSettings']
+        $appSettingsOverrides = @{}
+        if ($null -ne $appSettingsOverridesValue) {
+            if ($appSettingsOverridesValue -isnot [System.Collections.IDictionary]) {
+                throw "cmrApps appSettings for app '$key' must be a hashtable of CMR app settings overrides."
+            }
+            $appSettingsOverrides = Copy-CmrPlainDataValue -Value $appSettingsOverridesValue -Context "cmrApps appSettings for app '$key'"
+        }
+
+        $configurationFiles = @(ConvertTo-CmrConfigurationFilePlan -Value $appSettings['configurationFiles'] -AppKey $key)
+
         $entries.Add([pscustomobject]@{
-                RelativePath         = [System.IO.Path]::GetRelativePath($basePath, $appPath)
-                AppPath              = $appPath
-                Key                  = $key
-                SourceNamePattern    = $sourceNamePattern
-                DisplayName          = $displayName
-                DeploymentMode       = $deploymentMode
-                RoleAssignmentRules  = @(ConvertTo-CmrRoleAssignmentRule -AppId $key -Value $appSettings['roleAssignments'])
+                RelativePath                = [System.IO.Path]::GetRelativePath($basePath, $appPath)
+                AppPath                     = $appPath
+                Key                         = $key
+                SourceNamePattern           = $sourceNamePattern
+                DisplayName                 = $displayName
+                DeploymentMode              = $deploymentMode
+                RoleAssignmentRules         = @(ConvertTo-CmrRoleAssignmentRule -AppId $key -Value $appSettings['roleAssignments'])
+                ConnectionReferenceOverrides = $connectionReferenceOverrides
+                AppSettingsOverrides        = $appSettingsOverrides
+                ConfigurationFiles          = $configurationFiles
             })
     }
 
@@ -325,6 +349,470 @@ function Copy-CmrJsonValue {
     }
     $json = ConvertTo-Json -InputObject $Value -Depth 50 -Compress
     return ConvertFrom-Json -InputObject $json -AsHashtable
+}
+
+function Assert-CmrPlainDataValue {
+    <#
+    .SYNOPSIS
+        Rejects executable values in CMR deployment override data.
+    .DESCRIPTION
+        Configuration overrides are deserialized from alm-config.psd1 or JSON. They may
+        contain strings, numbers, Booleans, arrays and dictionaries with placeholder
+        strings, but never scriptblocks or other values that could execute during setup
+        or deployment.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter()][AllowNull()][object]$Value,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    if ($Value -is [scriptblock]) {
+        throw "$Context cannot contain a scriptblock."
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Value.Keys)) {
+            if ([string]::IsNullOrWhiteSpace([string]$key)) {
+                throw "$Context cannot contain an empty property name."
+            }
+            Assert-CmrPlainDataValue -Value $Value[$key] -Context "$Context.$([string]$key)"
+        }
+        return
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        foreach ($item in @($Value)) {
+            Assert-CmrPlainDataValue -Value $item -Context $Context
+        }
+    }
+}
+
+function Copy-CmrPlainDataValue {
+    <#
+    .SYNOPSIS
+        Validates and deep-copies configuration override data.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter()][AllowNull()][object]$Value,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    Assert-CmrPlainDataValue -Value $Value -Context $Context
+    return Copy-CmrJsonValue -Value $Value
+}
+
+function Find-CmrDictionaryKey {
+    <#
+    .SYNOPSIS
+        Finds a dictionary key using case-insensitive matching.
+    #>
+    [CmdletBinding()]
+    [OutputType([object])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Dictionary,
+        [Parameter(Mandatory)][string]$Name
+    )
+
+    foreach ($key in @($Dictionary.Keys)) {
+        if ([string]::Equals([string]$key, $Name, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $key
+        }
+    }
+    return $null
+}
+
+function Assert-CmrRelativePath {
+    <#
+    .SYNOPSIS
+        Validates and normalizes one app-relative configuration file path.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][AllowEmptyString()][string]$Path,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    $normalized = ([string]$Path).Trim().Replace('\', '/')
+    if ([string]::IsNullOrWhiteSpace($normalized) -or
+        $normalized.StartsWith('/') -or
+        $normalized -match '^[A-Za-z]:' -or
+        [System.IO.Path]::IsPathRooted($normalized)) {
+        throw "$Context must be a non-empty path relative to the CMR app project."
+    }
+    $segments = @($normalized -split '/')
+    if (@($segments | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_ -eq '.' -or $_ -eq '..' }).Count -gt 0) {
+        throw "$Context '$Path' must not contain empty, '.' or '..' path segments."
+    }
+    if ($normalized -ieq 'ms.config.json') {
+        throw "$Context cannot point at ms.config.json."
+    }
+    return $normalized
+}
+
+function ConvertTo-CmrConfigurationFilePlan {
+    <#
+    .SYNOPSIS
+        Normalizes cmrApps configurationFiles declarations for BUILD and DEPLOY.
+    .DESCRIPTION
+        Each declaration is either a relative path string or a hashtable with path
+        (the source-relative path used by source deployment) and optional buildPath
+        (the build-output-relative path used by artifact deployment; defaults to path).
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter()][AllowNull()][object]$Value,
+        [Parameter(Mandatory)][string]$AppKey
+    )
+
+    if ($null -eq $Value) {
+        return @()
+    }
+    if ($Value -is [string]) {
+        $entries = @($Value)
+    }
+    elseif ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [System.Collections.IDictionary]) {
+        $entries = @($Value)
+    }
+    else {
+        throw "cmrApps configurationFiles for app '$AppKey' must be an array of relative paths or path/buildPath hashtables."
+    }
+
+    $plans = [System.Collections.Generic.List[object]]::new()
+    $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenBuildPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $entries) {
+        if ($entry -is [string]) {
+            $path = $entry
+            $buildPath = $entry
+        }
+        elseif ($entry -is [System.Collections.IDictionary]) {
+            $path = [string]$entry['path']
+            $buildPathValue = $entry['buildPath']
+            $buildPath = if ($null -eq $buildPathValue -or [string]::IsNullOrWhiteSpace([string]$buildPathValue)) { $path } else { [string]$buildPathValue }
+        }
+        else {
+            throw "cmrApps configurationFiles for app '$AppKey' entries must be relative path strings or path/buildPath hashtables."
+        }
+
+        $normalizedPath = Assert-CmrRelativePath -Path $path -Context "cmrApps configurationFiles path for app '$AppKey'"
+        $normalizedBuildPath = Assert-CmrRelativePath -Path $buildPath -Context "cmrApps configurationFiles buildPath for app '$AppKey'"
+        if (-not $seenPaths.Add($normalizedPath)) {
+            throw "cmrApps configurationFiles for app '$AppKey' lists source path '$normalizedPath' more than once."
+        }
+        if (-not $seenBuildPaths.Add($normalizedBuildPath)) {
+            throw "cmrApps configurationFiles for app '$AppKey' lists build output path '$normalizedBuildPath' more than once."
+        }
+        $plans.Add([ordered]@{
+                path      = $normalizedPath
+                buildPath = $normalizedBuildPath
+            })
+    }
+    return @($plans.ToArray())
+}
+
+function Assert-CmrConnectionReferenceOverride {
+    <#
+    .SYNOPSIS
+        Validates connectionReferenceOverrides against exported CMR source metadata.
+    .DESCRIPTION
+        Overrides may change only existing connection-reference metadata fields that CMR
+        permits to vary per environment: dataSets (with per-dataset datasetName and
+        dataSources metadata), connector-level allowedActions and authenticationType.
+        Reference names, connector id, displayName, dataSources and sharedConnectionId
+        are identity or binding fields and stay controlled by the source metadata or
+        CMR_CONNECTION_REF_<app-key>.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$AppKey,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ConnectionReferences,
+        [Parameter()][AllowNull()][object]$Overrides
+    )
+
+    if ($null -eq $Overrides) {
+        return
+    }
+    if ($Overrides -isnot [System.Collections.IDictionary]) {
+        throw "cmrApps connectionReferenceOverrides for app '$AppKey' must be a hashtable keyed by connection reference name."
+    }
+    foreach ($referenceKey in @($Overrides.Keys)) {
+        $referenceName = [string]$referenceKey
+        if ([string]::IsNullOrWhiteSpace($referenceName)) {
+            throw "cmrApps connectionReferenceOverrides for app '$AppKey' contains an empty connection reference name."
+        }
+        $sourceReferenceKey = Find-CmrDictionaryKey -Dictionary $ConnectionReferences -Name $referenceName
+        if ($null -eq $sourceReferenceKey) {
+            throw "cmrApps connectionReferenceOverrides for app '$AppKey' references connection reference '$referenceName', which is not present in the exported source ms.config.json."
+        }
+        $override = $Overrides[$referenceKey]
+        if ($override -isnot [System.Collections.IDictionary]) {
+            throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' must be a hashtable."
+        }
+        $sourceReference = $ConnectionReferences[$sourceReferenceKey]
+        if ($sourceReference -isnot [System.Collections.IDictionary]) {
+            throw "Exported CMR source metadata for app '$AppKey' connection reference '$referenceName' is invalid."
+        }
+
+        foreach ($fieldKey in @($override.Keys)) {
+            $fieldName = [string]$fieldKey
+            $fieldValue = $override[$fieldKey]
+            if ($fieldName -ieq 'authenticationType') {
+                if ($fieldValue -isnot [string] -or [string]::IsNullOrWhiteSpace($fieldValue)) {
+                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' authenticationType must be a non-empty string."
+                }
+            }
+            elseif ($fieldName -ieq 'allowedActions') {
+                Assert-CmrAllowedActionList -Value $fieldValue -Context "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' allowedActions"
+            }
+            elseif ($fieldName -ieq 'dataSets') {
+                if ($fieldValue -isnot [System.Collections.IDictionary]) {
+                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataSets must be a hashtable."
+                }
+                $sourceDataSets = $sourceReference['dataSets']
+                if ($sourceDataSets -isnot [System.Collections.IDictionary]) {
+                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' cannot override dataSets because the exported source metadata has no datasets."
+                }
+                foreach ($datasetKey in @($fieldValue.Keys)) {
+                    $datasetName = [string]$datasetKey
+                    if ([string]::IsNullOrWhiteSpace($datasetName)) {
+                        throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' contains an empty dataset name."
+                    }
+                    $sourceDatasetKey = Find-CmrDictionaryKey -Dictionary $sourceDataSets -Name $datasetName
+                    if ($null -eq $sourceDatasetKey) {
+                        throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' overrides dataset '$datasetName', which is not present in the exported source metadata."
+                    }
+                    $datasetOverride = $fieldValue[$datasetKey]
+                    if ($datasetOverride -isnot [System.Collections.IDictionary]) {
+                        throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' must be a hashtable."
+                    }
+                    $sourceDataset = $sourceDataSets[$sourceDatasetKey]
+                    if ($sourceDataset -isnot [System.Collections.IDictionary]) {
+                        throw "Exported CMR source metadata for app '$AppKey' reference '$referenceName' dataset '$datasetName' is invalid."
+                    }
+                    foreach ($datasetFieldKey in @($datasetOverride.Keys)) {
+                        $datasetFieldName = [string]$datasetFieldKey
+                        $datasetFieldValue = $datasetOverride[$datasetFieldKey]
+                        if ($datasetFieldName -ieq 'datasetName') {
+                            if ($datasetFieldValue -isnot [string] -or [string]::IsNullOrWhiteSpace($datasetFieldValue)) {
+                                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' datasetName must be a non-empty string."
+                            }
+                        }
+                        elseif ($datasetFieldName -ieq 'dataSources') {
+                            if ($datasetFieldValue -isnot [System.Collections.IDictionary]) {
+                                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' dataSources must be a hashtable keyed by source data source name."
+                            }
+                            $sourceDataSetSources = $sourceDataset['dataSources']
+                            if ($sourceDataSetSources -isnot [System.Collections.IDictionary]) {
+                                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' cannot override dataSources because the exported source metadata has none."
+                            }
+                            foreach ($dataSourceKey in @($datasetFieldValue.Keys)) {
+                                $dataSourceName = [string]$dataSourceKey
+                                if ([string]::IsNullOrWhiteSpace($dataSourceName)) {
+                                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' contains an empty data source name."
+                                }
+                                $sourceDataSourceKey = Find-CmrDictionaryKey -Dictionary $sourceDataSetSources -Name $dataSourceName
+                                if ($null -eq $sourceDataSourceKey) {
+                                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' overrides data source '$dataSourceName', which is not present in the exported source metadata."
+                                }
+                                $dataSourceOverride = $datasetFieldValue[$dataSourceKey]
+                                if ($dataSourceOverride -isnot [System.Collections.IDictionary]) {
+                                    throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' data source '$dataSourceName' metadata overrides must be a hashtable."
+                                }
+                                $sourceDataSourceMetadata = $sourceDataSetSources[$sourceDataSourceKey]
+                                if ($sourceDataSourceMetadata -isnot [System.Collections.IDictionary]) {
+                                    throw "Exported CMR source metadata for app '$AppKey' reference '$referenceName' data source '$dataSourceName' is invalid."
+                                }
+                                foreach ($metadataKey in @($dataSourceOverride.Keys)) {
+                                    $metadataName = [string]$metadataKey
+                                    if ([string]::IsNullOrWhiteSpace($metadataName)) {
+                                        throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' data source '$dataSourceName' contains an empty metadata field name."
+                                    }
+                                    if ($null -eq (Find-CmrDictionaryKey -Dictionary $sourceDataSourceMetadata -Name $metadataName)) {
+                                        throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' data source '$dataSourceName' cannot override field '$metadataName' because it is not present in the exported source metadata."
+                                    }
+                                }
+                            }
+                        }
+                        else {
+                            throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' dataset '$datasetName' cannot override field '$datasetFieldName'. Supported dataset fields: datasetName, dataSources."
+                        }
+                    }
+                }
+            }
+            else {
+                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$referenceName' cannot override field '$fieldName'. Supported fields: dataSets, allowedActions, authenticationType. Connector identity fields (id, displayName, dataSources) and sharedConnectionId are fixed."
+            }
+        }
+    }
+}
+
+function Merge-CmrConnectionReferenceOverride {
+    <#
+    .SYNOPSIS
+        Applies resolved per-environment metadata overrides to one connection reference.
+    .DESCRIPTION
+        Resolves no placeholders itself; callers pass values already rendered from
+        $(ENV_VAR) and filter tokens. The override is validated against the source
+        reference metadata before applying so identity fields cannot change.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)][string]$AppKey,
+        [Parameter(Mandatory)][string]$ReferenceName,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Reference,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Override
+    )
+
+    Assert-CmrConnectionReferenceOverride `
+        -AppKey $AppKey `
+        -ConnectionReferences @{ $ReferenceName = $Reference } `
+        -Overrides @{ $ReferenceName = $Override }
+
+    if ($null -ne (Find-CmrDictionaryKey -Dictionary $Override -Name 'authenticationType')) {
+        $key = Find-CmrDictionaryKey -Dictionary $Override -Name 'authenticationType'
+        $Reference['authenticationType'] = ([string]$Override[$key]).Trim()
+    }
+    if ($null -ne (Find-CmrDictionaryKey -Dictionary $Override -Name 'allowedActions')) {
+        $key = Find-CmrDictionaryKey -Dictionary $Override -Name 'allowedActions'
+        $Reference['allowedActions'] = @($Override[$key] | ForEach-Object { [string]$_ })
+    }
+    $dataSetsKey = Find-CmrDictionaryKey -Dictionary $Override -Name 'dataSets'
+    if ($null -ne $dataSetsKey) {
+        $sourceDataSets = $Reference['dataSets']
+        $overrideDataSets = $Override[$dataSetsKey]
+        $mergedDataSets = [ordered]@{}
+        $seenTargetDataSets = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($sourceDatasetKey in @($sourceDataSets.Keys)) {
+            $sourceDataset = $sourceDataSets[$sourceDatasetKey]
+            $targetDatasetKey = [string]$sourceDatasetKey
+            $datasetOverride = $null
+            $overrideDatasetKey = Find-CmrDictionaryKey -Dictionary $overrideDataSets -Name ([string]$sourceDatasetKey)
+            if ($null -ne $overrideDatasetKey) {
+                $datasetOverride = $overrideDataSets[$overrideDatasetKey]
+                $datasetNameKey = Find-CmrDictionaryKey -Dictionary $datasetOverride -Name 'datasetName'
+                if ($null -ne $datasetNameKey) {
+                    $targetDatasetKey = ([string]$datasetOverride[$datasetNameKey]).Trim()
+                }
+            }
+            if (-not $seenTargetDataSets.Add($targetDatasetKey)) {
+                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$ReferenceName' resolves multiple datasets to '$targetDatasetKey'."
+            }
+            $dataset = Copy-CmrJsonValue -Value $sourceDataset
+            if ($null -ne $datasetOverride) {
+                $dataSourcesKey = Find-CmrDictionaryKey -Dictionary $datasetOverride -Name 'dataSources'
+                if ($null -ne $dataSourcesKey) {
+                    $overrideDataSources = $datasetOverride[$dataSourcesKey]
+                    foreach ($sourceDataSourceKey in @($overrideDataSources.Keys)) {
+                        $targetDataSourceKey = Find-CmrDictionaryKey -Dictionary $dataset['dataSources'] -Name ([string]$sourceDataSourceKey)
+                        $metadataOverride = $overrideDataSources[$sourceDataSourceKey]
+                        $targetMetadata = $dataset['dataSources'][$targetDataSourceKey]
+                        foreach ($fieldKey in @($metadataOverride.Keys)) {
+                            $targetFieldKey = Find-CmrDictionaryKey -Dictionary $targetMetadata -Name ([string]$fieldKey)
+                            $targetMetadata[$targetFieldKey] = Copy-CmrJsonValue -Value $metadataOverride[$fieldKey]
+                        }
+                    }
+                }
+            }
+            $mergedDataSets[$targetDatasetKey] = $dataset
+        }
+        $Reference['dataSets'] = $mergedDataSets
+    }
+    return $Reference
+}
+
+function Merge-CmrAppSetting {
+    <#
+    .SYNOPSIS
+        Merges appSettings override data over source appSettings defaults.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary])]
+    param(
+        [Parameter()][AllowNull()][object]$Base,
+        [Parameter()][AllowNull()][object]$Override
+    )
+
+    $result = [ordered]@{}
+    if ($Base -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Base.Keys)) {
+            $result[[string]$key] = Copy-CmrJsonValue -Value $Base[$key]
+        }
+    }
+    if ($Override -is [System.Collections.IDictionary]) {
+        foreach ($key in @($Override.Keys)) {
+            $keyName = [string]$key
+            $existingKey = Find-CmrDictionaryKey -Dictionary $result -Name $keyName
+            $overrideValue = $Override[$key]
+            if ($null -ne $existingKey -and
+                $result[$existingKey] -is [System.Collections.IDictionary] -and
+                $overrideValue -is [System.Collections.IDictionary]) {
+                $result[$existingKey] = Merge-CmrAppSetting -Base $result[$existingKey] -Override $overrideValue
+            }
+            else {
+                $targetKey = if ($null -ne $existingKey) { $existingKey } else { $keyName }
+                $normalizedValue = $overrideValue
+                if ($null -ne $existingKey -and $normalizedValue -is [string]) {
+                    $baseValue = $result[$existingKey]
+                    if ($baseValue -is [bool]) {
+                        $parsedBoolean = $false
+                        if (-not [bool]::TryParse($normalizedValue.Trim(), [ref]$parsedBoolean)) {
+                            throw "cmrApps appSettings '$keyName' override must resolve to a Boolean to match the source CMR app setting value."
+                        }
+                        $normalizedValue = $parsedBoolean
+                    }
+                    elseif ($baseValue -is [int] -or $baseValue -is [long] -or $baseValue -is [double] -or $baseValue -is [decimal]) {
+                        $parsedNumber = [decimal]0
+                        if (-not [decimal]::TryParse($normalizedValue.Trim(), [System.Globalization.NumberStyles]::Number, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedNumber)) {
+                            throw "cmrApps appSettings '$keyName' override must resolve to a number to match the source CMR app setting value."
+                        }
+                        if (($baseValue -is [int] -or $baseValue -is [long]) -and [decimal]::Truncate($parsedNumber) -ne $parsedNumber) {
+                            throw "cmrApps appSettings '$keyName' override must resolve to an integer to match the source CMR app setting value."
+                        }
+                        if ($baseValue -is [int]) { $normalizedValue = [int]$parsedNumber }
+                        elseif ($baseValue -is [long]) { $normalizedValue = [long]$parsedNumber }
+                        elseif ($baseValue -is [double]) { $normalizedValue = [double]$parsedNumber }
+                        else { $normalizedValue = $parsedNumber }
+                    }
+                }
+                $result[$targetKey] = Copy-CmrJsonValue -Value $normalizedValue
+            }
+        }
+    }
+    return $result
+}
+
+function ConvertTo-CmrCanonicalJson {
+    <#
+    .SYNOPSIS
+        Serializes override configuration data with sorted object keys for comparisons.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][AllowNull()][object]$Value
+    )
+
+    if ($null -eq $Value) {
+        return 'null'
+    }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $sorted = [ordered]@{}
+        foreach ($key in @($Value.Keys | ForEach-Object { [string]$_ } | Sort-Object -Unique)) {
+            $originalKey = Find-CmrDictionaryKey -Dictionary $Value -Name $key
+            $sorted[$key] = $Value[$originalKey]
+        }
+        return '{' + (@($sorted.Keys | ForEach-Object {
+                    (ConvertTo-Json -InputObject ([string]$_) -Compress) + ':' + (ConvertTo-CmrCanonicalJson -Value $sorted[$_])
+                }) -join ',') + '}'
+    }
+    if ($Value -is [System.Collections.IEnumerable] -and $Value -isnot [string]) {
+        return '[' + (@($Value | ForEach-Object { ConvertTo-CmrCanonicalJson -Value $_ }) -join ',') + ']'
+    }
+    return ConvertTo-Json -InputObject $Value -Compress
 }
 
 function Get-CmrConnectionReferencePlan {
@@ -457,22 +945,73 @@ function Get-CmrAppDefinition {
     }
     $resolvedCloud = Resolve-CmrCloud -ConfiguredCloud $Cloud -SourceCloud ([string]$appConfig['cloud'])
 
+    $sourceAppSettings = [ordered]@{}
+    if ($null -ne $appConfig['appSettings']) {
+        if ($appConfig['appSettings'] -isnot [System.Collections.IDictionary]) {
+            throw "CMR app project '$($Entry.RelativePath)' appSettings metadata must be a JSON object."
+        }
+        $sourceAppSettings = Merge-CmrAppSetting -Base $appConfig['appSettings'] -Override @{}
+    }
+    $iconPath = ''
+    if ($null -ne $appConfig['iconPath']) {
+        if ($appConfig['iconPath'] -isnot [string]) {
+            throw "CMR app project '$($Entry.RelativePath)' iconPath metadata must be a string."
+        }
+        if (-not [string]::IsNullOrWhiteSpace($appConfig['iconPath'])) {
+            $iconPath = Assert-CmrRelativePath -Path $appConfig['iconPath'] -Context "CMR app '$($Entry.RelativePath)' iconPath"
+        }
+    }
+
+    $connectionReferences = @(Get-CmrConnectionReferencePlan -AppConfig $appConfig)
+    $sourceReferenceMap = @{}
+    foreach ($plan in $connectionReferences) {
+        $sourceReferenceMap[$plan.ConnectionReferenceName] = $plan.ConnectionReference
+    }
+    Assert-CmrConnectionReferenceOverride `
+        -AppKey $Entry.Key `
+        -ConnectionReferences $sourceReferenceMap `
+        -Overrides $Entry.ConnectionReferenceOverrides
+
+    foreach ($configurationFile in @($Entry.ConfigurationFiles)) {
+        if ($Entry.DeploymentMode -eq 'source') {
+            $sourcePath = Join-Path $Entry.AppPath ([string]$configurationFile['path'])
+            $sourcePath = Assert-CodeAppPathHasNoReparsePoint `
+                -BaseDirectory $Entry.AppPath `
+                -Path $sourcePath `
+                -PathLabel "CMR app '$($Entry.RelativePath)' configuration file"
+            $buildRootPrefix = $buildRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+            if ($sourcePath.StartsWith($buildRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $sourcePath.Equals($buildRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "CMR app '$($Entry.RelativePath)' configurationFiles source path '$($configurationFile['path'])' is inside the source app's build output '$buildPath'. Source deployment excludes build output; declare a source path outside buildPath."
+            }
+            if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+                throw "CMR app '$($Entry.RelativePath)' configurationFiles source path '$($configurationFile['path'])' does not exist. Create it in the CMR source repository or correct cmrApps."
+            }
+        }
+    }
+
     [pscustomobject]@{
-        RelativePath    = $Entry.RelativePath
-        AppPath         = $Entry.AppPath
-        AppId           = $parsedAppId.ToString()
-        EnvironmentId   = $parsedEnvironmentId.ToString()
-        DeploymentMode  = $Entry.DeploymentMode
-        DisplayName     = $sourceDisplayName
-        TargetDisplayName = $displayName
-        BuildPath       = $buildPath
-        BuildRoot       = $buildRoot
-        BuildCommand    = $buildCommand
-        BuildEntryPoint = $buildEntryPoint
-        Cloud           = $resolvedCloud
-        Version         = [string]$appConfig['version']
-        Schema          = [string]$appConfig['$schema']
-        ConnectionReferences = @(Get-CmrConnectionReferencePlan -AppConfig $appConfig)
+        RelativePath                = $Entry.RelativePath
+        AppPath                     = $Entry.AppPath
+        Key                         = $Entry.Key
+        AppId                       = $parsedAppId.ToString()
+        EnvironmentId               = $parsedEnvironmentId.ToString()
+        DeploymentMode              = $Entry.DeploymentMode
+        DisplayName                 = $sourceDisplayName
+        TargetDisplayName           = $displayName
+        BuildPath                   = $buildPath
+        BuildRoot                   = $buildRoot
+        BuildCommand                = $buildCommand
+        BuildEntryPoint             = $buildEntryPoint
+        Cloud                       = $resolvedCloud
+        Version                     = [string]$appConfig['version']
+        Schema                      = [string]$appConfig['$schema']
+        IconPath                    = $iconPath
+        AppSettings                 = $sourceAppSettings
+        AppSettingsOverrides        = $Entry.AppSettingsOverrides
+        ConnectionReferenceOverrides = $Entry.ConnectionReferenceOverrides
+        ConfigurationFiles          = @($Entry.ConfigurationFiles)
+        ConnectionReferences        = $connectionReferences
     }
 }
 
@@ -1489,6 +2028,19 @@ function Copy-CmrBuildOutput {
         }
     }
 
+    if ($Definition.DeploymentMode -eq 'artifact') {
+        foreach ($configurationFile in @($Definition.ConfigurationFiles)) {
+            $builtConfigurationPath = Join-Path $buildRoot ([string]$configurationFile['buildPath'])
+            $builtConfigurationPath = Assert-CodeAppPathHasNoReparsePoint `
+                -BaseDirectory $buildRoot `
+                -Path $builtConfigurationPath `
+                -PathLabel "CMR app '$($Definition.RelativePath)' configuration file"
+            if (-not (Test-Path -LiteralPath $builtConfigurationPath -PathType Leaf)) {
+                throw "CMR app '$($Definition.RelativePath)' configurationFiles build path '$($configurationFile['buildPath'])' does not exist in the build output. Correct cmrApps configurationFiles or the app build."
+            }
+        }
+    }
+
     $destinationRoot = Join-Path $ArtifactStagingDirectory $Definition.RelativePath
     if (Test-Path -LiteralPath $destinationRoot) {
         Remove-Item -LiteralPath $destinationRoot -Recurse -Force
@@ -1500,7 +2052,7 @@ function Copy-CmrBuildOutput {
     }
 
     $manifest = [ordered]@{
-        schemaVersion = 3
+        schemaVersion = 4
         schema = $Definition.Schema
         targetDisplayName = $Definition.TargetDisplayName
         deploymentMode = $Definition.DeploymentMode
@@ -1509,6 +2061,16 @@ function Copy-CmrBuildOutput {
         buildEntryPoint = $Definition.BuildEntryPoint
         cloud = $Definition.Cloud
         version = $Definition.Version
+        iconPath = $Definition.IconPath
+        appSettings = $Definition.AppSettings
+        appSettingsOverrides = $Definition.AppSettingsOverrides
+        connectionReferenceOverrides = $Definition.ConnectionReferenceOverrides
+        configurationFiles = @($Definition.ConfigurationFiles | ForEach-Object {
+                [ordered]@{
+                    path = [string]$_['path']
+                    buildPath = [string]$_['buildPath']
+                }
+            })
         connectionReferences = @($Definition.ConnectionReferences | ForEach-Object {
                 [ordered]@{
                     name = $_.ConnectionReferenceName
@@ -1761,7 +2323,7 @@ function Read-CmrArtifactManifest {
     catch {
         throw "CMR build metadata at '$manifestPath' is invalid JSON. $($_.Exception.Message)"
     }
-    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 3) {
+    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 4) {
         throw "CMR build metadata at '$manifestPath' has an unsupported schema. Rebuild the artifact with a current ALM4Dataverse version."
     }
 
@@ -1787,6 +2349,63 @@ function Read-CmrArtifactManifest {
         [string]$manifest['buildEntryPoint'] -split '[/\\]' -contains '..') {
         throw "CMR build metadata at '$manifestPath' has an unsafe buildEntryPoint."
     }
+    if ($null -eq $manifest['iconPath']) {
+        $manifest['iconPath'] = ''
+    }
+    elseif ($manifest['iconPath'] -isnot [string]) {
+        throw "CMR build metadata at '$manifestPath' has invalid iconPath"
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$manifest['iconPath'])) {
+        $manifest['iconPath'] = Assert-CmrRelativePath -Path ([string]$manifest['iconPath']) -Context "CMR build metadata at '$manifestPath' iconPath"
+    }
+    if ($null -eq $manifest['appSettings']) {
+        $manifest['appSettings'] = [ordered]@{}
+    }
+    elseif ($manifest['appSettings'] -isnot [System.Collections.IDictionary]) {
+        throw "CMR build metadata at '$manifestPath' has invalid appSettings. Rebuild the artifact with a current ALM4Dataverse version."
+    }
+    Assert-CmrPlainDataValue -Value $manifest['appSettings'] -Context "CMR build metadata at '$manifestPath' appSettings"
+    if ($null -eq $manifest['appSettingsOverrides']) {
+        $manifest['appSettingsOverrides'] = [ordered]@{}
+    }
+    elseif ($manifest['appSettingsOverrides'] -isnot [System.Collections.IDictionary]) {
+        throw "CMR build metadata at '$manifestPath' has invalid appSettingsOverrides. Rebuild the artifact with a current ALM4Dataverse version."
+    }
+    Assert-CmrPlainDataValue -Value $manifest['appSettingsOverrides'] -Context "CMR build metadata at '$manifestPath' appSettingsOverrides"
+    if ($null -eq $manifest['connectionReferenceOverrides']) {
+        $manifest['connectionReferenceOverrides'] = [ordered]@{}
+    }
+    elseif ($manifest['connectionReferenceOverrides'] -isnot [System.Collections.IDictionary]) {
+        throw "CMR build metadata at '$manifestPath' has invalid connectionReferenceOverrides. Rebuild the artifact with a current ALM4Dataverse version."
+    }
+    Assert-CmrPlainDataValue -Value $manifest['connectionReferenceOverrides'] -Context "CMR build metadata at '$manifestPath' connectionReferenceOverrides"
+    $manifestConfigurationFiles = $manifest['configurationFiles']
+    if ($null -eq $manifestConfigurationFiles) {
+        $manifest['configurationFiles'] = @()
+    }
+    elseif ($manifestConfigurationFiles -isnot [array]) {
+        throw "CMR build metadata at '$manifestPath' has invalid configurationFiles. Rebuild the artifact with a current ALM4Dataverse version."
+    }
+    else {
+        $normalizedConfigurationFiles = [System.Collections.Generic.List[object]]::new()
+        $seenConfigurationPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $seenConfigurationBuildPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($configurationFile in @($manifestConfigurationFiles)) {
+            if ($configurationFile -isnot [System.Collections.IDictionary]) {
+                throw "CMR build metadata at '$manifestPath' has an invalid configurationFiles entry. Rebuild the artifact with a current ALM4Dataverse version."
+            }
+            $configurationPath = Assert-CmrRelativePath -Path ([string]$configurationFile['path']) -Context "CMR build metadata at '$manifestPath' configurationFiles path"
+            $configurationBuildPath = Assert-CmrRelativePath -Path ([string]$configurationFile['buildPath']) -Context "CMR build metadata at '$manifestPath' configurationFiles buildPath"
+            if (-not $seenConfigurationPaths.Add($configurationPath) -or -not $seenConfigurationBuildPaths.Add($configurationBuildPath)) {
+                throw "CMR build metadata at '$manifestPath' has duplicate configurationFiles paths. Rebuild the artifact with a current ALM4Dataverse version."
+            }
+            $normalizedConfigurationFiles.Add([ordered]@{
+                    path      = $configurationPath
+                    buildPath = $configurationBuildPath
+                })
+        }
+        $manifest['configurationFiles'] = @($normalizedConfigurationFiles.ToArray())
+    }
 
     $connectionReferences = $manifest['connectionReferences']
     if ($null -eq $connectionReferences) {
@@ -1796,6 +2415,7 @@ function Read-CmrArtifactManifest {
         throw "CMR build metadata at '$manifestPath' has invalid connectionReferences. Rebuild the artifact with a current ALM4Dataverse version."
     }
     $referenceNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $referenceMap = @{}
     foreach ($entry in $manifest['connectionReferences']) {
         if ($entry -isnot [System.Collections.IDictionary]) {
             throw "CMR build metadata at '$manifestPath' has an invalid connection reference. Rebuild the artifact with a current ALM4Dataverse version."
@@ -1820,6 +2440,16 @@ function Read-CmrArtifactManifest {
         if ($metadataConnectorId -ine $connectorId) {
             throw "CMR build metadata connection reference '$referenceName' does not match its connector identifier. Rebuild the artifact with a current ALM4Dataverse version."
         }
+        $referenceMap[$referenceName] = $reference
+    }
+    try {
+        Assert-CmrConnectionReferenceOverride `
+            -AppKey 'built artifact' `
+            -ConnectionReferences $referenceMap `
+            -Overrides $manifest['connectionReferenceOverrides']
+    }
+    catch {
+        throw "CMR build metadata at '$manifestPath' has invalid connectionReferenceOverrides: $($_.Exception.Message)"
     }
 
     return $manifest
@@ -2087,7 +2717,16 @@ function Get-CmrTargetProjectConfig {
         [string]$DeploymentMode,
 
         [Parameter()]
-        [System.Collections.IDictionary]$ConnectionReferenceOverrides = @{}
+        [System.Collections.IDictionary]$ConnectionReferenceOverrides = @{},
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ConnectionReferenceMetadataOverrides = @{},
+
+        [Parameter()]
+        [System.Collections.IDictionary]$AppSettingsOverrides = @{},
+
+        [Parameter()]
+        [string]$AppKey = 'built artifact'
     )
 
     $projectConfig = [ordered]@{}
@@ -2105,6 +2744,36 @@ function Get-CmrTargetProjectConfig {
     $projectConfig['repoType'] = if ($DeploymentMode -eq 'source') { 'native' } else { 'none' }
     $projectVersion = [string]$Manifest['version']
     $projectConfig['version'] = if ([string]::IsNullOrWhiteSpace($projectVersion)) { '0.0' } else { $projectVersion }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Manifest['iconPath'])) {
+        $projectConfig['iconPath'] = Assert-CmrRelativePath -Path ([string]$Manifest['iconPath']) -Context "CMR build metadata iconPath for app '$AppKey'"
+    }
+
+    $projectAppSettings = Merge-CmrAppSetting -Base $Manifest['appSettings'] -Override @{}
+    if ($null -ne $AppSettingsOverrides -and $AppSettingsOverrides.Count -gt 0) {
+        $projectAppSettings = Merge-CmrAppSetting -Base $projectAppSettings -Override $AppSettingsOverrides
+    }
+    if ($projectAppSettings.Count -gt 0) {
+        $projectConfig['appSettings'] = $projectAppSettings
+    }
+
+    $metadataOverridesByReference = @{}
+    if ($null -ne $ConnectionReferenceMetadataOverrides) {
+        foreach ($overrideKey in @($ConnectionReferenceMetadataOverrides.Keys)) {
+            $overrideName = [string]$overrideKey
+            if ([string]::IsNullOrWhiteSpace($overrideName)) {
+                throw "cmrApps connectionReferenceOverrides for app '$AppKey' contains an empty connection reference name."
+            }
+            if ($null -ne (Find-CmrDictionaryKey -Dictionary $metadataOverridesByReference -Name $overrideName)) {
+                throw "cmrApps connectionReferenceOverrides for app '$AppKey' configures connection reference '$overrideName' more than once."
+            }
+            $overrideValue = $ConnectionReferenceMetadataOverrides[$overrideKey]
+            if ($overrideValue -isnot [System.Collections.IDictionary]) {
+                throw "cmrApps connectionReferenceOverrides for app '$AppKey' reference '$overrideName' must be a hashtable."
+            }
+            $metadataOverridesByReference[$overrideName] = $overrideValue
+        }
+    }
+    $usedMetadataOverrides = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
     $connectionReferences = [ordered]@{}
     foreach ($entry in @($Manifest['connectionReferences'])) {
@@ -2137,8 +2806,23 @@ function Get-CmrTargetProjectConfig {
         elseif ($hasTargetConnectionId) {
             throw "The CMR_CONNECTION_REF_<app-key> variable configures a connection ID for '$referenceName', but the source app does not use a shared connection for that reference."
         }
+
+        $metadataOverrideKey = Find-CmrDictionaryKey -Dictionary $metadataOverridesByReference -Name $referenceName
+        if ($null -ne $metadataOverrideKey) {
+            $null = $usedMetadataOverrides.Add($metadataOverrideKey)
+            $reference = Merge-CmrConnectionReferenceOverride `
+                -AppKey $AppKey `
+                -ReferenceName $referenceName `
+                -Reference $reference `
+                -Override $metadataOverridesByReference[$metadataOverrideKey]
+        }
         Assert-CmrConnectionReference -Reference $reference -Context "CMR target connection reference '$referenceName'"
         $connectionReferences[$referenceName] = $reference
+    }
+    foreach ($metadataOverrideName in @($metadataOverridesByReference.Keys)) {
+        if (-not $usedMetadataOverrides.Contains($metadataOverrideName)) {
+            throw "cmrApps connectionReferenceOverrides for app '$AppKey' references connection reference '$metadataOverrideName', which is not present in the built artifact. Rebuild the artifact after changing cmrApps."
+        }
     }
     $projectConfig['connectionReferences'] = if ($connectionReferences.Count -eq 0) { @{} } else { $connectionReferences }
     return $projectConfig
@@ -2454,6 +3138,134 @@ function Copy-CmrSourceArtifact {
     }
 }
 
+function Resolve-CmrDeploymentOverride {
+    <#
+    .SYNOPSIS
+        Resolves target-environment override values and configuration file contents.
+    .DESCRIPTION
+        Reads the override templates recorded in the build manifest and renders their
+        $(ENV_VAR) and $(ENV_VAR | filter) placeholders for the current deployment
+        environment. Configuration files are read from the build artifact so a missing
+        variable or file fails before the target app is created or changed.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][pscustomobject]$Entry,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Manifest,
+        [Parameter(Mandatory)][string]$AppArtifactPath,
+        [Parameter(Mandatory)][string]$LiquidVersion
+    )
+
+    $connectionReferenceOverrides = [ordered]@{}
+    $manifestConnectionOverrides = $Manifest['connectionReferenceOverrides']
+    if ($manifestConnectionOverrides -is [System.Collections.IDictionary]) {
+        foreach ($referenceKey in @($manifestConnectionOverrides.Keys)) {
+            $referenceName = [string]$referenceKey
+            $resolved = Resolve-ConfiguredSettingValue `
+                -Value $manifestConnectionOverrides[$referenceKey] `
+                -SettingMapName 'cmrApps' `
+                -SettingName "connectionReferenceOverrides for app '$($Entry.Key)' reference '$referenceName'" `
+                -LiquidVersion $LiquidVersion
+            if ($resolved -isnot [System.Collections.IDictionary]) {
+                throw "cmrApps connectionReferenceOverrides for app '$($Entry.Key)' reference '$referenceName' must resolve to a hashtable."
+            }
+            $connectionReferenceOverrides[$referenceName] = Copy-CmrPlainDataValue -Value $resolved -Context "cmrApps connectionReferenceOverrides for app '$($Entry.Key)' reference '$referenceName'"
+        }
+    }
+
+    $appSettingsOverrides = [ordered]@{}
+    $manifestAppSettingsOverrides = $Manifest['appSettingsOverrides']
+    if ($manifestAppSettingsOverrides -is [System.Collections.IDictionary] -and $manifestAppSettingsOverrides.Count -gt 0) {
+        $resolved = Resolve-ConfiguredSettingValue `
+            -Value $manifestAppSettingsOverrides `
+            -SettingMapName 'cmrApps' `
+            -SettingName "appSettings for app '$($Entry.Key)'" `
+            -LiquidVersion $LiquidVersion
+        if ($resolved -isnot [System.Collections.IDictionary]) {
+            throw "cmrApps appSettings for app '$($Entry.Key)' must resolve to a hashtable."
+        }
+        $appSettingsOverrides = Copy-CmrPlainDataValue -Value $resolved -Context "cmrApps appSettings for app '$($Entry.Key)'"
+    }
+
+    $configurationFiles = [System.Collections.Generic.List[object]]::new()
+    $manifestDeploymentMode = [string]$Manifest['deploymentMode']
+    foreach ($configurationFile in @($Manifest['configurationFiles'])) {
+        if ($configurationFile -isnot [System.Collections.IDictionary]) {
+            throw "CMR build metadata for app '$($Entry.Key)' contains an invalid configurationFiles entry."
+        }
+        $sourcePath = [string]$configurationFile['path']
+        $buildPath = [string]$configurationFile['buildPath']
+        if ($manifestDeploymentMode -eq 'source') {
+            $root = Join-Path $AppArtifactPath 'source'
+            if (-not (Test-Path -LiteralPath $root -PathType Container)) {
+                throw "CMR source deployment files for app '$($Entry.Key)' were not found at '$root'. Rebuild the artifact with deploymentMode 'source'."
+            }
+            $artifactFilePath = Join-Path $root $sourcePath
+            $workspaceRelativePath = $sourcePath
+        }
+        else {
+            $root = Get-CodeAppBuildRoot -CodeAppPath $AppArtifactPath -BuildPath ([string]$Manifest['buildPath'])
+            $artifactFilePath = Join-Path $root $buildPath
+            $workspaceRelativePath = ([string]$Manifest['buildPath']).Replace('\', '/').TrimEnd('/') + '/' + $buildPath
+        }
+        $artifactFilePath = Assert-CodeAppPathHasNoReparsePoint `
+            -BaseDirectory $root `
+            -Path $artifactFilePath `
+            -PathLabel "CMR app '$($Entry.Key)' configuration file"
+        if (-not (Test-Path -LiteralPath $artifactFilePath -PathType Leaf)) {
+            throw "CMR configuration file '$sourcePath' for app '$($Entry.Key)' was not found in the built artifact. Rebuild the artifact after changing cmrApps configurationFiles or the app."
+        }
+        $content = [System.IO.File]::ReadAllText($artifactFilePath)
+        $resolvedContent = Resolve-ConfiguredSettingValue `
+            -Value $content `
+            -SettingMapName 'cmrApps' `
+            -SettingName "configurationFiles entry '$sourcePath' for CMR app '$($Entry.Key)'" `
+            -LiquidVersion $LiquidVersion
+        if ($resolvedContent -isnot [string]) {
+            throw "cmrApps configurationFiles entry '$sourcePath' for CMR app '$($Entry.Key)' must resolve to text."
+        }
+        $configurationFiles.Add([pscustomobject]@{
+                EntryPath             = $sourcePath
+                WorkspaceRelativePath = $workspaceRelativePath
+                Content               = [string]$resolvedContent
+            })
+    }
+
+    return [pscustomobject]@{
+        ConnectionReferenceMetadataOverrides = $connectionReferenceOverrides
+        AppSettingsOverrides                 = $appSettingsOverrides
+        ConfigurationFiles                   = @($configurationFiles.ToArray())
+    }
+}
+
+function Write-CmrConfigurationFile {
+    <#
+    .SYNOPSIS
+        Writes environment-resolved CMR app configuration files into a deploy workspace.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Files,
+        [Parameter(Mandatory)][string]$Workspace
+    )
+
+    $workspaceRoot = [System.IO.Path]::GetFullPath($Workspace)
+    foreach ($file in @($Files)) {
+        if ($null -eq $file) { continue }
+        $destinationPath = Join-Path $workspaceRoot ([string]$file.WorkspaceRelativePath)
+        $destinationPath = Assert-CodeAppPathHasNoReparsePoint `
+            -BaseDirectory $workspaceRoot `
+            -Path $destinationPath `
+            -PathLabel "CMR configuration file destination '$( [string]$file.EntryPath )'"
+        $destinationDirectory = Split-Path -Parent $destinationPath
+        if (-not [string]::IsNullOrWhiteSpace($destinationDirectory)) {
+            New-Item -ItemType Directory -Path $destinationDirectory -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText($destinationPath, [string]$file.Content, [System.Text.UTF8Encoding]::new($false))
+    }
+}
+
 function Deploy-CmrApp {
     <#
     .SYNOPSIS
@@ -2528,6 +3340,47 @@ function Deploy-CmrApp {
             }
         }
 
+        $manifestConnectionOverrides = $manifest['connectionReferenceOverrides']
+        if ($manifestConnectionOverrides -isnot [System.Collections.IDictionary]) {
+            $manifestConnectionOverrides = [ordered]@{}
+        }
+        if ((ConvertTo-CmrCanonicalJson -Value $entry.ConnectionReferenceOverrides) -ne (ConvertTo-CmrCanonicalJson -Value $manifestConnectionOverrides)) {
+            throw "Configured connectionReferenceOverrides for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
+        }
+        $manifestAppSettingsOverrides = $manifest['appSettingsOverrides']
+        if ($manifestAppSettingsOverrides -isnot [System.Collections.IDictionary]) {
+            $manifestAppSettingsOverrides = [ordered]@{}
+        }
+        if ((ConvertTo-CmrCanonicalJson -Value $entry.AppSettingsOverrides) -ne (ConvertTo-CmrCanonicalJson -Value $manifestAppSettingsOverrides)) {
+            throw "Configured appSettings for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
+        }
+        $manifestConfigurationFiles = @($manifest['configurationFiles'] | ForEach-Object {
+                [ordered]@{
+                    path      = [string]$_['path']
+                    buildPath = [string]$_['buildPath']
+                }
+            })
+        if ((ConvertTo-CmrCanonicalJson -Value @($entry.ConfigurationFiles)) -ne (ConvertTo-CmrCanonicalJson -Value $manifestConfigurationFiles)) {
+            throw "Configured configurationFiles for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
+        }
+
+        $resolvedOverrides = Resolve-CmrDeploymentOverride `
+            -Entry $entry `
+            -Manifest $manifest `
+            -AppArtifactPath $appArtifactPath `
+            -LiquidVersion $liquidVersion
+        # Validate the resolved target project metadata before creating or updating the target app.
+        $null = Get-CmrTargetProjectConfig `
+            -Manifest $manifest `
+            -TargetDisplayName $targetDisplayName `
+            -AppId ([guid]::Empty.ToString()) `
+            -EnvironmentId $environmentId `
+            -DeploymentMode ([string]$manifest['deploymentMode']) `
+            -ConnectionReferenceOverrides $connectionReferenceOverrides `
+            -ConnectionReferenceMetadataOverrides $resolvedOverrides.ConnectionReferenceMetadataOverrides `
+            -AppSettingsOverrides $resolvedOverrides.AppSettingsOverrides `
+            -AppKey $entry.Key
+
         $workspace = Join-Path ([System.IO.Path]::GetTempPath()) "alm4d-cmr-deploy-$([guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $workspace | Out-Null
         try {
@@ -2583,6 +3436,7 @@ function Deploy-CmrApp {
                     throw "CMR source target '$targetDisplayName' did not provide its managed Git repository."
                 }
                 Copy-CmrSourceArtifact -AppArtifactPath $appArtifactPath -TargetProjectPath $workspace
+                Write-CmrConfigurationFile -Files @($resolvedOverrides.ConfigurationFiles) -Workspace $workspace
             }
 
             # Write target connection metadata directly so the CLI data-source command
@@ -2594,7 +3448,10 @@ function Deploy-CmrApp {
                 -AppId $targetApp.AppId `
                 -EnvironmentId $environmentId `
                 -DeploymentMode ([string]$manifest['deploymentMode']) `
-                -ConnectionReferenceOverrides $connectionReferenceOverrides
+                -ConnectionReferenceOverrides $connectionReferenceOverrides `
+                -ConnectionReferenceMetadataOverrides $resolvedOverrides.ConnectionReferenceMetadataOverrides `
+                -AppSettingsOverrides $resolvedOverrides.AppSettingsOverrides `
+                -AppKey $entry.Key
             $targetConfigPath = Join-Path $workspace 'ms.config.json'
             $projectConfig | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $targetConfigPath -Encoding utf8
 
@@ -2635,6 +3492,7 @@ function Deploy-CmrApp {
                 foreach ($file in (Get-ChildItem -LiteralPath $buildRoot -Force)) {
                     Copy-Item -LiteralPath $file.FullName -Destination $workspaceBuildRoot -Recurse -Force
                 }
+                Write-CmrConfigurationFile -Files @($resolvedOverrides.ConfigurationFiles) -Workspace $workspace
                 $archivePath = Join-Path $workspace 'cmr-deploy.zip'
                 Write-CmrArtifactZip -WorkingDirectory $workspace -BuildPath ([string]$manifest['buildPath']) -ArchivePath $archivePath
                 try {

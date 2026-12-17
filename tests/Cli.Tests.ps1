@@ -481,6 +481,82 @@ Describe 'alm4d configuration workflow' {
         $config.environmentValueSources.secrets.keyVault.secrets.DataverseEnvVar_contoso_ApiKey | Should -Be 'TEST-MAIN-custom-api-key'
     }
 
+    It 'manages CMR apps and per-environment overrides through the CLI' {
+        $repo = New-CliTestRepository
+        $overridesJson = '{"shared-ref":{"authenticationType":"ServicePrincipalOauth","dataSets":{"current":{"datasetName":"$(DATASET)","dataSources":{"contact":{"tableName":"$(TABLE)"}}}}}}'
+        $settingsJson = '{"showHeader":"$(SHOW_HEADER)"}'
+        $add = Invoke-CliTest -Arguments @(
+            'cmr', 'add', 'contacts',
+            '--source-name-pattern', '^Contacts$',
+            '--display-name', 'Contacts - $(ALM_ENVIRONMENT_NAME)',
+            '--deployment-mode', 'source',
+            '--connection-reference-overrides-json', $overridesJson,
+            '--app-settings-json', $settingsJson,
+            '--configuration-file', 'public/appsettings.json=appsettings.json',
+            '--configuration-file', 'public/other.json',
+            '--yes'
+        ) -TargetPath $repo
+        $add.ExitCode | Should -Be 0 -Because $(if ($add.Envelope.errors) { $add.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.cmrApps.Count | Should -Be 1
+        $config.cmrApps[0].key | Should -Be 'contacts'
+        $config.cmrApps[0].deploymentMode | Should -Be 'source'
+        $config.cmrApps[0].displayName | Should -Be 'Contacts - $(ALM_ENVIRONMENT_NAME)'
+        $config.cmrApps[0].connectionReferenceOverrides.'shared-ref'.dataSets.current.dataSources.contact.tableName | Should -Be '$(TABLE)'
+        $config.cmrApps[0].appSettings.showHeader | Should -Be '$(SHOW_HEADER)'
+        @($config.cmrApps[0].configurationFiles).Count | Should -Be 2
+        $config.cmrApps[0].configurationFiles[0].path | Should -Be 'public/appsettings.json'
+        $config.cmrApps[0].configurationFiles[0].buildPath | Should -Be 'appsettings.json'
+
+        $show = Invoke-CliTest -Arguments @('cmr', 'show', 'contacts') -TargetPath $repo
+        $show.ExitCode | Should -Be 0
+        $show.Data.app.key | Should -Be 'contacts'
+        $list = Invoke-CliTest -Arguments @('cmr', 'list') -TargetPath $repo
+        $list.ExitCode | Should -Be 0
+        @($list.Data.apps).Count | Should -Be 1
+        $validate = Invoke-CliTest -Arguments @('config', 'validate') -TargetPath $repo
+        $validate.ExitCode | Should -Be 0
+        $validate.Data.valid | Should -BeTrue
+
+        $set = Invoke-CliTest -Arguments @(
+            'cmr', 'set', 'contacts',
+            '--display-name', 'Updated',
+            '--app-settings-json', '{"showHeader":false}',
+            '--configuration-file', 'public/runtime.json',
+            '--role-assignments-json', '[{"role":"MicrosoftAppReader","principals":["alice@example.com"]}]',
+            '--yes'
+        ) -TargetPath $repo
+        $set.ExitCode | Should -Be 0 -Because $(if ($set.Envelope.errors) { $set.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.cmrApps[0].displayName | Should -Be 'Updated'
+        $config.cmrApps[0].appSettings.showHeader | Should -BeFalse
+        $config.cmrApps[0].roleAssignments[0].role | Should -Be 'MicrosoftAppReader'
+        @($config.cmrApps[0].configurationFiles) | Should -Be @('public/runtime.json')
+
+        $clear = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--connection-reference-overrides-json', '{}', '--app-settings-json', '{}', '--role-assignments-json', '[]', '--yes') -TargetPath $repo
+        $clear.ExitCode | Should -Be 0 -Because $(if ($clear.Envelope.errors) { $clear.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.cmrApps[0].ContainsKey('connectionReferenceOverrides') | Should -BeFalse
+        $config.cmrApps[0].ContainsKey('appSettings') | Should -BeFalse
+        $config.cmrApps[0].ContainsKey('roleAssignments') | Should -BeFalse
+
+        $badJson = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--connection-reference-overrides-json', 'not-json', '--yes') -TargetPath $repo
+        $badJson.ExitCode | Should -Be 2
+        $badJson.Envelope.errors[0].code | Should -Be 'invalid_json'
+        $badMode = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--deployment-mode', 'other', '--yes') -TargetPath $repo
+        $badMode.ExitCode | Should -Be 2
+        $badShape = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--app-settings-json', '[]', '--yes') -TargetPath $repo
+        $badShape.ExitCode | Should -Be 2
+        $missing = Invoke-CliTest -Arguments @('cmr', 'show', 'missing') -TargetPath $repo
+        $missing.ExitCode | Should -Be 4
+        $missing.Envelope.errors[0].code | Should -Be 'cmr_app_not_found'
+
+        $remove = Invoke-CliTest -Arguments @('cmr', 'remove', 'contacts', '--yes') -TargetPath $repo
+        $remove.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        @($config.cmrApps).Count | Should -Be 0
+    }
+
     It 'shows and removes environment value source overrides through the CLI' {
         $repo = New-CliTestRepository
         $badPath = Invoke-CliTest -Arguments @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', '../values.json', '--variables-branch', 'main', '--yes') -TargetPath $repo

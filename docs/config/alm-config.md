@@ -1045,13 +1045,24 @@ Each item is a key string or a hashtable:
   assignments.
 - **Role assignment rules** (`roleAssignments`, optional): desired-state assignments
   described under [Role assignments](#role-assignments).
+- **Connection reference overrides** (`connectionReferenceOverrides`, optional):
+  per-environment metadata overrides keyed by source connection reference name,
+  described under [Per-environment metadata overrides](#per-environment-metadata-overrides).
+- **App settings** (`appSettings`, optional): CMR `ms.config.json` `appSettings`
+  overrides merged over the exported source defaults, with `$(ENV_VAR)` placeholders
+  resolved at DEPLOY.
+- **Configuration files** (`configurationFiles`, optional): source and build-output
+  relative paths for app configuration files whose `$(ENV_VAR)` and filtered
+  placeholders are resolved per target environment at DEPLOY, described under
+  [Configuration files](#configuration-files).
 
 CMR uses the global `cloud` setting for every API and Git operation. The value must
 also match the source app's `ms.config.json` cloud and the target environment's cloud.
 Create the source app in the same cloud. The public cloud has been validated with a
 service principal and WIF; other clouds use the endpoint mapping in
 [Cloud selection](#cloud-selection). Guided setup manages `requiresDataverse`, CMR app
-entries, role assignment rules and the CMR CLI and Node.js versions in the
+entries, role assignment rules, connection reference overrides, app settings,
+configuration files and the CMR CLI and Node.js versions in the
 [Copilot Managed Runtime apps step](../setup/cmr.md); choose the matching cloud with
 **Select cloud**.
 
@@ -1111,15 +1122,15 @@ target app; source mode uses a platform-managed Git-backed target app.
 
 Automated target configuration works with any connector and dataset shape supported by
 CMR. The source app's `ms.config.json` exported from the development environment is the
-fixed definition of what the app needs: connector, display name, data sources,
-authentication type, datasets, table names and `allowedActions`. BUILD copies that
-metadata into the build artifact and does not copy the development environment's
-`sharedConnectionId`. DEPLOY writes the target `ms.config.json` directly, replacing
-only connection IDs, without using the CMR CLI or a client secret. This works with WIF
-for all connectors.
+authoritative default definition of what the app needs: connector, display name, data
+sources, authentication type, datasets, table names, `allowedActions`, `appSettings`
+and `iconPath`. BUILD copies that metadata into the build artifact and does not copy
+the development environment's `sharedConnectionId`. DEPLOY writes the target
+`ms.config.json` directly without using the CMR CLI or a client secret. This works with
+WIF for all connectors.
 
-Only the target environment's connection IDs vary per environment. Each app whose
-source metadata uses shared connections has one non-sensitive provider variable named:
+Each app whose source metadata uses shared connections has one non-sensitive provider
+variable named:
 
 ```text
 CMR_CONNECTION_REF_<app-key>
@@ -1149,7 +1160,7 @@ display name in each target environment.
   rejected so configuration drift is visible.
 - References with no `sharedConnectionId` in the source app keep their credential-less
   SSO metadata unchanged. Source `allowedActions` and all other connection metadata
-  are reused as-is.
+  are reused as defaults unless a configured override changes an overridable field.
 - Connections must already exist and be authenticated in the target environment.
   Supply the connection ID from the target environment, not a connection-reference
   record ID. The pipeline writes the binding into the CMR app configuration; it does
@@ -1157,6 +1168,98 @@ display name in each target environment.
 
 CMR uses its own `CMR_CONNECTION_REF_<app-key>` variables instead of the solution
 `DataverseConnRef_*` or `DATAVERSE_CONNECTION_REFS` variables.
+
+#### Per-environment metadata overrides
+
+Use `connectionReferenceOverrides` and `appSettings` to vary CMR metadata per target
+environment while keeping the exported source `ms.config.json` authoritative for
+defaults. Override values may contain `$(ENV_VAR)` and filtered
+`$(ENV_VAR | filter)` placeholders resolved from the target environment's provider
+variables or secrets at DEPLOY. BUILD validates the override shape against the
+exported source metadata and records it in the artifact manifest; changing an override
+requires a rebuild. DEPLOY resolves and validates the values before creating or
+updating the target app.
+
+```powershell
+cmrApps = @(
+    @{
+        key = 'customer-contacts'
+        sourceNamePattern = '^Customer Contacts$'
+        deploymentMode = 'source'
+        connectionReferenceOverrides = @{
+            'shared-ref' = @{
+                authenticationType = '$(CMR_AUTH_TYPE)'
+                allowedActions = @('$(CMR_CONNECTION_ACTION)')
+                dataSets = @{
+                    current = @{
+                        datasetName = '$(CMR_DATASET_NAME)'
+                        dataSources = @{
+                            contact = @{ tableName = '$(CMR_CONTACT_TABLE)' }
+                        }
+                    }
+                }
+            }
+        }
+        appSettings = @{
+            showHeader = '$(CMR_SHOW_HEADER)'
+        }
+    }
+)
+```
+
+The following table defines which `ms.config.json` metadata is fixed, overridable or
+unsupported. Supported overrides can change only fields that already exist in the
+exported source metadata except `allowedActions`, which may add or replace the
+connector-level action list. Adding or removing connection references, datasets or
+data sources is not supported by overrides.
+
+| Metadata | Behavior |
+| --- | --- |
+| `appId`, `environmentId`, `repoType`, `cloud`, `version`, `buildCommand`, `buildPath`, `buildEntryPoint` | Fixed. EXPORT and BUILD manage these fields; `targetDisplayName` uses the `displayName` setting. |
+| `appDisplayName` | Set from `displayName` or the source app name plus `(ALM4Dataverse)` at DEPLOY. |
+| `iconPath` | Fixed. Copied from the exported source metadata. |
+| `connectionReferences.<name>` names and `id`, `displayName`, `dataSources` | Fixed. Overrides that change connector identity or add or remove references are rejected. |
+| `connectionReferences.<name>.sharedConnectionId` | Set only by `CMR_CONNECTION_REF_<app-key>`, never by metadata overrides. |
+| `connectionReferences.<name>.authenticationType` | Overridable with a non-empty string or placeholder. |
+| `connectionReferences.<name>.allowedActions` | Overridable with a non-empty array of action names or placeholders. Required by CMR for shared connections. |
+| `connectionReferences.<name>.dataSets.<dataset>.datasetName` | Overridable reserved control field that renames the target dataset key. Supports placeholders. |
+| `connectionReferences.<name>.dataSets.<dataset>.dataSources.<table>.<field>` | Overridable for existing metadata fields such as `tableName`, `allowedActions` or connector settings. Supports placeholders. Unknown data sources or fields are rejected. |
+| `appSettings` | Overridable and deep-merged over source `appSettings`. Supports placeholders; when the source setting is Boolean or numeric, the resolved string must match its type. |
+| Other top-level fields or unknown override fields | Unsupported. BUILD and DEPLOY fail clearly instead of passing them through. |
+
+#### Configuration files
+
+`configurationFiles` declares app configuration files whose text contains
+`$(ENV_VAR)` or filtered `$(ENV_VAR | filter)` placeholders that must be resolved per
+target environment at DEPLOY. This keeps environment-specific values out of the
+artifact and source commits.
+
+```powershell
+cmrApps = @(
+    @{
+        key = 'customer-contacts'
+        deploymentMode = 'source'
+        configurationFiles = @(
+            'public/appsettings.json'
+            @{ path = 'public/runtime.json'; buildPath = 'runtime.json' }
+        )
+    }
+)
+```
+
+Each entry is either a relative path string or a hashtable with `path` (required
+source-relative path used by source deployment) and optional `buildPath`
+(build-output-relative path used by artifact deployment; defaults to `path`). Paths
+must stay inside the CMR app project or build output and cannot point at
+`ms.config.json`. In source deployment, `path` cannot be inside the app's `buildPath`
+because source artifacts exclude build output. BUILD validates that each declared file
+exists for the configured deployment mode and records the declarations in the artifact
+manifest. DEPLOY reads
+the file from the artifact, resolves placeholders from the target environment's
+provider variables or secrets, and writes the resolved file into the deployment
+payload before packaging or pushing. Missing variables, missing files or changes to
+the declarations after BUILD fail clearly. Files are not changed by EXPORT; add or
+update them in the CMR source repository so the next export keeps them.
 
 #### Role assignments
 
