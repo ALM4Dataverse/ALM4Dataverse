@@ -483,6 +483,13 @@ Describe 'alm4d configuration workflow' {
 
     It 'shows and removes environment value source overrides through the CLI' {
         $repo = New-CliTestRepository
+        $badPath = Invoke-CliTest -Arguments @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', '../values.json', '--variables-branch', 'main', '--yes') -TargetPath $repo
+        $badPath.ExitCode | Should -Be 2
+        $badPath.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $badVault = Invoke-CliTest -Arguments @('value-source', 'set', '--secrets-mode', 'keyVault', '--key-vault', 'bad_vault', '--yes') -TargetPath $repo
+        $badVault.ExitCode | Should -Be 2
+        $badVault.Envelope.errors[0].code | Should -Be 'invalid_value'
+        (Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')).ContainsKey('environmentValueSources') | Should -BeFalse
         $setGlobal = Invoke-CliTest -Arguments @('value-source', 'set', '--variables-mode', 'repository', '--variables-path', 'environments/{environment}.values.json', '--variables-branch', 'main', '--yes') -TargetPath $repo
         $setGlobal.ExitCode | Should -Be 0
         $setOverride = Invoke-CliTest -Arguments @('value-source', 'set', '--environment', 'PROD', '--variables-mode', 'provider', '--yes') -TargetPath $repo

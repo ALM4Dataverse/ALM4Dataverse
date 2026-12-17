@@ -233,6 +233,10 @@ function Set-AzDoEnvironmentConfiguration {
         }
     }
     $variableUpdates = @{}
+    if ($PreserveProviderValues) {
+        $runtimeValueWriteSet.VariablesToDelete = @()
+        $runtimeValueWriteSet.SecretsToDelete = @()
+    }
     foreach ($runtimeVariableName in $runtimeValueWriteSet.Variables.Keys) {
         $variableUpdates[[string]$runtimeVariableName] = $runtimeValueWriteSet.Variables[$runtimeVariableName]
     }
@@ -251,18 +255,18 @@ function Set-AzDoEnvironmentConfiguration {
             $variableUpdates['DataverseServiceAccountBusinessUnit'] = $serviceAccountBusinessUnit
         }
     }
+    $variableGroupDeletions = @(@($runtimeValueWriteSet.VariablesToDelete) + @($runtimeValueWriteSet.SecretsToDelete) | Sort-Object -Unique)
     if (
         $variableUpdates.Count -gt 0 -or
         $runtimeValueWriteSet.SecretVariables.Count -gt 0 -or
-        $runtimeValueWriteSet.VariablesToDelete.Count -gt 0 -or
-        $runtimeValueWriteSet.SecretsToDelete.Count -gt 0
+        $variableGroupDeletions.Count -gt 0
     ) {
         $updatedVariableGroup = Update-AzDoVariableGroup `
             -ProjectName $ProjectName `
             -GroupName $groupName `
             -Variables $variableUpdates `
             -SecretVariables $runtimeValueWriteSet.SecretVariables `
-            -VariablesToDelete $runtimeValueWriteSet.VariablesToDelete `
+            -VariablesToDelete $variableGroupDeletions `
             -Confirm:$false
         if ($null -eq $updatedVariableGroup) {
             throw "Could not save Dataverse runtime values to variable group '$groupName'."

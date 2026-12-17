@@ -192,6 +192,25 @@ function Get-SetupEnvironmentValueSourceIssue {
             }
         }
     }
+    if (@($issues | Where-Object { $_.Severity -eq 'Error' }).Count -eq 0) {
+        $validationEnvironments = [System.Collections.Generic.List[string]]::new()
+        $validationEnvironments.Add('TEST')
+        if ($Sources.Contains('environments') -and $Sources['environments'] -is [System.Collections.IDictionary]) {
+            foreach ($environmentName in @($Sources['environments'].Keys)) {
+                if (-not [string]::IsNullOrWhiteSpace([string]$environmentName) -and -not $validationEnvironments.Contains([string]$environmentName)) {
+                    $validationEnvironments.Add([string]$environmentName)
+                }
+            }
+        }
+        foreach ($environmentName in $validationEnvironments) {
+            try {
+                [void](Get-SetupEffectiveEnvironmentValueSource -Sources $Sources -EnvironmentName $environmentName)
+            }
+            catch {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = [string]$_.Exception.Message })
+            }
+        }
+    }
     return @($issues.ToArray())
 }
 
@@ -346,8 +365,14 @@ function Get-SetupEffectiveEnvironmentValueSource {
             Template           = [string]$secrets.keyVault.convention.template
             UnprefixedFallback = [bool]$secrets.keyVault.convention.unprefixedFallback
         }
-        if ($convention.Enabled -and ([regex]::Matches($convention.Template, '\{name\}')).Count -ne 1) {
-            throw 'environmentValueSources keyVault.convention.template must contain {name} exactly once.'
+        if ($convention.Enabled) {
+            if (([regex]::Matches($convention.Template, '\{name\}')).Count -ne 1) {
+                throw 'environmentValueSources keyVault.convention.template must contain {name} exactly once.'
+            }
+            $sampleSecretName = Expand-SetupEnvironmentValueTemplate -Template $convention.Template -EnvironmentName $EnvironmentName -RuntimeName 'Sample'
+            if ($sampleSecretName -notmatch '^[A-Za-z0-9-]{1,127}$') {
+                throw "Expanded Key Vault convention template sample '$sampleSecretName' is invalid."
+            }
         }
         $secretMap = [ordered]@{}
         foreach ($runtimeName in @($secrets.keyVault.secrets.Keys | Sort-Object)) {
@@ -1302,18 +1327,25 @@ function Write-SetupEnvironmentVariablesFiles {
                 $state = $runtimeValues[$runtimeName]
                 $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
                 $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')
-                $key = if ($shared -and -not [string]::IsNullOrWhiteSpace($prefix.Underscore)) { "$($prefix.Underscore)$runtimeName" } else { [string]$runtimeName }
+                $runtimeNameText = [string]$runtimeName
+                $prefixedKey = if (-not [string]::IsNullOrWhiteSpace($prefix.Underscore)) { "$($prefix.Underscore)$runtimeNameText" } else { $runtimeNameText }
+                $unprefixedKey = $runtimeNameText
+                $key = if ($shared) { $prefixedKey } else { $unprefixedKey }
+                $staleKey = if ($key -ieq $prefixedKey -and $key -ine $unprefixedKey) { $unprefixedKey } elseif ($key -ieq $unprefixedKey -and $key -ine $prefixedKey) { $prefixedKey } else { $null }
                 if ($isSensitive -or -not $isConfigured) {
                     if ($values.Contains($key)) { $values.Remove($key) }
-                    if ($shared -and $values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }
+                    if ($values.Contains($prefixedKey)) { $values.Remove($prefixedKey) }
+                    if ($values.Contains($unprefixedKey)) { $values.Remove($unprefixedKey) }
                     continue
                 }
                 $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
                 if ($null -eq $value) {
                     if ($values.Contains($key)) { $values.Remove($key) }
-                    if ($shared -and $values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }
+                    if ($values.Contains($prefixedKey)) { $values.Remove($prefixedKey) }
+                    if ($values.Contains($unprefixedKey)) { $values.Remove($unprefixedKey) }
                     continue
                 }
+                if ($null -ne $staleKey -and $values.Contains($staleKey)) { $values.Remove($staleKey) }
                 $values[$key] = [string]$value
             }
         }

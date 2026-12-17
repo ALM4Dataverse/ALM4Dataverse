@@ -606,6 +606,25 @@ Describe 'Setup environment value source helpers' {
         $values.ContainsKey('DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
         $values.ContainsKey('DEV_DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
         $values.ContainsKey('PROD_DataverseEnvVar_contoso_ApiKey') | Should -BeFalse
+
+        $singleRoot = Join-Path $TestDrive ("setup-env-single-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $singleRoot 'environments') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $singleRoot 'environments/dev.values.json') -Value '{"DEV_DataverseEnvVar_contoso_Url":"stale-prefixed"}'
+        $singleStates = @(
+            [pscustomobject]@{
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName = 'DEV'
+                    DataverseRuntimeValues = @{
+                        DataverseEnvVar_contoso_Url = [pscustomobject]@{ Value = 'https://dev-new.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                    }
+                }
+            }
+        )
+        $singleSources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'environments/dev.values.json' } } }
+        $null = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $singleRoot -BranchStates $singleStates -Sources $singleSources -PublishBranch 'main')
+        $singleValues = Get-Content -LiteralPath (Join-Path $singleRoot 'environments/dev.values.json') -Raw | ConvertFrom-Json -AsHashtable
+        $singleValues['DataverseEnvVar_contoso_Url'] | Should -Be 'https://dev-new.example.invalid'
+        $singleValues.ContainsKey('DEV_DataverseEnvVar_contoso_Url') | Should -BeFalse
     }
 
     It 'returns disabled Key Vault runtime names' {
@@ -810,6 +829,9 @@ Describe 'Setup environment value source helpers' {
             @{ Sources = @{ variables = @{ mode = 'bad' } }; Match = 'variables.mode' }
             @{ Sources = @{ variables = @{ file = 42 } }; Match = 'variables.file' }
             @{ Sources = @{ variables = @{ file = @{ unknown = 1 } } }; Match = 'Unknown environmentValueSources.variables.file property' }
+            @{ Sources = @{ variables = @{ mode = 'repository'; file = @{ path = '../values.json' } } }; Match = 'relative' }
+            @{ Sources = @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'bad_vault' } } }; Match = 'Key Vault name' }
+            @{ Sources = @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'vault'; convention = @{ template = '{unknown}-{name}' } } } }; Match = 'Unknown placeholder' }
             @{ Sources = @{ secrets = 'bad' }; Match = 'secrets must be a hashtable' }
             @{ Sources = @{ secrets = @{ unknown = 1 } }; Match = 'Unknown environmentValueSources.secrets property' }
             @{ Sources = @{ secrets = @{ mode = 'bad' } }; Match = 'secrets.mode' }

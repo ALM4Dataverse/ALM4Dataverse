@@ -910,6 +910,11 @@ function Set-GitHubEnvironmentConfiguration {
         @($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0 -or
         @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0
     )
+    if ($PreserveProviderValues) {
+        $runtimeValueWriteSet.VariablesToDelete = @()
+        $runtimeValueWriteSet.SecretsToDelete = @()
+        $hasRuntimeValueSecrets = (@($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0)
+    }
 
     if ($creds.AuthType -eq 'WIF') {
         $applicationObjectId = [string](Get-OptionalObjectPropertyValue -InputObject $creds -PropertyName 'ApplicationObjectId')
@@ -982,13 +987,15 @@ function Set-GitHubEnvironmentConfiguration {
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
     }
 
-    foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
-        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
-        Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
-        Remove-GitHubActionsVariable `
-            -Owner $RepoOwner `
-            -Repo $RepoName `
-            -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+    if (-not $PreserveProviderValues) {
+        foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
+            Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)
+            Remove-GitHubActionsVariable `
+                -Owner $RepoOwner `
+                -Repo $RepoName `
+                -VariableName "$(Get-GitHubEnvironmentPrefix -EnvironmentName $EnvironmentConfiguration.ShortName)$runtimeName"
+        }
     }
 
     foreach ($runtimeName in $runtimeValueWriteSet.SecretsToDelete) {
