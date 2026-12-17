@@ -82,6 +82,7 @@ function Get-AnalysisConfiguredItemTypeLabel {
         'CodeSite' { return 'Power Pages code site' }
         'ClassicPowerPagesSite' { return 'Classic Power Pages site' }
         'SharePointPnPTemplate' { return 'SharePoint template' }
+        'FabricWorkspace' { return 'Fabric workspace' }
         'SecurityRoleAssignment' { return 'Security role assignment' }
         'ColumnSecurityProfileAssignment' { return 'Column security profile assignment' }
         'TeamMembershipAssignment' { return 'Team membership assignment' }

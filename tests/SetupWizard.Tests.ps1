@@ -113,6 +113,9 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Invoke-SetupCmrEditor {
             [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
         }
+        Mock Invoke-SetupFabricEditor {
+            [pscustomobject]@{ Configuration = $Configuration; Changed = $false; Issues = @() }
+        }
         Mock Show-SetupChangeReview {
             $script:reviewResourceChanges = @($ResourceChanges)
             $script:reviewResourceChangeNote = $ResourceChangeNote

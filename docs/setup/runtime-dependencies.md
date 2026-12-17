@@ -20,7 +20,8 @@ For the complete property rules, see
 > [!NOTE]
 > The Copilot Managed Runtime settings `requiresDataverse`, `cmrApps`,
 > `cmrCliVersion` and `cmrNodeVersion` are edited in the
-> [Copilot Managed Runtime apps step](cmr.md); `cloud` is edited by setup. Connection
+> [Copilot Managed Runtime apps step](cmr.md). `fabric` and `fabricCliVersion` are
+> edited in the [Power BI and Fabric workspaces step](fabric.md); `cloud` is edited by setup. Connection
 > IDs and role assignment rules use the variables or secrets named by their
 > configuration placeholders.
 > CMR app automation uses the Power Platform API with the pipeline identity. Connection

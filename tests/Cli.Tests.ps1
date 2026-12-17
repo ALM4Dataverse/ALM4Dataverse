@@ -676,3 +676,55 @@ Describe 'alm4d secrets and actions' {
         $snapshot.Data.branches[0].name | Should -Be 'main'
     }
 }
+
+Describe 'alm4d fabric configuration' {
+    BeforeEach {
+        $script:State = Join-Path $TestDrive ("state-" + [guid]::NewGuid().ToString('n'))
+        $script:Repo = New-CliTestRepository
+    }
+
+    It 'adds, lists, shows, updates and removes Power BI and Fabric workspaces' {
+        $runtime = Invoke-CliTest -Arguments @('runtime', 'set', '--kind', 'fabric', '--version', '1.9.0', '--yes') -TargetPath $script:Repo
+        $runtime.ExitCode | Should -Be 0
+        $add = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--path', 'fabric/sales', '--workspace-id-env', 'FABRIC_WORKSPACE_SALES', '--item-types', 'SemanticModel', '--parameter-file', 'parameter.yml', '--yes') -TargetPath $script:Repo
+        $add.ExitCode | Should -Be 0
+        $list = Invoke-CliTest -Arguments @('fabric', 'list') -TargetPath $script:Repo
+        $list.ExitCode | Should -Be 0
+        $list.Data.fabricCliVersion | Should -Be '1.9.0'
+        $list.Data.workspaces[0].name | Should -Be 'sales'
+        $list.Data.workspaces[0].workspaceIdEnvironmentVariable | Should -Be 'FABRIC_WORKSPACE_SALES'
+        $show = Invoke-CliTest -Arguments @('fabric', 'show', 'sales') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 0
+        $show.Data.workspace.path | Should -Be 'fabric/sales'
+        $set = Invoke-CliTest -Arguments @('fabric', 'set', 'sales', '--unpublish', 'on', '--yes') -TargetPath $script:Repo
+        $set.ExitCode | Should -Be 0
+        $showUpdated = Invoke-CliTest -Arguments @('fabric', 'show', 'sales') -TargetPath $script:Repo
+        $showUpdated.Data.workspace.unpublish | Should -BeTrue
+        $remove = Invoke-CliTest -Arguments @('fabric', 'remove', 'sales', '--yes') -TargetPath $script:Repo
+        $remove.ExitCode | Should -Be 0
+        $missing = Invoke-CliTest -Arguments @('fabric', 'show', 'sales') -TargetPath $script:Repo
+        $missing.ExitCode | Should -Be 4
+        $missing.Envelope.errors[0].code | Should -Be 'fabric_workspace_not_found'
+    }
+
+    It 'validates Fabric configuration through the CLI and rejects invalid operations' {
+        $missingPath = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--workspace-id-env', 'FABRIC_WORKSPACE_SALES', '--yes') -TargetPath $script:Repo
+        $missingPath.ExitCode | Should -Be 2
+        $missingPath.Envelope.errors[0].code | Should -Be 'missing_option'
+        $missingEnv = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--path', 'fabric/sales', '--yes') -TargetPath $script:Repo
+        $missingEnv.ExitCode | Should -Be 2
+        $missingEnv.Envelope.errors[0].code | Should -Be 'missing_option'
+        $badVersion = Invoke-CliTest -Arguments @('runtime', 'set', '--kind', 'fabric', '--version', 'not-a-version', '--yes') -TargetPath $script:Repo
+        $badVersion.ExitCode | Should -Be 2
+        $badVersion.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $setMissing = Invoke-CliTest -Arguments @('fabric', 'set', 'missing', '--path', 'fabric/missing', '--yes') -TargetPath $script:Repo
+        $setMissing.ExitCode | Should -Be 4
+        $setMissing.Envelope.errors[0].code | Should -Be 'fabric_workspace_not_found'
+        $invalidPath = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--path', '../outside', '--workspace-id-env', 'FABRIC_WORKSPACE_SALES', '--yes') -TargetPath $script:Repo
+        $invalidPath.ExitCode | Should -Be 2
+        $invalidPath.Envelope.errors[0].code | Should -Be 'invalid_value'
+        $invalidUnpublish = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--path', 'fabric/sales', '--workspace-id-env', 'FABRIC_WORKSPACE_SALES', '--unpublish', 'on', '--yes') -TargetPath $script:Repo
+        $invalidUnpublish.ExitCode | Should -Be 2
+        $invalidUnpublish.Envelope.errors[0].message | Should -Match 'must specify item types when unpublish'
+    }
+}

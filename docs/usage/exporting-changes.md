@@ -79,6 +79,10 @@ with other makers sharing that environment.
 
 No detected changes means no new commit. Data-only changes, from `data` entries or hooks, can create a commit without incrementing any solution version.
 
+Fabric workspace item folders are not exported by EXPORT. Commit them using Fabric Git
+integration or an explicit export step; EXPORT validates the `fabric` configuration and
+commits any changes produced by hooks or other configured sources.
+
 > [!NOTE]
 > **Advanced: triggering BUILD.** On Azure DevOps the push triggers BUILD. On GitHub,
 > EXPORT explicitly sends a repository-dispatch event after pushing, because a push made

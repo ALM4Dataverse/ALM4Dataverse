@@ -159,6 +159,7 @@ function Get-AlmCloudConfiguration {
         }
     }
 
+    $fabricApiUrl = if ($name -eq 'public') { 'https://api.fabric.microsoft.com' } else { '' }
     return [pscustomobject]@{
         Name                     = $name
         PowerPlatformApiUrl      = $values.PowerPlatformApiUrl
@@ -175,6 +176,8 @@ function Get-AlmCloudConfiguration {
         KeyVaultDnsSuffix        = $values.KeyVaultDnsSuffix
         PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
+        FabricApiUrl             = $fabricApiUrl
+        FabricApiScope           = if ($fabricApiUrl) { "$fabricApiUrl/.default" } else { '' }
     }
 }
 

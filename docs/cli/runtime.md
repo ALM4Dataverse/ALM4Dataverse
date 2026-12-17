@@ -16,7 +16,7 @@ Show or update runtime dependency versions and remove overrides such as CLI tool
 | Command | Positional arguments | Options |
 | --- | --- | --- |
 | `alm4d runtime list` | none | none |
-| `alm4d runtime remove` | none | `--kind <kind>` (required): runtime dependency kind. Allowed values: `pac`, `node`, `azure-cli`, `bicep`, `terraform`, `script`, `nuget`. `--name <name>` (required for `script` and `nuget`): dependency name to remove. |
+| `alm4d runtime remove` | none | `--kind <kind>` (required): runtime dependency kind. Allowed values: `pac`, `node`, `azure-cli`, `bicep`, `terraform`, `fabric`, `script`, `nuget`. `fabric` sets `fabricCliVersion` to an exact version, `prerelease`, or empty for latest stable. `--name <name>` (required for `script` and `nuget`): dependency name to remove. |
 | `alm4d runtime set` | none | `--kind <kind>` (required): runtime dependency kind, same allowed values as `runtime remove`. `--name <name>` (required for `script` and `nuget`): dependency name. `--version <value>` (required): version or selector for the dependency. |
 | `alm4d runtime show` | none | none |
 

@@ -4,8 +4,8 @@
 .DESCRIPTION
     This script first builds the latest version of artifacts based on the source directory.
     It then deploys the packed solutions to the connected Dataverse environment using the deploy script.
-    For a repository with requiresDataverse = $false, both steps handle Dataverse-independent features (currently CMR apps)
-    and no Dataverse connection is required.
+    For a repository with requiresDataverse = $false, both steps handle Dataverse-independent features (including CMR apps,
+    SharePoint PnP templates and Fabric workspaces) and no Dataverse connection is required.
 
     This is used to "import" the latest source code changes into a Dataverse environment.
 .PARAMETER SourceDirectory

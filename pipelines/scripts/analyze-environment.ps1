@@ -82,6 +82,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'common.ps1')
 . (Join-Path $PSScriptRoot 'd365-apps.ps1')
+. (Join-Path $PSScriptRoot 'fabric.ps1')
 . (Join-Path $PSScriptRoot 'security-assignments.ps1')
 $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'shared.ps1')
@@ -96,6 +97,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'configured-items.ps1')
 . (Join-Path $analysisModuleRoot 'infrastructure.ps1')
 . (Join-Path $analysisModuleRoot 'sharepoint-pnp.ps1')
+. (Join-Path $analysisModuleRoot 'fabric.ps1')
 . (Join-Path $analysisModuleRoot 'd365-apps.ps1')
 . (Join-Path $analysisModuleRoot 'report\common.ps1')
 . (Join-Path $analysisModuleRoot 'report\solution-impact.ps1')
@@ -109,6 +111,7 @@ $analysisModuleRoot = Join-Path $PSScriptRoot 'environment-analysis'
 . (Join-Path $analysisModuleRoot 'report\configured-items-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\infrastructure-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\sharepoint-pnp-impact.ps1')
+. (Join-Path $analysisModuleRoot 'report\fabric-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\d365-apps-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\security-assignment-impact.ps1')
 . (Join-Path $analysisModuleRoot 'report\summary.ps1')
@@ -385,8 +388,10 @@ $unsupportedConfiguredComponents.AddRange([object[]]$configuredSettingImpact.Uns
 $unsupportedConfiguredComponents.AddRange([object[]]$runtimeValueImpact.UnsupportedItems)
 $infrastructureImpact = Get-AnalysisInfrastructureImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
 $sharePointPnpImpact = Get-AnalysisSharePointPnpImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
+$fabricImpact = Get-AnalysisFabricImpact -Config $candidateConfiguration -ArtifactsPath $CandidateArtifactsPath
 $unsupportedConfiguredComponents.AddRange([object[]]$infrastructureImpact.UnsupportedItems)
 $unsupportedConfiguredComponents.AddRange([object[]]$sharePointPnpImpact.UnsupportedItems)
+$unsupportedConfiguredComponents.AddRange([object[]]$fabricImpact.UnsupportedItems)
 $unsupportedConfiguredComponents.AddRange([object[]]$securityAssignmentImpact.UnsupportedItems)
 
 $temporaryDirectory = Join-Path ([System.IO.Path]::GetTempPath()) "alm4dataverse-analysis-$([guid]::NewGuid().ToString('N'))"
@@ -483,6 +488,7 @@ try {
         $runtimeValueImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -ne 'NotConfigured' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $fabricImpact.Status -ne 'NotConfigured' -or
         $hookImpact.Status -ne 'NotConfigured' -or
         ($candidateConfiguration.Contains('cmrApps') -and $null -ne $candidateConfiguration['cmrApps'] -and @($candidateConfiguration['cmrApps']).Count -gt 0)
     $impactStatus = if (-not $hasDeploymentImpactInput) {
@@ -496,6 +502,7 @@ try {
         $hookImpact.Status -ne 'NotConfigured' -or
         $infrastructureImpact.Status -eq 'PartiallyAssessed' -or
         $sharePointPnpImpact.Status -ne 'NotConfigured' -or
+        $fabricImpact.Status -ne 'NotConfigured' -or
         $securityAssignmentPlan.Status -in @('PartiallyAssessed', 'NotAssessed') -or
         $unsupportedConfiguredComponents.Count -gt 0 -or
         $hasUnassessedSolutionImpact) {
@@ -537,6 +544,7 @@ try {
             Sites = $siteImpact
             Infrastructure = $infrastructureImpact
             SharePointPnP = $sharePointPnpImpact
+            Fabric = $fabricImpact
             SecurityAssignments = $securityAssignmentPlan
             CodeApps = [pscustomobject]@{
                 Status = $codeAppStatus

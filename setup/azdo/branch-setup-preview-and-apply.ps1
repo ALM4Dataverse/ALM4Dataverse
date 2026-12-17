@@ -308,6 +308,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
         [Parameter()][AllowNull()][pscustomobject]$CmrConfiguration,
+        [Parameter()][AllowNull()][object]$FabricConfiguration = $null,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -324,7 +325,7 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $SolutionData -CmrConfiguration $CmrConfiguration -RepositoryRoot $RepoRoot))
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $SolutionData -CmrConfiguration $CmrConfiguration -FabricConfiguration $FabricConfiguration -RepositoryRoot $RepoRoot))
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -425,7 +426,14 @@ function Invoke-AzDoBranchAwareSetupApply {
             Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
         }
     }
-    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -RepositoryRoot $MainRepoWorkingRoot)
+    $fabricConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Fabric'
+    if ($null -ne $fabricConfiguration) {
+        Assert-SetupFabricConfiguration -Configuration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'FabricChanged')) {
+            Set-SetupFabricConfigurationSetting -Settings $ConfigurationSettings -Configuration $fabricConfiguration -PersistCliVersion
+        }
+    }
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $MainRepoWorkingRoot)
 
     $branchStates = @($WizardState.BranchStates)
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $branchStates

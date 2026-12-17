@@ -574,6 +574,36 @@ function Invoke-Alm4dConfigIntent {
                 $root['sets'] = @($sets)
             }
         }
+        '^fabric add$|^fabric set$|^fabric remove$' {
+            $root = Initialize-Alm4dConfigMap -Config $Config -Key 'fabric'
+            $items = @(Get-Alm4dMapValue -Map $root -Key 'workspaces' -Default @())
+            $name = [string]$p[0]
+            $index = Find-Alm4dEntryIndex -Entries $items -Property 'name' -Value $name
+            if ($type -eq 'fabric remove') {
+                if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'fabric_workspace_not_found' -Message "Fabric workspace '$name' is not configured." }
+                $root['workspaces'] = @($items | Where-Object { $_ -ne $items[$index] })
+            }
+            else {
+                if ($type -eq 'fabric add' -and $index -ge 0) { Stop-Alm4d -ExitCode 4 -Code 'fabric_workspace_exists' -Message "Fabric workspace '$name' is already configured." }
+                if ($type -eq 'fabric set' -and $index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'fabric_workspace_not_found' -Message "Fabric workspace '$name' is not configured." }
+                $entry = if ($index -ge 0) { $items[$index] } else { [ordered]@{ name = $name } }
+                if ($type -eq 'fabric add' -and -not (Test-Alm4dIntentOption -Options $o -Name 'path')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'fabric add requires --path.' }
+                if ($type -eq 'fabric add' -and -not (Test-Alm4dIntentOption -Options $o -Name 'workspace-id-env')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'fabric add requires --workspace-id-env.' }
+                if (Test-Alm4dIntentOption -Options $o -Name 'path') { $entry['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'path') }
+                if (Test-Alm4dIntentOption -Options $o -Name 'workspace-id-env') { $entry['workspaceIdEnvironmentVariable'] = [string](Get-Alm4dIntentOption -Options $o -Name 'workspace-id-env') }
+                if (Test-Alm4dIntentOption -Options $o -Name 'item-types') { $entry['itemTypes'] = @(Get-Alm4dIntentArray -Options $o -Name 'item-types' | ForEach-Object { [string]$_ }) }
+                if (Test-Alm4dIntentOption -Options $o -Name 'parameter-file') { $entry['parameterFile'] = [string](Get-Alm4dIntentOption -Options $o -Name 'parameter-file') }
+                if (Test-Alm4dIntentOption -Options $o -Name 'unpublish') { $entry['unpublish'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'unpublish') }
+                if (-not $entry.Contains('itemTypes')) { $entry['itemTypes'] = @() }
+                if (-not $entry.Contains('parameterFile')) { $entry['parameterFile'] = '' }
+                if (-not $entry.Contains('unpublish')) { $entry['unpublish'] = $false }
+                if ($index -ge 0) { $items[$index] = $entry } else { $items += $entry }
+                $root['workspaces'] = @($items)
+            }
+            $fabricConfiguration = Get-SetupFabricConfiguration -Config $Config
+            $issues = @(Test-SetupFabricConfiguration -Configuration $fabricConfiguration | Where-Object Severity -eq 'Error')
+            if ($issues.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$issues[0].Message) }
+        }
         '^infrastructure-module add$|^infrastructure-module set$|^infrastructure-module remove$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'modules')
             $path = [string]$p[0]
@@ -679,9 +709,12 @@ function Invoke-Alm4dConfigIntent {
             $kind = [string](Get-Alm4dIntentOption -Options $o -Name 'kind')
             $name = [string](Get-Alm4dIntentOption -Options $o -Name 'name')
             $version = [string](Get-Alm4dIntentOption -Options $o -Name 'version')
-            $rootByKind = @{ 'pac' = 'pacCliVersion'; 'node' = 'nodeVersion'; 'azure-cli' = 'azureCliVersion'; 'bicep' = 'bicepCliVersion'; 'terraform' = 'terraformCliVersion'; 'script' = 'scriptDependencies'; 'nuget' = 'nugetDependencies' }
-            if (-not $rootByKind.ContainsKey($kind)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Runtime kind '$kind' must be pac, node, azure-cli, bicep, terraform, script or nuget." }
+            $rootByKind = @{ 'pac' = 'pacCliVersion'; 'node' = 'nodeVersion'; 'azure-cli' = 'azureCliVersion'; 'bicep' = 'bicepCliVersion'; 'terraform' = 'terraformCliVersion'; 'fabric' = 'fabricCliVersion'; 'script' = 'scriptDependencies'; 'nuget' = 'nugetDependencies' }
+            if (-not $rootByKind.ContainsKey($kind)) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Runtime kind '$kind' must be pac, node, azure-cli, bicep, terraform, fabric, script or nuget." }
             $rootKey = $rootByKind[$kind]
+            if ($kind -eq 'fabric' -and $type -eq 'runtime set' -and $version -ne '' -and $version -ne 'prerelease' -and $version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
+                Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "Fabric CLI version '$version' is invalid." -Hint "Use an exact version such as 1.9.0, 'prerelease', or an empty value for the latest stable release."
+            }
             if ($kind -in @('script', 'nuget')) {
                 if (-not $name) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message "runtime $type for '$kind' requires --name." }
                 $map = Initialize-Alm4dConfigMap -Config $Config -Key $rootKey
@@ -1081,6 +1114,22 @@ function Invoke-Alm4dConfigRead {
             if ($verb -eq 'show') { $index = Find-Alm4dEntryIndex -Entries $items -Property 'name' -Value ([string]$Context.Positionals[0]); if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'sharepoint_set_not_found' -Message "SharePoint PnP set '$($Context.Positionals[0])' is not configured." }; $data = @{ set = ConvertTo-Alm4dJsonCompatible -Value $items[$index] } }
             else { $rows = @($items | ForEach-Object { [ordered]@{ Name = [string](Get-Alm4dMapValue -Map $_ -Key 'name'); Path = [string](Get-Alm4dMapValue -Map $_ -Key 'path') } }); $data = @{ sets = @(ConvertTo-Alm4dJsonCompatible -Value $items) }; $properties = @('Name', 'Path') }
         }
+        'fabric' {
+            $root = Get-Alm4dMapValue -Map $target.Config -Key 'fabric' -Default @{}
+            $items = @(Get-Alm4dMapValue -Map $root -Key 'workspaces' -Default @())
+            $cliVersion = [string](Get-Alm4dMapValue -Map $target.Config -Key 'fabricCliVersion')
+            if ($verb -eq 'show') {
+                $index = Find-Alm4dEntryIndex -Entries $items -Property 'name' -Value ([string]$Context.Positionals[0])
+                if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'fabric_workspace_not_found' -Message "Fabric workspace '$($Context.Positionals[0])' is not configured." }
+                $data = [ordered]@{ workspace = ConvertTo-Alm4dJsonCompatible -Value $items[$index]; fabricCliVersion = $cliVersion }
+                $human = @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 20) -split "`n")
+            }
+            else {
+                $rows = @($items | ForEach-Object { [ordered]@{ Name = [string](Get-Alm4dMapValue -Map $_ -Key 'name'); Path = [string](Get-Alm4dMapValue -Map $_ -Key 'path'); WorkspaceIdVariable = [string](Get-Alm4dMapValue -Map $_ -Key 'workspaceIdEnvironmentVariable'); Unpublish = [bool](Get-Alm4dMapValue -Map $_ -Key 'unpublish' -Default $false) } })
+                $data = [ordered]@{ workspaces = @(ConvertTo-Alm4dJsonCompatible -Value $items); fabricCliVersion = $cliVersion }
+                $properties = @('Name', 'Path', 'WorkspaceIdVariable', 'Unpublish')
+            }
+        }
         'infrastructure-module' {
             $items = @(Get-Alm4dConfigArray -Config $target.Config -Key 'modules')
             if ($verb -eq 'show') { $index = Find-Alm4dEntryIndex -Entries $items -Property 'path' -Value ([string]$Context.Positionals[0]); if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'module_not_found' -Message "Infrastructure module '$($Context.Positionals[0])' is not configured." }; $data = @{ module = ConvertTo-Alm4dJsonCompatible -Value $items[$index] } }
@@ -1125,6 +1174,7 @@ function Invoke-Alm4dConfigRead {
                 pacCliVersion = Get-Alm4dMapValue -Map $target.Config -Key 'pacCliVersion'; nodeVersion = Get-Alm4dMapValue -Map $target.Config -Key 'nodeVersion'
                 azureCliVersion = Get-Alm4dMapValue -Map $target.Config -Key 'azureCliVersion'; bicepCliVersion = Get-Alm4dMapValue -Map $target.Config -Key 'bicepCliVersion'
                 terraformCliVersion = Get-Alm4dMapValue -Map $target.Config -Key 'terraformCliVersion'
+                fabricCliVersion = Get-Alm4dMapValue -Map $target.Config -Key 'fabricCliVersion'
                 scriptDependencies = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'scriptDependencies' -Default @{})
                 nugetDependencies = ConvertTo-Alm4dJsonCompatible -Value (Get-Alm4dMapValue -Map $target.Config -Key 'nugetDependencies' -Default @{})
             }

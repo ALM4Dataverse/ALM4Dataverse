@@ -69,7 +69,9 @@ are no separate `preImport` or `postImport` hooks.
 Code Apps are built and published exactly as in BUILD and DEPLOY, so a configured app
 needs a committed npm lock file and must already be in its solution. See
 [Power Apps Code Apps](adding-dataverse-components.md#power-apps-code-apps) and the
-[`codeApps` setting](../config/alm-config.md#solutions).
+[`codeApps` setting](../config/alm-config.md#solutions). Configured
+[Power BI and Fabric workspaces](powerbi-fabric.md) also deploy during IMPORT using the
+pinned Fabric CLI and the development target's provider-supplied workspace GUID.
 
 > [!NOTE]
 > **Advanced: import behavior.** Unmanaged imports use `NoUpgrade` mode and do not set

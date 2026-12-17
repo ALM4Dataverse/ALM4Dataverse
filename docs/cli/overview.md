@@ -253,7 +253,7 @@ options returned by `alm4d schema --output json`.
   [identity](identity.md), [value](value.md), [solution](solution.md),
   [solution-check](solution-check.md), [d365-app](d365-app.md),
   [classic-pages](classic-pages.md), [data](data.md), [asset](asset.md),
-  [hook](hook.md), [sharepoint](sharepoint.md),
+  [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [runtime](runtime.md),
   [deployment](deployment.md), [config](config.md)

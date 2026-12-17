@@ -134,6 +134,7 @@ function Get-SetupRuntimeDependencyDefaults {
         TerraformCliVersion = ''
         CmrCliVersion      = ''
         CmrNodeVersion     = ''
+        FabricCliVersion   = ''
         ScriptDependencies = [ordered]@{}
         NuGetDependencies = [ordered]@{}
     }
@@ -153,6 +154,9 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     if ($config.ContainsKey('cmrNodeVersion') -and $null -ne $config.cmrNodeVersion) {
         $defaults.CmrNodeVersion = [string]$config.cmrNodeVersion
+    }
+    if ($config.ContainsKey('fabricCliVersion') -and $null -ne $config.fabricCliVersion) {
+        $defaults.FabricCliVersion = [string]$config.fabricCliVersion
     }
     foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
         if ($config.ContainsKey($toolKey) -and $null -ne $config[$toolKey]) {

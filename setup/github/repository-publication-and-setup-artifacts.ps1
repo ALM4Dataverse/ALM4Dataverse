@@ -797,7 +797,14 @@ function Invoke-GitHubBranchAwareSetupApply {
             Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
         }
     }
-    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -RepositoryRoot $CloneRoot)
+    $fabricConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Fabric'
+    if ($null -ne $fabricConfiguration) {
+        Assert-SetupFabricConfiguration -Configuration $fabricConfiguration -RepositoryRoot $CloneRoot
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'FabricChanged')) {
+            Set-SetupFabricConfigurationSetting -Settings $ConfigurationSettings -Configuration $fabricConfiguration -PersistCliVersion
+        }
+    }
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -FabricConfiguration $fabricConfiguration -RepositoryRoot $CloneRoot)
 
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 

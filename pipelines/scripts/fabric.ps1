@@ -1,0 +1,595 @@
+<#
+.SYNOPSIS
+    Validates and deploys workspace-scoped Microsoft Fabric and Power BI items.
+
+.DESCRIPTION
+    Configured Fabric workspaces are source-controlled item folders in the
+    Git-exported format used by Microsoft Fabric Git integration (for example
+    Sales.SemanticModel and Sales.Report) plus an optional parameter.yml.
+    BUILD packages each configured workspace folder into the artifact. DEPLOY
+    generates a fabric-cicd configuration file from alm-config.psd1, resolves
+    the target workspace ID from a provider environment variable and invokes
+    the pinned Fabric CLI (fab deploy) using a Fabric token acquired from the
+    existing pipeline identity.
+
+    Target workspace IDs and values referenced by parameter.yml with $ENV:NAME
+    belong in the provider environment configuration, not in alm-config.psd1.
+    Fabric deployment moves item definitions, not lakehouse, warehouse or SQL
+    data; connections, shortcuts and permissions remain separate concerns.
+#>
+
+function Resolve-AlmFabricCliVersion {
+    <#
+    .SYNOPSIS
+        Validates the pinned Fabric CLI package selector.
+    .DESCRIPTION
+        Accepts an exact three-part semantic version, an empty string for the
+        latest stable release, or 'prerelease'. Exact pins are recommended so
+        artifacts remain reproducible.
+    .OUTPUTS
+        System.String Normalized selector.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Value)
+
+    $trimmed = if ($null -eq $Value) { '' } else { $Value.Trim() }
+    if ($trimmed -eq '' -or $trimmed -eq 'prerelease') {
+        return $trimmed
+    }
+    if ($trimmed -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
+        return $trimmed
+    }
+    throw "fabricCliVersion '$Value' is invalid. Use '', 'prerelease', or an exact version such as '1.5.0'."
+}
+
+function Get-AlmFabricConfiguration {
+    <#
+    .SYNOPSIS
+        Reads and validates configured Fabric workspaces.
+    .DESCRIPTION
+        Supports fabric.workspaces entries with a unique name, a repository-relative
+        path, the name of an environment variable containing the target workspace
+        GUID, optional itemTypes, an optional parameter.yml path relative to the
+        workspace folder, and unpublish (default false). When -RequireWorkspaceIds is
+        set, each environment variable must contain a non-empty workspace GUID.
+        -RequirePaths requires the workspace folder and any configured parameter file
+        to exist and requires at least one item folder matching the configured types.
+    .OUTPUTS
+        Workspace configuration objects with Name, Path, FullPath,
+        WorkspaceIdEnvironmentVariable, WorkspaceId, ItemTypes, ParameterFile,
+        ParameterFilePath and Unpublish.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter()][string]$BaseDirectory = '.',
+        [Parameter()][switch]$RequirePaths,
+        [Parameter()][switch]$RequireWorkspaceIds,
+        [Parameter()][switch]$RequireParameterFiles
+    )
+
+    if (-not $Config.Contains('fabric') -or $null -eq $Config['fabric']) {
+        return @()
+    }
+    $fabric = $Config['fabric']
+    if ($fabric -isnot [System.Collections.IDictionary]) {
+        throw 'fabric must be a hashtable.'
+    }
+    if (-not $fabric.Contains('workspaces') -or $null -eq $fabric['workspaces']) {
+        return @()
+    }
+    $configured = $fabric['workspaces']
+    if ($configured -is [string] -or $configured -is [System.Collections.IDictionary] -or $configured -isnot [System.Collections.IEnumerable]) {
+        throw 'fabric.workspaces must be an array of workspace hashtables.'
+    }
+
+    $baseFull = [System.IO.Path]::GetFullPath($BaseDirectory)
+    $names = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $paths = [System.Collections.Generic.List[string]]::new()
+    $result = [System.Collections.Generic.List[object]]::new()
+    $index = 0
+    foreach ($workspace in @($configured)) {
+        $index++
+        if ($workspace -isnot [System.Collections.IDictionary]) {
+            throw "fabric.workspaces[$index] must be a hashtable."
+        }
+        $name = [string]$workspace['name']
+        if ([string]::IsNullOrWhiteSpace($name) -or $name -in @('.', '..') -or $name -match '[\\/:*?"<>|]') {
+            throw "fabric.workspaces[$index] must have a unique, safe label in name."
+        }
+        if (-not $names.Add($name)) {
+            throw "fabric.workspaces[$index] has duplicate name '$name'."
+        }
+
+        $path = [string]$workspace['path']
+        if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) {
+            throw "Fabric workspace '$name' path must be a non-empty repository-relative path."
+        }
+        $fullPath = [System.IO.Path]::GetFullPath((Join-Path $baseFull $path))
+        $relativePath = [System.IO.Path]::GetRelativePath($baseFull, $fullPath)
+        if ([System.IO.Path]::IsPathRooted($relativePath) -or
+            $relativePath -eq '..' -or
+            $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
+            throw "Fabric workspace '$name' path must remain inside the repository."
+        }
+        $normalizedFull = [System.IO.Path]::TrimEndingDirectorySeparator($fullPath)
+        if ($paths.Contains($normalizedFull)) {
+            throw "Fabric workspace '$name' shares path '$path' with another workspace."
+        }
+        foreach ($existingPath in $paths) {
+            if ($normalizedFull.StartsWith("$existingPath$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase) -or
+                $existingPath.StartsWith("$normalizedFull$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Fabric workspace '$name' path '$path' overlaps another configured workspace path."
+            }
+        }
+        $paths.Add($normalizedFull)
+
+        $variable = [string]$workspace['workspaceIdEnvironmentVariable']
+        if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
+            throw "Fabric workspace '$name' must set workspaceIdEnvironmentVariable to a valid process environment variable name."
+        }
+
+        $itemTypes = @()
+        if ($workspace.Contains('itemTypes') -and $null -ne $workspace['itemTypes']) {
+            $rawTypes = $workspace['itemTypes']
+            if ($rawTypes -is [string] -or $rawTypes -is [System.Collections.IDictionary] -or $rawTypes -isnot [System.Collections.IEnumerable]) {
+                throw "Fabric workspace '$name' itemTypes must be an array of Fabric item type names."
+            }
+            $seenTypes = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+            $typeList = [System.Collections.Generic.List[string]]::new()
+            foreach ($rawType in @($rawTypes)) {
+                if ($rawType -isnot [string] -or [string]::IsNullOrWhiteSpace($rawType)) {
+                    throw "Fabric workspace '$name' itemTypes entries must be non-empty strings."
+                }
+                $typeName = $rawType.Trim()
+                if ($typeName -notmatch '^[A-Za-z][A-Za-z0-9]*$') {
+                    throw "Fabric workspace '$name' item type '$rawType' is invalid. Use the Fabric item type name, for example SemanticModel or Report."
+                }
+                if ($seenTypes.Add($typeName)) {
+                    $typeList.Add($typeName)
+                }
+            }
+            if ($typeList.Count -eq 0) {
+                throw "Fabric workspace '$name' itemTypes must not be empty when specified."
+            }
+            $itemTypes = @($typeList.ToArray())
+        }
+
+        $parameterFile = ''
+        $parameterFilePath = ''
+        if ($workspace.Contains('parameterFile') -and $null -ne $workspace['parameterFile']) {
+            $parameterFile = [string]$workspace['parameterFile']
+            if ([string]::IsNullOrWhiteSpace($parameterFile) -or [System.IO.Path]::IsPathRooted($parameterFile)) {
+                throw "Fabric workspace '$name' parameterFile must be a non-empty path relative to the workspace folder."
+            }
+            $parameterFilePath = [System.IO.Path]::GetFullPath((Join-Path $fullPath $parameterFile))
+            $parameterRelative = [System.IO.Path]::GetRelativePath($fullPath, $parameterFilePath)
+            if ([System.IO.Path]::IsPathRooted($parameterRelative) -or
+                $parameterRelative -eq '..' -or
+                $parameterRelative.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
+                throw "Fabric workspace '$name' parameterFile must remain inside the workspace folder."
+            }
+            if ($RequirePaths -or $RequireParameterFiles) {
+                if (-not (Test-Path -LiteralPath $parameterFilePath -PathType Leaf)) {
+                    throw "Fabric workspace '$name' parameterFile was not found: $parameterFilePath"
+                }
+            }
+        }
+
+        $unpublish = $false
+        if ($workspace.Contains('unpublish') -and $null -ne $workspace['unpublish']) {
+            if ($workspace['unpublish'] -isnot [bool]) {
+                throw "Fabric workspace '$name' unpublish must be `$true or `$false."
+            }
+            $unpublish = [bool]$workspace['unpublish']
+        }
+        if ($unpublish -and $itemTypes.Count -eq 0) {
+            throw "Fabric workspace '$name' must specify itemTypes when unpublish is `$true so deployment cannot remove unrelated workspace items."
+        }
+
+        $workspaceId = ''
+        if ($RequireWorkspaceIds) {
+            $value = [Environment]::GetEnvironmentVariable($variable)
+            if ([string]::IsNullOrWhiteSpace($value)) {
+                throw "Fabric workspace '$name' requires non-empty environment variable '$variable' containing the target workspace GUID."
+            }
+            $parsedGuid = [guid]::Empty
+            if (-not [guid]::TryParse($value.Trim(), [ref]$parsedGuid)) {
+                throw "Fabric workspace '$name' environment variable '$variable' must contain a workspace GUID."
+            }
+            $workspaceId = $parsedGuid.ToString()
+        }
+
+        if ($RequirePaths) {
+            if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+                throw "Fabric workspace '$name' path was not found: $fullPath"
+            }
+            $itemFolders = @(Get-ChildItem -LiteralPath $fullPath -Directory -ErrorAction Stop | Where-Object {
+                    if ($itemTypes.Count -gt 0) {
+                        $folderName = $_.Name
+                        @($itemTypes | Where-Object { $folderName -match ('^.+\.' + [regex]::Escape($_) + '$') }).Count -gt 0
+                    }
+                    else {
+                        $_.Name -match '^.+\.[A-Za-z][A-Za-z0-9]*$'
+                    }
+                })
+            if ($itemFolders.Count -eq 0) {
+                $typeText = if ($itemTypes.Count -gt 0) { " matching configured item types ($($itemTypes -join ', '))" } else { '' }
+                throw "Fabric workspace '$name' contains no <item>.<Type> folders$typeText at '$fullPath'."
+            }
+        }
+
+        $result.Add([pscustomobject]@{
+                Name                           = $name
+                Path                           = ($path -replace '\\', '/')
+                FullPath                       = $normalizedFull
+                WorkspaceIdEnvironmentVariable = $variable
+                WorkspaceId                    = $workspaceId
+                ItemTypes                      = @($itemTypes)
+                ParameterFile                  = ($parameterFile -replace '\\', '/')
+                ParameterFilePath              = $parameterFilePath
+                Unpublish                      = $unpublish
+            })
+    }
+    return @($result.ToArray())
+}
+
+function Assert-AlmFabricPrerequisite {
+    <#
+    .SYNOPSIS
+        Verifies that the pinned Fabric CLI is available in the current process.
+    .DESCRIPTION
+        INSTALLDEPENDENCIES installs ms-fabric-cli when fabric workspaces are configured.
+        A BUILD artifact created before Fabric support, or a local run without the
+        dependency install, fails here with a rebuild/install instruction.
+    #>
+    [CmdletBinding()]
+    param()
+    $command = Get-Command -Name 'fab' -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $command) {
+        throw 'Fabric CLI (fab) is required for configured Fabric workspaces. Add a pinned fabricCliVersion to alm-config.psd1 and rebuild the artifact, or run pipelines/scripts/installdependencies.ps1.'
+    }
+    return $command
+}
+
+function Get-AlmFabricParameterEnvironmentVariables {
+    <#
+    .SYNOPSIS
+        Lists environment variable names referenced by a Fabric parameter file.
+    .DESCRIPTION
+        Finds fabric-cicd $ENV:NAME tokens in the raw parameter.yml content. The
+        names are used to validate that provider-supplied values exist before
+        deployment and to request them as per-environment setup values.
+    .OUTPUTS
+        System.String[] Unique environment variable names in first-seen order.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns all environment variable names referenced by a parameter file.')]
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][AllowEmptyString()][string]$Content = '')
+
+    $names = [System.Collections.Generic.List[string]]::new()
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($match in [regex]::Matches($Content, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
+        $name = $match.Groups['name'].Value
+        if ($seen.Add($name)) { $names.Add($name) }
+    }
+    return [string[]]@($names.ToArray())
+}
+
+function Get-AlmFabricDeploymentConfig {
+    <#
+    .SYNOPSIS
+        Generates fabric-cicd configuration YAML for one workspace and environment.
+    .DESCRIPTION
+        The generated configuration uses the resolved workspace GUID, the absolute
+        workspace path inside the artifact, the configured item types, optional
+        parameter file, publish/unpublish settings and the environment-variable
+        replacement feature used by $ENV: tokens in parameter.yml. Paths and values
+        are single-quoted with YAML quote escaping.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)]$Workspace)
+
+    $quote = {
+        param([string]$Value)
+        "'" + $Value.Replace("'", "''") + "'"
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add('core:')
+    $lines.Add("  workspace_id: $(& $quote ([string]$Workspace.WorkspaceId))")
+    $lines.Add("  repository_directory: $(& $quote ([string]$Workspace.FullPath))")
+    if (@($Workspace.ItemTypes).Count -gt 0) {
+        $lines.Add('  item_types_in_scope:')
+        foreach ($itemType in @($Workspace.ItemTypes)) {
+            $lines.Add("    - $(& $quote ([string]$itemType))")
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$Workspace.ParameterFilePath)) {
+        $lines.Add("  parameter: $(& $quote ([string]$Workspace.ParameterFilePath))")
+    }
+    $lines.Add('publish:')
+    $lines.Add('  skip: false')
+    $lines.Add('unpublish:')
+    $lines.Add("  skip: $(if ($Workspace.Unpublish) { 'false' } else { 'true' })")
+    if (-not [string]::IsNullOrWhiteSpace([string]$Workspace.ParameterFilePath)) {
+        $lines.Add('features:')
+        $lines.Add('  - enable_environment_variable_replacement')
+    }
+    return ($lines -join "`n") + "`n"
+}
+
+function Assert-AlmFabricParameterEnvironmentVariables {
+    <#
+    .SYNOPSIS
+        Ensures every $ENV:NAME token in configured parameter files has a value.
+    .DESCRIPTION
+        fabric-cicd leaves unresolved $ENV: tokens unchanged, which could deploy
+        literal placeholders. Failing before any workspace is deployed makes the
+        missing provider value explicit and prevents partial deployment.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Validates all environment variable names across configured parameter files.')]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][object[]]$Workspaces)
+
+    foreach ($workspace in @($Workspaces)) {
+        if ([string]::IsNullOrWhiteSpace([string]$workspace.ParameterFilePath)) { continue }
+        $content = Get-Content -LiteralPath $workspace.ParameterFilePath -Raw -ErrorAction Stop
+        foreach ($variableName in @(Get-AlmFabricParameterEnvironmentVariables -Content $content)) {
+            $value = [Environment]::GetEnvironmentVariable($variableName)
+            if ([string]::IsNullOrWhiteSpace($value)) {
+                throw "Fabric workspace '$($workspace.Name)' parameter file references environment variable '$variableName', which is not set or is empty. Configure it in the provider environment or environment value source."
+            }
+        }
+    }
+}
+
+function Resolve-AlmFabricAuthentication {
+    <#
+    .SYNOPSIS
+        Selects how the child Fabric CLI authenticates as the pipeline identity.
+    .DESCRIPTION
+        Derives Fabric CLI service-principal variables from the configured pipeline
+        identity: AZURE_CLIENT_SECRET, a refreshable AZURE_FEDERATED_TOKEN_FILE, or
+        the GitHub Actions OIDC request endpoint. When none is available, the Fabric
+        CLI uses its Azure CLI sign-in mode so a local developer login still works.
+        Credentials are returned only for the child process environment and are
+        never logged or written to configuration files.
+    #>
+    [CmdletBinding()]
+    param()
+
+    $clientId = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
+    $tenantId = [Environment]::GetEnvironmentVariable('AZURE_TENANT_ID')
+    $clientSecret = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET')
+    if ($clientSecret -match '^\$\(.+\)$') {
+        $clientSecret = $null
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($clientSecret)) {
+        if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId)) {
+            throw 'AZURE_CLIENT_ID and AZURE_TENANT_ID are required when AZURE_CLIENT_SECRET is set.'
+        }
+        return [pscustomobject]@{
+            Mode      = 'ServicePrincipal'
+            Variables = [ordered]@{
+                FAB_SPN_CLIENT_ID     = $clientId
+                FAB_TENANT_ID         = $tenantId
+                FAB_SPN_CLIENT_SECRET = $clientSecret
+            }
+        }
+    }
+
+    $federatedTokenFile = [Environment]::GetEnvironmentVariable('AZURE_FEDERATED_TOKEN_FILE')
+    if ($federatedTokenFile -match '^\$\(.+\)$') {
+        $federatedTokenFile = $null
+    }
+    if (-not [string]::IsNullOrWhiteSpace($federatedTokenFile)) {
+        if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId)) {
+            throw 'AZURE_CLIENT_ID and AZURE_TENANT_ID are required when AZURE_FEDERATED_TOKEN_FILE is set.'
+        }
+        if (-not (Test-Path -LiteralPath $federatedTokenFile -PathType Leaf)) {
+            throw "AZURE_FEDERATED_TOKEN_FILE '$federatedTokenFile' was not found."
+        }
+        $federatedToken = (Get-Content -LiteralPath $federatedTokenFile -Raw).Trim()
+        if ([string]::IsNullOrWhiteSpace($federatedToken)) {
+            throw "AZURE_FEDERATED_TOKEN_FILE '$federatedTokenFile' is empty."
+        }
+        return [pscustomobject]@{
+            Mode      = 'ServicePrincipal'
+            Variables = [ordered]@{
+                FAB_SPN_CLIENT_ID          = $clientId
+                FAB_TENANT_ID              = $tenantId
+                FAB_SPN_FEDERATED_TOKEN    = $federatedToken
+            }
+        }
+    }
+
+    $actionsRequestUrl = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_URL')
+    $actionsRequestToken = [Environment]::GetEnvironmentVariable('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+    if (-not [string]::IsNullOrWhiteSpace($actionsRequestUrl) -and -not [string]::IsNullOrWhiteSpace($actionsRequestToken)) {
+        if ([string]::IsNullOrWhiteSpace($clientId) -or [string]::IsNullOrWhiteSpace($tenantId)) {
+            throw 'AZURE_CLIENT_ID and AZURE_TENANT_ID are required for GitHub Actions workload identity federation.'
+        }
+        $separator = if ($actionsRequestUrl.Contains('?')) { '&' } else { '?' }
+        $tokenUri = "$actionsRequestUrl$separator" + 'audience=' + [System.Uri]::EscapeDataString('api://AzureADTokenExchange')
+        try {
+            $response = Invoke-RestMethod -Uri $tokenUri -Headers @{ Authorization = "Bearer $actionsRequestToken"; Accept = 'application/json' } -Method Get -ErrorAction Stop
+        }
+        catch {
+            throw "Could not request a GitHub Actions federated token for Fabric CLI: $($_.Exception.Message)"
+        }
+        $federatedToken = [string]$response.value
+        if ([string]::IsNullOrWhiteSpace($federatedToken)) {
+            throw 'The GitHub Actions OIDC endpoint returned no federated token for Fabric CLI.'
+        }
+        return [pscustomobject]@{
+            Mode      = 'ServicePrincipal'
+            Variables = [ordered]@{
+                FAB_SPN_CLIENT_ID       = $clientId
+                FAB_TENANT_ID           = $tenantId
+                FAB_SPN_FEDERATED_TOKEN = $federatedToken
+            }
+        }
+    }
+
+    return [pscustomobject]@{
+        Mode      = 'AzureCli'
+        Variables = [ordered]@{}
+    }
+}
+
+function Set-AlmFabricAuthenticationEnvironment {
+    <#
+    .SYNOPSIS
+        Applies Fabric CLI authentication variables for child processes.
+    .DESCRIPTION
+        Removes inherited Fabric CLI authentication variables, applies the resolved
+        service-principal values and an isolated Fabric CLI home directory, and
+        records previous process values so the caller can restore them. Azure CLI
+        mode keeps the real home directory and local Azure CLI session.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Applies process-scoped environment variables that are restored immediately after deployment.')]
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)]$Authentication)
+
+    $fabricVariables = @(
+        'FAB_TOKEN', 'FAB_TOKEN_ONELAKE', 'FAB_TOKEN_AZURE',
+        'FAB_SPN_CLIENT_ID', 'FAB_SPN_CLIENT_SECRET', 'FAB_SPN_CERT_PATH',
+        'FAB_SPN_CERT_PASSWORD', 'FAB_SPN_FEDERATED_TOKEN', 'FAB_MANAGED_IDENTITY',
+        'FAB_TENANT_ID'
+    )
+    $saved = @{}
+    foreach ($name in $fabricVariables + @('HOME', 'USERPROFILE')) {
+        $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+    }
+    $tempHome = $null
+    try {
+        foreach ($name in $fabricVariables) {
+            [Environment]::SetEnvironmentVariable($name, [NullString]::Value, 'Process')
+        }
+        if ($Authentication.Mode -eq 'ServicePrincipal') {
+            foreach ($name in $Authentication.Variables.Keys) {
+                [Environment]::SetEnvironmentVariable($name, [string]$Authentication.Variables[$name], 'Process')
+            }
+            $tempHome = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-fabric-home-" + [guid]::NewGuid().ToString('N'))
+            $null = New-Item -ItemType Directory -Path $tempHome -Force
+            [Environment]::SetEnvironmentVariable('HOME', $tempHome, 'Process')
+            [Environment]::SetEnvironmentVariable('USERPROFILE', $tempHome, 'Process')
+        }
+    }
+    catch {
+        foreach ($name in $saved.Keys) {
+            $value = if ($null -eq $saved[$name]) { [NullString]::Value } else { $saved[$name] }
+            [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+        }
+        if ($null -ne $tempHome -and (Test-Path -LiteralPath $tempHome)) {
+            Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
+    return [pscustomobject]@{
+        Mode     = $Authentication.Mode
+        Saved    = $saved
+        TempHome = $tempHome
+    }
+}
+
+function Restore-AlmFabricAuthenticationEnvironment {
+    <#
+    .SYNOPSIS
+        Restores process environment values changed for the Fabric CLI.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Restores process-scoped environment variables after deployment.')]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Context)
+
+    foreach ($name in $Context.Saved.Keys) {
+        $value = if ($null -eq $Context.Saved[$name]) { [NullString]::Value } else { $Context.Saved[$name] }
+        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+    }
+    if ($null -ne $Context.TempHome -and (Test-Path -LiteralPath $Context.TempHome)) {
+        Remove-Item -LiteralPath $Context.TempHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-AlmFabricDeploy {
+    <#
+    .SYNOPSIS
+        Deploys configured Fabric workspaces to the current target environment.
+    .DESCRIPTION
+        Validates all workspace configuration, environment variables and parameter
+        replacement values before deploying the first workspace. Authenticates the
+        child Fabric CLI with the existing pipeline identity, runs fab deploy with a
+        generated fabric-cicd configuration file, and restores all changed process
+        environment values afterward. Service-principal credentials use an isolated
+        Fabric CLI home directory so they do not disturb a developer's Fabric CLI
+        session; when no service-principal credential is available the CLI uses its
+        Azure CLI sign-in mode. Deployment is not transactional: workspaces processed
+        before a failure remain changed. Deletes only the temporary generated
+        configuration file.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Config,
+        [Parameter(Mandatory)][string]$BaseDirectory
+    )
+
+    $workspaces = @(Get-AlmFabricConfiguration -Config $Config -BaseDirectory $BaseDirectory -RequirePaths -RequireWorkspaceIds -RequireParameterFiles)
+    if ($workspaces.Count -eq 0) {
+        return
+    }
+    $environmentName = [string]$env:ALM_ENVIRONMENT_NAME
+    if ([string]::IsNullOrWhiteSpace($environmentName)) {
+        throw 'ALM_ENVIRONMENT_NAME is required to deploy Fabric workspaces so parameter.yml and fabric-cicd can select the target environment.'
+    }
+    $fabricCommand = Assert-AlmFabricPrerequisite
+    Assert-AlmFabricParameterEnvironmentVariables -Workspaces $workspaces
+
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    $scopeProperty = $cloud.PSObject.Properties['FabricApiScope']
+    if ($null -eq $scopeProperty -or [string]::IsNullOrWhiteSpace([string]$scopeProperty.Value)) {
+        throw "Fabric workspace deployment is not supported for cloud '$($cloud.Name)' yet. Use the public cloud or add the verified Fabric endpoint and scope to cloud-configuration.ps1."
+    }
+
+    $authentication = Resolve-AlmFabricAuthentication
+    $authenticationContext = Set-AlmFabricAuthenticationEnvironment -Authentication $authentication
+    try {
+        if ($authenticationContext.Mode -eq 'AzureCli') {
+            $loginOutput = @(& $fabricCommand.Source auth login --azure-cli 2>&1)
+            $loginExitCode = $LASTEXITCODE
+            if ($loginExitCode -ne 0) {
+                $loginText = ($loginOutput | ForEach-Object { [string]$_ }) -join "`n"
+                throw "Fabric CLI authentication failed with exit code $loginExitCode. Ensure the Azure CLI is signed in as the pipeline identity.`n$loginText"
+            }
+        }
+        foreach ($workspace in $workspaces) {
+            $configPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-fabric-$($workspace.Name)-$([guid]::NewGuid().ToString('N')).yml")
+            try {
+                Set-Content -LiteralPath $configPath -Value (Get-AlmFabricDeploymentConfig -Workspace $workspace) -Encoding utf8
+                Write-Host "##[group]Deploying Fabric workspace '$($workspace.Name)' to target environment '$environmentName'"
+                $arguments = @('deploy', '--config', $configPath, '--target_env', $environmentName, '--force')
+                $output = @(& $fabricCommand.Source @arguments 2>&1)
+                $exitCode = $LASTEXITCODE
+                foreach ($line in $output) { Write-Host ([string]$line) }
+                if ($exitCode -ne 0) {
+                    $outputText = ($output | ForEach-Object { [string]$_ }) -join "`n"
+                    throw "Fabric deployment failed for workspace '$($workspace.Name)' with exit code $exitCode.`n$outputText"
+                }
+                Write-Host "##[endgroup]"
+            }
+            finally {
+                if (Test-Path -LiteralPath $configPath) {
+                    Remove-Item -LiteralPath $configPath -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
+    finally {
+        Restore-AlmFabricAuthenticationEnvironment -Context $authenticationContext
+    }
+}
