@@ -280,7 +280,8 @@ function ConvertTo-SetupFabricConfigurationData {
             foreach ($key in $workspace.Keys) {
                 $keyName = [string]$key
                 if ($keyName -ieq 'itemTypes') {
-                    $copy[$keyName] = @(foreach ($item in @($workspace[$key])) { [string]$item })
+                    $itemTypes = @(foreach ($item in @($workspace[$key])) { [string]$item })
+                    if ($itemTypes.Count -gt 0) { $copy[$keyName] = $itemTypes }
                 }
                 elseif ($keyName -ieq 'unpublish') {
                     $copy[$keyName] = [bool]$workspace[$key]

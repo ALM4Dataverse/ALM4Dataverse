@@ -783,6 +783,17 @@ Describe 'alm4d fabric configuration' {
         $missing.Envelope.errors[0].code | Should -Be 'fabric_workspace_not_found'
     }
 
+    It 'omits itemTypes for an unscoped Fabric workspace' {
+        $add = Invoke-CliTest -Arguments @('fabric', 'add', 'marketing', '--path', 'fabric/marketing', '--workspace-id-env', 'FABRIC_WORKSPACE_MARKETING', '--yes') -TargetPath $script:Repo
+        $add.ExitCode | Should -Be 0
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $script:Repo 'alm-config.psd1')
+        $workspace = @($config.fabric.workspaces | Where-Object { $_.name -eq 'marketing' })[0]
+        $workspace.ContainsKey('itemTypes') | Should -BeFalse
+        $show = Invoke-CliTest -Arguments @('fabric', 'show', 'marketing') -TargetPath $script:Repo
+        $show.ExitCode | Should -Be 0
+        @($show.Data.workspace.PSObject.Properties.Name) | Should -Not -Contain 'itemTypes'
+    }
+
     It 'validates Fabric configuration through the CLI and rejects invalid operations' {
         $missingPath = Invoke-CliTest -Arguments @('fabric', 'add', 'sales', '--workspace-id-env', 'FABRIC_WORKSPACE_SALES', '--yes') -TargetPath $script:Repo
         $missingPath.ExitCode | Should -Be 2

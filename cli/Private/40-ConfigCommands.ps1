@@ -690,10 +690,13 @@ function Invoke-Alm4dConfigIntent {
                 if ($type -eq 'fabric add' -and -not (Test-Alm4dIntentOption -Options $o -Name 'workspace-id-env')) { Stop-Alm4d -ExitCode 2 -Code 'missing_option' -Message 'fabric add requires --workspace-id-env.' }
                 if (Test-Alm4dIntentOption -Options $o -Name 'path') { $entry['path'] = [string](Get-Alm4dIntentOption -Options $o -Name 'path') }
                 if (Test-Alm4dIntentOption -Options $o -Name 'workspace-id-env') { $entry['workspaceIdEnvironmentVariable'] = [string](Get-Alm4dIntentOption -Options $o -Name 'workspace-id-env') }
-                if (Test-Alm4dIntentOption -Options $o -Name 'item-types') { $entry['itemTypes'] = @(Get-Alm4dIntentArray -Options $o -Name 'item-types' | ForEach-Object { [string]$_ }) }
+                if (Test-Alm4dIntentOption -Options $o -Name 'item-types') {
+                    $itemTypes = @(Get-Alm4dIntentArray -Options $o -Name 'item-types' | ForEach-Object { [string]$_ })
+                    if ($itemTypes.Count -gt 0) { $entry['itemTypes'] = @($itemTypes) }
+                    elseif ($entry.Contains('itemTypes')) { $entry.Remove('itemTypes') }
+                }
                 if (Test-Alm4dIntentOption -Options $o -Name 'parameter-file') { $entry['parameterFile'] = [string](Get-Alm4dIntentOption -Options $o -Name 'parameter-file') }
                 if (Test-Alm4dIntentOption -Options $o -Name 'unpublish') { $entry['unpublish'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'unpublish') }
-                if (-not $entry.Contains('itemTypes')) { $entry['itemTypes'] = @() }
                 if (-not $entry.Contains('parameterFile')) { $entry['parameterFile'] = '' }
                 if (-not $entry.Contains('unpublish')) { $entry['unpublish'] = $false }
                 if ($index -ge 0) { $items[$index] = $entry } else { $items += $entry }

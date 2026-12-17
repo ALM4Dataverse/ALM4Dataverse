@@ -567,6 +567,17 @@ Describe 'Fabric guided setup configuration' {
         { Get-SetupFabricConfiguration -Config @{ fabric = @{ workspaces = 'bad' } } } | Should -Throw 'fabric.workspaces must be an array*'
     }
 
+    It 'omits an empty itemTypes scope when serializing setup workspaces' {
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'; itemTypes = @() }) }
+        }
+        $data = ConvertTo-SetupFabricConfigurationData -Configuration $configuration
+        $data.fabric.workspaces[0].Contains('itemTypes') | Should -BeFalse
+        $settings = [ordered]@{}
+        Set-SetupFabricConfigurationSetting -Settings $settings -Configuration $configuration
+        $settings.fabric.workspaces[0].Contains('itemTypes') | Should -BeFalse
+    }
+
     It 'serializes and updates settings while preserving unrelated settings' {
         $configuration = Get-SetupFabricConfiguration -Config @{
             fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'FABRIC_WORKSPACE_SALES'; itemTypes = @('Report') }) }
