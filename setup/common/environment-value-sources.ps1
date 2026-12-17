@@ -132,6 +132,12 @@ function Get-SetupEnvironmentValueSourceIssue {
             foreach ($property in @($file.Keys)) {
                 if ([string]$property -notin @('path', 'branch')) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Unknown $context.file property '$property'." }) }
             }
+            if ($file.Contains('path') -and $null -ne $file['path'] -and $file['path'] -isnot [string]) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.file.path must be a string." })
+            }
+            if ($file.Contains('branch') -and $null -ne $file['branch'] -and $file['branch'] -isnot [string]) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.file.branch must be a string." })
+            }
         }
     }
     $validateSecrets = {
@@ -352,6 +358,9 @@ function Get-SetupEffectiveEnvironmentValueSource {
             throw "Expanded variables file path '$normalizedPath' must be relative to the repository root without '..' segments."
         }
         $branch = Expand-SetupEnvironmentValueTemplate -Template ([string]$variables.file.branch) -EnvironmentName $EnvironmentName
+        if (-not [string]::IsNullOrWhiteSpace($branch) -and $branch -notmatch '^[^\s~^:?*\[\\]+$') {
+            throw "Expanded variables file branch '$branch' is not a valid branch name."
+        }
         $variablesFile = [pscustomobject]@{ PathTemplate = $pathTemplate; BranchTemplate = [string]$variables.file.branch; Path = $normalizedPath; Branch = $branch.Trim() }
     }
     $keyVault = $null

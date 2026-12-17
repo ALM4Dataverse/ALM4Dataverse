@@ -910,6 +910,9 @@ Describe 'Setup environment value source helpers' {
             @{ Sources = @{ variables = @{ mode = 'bad' } }; Match = 'variables.mode' }
             @{ Sources = @{ variables = @{ file = 42 } }; Match = 'variables.file' }
             @{ Sources = @{ variables = @{ file = @{ unknown = 1 } } }; Match = 'Unknown environmentValueSources.variables.file property' }
+            @{ Sources = @{ variables = @{ file = @{ path = 42 } } }; Match = 'variables.file.path must be a string' }
+            @{ Sources = @{ variables = @{ file = @{ branch = 42 } } }; Match = 'variables.file.branch must be a string' }
+            @{ Sources = @{ variables = @{ mode = 'repository'; file = @{ path = 'values.json'; branch = 'bad branch' } } }; Match = 'valid branch name' }
             @{ Sources = @{ variables = @{ mode = 'repository'; file = @{ path = '../values.json' } } }; Match = 'relative' }
             @{ Sources = @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'bad_vault' } } }; Match = 'Key Vault name' }
             @{ Sources = @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'vault'; convention = @{ template = '{unknown}-{name}' } } } }; Match = 'Unknown placeholder' }
@@ -955,6 +958,7 @@ Describe 'Setup environment value source helpers' {
         (Get-SetupEnvironmentValueSources -Configuration @{ environmentValueSources = $null }).Count | Should -Be 0
         { Get-SetupEnvironmentValueSources -Configuration @{ environmentValueSources = 'bad' } } | Should -Throw '*hashtable*'
         { Get-SetupEffectiveEnvironmentValueSource -Sources @{ variables = @{ mode = 'repository'; file = @{ path = '' } } } -EnvironmentName 'TEST' } | Should -Throw '*file.path*'
+        { Get-SetupEffectiveEnvironmentValueSource -Sources @{ variables = @{ mode = 'repository'; file = @{ path = 'values.json'; branch = 'bad:branch' } } } -EnvironmentName 'TEST' } | Should -Throw '*valid branch name*'
         { Get-SetupEffectiveEnvironmentValueSource -Sources @{ secrets = @{ mode = 'keyVault'; keyVault = @{} } } -EnvironmentName 'TEST' } | Should -Throw '*keyVault.name*'
         { Get-SetupEffectiveEnvironmentValueSource -Sources @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'vault'; convention = @{ template = 'bad' } } } } -EnvironmentName 'TEST' } | Should -Throw '*{name}*'
         { Get-SetupEffectiveEnvironmentValueSource -Sources @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'vault'; secrets = @{ GOOD = '$bad name$' } } } } -EnvironmentName 'TEST' } | Should -Throw '*invalid*'
