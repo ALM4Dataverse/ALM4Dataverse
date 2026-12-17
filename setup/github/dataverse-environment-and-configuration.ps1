@@ -880,9 +880,11 @@ function Set-GitHubEnvironmentConfiguration {
         $valueSource = Get-SetupEffectiveEnvironmentValueSource -Sources $EnvironmentValueSources -EnvironmentName ([string]$EnvironmentConfiguration.ShortName)
     }
     $variablesFileActive = $null -ne $valueSource -and $valueSource.Variables.Mode -eq 'repository'
+    $variablesFileBranchMismatch = $false
     if ($variablesFileActive) {
         $fileBranch = [string](Get-OptionalObjectPropertyValue -InputObject $valueSource.Variables.File -PropertyName 'Branch')
         if (-not [string]::IsNullOrWhiteSpace($fileBranch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $fileBranch -ine $PublishBranch) {
+            $variablesFileBranchMismatch = $true
             $variablesFileActive = $false
         }
     }
@@ -892,7 +894,7 @@ function Set-GitHubEnvironmentConfiguration {
         foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
         $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
     }
-    if ($null -ne $keyVaultDefinition -and $runtimeValueWriteSet.SecretVariables.Count -gt 0) {
+    if ($null -ne $keyVaultDefinition -and $runtimeValueWriteSet.SecretVariables.Count -gt 0 -and -not $variablesFileBranchMismatch) {
         $disabledVaultSecretNames = @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault $keyVaultDefinition)
         Set-SetupEnvironmentKeyVaultSecrets `
             -KeyVault $keyVaultDefinition `
