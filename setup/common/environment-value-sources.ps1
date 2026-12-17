@@ -157,12 +157,26 @@ function Get-SetupEnvironmentValueSourceIssue {
             foreach ($property in @($vault.Keys)) {
                 if ([string]$property -notin @('name', 'convention', 'secrets')) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Unknown $context.keyVault property '$property'." }) }
             }
+            if ($vault.Contains('name') -and $null -ne $vault['name'] -and $vault['name'] -isnot [string]) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.name must be a string." })
+            }
             if ($vault.Contains('convention') -and $null -ne $vault['convention'] -and $vault['convention'] -isnot [bool]) {
                 $convention = $vault['convention']
                 if ($convention -isnot [System.Collections.IDictionary]) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention must be a hashtable or boolean." }) }
                 else {
-                    if ($convention.Contains('template') -and $null -ne $convention['template'] -and ([regex]::Matches([string]$convention['template'], '\{name\}')).Count -ne 1) {
-                        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention.template must contain {name} exactly once." })
+                    if ($convention.Contains('enabled') -and $null -ne $convention['enabled'] -and $convention['enabled'] -isnot [bool]) {
+                        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention.enabled must be a boolean." })
+                    }
+                    if ($convention.Contains('template') -and $null -ne $convention['template']) {
+                        if ($convention['template'] -isnot [string]) {
+                            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention.template must be a string." })
+                        }
+                        elseif (([regex]::Matches([string]$convention['template'], '\{name\}')).Count -ne 1) {
+                            $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention.template must contain {name} exactly once." })
+                        }
+                    }
+                    if ($convention.Contains('unprefixedFallback') -and $null -ne $convention['unprefixedFallback'] -and $convention['unprefixedFallback'] -isnot [bool]) {
+                        $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "$context.keyVault.convention.unprefixedFallback must be a boolean." })
                     }
                 }
             }

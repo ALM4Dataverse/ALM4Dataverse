@@ -1066,8 +1066,12 @@ Describe 'Setup environment value source helpers' {
             @{ Sources = @{ secrets = @{ mode = 'bad' } }; Match = 'secrets.mode' }
             @{ Sources = @{ secrets = @{ keyVault = 42 } }; Match = 'keyVault must be a hashtable' }
             @{ Sources = @{ secrets = @{ keyVault = @{ unknown = 1 } } }; Match = 'Unknown environmentValueSources.secrets.keyVault property' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ name = 42 } } }; Match = 'keyVault.name must be a string' }
             @{ Sources = @{ secrets = @{ keyVault = @{ convention = 'bad' } } }; Match = 'convention must be a hashtable or boolean' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ convention = @{ enabled = 'false' } } } }; Match = 'convention.enabled must be a boolean' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ convention = @{ template = 42 } } } }; Match = 'convention.template must be a string' }
             @{ Sources = @{ secrets = @{ keyVault = @{ convention = @{ template = 'no-token' } } } }; Match = '{name}' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ convention = @{ unprefixedFallback = 'false' } } } }; Match = 'convention.unprefixedFallback must be a boolean' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = 'bad' } } }; Match = 'keyVault.secrets must be a hashtable' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ 'bad-name' = 'x' } } } }; Match = 'not a valid environment variable' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ GOOD = $true } } } }; Match = 'must map to a string' }
