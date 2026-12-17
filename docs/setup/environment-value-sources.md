@@ -94,7 +94,8 @@ environmentValueSources = @{
 - `keyVault.name` supports `{environment}` and `{environmentPrefix}`. A single shared vault
   works because environment-prefixed secret names separate environments, or use a
   per-environment vault name template.
-- `convention.enabled` (default `$true`) loads vault secrets by name pattern.
+- `convention.enabled` (default `$true`) loads vault secrets by name pattern. When it is
+  disabled, only explicit mappings are loaded and the unprefixed fallback is not used.
 - `convention.template` defaults to `{environmentPrefix}-{name}` and must contain `{name}`
   exactly once. Placeholders: `{environment}`, `{environmentPrefix}`, and `{name}` (runtime
   variable name with underscores replaced by hyphens).
@@ -114,7 +115,8 @@ environmentValueSources = @{
   access) on the vault. Provider authentication credentials stay in provider storage so
   Azure login can run before Key Vault secrets are read. Setup acquires Key Vault tokens
   for the cloud's Key Vault resource audience (`https://vault.azure.net` for the public
-  cloud) while addressing the configured vault for REST calls.
+  cloud) while addressing the configured vault for REST calls. Secret values loaded from
+  Key Vault must be single-line so they can be masked safely in build logs.
 
 In guided setup, selecting a Key Vault offers vault names listed from the signed-in Azure
 CLI session, with manual entry when listing is unavailable. Secret mappings can be edited

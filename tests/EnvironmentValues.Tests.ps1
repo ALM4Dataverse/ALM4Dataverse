@@ -285,6 +285,58 @@ Describe 'Resolve environment values' {
         }
     }
 
+    It 'does not load unprefixed vault fallback when convention loading is disabled' {
+        $root = Join-Path $TestDrive ("env-kv-disabled-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        secrets = @{
+            mode = 'keyVault'
+            keyVault = @{
+                name = 'contoso-test-kv'
+                convention = @{ enabled = $false; unprefixedFallback = $true }
+                secrets = @{ ALLOWED_SECRET = 'custom-allowed' }
+            }
+        }
+    }
+}
+'@
+        $oldAllowed = [Environment]::GetEnvironmentVariable('ALLOWED_SECRET')
+        $oldUnprefixed = [Environment]::GetEnvironmentVariable('UNPREFIXED_ONLY')
+        try {
+            Remove-Item Env:GITHUB_ENV -ErrorAction SilentlyContinue
+            $runner = {
+                param([string]$Name, [string[]]$Arguments)
+                $null = $Name
+                $global:LASTEXITCODE = 0
+                if ($Arguments -contains 'account') { return }
+                if ($Arguments -contains 'list') { return @('["UNPREFIXED-ONLY","CUSTOM-ALLOWED"]') }
+                if ($Arguments -contains 'show') { return @('{"value":"vault-value"}') }
+                return @()
+            }
+            $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -KeyVaultCommandRunner $runner
+            $result.SecretNames | Should -Be @('ALLOWED_SECRET')
+            [Environment]::GetEnvironmentVariable('ALLOWED_SECRET') | Should -Be 'vault-value'
+            [Environment]::GetEnvironmentVariable('UNPREFIXED_ONLY') | Should -BeNullOrEmpty
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('ALLOWED_SECRET', $oldAllowed)
+            [Environment]::SetEnvironmentVariable('UNPREFIXED_ONLY', $oldUnprefixed)
+        }
+    }
+
+    It 'rejects multiline secret values before emitting masking commands' {
+        $oldValue = [Environment]::GetEnvironmentVariable('MULTILINE_SECRET')
+        try {
+            { Set-AlmEnvironmentValue -Name 'MULTILINE_SECRET' -Value "line1`nline2" -IsSecret } | Should -Throw '*single-line*'
+            [Environment]::GetEnvironmentVariable('MULTILINE_SECRET') | Should -Be $oldValue
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('MULTILINE_SECRET', $oldValue)
+        }
+    }
+
     It 'skips unprefixed vault fallback when disabled' {
         $root = Join-Path $TestDrive ("env-kv-nofallback-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $root -Force | Out-Null
@@ -364,7 +416,10 @@ Describe 'Resolve environment values' {
         }
         { Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -KeyVaultCommandRunner $runner } | Should -Throw '*GITHUB_TOKEN*reserved*'
         (Test-AlmEnvironmentValueNameIsReserved -Name 'PATH') | Should -BeTrue
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'path') | Should -BeTrue
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'psmodulepath') | Should -BeTrue
         (Test-AlmEnvironmentValueNameIsReserved -Name 'ALM_AZURE_CREDENTIALS') | Should -BeTrue
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'alm_environment_name') | Should -BeTrue
         (Test-AlmEnvironmentValueNameIsReserved -Name 'DataverseEnvVar_contoso_Url') | Should -BeFalse
     }
 

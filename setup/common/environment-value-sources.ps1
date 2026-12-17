@@ -39,7 +39,7 @@ function Test-SetupEnvironmentValueNameIsReserved {
     $reservedNames = @(
         'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
     )
-    if ($reservedNames -contains $Name) { return $true }
+    if ($reservedNames -icontains $Name) { return $true }
     foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
         if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
     }

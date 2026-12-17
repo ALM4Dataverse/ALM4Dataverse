@@ -719,7 +719,7 @@ function Test-AlmEnvironmentValueNameIsReserved {
     $reservedNames = @(
         'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
     )
-    if ($reservedNames -contains $Name) { return $true }
+    if ($reservedNames -icontains $Name) { return $true }
     foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
         if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
@@ -756,6 +756,9 @@ function Set-AlmEnvironmentValue {
     )
 
     if ($IsSecret) {
+        if ($Value -match '[\r\n]') {
+            throw "Secret values loaded from environment value sources must be single-line; the value for '$Name' contains a line break."
+        }
         if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
             Write-Output "::add-mask::$Value"
         }
@@ -877,25 +880,20 @@ function Resolve-AlmEnvironmentValues {
         foreach ($runtimeName in @($explicitMappings.Keys | Sort-Object)) {
             $secretMappings[[string]$runtimeName] = [string]$explicitMappings[$runtimeName]
         }
-        if ($vault.Convention.Enabled -or $vault.Convention.UnprefixedFallback) {
+        if ($vault.Convention.Enabled) {
             $prefixedSecretNames = @{}
             $unprefixedSecretNames = @{}
-            $primaryPattern = if ($vault.Convention.Enabled) {
-                ConvertFrom-AlmEnvironmentSecretNamePattern -Template $vault.Convention.Template -EnvironmentName $EnvironmentName
-            }
-            else { $null }
+            $primaryPattern = ConvertFrom-AlmEnvironmentSecretNamePattern -Template $vault.Convention.Template -EnvironmentName $EnvironmentName
             $fallbackPattern = ConvertFrom-AlmEnvironmentSecretNamePattern -Template '{name}' -EnvironmentName $EnvironmentName
             foreach ($vaultSecretName in @(Get-AlmKeyVaultSecretList -VaultName $vault.Name -CommandRunner $KeyVaultCommandRunner)) {
                 if ($explicitSecretNames.Contains($vaultSecretName)) { continue }
                 $runtimeName = ''
-                if ($null -ne $primaryPattern) {
-                    $primaryMatch = $primaryPattern.Match($vaultSecretName)
-                    if ($primaryMatch.Success) {
-                        $runtimeName = ([string]$primaryMatch.Groups['name'].Value) -replace '-', '_'
-                        if ($runtimeName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
-                            $prefixedSecretNames[$runtimeName] = $vaultSecretName
-                            continue
-                        }
+                $primaryMatch = $primaryPattern.Match($vaultSecretName)
+                if ($primaryMatch.Success) {
+                    $runtimeName = ([string]$primaryMatch.Groups['name'].Value) -replace '-', '_'
+                    if ($runtimeName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
+                        $prefixedSecretNames[$runtimeName] = $vaultSecretName
+                        continue
                     }
                 }
                 if ($vault.Convention.UnprefixedFallback) {

@@ -1487,7 +1487,10 @@ function Invoke-GitHubSetupPostApply {
     $branchStates = @($SetupResult.BranchStates)
     $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
     $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
-    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch') } else { '' }
+    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
+    if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
+        $publishBranch = [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch')
+    }
     $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
