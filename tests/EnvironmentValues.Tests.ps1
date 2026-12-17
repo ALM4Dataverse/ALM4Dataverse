@@ -460,16 +460,22 @@ Describe 'Resolve environment values' {
     It 'keeps case-distinct repository variables file paths separate on case-sensitive runners' -Skip:$IsWindows {
         $root = Join-Path $TestDrive ("setup-env-case-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path (Join-Path $root 'values') -Force | Out-Null
-        $sources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'values/{environment}.json' } } }
+        $sources = [ordered]@{
+            variables = @{ mode = 'repository'; file = @{ path = 'values/default.json' } }
+            environments = @{
+                DEV = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/Prod.json' } } }
+                PROD = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/prod.json' } } }
+            }
+        }
         $branchStates = @(
             [pscustomobject]@{
                 DevEnvironmentConfiguration = [pscustomobject]@{
-                    ShortName = 'Prod'
+                    ShortName = 'DEV'
                     DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://upper.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
                 }
                 DeploymentEnvironments = @(
                     [pscustomobject]@{
-                        ShortName = 'prod'
+                        ShortName = 'PROD'
                         DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://lower.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
                     }
                 )
