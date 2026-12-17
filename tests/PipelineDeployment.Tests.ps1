@@ -69,6 +69,23 @@ BeforeAll {
         $global:LASTEXITCODE = 0
     }
 
+    function Connect-PnPOnline {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param(
+            [string]$Url,
+            [string]$ClientId,
+            [string]$Tenant,
+            [switch]$FederatedIdentity,
+            [switch]$AzureADWorkloadIdentity
+        )
+    }
+    function Invoke-PnPSiteTemplate {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([string]$Path, [switch]$ClearSubScopes, [switch]$Handlers)
+    }
+
     # Settings is literal solution-entry syntax, allowing missing/null/false keys to remain distinct.
     # Keep BUILD in-runspace; default fixtures skip claims, with IMPORT testing its skip switch.
     function Write-DeploymentConfig {
