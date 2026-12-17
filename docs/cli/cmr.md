@@ -24,7 +24,7 @@ Manage Copilot Managed Runtime (CMR) app entries in the configuration, including
 
 Connection-reference overrides can change only existing source connection-reference metadata permitted by CMR: `authenticationType`, connector `allowedActions` and existing `dataSets` dataset/data-source metadata fields. Connector `id`, `displayName`, `dataSources` and `sharedConnectionId` are fixed. Values may use `$(ENV_VAR)` and filtered placeholders.
 
-`configurationFiles` entries use a source-relative path, optionally with a build-output path after `=`, for example `public/appsettings.json=appsettings.json`.
+`configurationFiles` entries use a source-relative path, optionally with a build-output path after `=`, for example `public/appsettings.json=appsettings.json`. In source mode the source path cannot be inside the app's build output.
 
 ## Shared Options And Behavior
 

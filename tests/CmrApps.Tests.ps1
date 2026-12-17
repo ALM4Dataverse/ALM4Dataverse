@@ -1820,6 +1820,14 @@ Describe 'CMR per-environment app configuration overrides' {
         }
         { Build-CmrApp -Config @{ cmrApps = @($missingFileConfig); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot } |
             Should -Throw "*configurationFiles build path 'missing.json' does not exist in the build output*"
+
+        $sourceBuildPathConfig = @{
+            key                = $appId
+            deploymentMode     = 'source'
+            configurationFiles = @('dist/appsettings.json')
+        }
+        { Build-CmrApp -Config @{ cmrApps = @($sourceBuildPathConfig); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot -ArtifactStagingDirectory $artifactRoot } |
+            Should -Throw "*configurationFiles source path 'dist/appsettings.json' is inside the source app's build output*"
     }
 
     It 'applies resolved metadata and appSettings overrides while preserving fixed connector identity' {

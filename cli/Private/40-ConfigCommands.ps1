@@ -380,7 +380,17 @@ function Invoke-Alm4dConfigIntent {
                 )) {
                 if (Test-Alm4dIntentOption -Options $o -Name $jsonOption[0]) {
                     $parsed = ConvertFrom-Alm4dJsonOption -Value (Get-Alm4dIntentOption -Options $o -Name $jsonOption[0]) -Name $jsonOption[0] -Array:([bool]$jsonOption[2])
-                    if ($null -eq $parsed -or @($parsed).Count -eq 0) { Remove-Alm4dMapValue -Map $entry -Key $jsonOption[1] }
+                    $isEmptyOption = if ($null -eq $parsed) {
+                        $true
+                    }
+                    elseif ($parsed -is [System.Collections.IDictionary]) {
+                        $parsed.Count -eq 0
+                    }
+                    elseif ($parsed -is [System.Array]) {
+                        $parsed.Count -eq 0
+                    }
+                    else { $false }
+                    if ($isEmptyOption) { Remove-Alm4dMapValue -Map $entry -Key $jsonOption[1] }
                     else { Set-Alm4dMapValue -Map $entry -Key $jsonOption[1] -Value $parsed }
                 }
             }

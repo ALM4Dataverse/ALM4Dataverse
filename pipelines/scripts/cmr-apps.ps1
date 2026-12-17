@@ -979,6 +979,11 @@ function Get-CmrAppDefinition {
                 -BaseDirectory $Entry.AppPath `
                 -Path $sourcePath `
                 -PathLabel "CMR app '$($Entry.RelativePath)' configuration file"
+            $buildRootPrefix = $buildRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+            if ($sourcePath.StartsWith($buildRootPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+                $sourcePath.Equals($buildRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "CMR app '$($Entry.RelativePath)' configurationFiles source path '$($configurationFile['path'])' is inside the source app's build output '$buildPath'. Source deployment excludes build output; declare a source path outside buildPath."
+            }
             if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
                 throw "CMR app '$($Entry.RelativePath)' configurationFiles source path '$($configurationFile['path'])' does not exist. Create it in the CMR source repository or correct cmrApps."
             }

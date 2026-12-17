@@ -533,6 +533,13 @@ Describe 'alm4d configuration workflow' {
         $config.cmrApps[0].roleAssignments[0].role | Should -Be 'MicrosoftAppReader'
         @($config.cmrApps[0].configurationFiles) | Should -Be @('public/runtime.json')
 
+        $clear = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--connection-reference-overrides-json', '{}', '--app-settings-json', '{}', '--role-assignments-json', '[]', '--yes') -TargetPath $repo
+        $clear.ExitCode | Should -Be 0 -Because $(if ($clear.Envelope.errors) { $clear.Envelope.errors[0].message } else { 'no error' })
+        $config = Import-PowerShellDataFile -LiteralPath (Join-Path $repo 'alm-config.psd1')
+        $config.cmrApps[0].ContainsKey('connectionReferenceOverrides') | Should -BeFalse
+        $config.cmrApps[0].ContainsKey('appSettings') | Should -BeFalse
+        $config.cmrApps[0].ContainsKey('roleAssignments') | Should -BeFalse
+
         $badJson = Invoke-CliTest -Arguments @('cmr', 'set', 'contacts', '--connection-reference-overrides-json', 'not-json', '--yes') -TargetPath $repo
         $badJson.ExitCode | Should -Be 2
         $badJson.Envelope.errors[0].code | Should -Be 'invalid_json'

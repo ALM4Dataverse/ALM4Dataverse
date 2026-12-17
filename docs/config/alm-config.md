@@ -1251,8 +1251,10 @@ Each entry is either a relative path string or a hashtable with `path` (required
 source-relative path used by source deployment) and optional `buildPath`
 (build-output-relative path used by artifact deployment; defaults to `path`). Paths
 must stay inside the CMR app project or build output and cannot point at
-`ms.config.json`. BUILD validates that each declared file exists for the configured
-deployment mode and records the declarations in the artifact manifest. DEPLOY reads
+`ms.config.json`. In source deployment, `path` cannot be inside the app's `buildPath`
+because source artifacts exclude build output. BUILD validates that each declared file
+exists for the configured deployment mode and records the declarations in the artifact
+manifest. DEPLOY reads
 the file from the artifact, resolves placeholders from the target environment's
 provider variables or secrets, and writes the resolved file into the deployment
 payload before packaging or pushing. Missing variables, missing files or changes to

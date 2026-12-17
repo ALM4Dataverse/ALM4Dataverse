@@ -129,8 +129,9 @@ and build output path:
 
 Select a row to edit either path, or use its **Remove** action to delete the
 declaration. Paths cannot point outside the app project or build output or at
-`ms.config.json`. Add or update the files in the CMR source repository so EXPORT keeps
-them. DEPLOY resolves `$(ENV_VAR)` and filtered placeholders from the target
+`ms.config.json`. In source mode, a source path cannot be inside `buildPath` because
+source artifacts exclude build output. Add or update the files in the CMR source
+repository so EXPORT keeps them. DEPLOY resolves `$(ENV_VAR)` and filtered placeholders from the target
 environment's provider variables or secrets before packaging or pushing.
 
 ![CMR configuration files](./screenshots/cmr-configuration-files.png)
