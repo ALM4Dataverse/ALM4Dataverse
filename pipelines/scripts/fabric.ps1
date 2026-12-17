@@ -338,18 +338,22 @@ function Get-AlmFabricDeploymentConfig {
     .DESCRIPTION
         The generated configuration uses the resolved workspace GUID, the absolute
         workspace path inside the artifact, the configured item types, optional
-        parameter file, publish/unpublish settings and the environment-variable
-        replacement feature used by $ENV: tokens in parameter.yml. Paths and values
-        are single-quoted with YAML quote escaping.
+        parameter file, target-environment publish/unpublish settings and the
+        environment-variable replacement feature used by $ENV: tokens in
+        parameter.yml. Paths and values are single-quoted with YAML quote escaping.
     #>
     [CmdletBinding()]
     [OutputType([string])]
-    param([Parameter(Mandatory)]$Workspace)
+    param(
+        [Parameter(Mandatory)]$Workspace,
+        [Parameter(Mandatory)][string]$EnvironmentName
+    )
 
     $quote = {
         param([string]$Value)
         "'" + $Value.Replace("'", "''") + "'"
     }
+    $quotedEnvironment = & $quote $EnvironmentName
     $lines = [System.Collections.Generic.List[string]]::new()
     $lines.Add('core:')
     $lines.Add("  workspace_id: $(& $quote ([string]$Workspace.WorkspaceId))")
@@ -364,9 +368,11 @@ function Get-AlmFabricDeploymentConfig {
         $lines.Add("  parameter: $(& $quote ([string]$Workspace.ParameterFilePath))")
     }
     $lines.Add('publish:')
-    $lines.Add('  skip: false')
+    $lines.Add('  skip:')
+    $lines.Add("    ${quotedEnvironment}: false")
     $lines.Add('unpublish:')
-    $lines.Add("  skip: $(if ($Workspace.Unpublish) { 'false' } else { 'true' })")
+    $lines.Add('  skip:')
+    $lines.Add("    ${quotedEnvironment}: $(if ($Workspace.Unpublish) { 'false' } else { 'true' })")
     if (-not [string]::IsNullOrWhiteSpace([string]$Workspace.ParameterFilePath)) {
         $lines.Add('features:')
         $lines.Add('  - enable_environment_variable_replacement')
@@ -633,7 +639,7 @@ function Invoke-AlmFabricDeploy {
         foreach ($workspace in $workspaces) {
             $configPath = Join-Path ([System.IO.Path]::GetTempPath()) ("alm4d-fabric-$($workspace.Name)-$([guid]::NewGuid().ToString('N')).yml")
             try {
-                Set-Content -LiteralPath $configPath -Value (Get-AlmFabricDeploymentConfig -Workspace $workspace) -Encoding utf8
+                Set-Content -LiteralPath $configPath -Value (Get-AlmFabricDeploymentConfig -Workspace $workspace -EnvironmentName $environmentName) -Encoding utf8
                 Write-Host "##[group]Deploying Fabric workspace '$($workspace.Name)' to target environment '$environmentName'"
                 $arguments = @('deploy', '--config', $configPath, '--target_env', $environmentName, '--force')
                 $output = @(& $fabricCommand.Source @arguments 2>&1)

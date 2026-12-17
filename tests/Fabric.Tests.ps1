@@ -275,13 +275,14 @@ Describe 'Fabric CLI version and configuration' {
         $fixture = New-FabricTestWorkspace -ItemFolders @("Sales's Report.Report") -ParameterFileContent 'find_replace: []'
         $workspaces = @(Get-AlmFabricConfiguration -Config (New-FabricTestConfig -RelativePath $fixture.RelativePath -ParameterFile 'parameter.yml' -Unpublish $true) -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles)
         $workspaces[0].WorkspaceId = '11111111-1111-1111-1111-111111111111'
-        $yaml = Get-AlmFabricDeploymentConfig -Workspace $workspaces[0]
+        $yaml = Get-AlmFabricDeploymentConfig -Workspace $workspaces[0] -EnvironmentName 'TEST'
         $yaml | Should -Match "workspace_id: '11111111-1111-1111-1111-111111111111'"
         $yaml | Should -Match "repository_directory: '"
         $yaml | Should -Match "  item_types_in_scope:"
         $yaml | Should -Match "    - 'SemanticModel'"
         $yaml | Should -Match "  parameter: '"
-        $yaml | Should -Match 'unpublish:\n  skip: false'
+        $yaml | Should -Match "publish:\n  skip:\n    'TEST': false"
+        $yaml | Should -Match "unpublish:\n  skip:\n    'TEST': false"
         $yaml | Should -Match 'enable_environment_variable_replacement'
     }
 
@@ -384,6 +385,7 @@ Describe 'Fabric deployment orchestration' {
         $snapshot.HOME | Should -Match 'alm4d-fabric-home-'
         $generated = Get-Content -LiteralPath (Join-Path $logDirectory 'config.yml') -Raw
         $generated | Should -Match "workspace_id: '$guid'"
+        $generated | Should -Match "unpublish:\n  skip:\n    'TEST': true"
         $generated | Should -Match 'enable_environment_variable_replacement'
         Test-Path -LiteralPath $arguments[2] | Should -BeFalse
     }
