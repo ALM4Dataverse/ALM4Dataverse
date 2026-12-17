@@ -1275,7 +1275,8 @@ function Write-SetupEnvironmentVariablesFiles {
             if (-not $environments.ContainsKey($shortName)) { $environments[$shortName] = $environment }
         }
     }
-    $pathGroups = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::Ordinal)
+    $pathComparer = if ($IsWindows) { [System.StringComparer]::OrdinalIgnoreCase } else { [System.StringComparer]::Ordinal }
+    $pathGroups = [System.Collections.Generic.Dictionary[string, object]]::new($pathComparer)
     foreach ($sourceName in @($environments.Keys | Sort-Object)) {
         $effective = Get-SetupEffectiveEnvironmentValueSource -Sources $Sources -EnvironmentName ([string]$sourceName)
         if ($effective.Variables.Mode -ne 'repository' -or $null -eq $effective.Variables.File) { continue }

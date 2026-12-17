@@ -762,7 +762,8 @@ function Set-AlmEnvironmentValue {
         if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
             # Host output is not swallowed when the composite wrapper sends the
             # resolver's return object to Out-Null; run commands must reach the runner.
-            Write-Host "::add-mask::$Value"
+            # Escape '%' so GitHub does not decode the payload as a command escape.
+            Write-Host "::add-mask::$($Value.Replace('%', '%25'))"
         }
         else {
             Write-Host "##vso[task.setsecret]$Value"

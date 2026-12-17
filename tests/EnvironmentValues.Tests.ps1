@@ -358,6 +358,23 @@ Describe 'Resolve environment values' {
         }
     }
 
+    It 'escapes percent sequences in GitHub secret masking commands' {
+        $oldGithubEnv = $env:GITHUB_ENV
+        $oldValue = [Environment]::GetEnvironmentVariable('MASKED_PERCENT_SECRET')
+        $envFile = Join-Path $TestDrive ("github-env-mask-percent-" + [guid]::NewGuid().ToString('N'))
+        Set-Content -LiteralPath $envFile -Value ''
+        try {
+            $env:GITHUB_ENV = $envFile
+            $hostOutput = (& { Set-AlmEnvironmentValue -Name 'MASKED_PERCENT_SECRET' -Value 'masked%0Avalue' -IsSecret } 6>&1 | Out-String)
+            $hostOutput | Should -Match ([regex]::Escape('::add-mask::masked%250Avalue'))
+            [Environment]::GetEnvironmentVariable('MASKED_PERCENT_SECRET') | Should -Be 'masked%0Avalue'
+        }
+        finally {
+            $env:GITHUB_ENV = $oldGithubEnv
+            [Environment]::SetEnvironmentVariable('MASKED_PERCENT_SECRET', $oldValue)
+        }
+    }
+
     It 'skips unprefixed vault fallback when disabled' {
         $root = Join-Path $TestDrive ("env-kv-nofallback-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $root -Force | Out-Null
@@ -504,6 +521,40 @@ Describe 'Resolve environment values' {
         $written.Count | Should -Be 2
         (Get-Content -LiteralPath (Join-Path $root 'values/Prod.json') -Raw | ConvertFrom-Json -AsHashtable)['DATAVERSE_URL'] | Should -Be 'https://upper.example.invalid'
         (Get-Content -LiteralPath (Join-Path $root 'values/prod.json') -Raw | ConvertFrom-Json -AsHashtable)['DATAVERSE_URL'] | Should -Be 'https://lower.example.invalid'
+    }
+
+    It 'groups case-distinct repository variables file paths as one shared file on case-insensitive filesystems' -Skip:(-not $IsWindows) {
+        $root = Join-Path $TestDrive ("setup-env-case-insensitive-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'values') -Force | Out-Null
+        $sources = [ordered]@{
+            variables = @{ mode = 'provider' }
+            environments = @{
+                DEV = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/Prod.json' } } }
+                PROD = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/prod.json' } } }
+            }
+        }
+        $branchStates = @(
+            [pscustomobject]@{
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName = 'DEV'
+                    DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://dev.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
+                }
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{
+                        ShortName = 'PROD'
+                        DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://prod.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
+                    }
+                )
+            }
+        )
+        $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main' -WarningAction SilentlyContinue)
+        $written.Count | Should -Be 2
+        @($written | Where-Object { -not $_.Shared }).Count | Should -Be 0
+        @($written.Path | Select-Object -Unique).Count | Should -Be 1
+        @(Get-ChildItem -LiteralPath (Join-Path $root 'values') -File).Count | Should -Be 1
+        $content = Get-Content -LiteralPath (Join-Path $root 'values/Prod.json') -Raw | ConvertFrom-Json -AsHashtable
+        $content['DEV_DATAVERSE_URL'] | Should -Be 'https://dev.example.invalid'
+        $content['PROD_DATAVERSE_URL'] | Should -Be 'https://prod.example.invalid'
     }
 
     It 'handles missing files, branch errors and invalid vault responses' {
