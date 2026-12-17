@@ -559,6 +559,17 @@ function Invoke-AlmFabricDeploy {
     $authentication = Resolve-AlmFabricAuthentication
     $authenticationContext = Set-AlmFabricAuthenticationEnvironment -Authentication $authentication
     try {
+        if ($authenticationContext.Mode -eq 'ServicePrincipal') {
+            # Linux runners have no OS keyring for fabric_cli's encrypted token
+            # cache. The home directory is isolated and deleted after deployment,
+            # so permit its private plaintext cache for this short-lived process.
+            $configOutput = @(& $fabricCommand.Source config set encryption_fallback_enabled true 2>&1)
+            $configExitCode = $LASTEXITCODE
+            if ($configExitCode -ne 0) {
+                $configText = ($configOutput | ForEach-Object { [string]$_ }) -join "`n"
+                throw "Fabric CLI configuration failed with exit code $configExitCode.`n$configText"
+            }
+        }
         if ($authenticationContext.Mode -eq 'AzureCli') {
             $loginOutput = @(& $fabricCommand.Source auth login --azure-cli 2>&1)
             $loginExitCode = $LASTEXITCODE

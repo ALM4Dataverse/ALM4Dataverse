@@ -59,6 +59,15 @@ BeforeAll {
         $content = @'
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$CliArgs)
 $log = $env:FAKE_FAB_LOG_DIR
+if ($CliArgs.Count -ge 3 -and $CliArgs[0] -eq 'config' -and $CliArgs[1] -eq 'set') {
+    if ($env:FAKE_FAB_CONFIG_EXIT_CODE) {
+        Write-Output 'fake fabric config failure'
+        exit ([int]$env:FAKE_FAB_CONFIG_EXIT_CODE)
+    }
+    $CliArgs | Set-Content -LiteralPath (Join-Path $log 'config-set.txt')
+    Write-Output 'fake fabric config ok'
+    exit 0
+}
 if ($CliArgs.Count -ge 2 -and $CliArgs[0] -eq 'auth' -and $CliArgs[1] -eq 'login') {
     if ($env:FAKE_FAB_LOGIN_EXIT_CODE) {
         Write-Output 'fake fabric sign-in failure'
@@ -103,7 +112,7 @@ exit 0
             'FAB_TOKEN', 'FAB_TOKEN_ONELAKE', 'FAB_TOKEN_AZURE', 'FAB_SPN_CLIENT_ID', 'FAB_SPN_CLIENT_SECRET',
             'FAB_SPN_CERT_PATH', 'FAB_SPN_CERT_PASSWORD', 'FAB_SPN_FEDERATED_TOKEN', 'FAB_MANAGED_IDENTITY', 'FAB_TENANT_ID'
         )
-        $names = @('PATH', 'ALM_ENVIRONMENT_NAME', 'FABRIC_WORKSPACE_SALES', 'FAKE_FAB_LOG_DIR', 'FAKE_FAB_EXIT_CODE', 'FAKE_FAB_LOGIN_EXIT_CODE', 'HOME', 'USERPROFILE') + $credentialNames
+        $names = @('PATH', 'ALM_ENVIRONMENT_NAME', 'FABRIC_WORKSPACE_SALES', 'FAKE_FAB_LOG_DIR', 'FAKE_FAB_EXIT_CODE', 'FAKE_FAB_LOGIN_EXIT_CODE', 'FAKE_FAB_CONFIG_EXIT_CODE', 'HOME', 'USERPROFILE') + $credentialNames
         $previous = @{}
         foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
         try {
@@ -326,6 +335,7 @@ Describe 'Fabric deployment orchestration' {
             $script:AlmCloudConfiguration = $oldCloud
         }
         Test-Path -LiteralPath (Join-Path $logDirectory 'auth-login.txt') | Should -BeFalse
+        @(Get-Content -LiteralPath (Join-Path $logDirectory 'config-set.txt')) | Should -Be @('config', 'set', 'encryption_fallback_enabled', 'true')
         $arguments = @(Get-Content -LiteralPath (Join-Path $logDirectory 'args.txt'))
         $arguments[0] | Should -Be 'deploy'
         $arguments[1] | Should -Be '--config'
