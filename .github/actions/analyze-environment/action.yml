@@ -56,6 +56,21 @@ runs:
           -BranchName $env:BRANCH_NAME `
           -OutputRoot $env:OUTPUT_ROOT
 
+    # Optional environmentValueSources variables file is read from the project
+    # repository (or requested branch through the GitHub API) before validation.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_CONFIG_ROOT: ${{ steps.artifacts.outputs.candidate_path }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot $env:ALM_CONFIG_ROOT `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
+
     - name: Resolve environment authentication variables
       shell: pwsh
       env:
@@ -79,6 +94,20 @@ runs:
         tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_CONFIG_ROOT: ${{ steps.artifacts.outputs.candidate_path }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot $env:ALM_CONFIG_ROOT `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     - name: Analyze without changing Dataverse
       id: analysis

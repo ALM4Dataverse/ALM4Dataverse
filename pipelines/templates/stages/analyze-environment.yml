@@ -164,6 +164,11 @@ stages:
                     if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
                       throw 'The selected BUILD artifact does not include connect-az.ps1. Rebuild with the current shared ALM4Dataverse version.'
                     }
+                    . (Join-Path $scriptRoot 'environment-values.ps1')
+                    Resolve-AlmEnvironmentValues `
+                      -ConfigRoot $artifactRoot `
+                      -RepositoryRoot "$(Pipeline.Workspace)/s/application" `
+                      -EnvironmentName '${{ parameters.environmentName }}' | Out-Null
                     & $connectAzScript
                     & (Join-Path $scriptRoot 'connect.ps1') -Url $environmentUrl
 

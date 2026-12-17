@@ -183,6 +183,20 @@ runs:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
 
+    # Optional environmentValueSources variables file is read from the project
+    # repository (or requested branch through the GitHub API) before validation.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/artifacts" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
+
     # Persist mapped environment values before validation/login in later processes.
     - name: Resolve prefixed repo variables and explicit secrets
       shell: pwsh
@@ -209,6 +223,19 @@ runs:
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
         enable-AzPSSession: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/artifacts" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Package-bundled scripts and the default Dataverse connection share one process.
     # Expand connection-reference JSON into the variable names deploy.ps1 consumes.

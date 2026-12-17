@@ -559,6 +559,10 @@ function Get-AlmSetupConfiguration {
         $settings.runner = Get-SetupRunnerConfiguration -Configuration $ExistingConfiguration
     }
     foreach ($settingMap in $ConfigurationSettings.GetEnumerator()) {
+        if ([string]$settingMap.Key -eq 'environmentValueSources') {
+            $settings['environmentValueSources'] = Get-SetupNormalizedEnvironmentValueSources -Sources $settingMap.Value
+            continue
+        }
         $settings[[string]$settingMap.Key] = $settingMap.Value
     }
 

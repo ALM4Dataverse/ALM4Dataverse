@@ -36,7 +36,7 @@ function Get-AlmVersionProfileCatalog {
         }
         'current' = @{
             Label = 'v1.37.1'; ReleaseVersion = '1.37.1'; TemplateVersion = '8'; Floating = $true
-            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities')
+            Capabilities = @($coreCapabilities) + @('classic-pages', 'sharepoint-pnp', 'd365-apps', 'runner-configuration', 'solution-check', 'managed-identities', 'environment-value-sources')
             Aliases = @('main', 'master', 'stable', 'latest', 'current')
         }
     }
@@ -185,6 +185,7 @@ function Get-AlmConfigKeyCapability {
         '^(hooks)$' { return 'hooks' }
         '^(runner)$' { return 'runner-configuration' }
         '^(solutionCheck)$' { return 'solution-check' }
+        '^(environmentValueSources)$' { return 'environment-value-sources' }
         '^(solutions)$' { return 'solutions' }
         '^(branches)$' { return 'environments-identities' }
         '^(GitHubDeploymentPromotionMode|GitHubUseEnvironments|GitHubUseRepositoryVariablePrefix|GitHubUseImmutableWifSubject|azDOUseAlm4DataverseExtension)$' { return 'deployment' }
@@ -298,6 +299,7 @@ function Get-AlmVersionProfileFeatureLabel {
         'configuration-data' { return 'configuration data' }
         'infrastructure-modules' { return 'infrastructure modules' }
         'build-tuning' { return 'build and export tuning' }
+        'environment-value-sources' { return 'environment value sources' }
         'runtime-dependencies' { return 'runtime dependencies' }
         'assets' { return 'deployment assets' }
         'hooks' { return 'hooks' }
@@ -452,6 +454,9 @@ function Test-AlmSetupFeatureConfigured {
         }
         'runner-configuration' {
             return ($Configuration.Contains('runner') -and $Configuration['runner'] -is [System.Collections.IDictionary] -and $Configuration['runner'].Count -gt 0)
+        }
+        'environment-value-sources' {
+            return ($Configuration.Contains('environmentValueSources') -and $Configuration['environmentValueSources'] -is [System.Collections.IDictionary] -and $Configuration['environmentValueSources'].Count -gt 0)
         }
         'solution-check' {
             if ($Configuration.Contains('solutionCheck') -and (& $testSolutionChecker $Configuration['solutionCheck'])) { return $true }

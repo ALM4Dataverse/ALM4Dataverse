@@ -859,7 +859,8 @@ function Set-GitHubEnvironmentConfiguration {
         [Parameter()][bool]$UseRepositoryVariablePrefix = $true,
         [Parameter()][bool]$EnableApprovals = $false,
         [Parameter()][array]$RequiredReviewerIds = @(),
-        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements
+        [Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$RuntimeValueRequirements,
+        [Parameter()][AllowNull()][System.Collections.IDictionary]$EnvironmentValueSources
     )
 
     if (-not $PSCmdlet.ShouldProcess("$RepoOwner/$RepoName", 'Configure GitHub deployment environment')) { return }
@@ -872,6 +873,28 @@ function Set-GitHubEnvironmentConfiguration {
         $runtimeValueWriteSetParameters.RuntimeValueRequirements = $RuntimeValueRequirements
     }
     $runtimeValueWriteSet = Get-SetupDataverseRuntimeValueWriteSet @runtimeValueWriteSetParameters
+    $valueSource = $null
+    if ($null -ne $EnvironmentValueSources -and $EnvironmentValueSources.Count -gt 0) {
+        $valueSource = Get-SetupEffectiveEnvironmentValueSource -Sources $EnvironmentValueSources -EnvironmentName ([string]$EnvironmentConfiguration.ShortName)
+    }
+    $variablesFileActive = $null -ne $valueSource -and $valueSource.Variables.Mode -eq 'repository'
+    $keyVaultDefinition = if ($null -ne $valueSource -and $valueSource.Secrets.Mode -eq 'keyVault') { $valueSource.Secrets.KeyVault } else { $null }
+    if ($variablesFileActive) {
+        $fileBackedNames = @($runtimeValueWriteSet.Variables.Keys)
+        foreach ($fileBackedName in $fileBackedNames) { $runtimeValueWriteSet.Variables.Remove($fileBackedName) }
+        $runtimeValueWriteSet.VariablesToDelete = @(@($runtimeValueWriteSet.VariablesToDelete) + $fileBackedNames | Sort-Object -Unique)
+    }
+    if ($null -ne $keyVaultDefinition -and $runtimeValueWriteSet.SecretVariables.Count -gt 0) {
+        Set-SetupEnvironmentKeyVaultSecrets `
+            -KeyVault $keyVaultDefinition `
+            -Secrets $runtimeValueWriteSet.SecretVariables `
+            -EnvironmentName ([string]$EnvironmentConfiguration.ShortName) `
+            -TenantId $TenantId `
+            -Confirm:$false
+        $vaultSecretNames = @($runtimeValueWriteSet.SecretVariables.Keys)
+        foreach ($vaultSecretName in $vaultSecretNames) { $runtimeValueWriteSet.SecretVariables.Remove($vaultSecretName) }
+        $runtimeValueWriteSet.SecretsToDelete = @(@($runtimeValueWriteSet.SecretsToDelete) + $vaultSecretNames | Sort-Object -Unique)
+    }
     $hasRuntimeValueSecrets = (
         @($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0 -or
         @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0

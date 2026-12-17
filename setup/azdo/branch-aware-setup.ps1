@@ -99,6 +99,7 @@ function Invoke-AzDoBranchAwareSetup {
     $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
     $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
     $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
+    $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
 
     $credentialsCache = @()
     $serviceAccountsCache = @()
@@ -1007,6 +1008,41 @@ function Invoke-AzDoBranchAwareSetup {
                     -HelpRef $ALM4DataverseRef `
                     -InitialEditTarget $menuTarget
                 $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+            }
+        },
+        [pscustomobject]@{
+            Name = 'Configure environment value sources'
+            Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
+            HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
+            IsOptional = $true
+            UnavailableReason = $environmentValueSourceGate.Reason
+            UnavailableWarning = $environmentValueSourceGate.Warning
+            InputSignature = {
+                Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
+            }
+            Summary = {
+                Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
+            }
+            Action = {
+                $initialSources = if ($wizardState.ConfigurationSettings.Contains('environmentValueSources')) { $wizardState.ConfigurationSettings['environmentValueSources'] } else { @{} }
+                $environmentNames = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) |
+                        ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
+                        Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                        Sort-Object -Unique)
+                $secretVariableNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+                        Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
+                    ))
+                $updatedSources = Invoke-SetupEnvironmentValueSourceEditor `
+                    -InitialSources $initialSources `
+                    -EnvironmentNames $environmentNames `
+                    -SecretVariableNames $secretVariableNames `
+                    -TenantId $TenantId `
+                    -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+                    -HelpRef $ALM4DataverseRef
+                if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
+                    Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                    $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
+                }
             }
         },
         [pscustomobject]@{

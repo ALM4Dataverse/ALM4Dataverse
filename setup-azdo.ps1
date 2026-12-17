@@ -1572,6 +1572,7 @@ if ($PreviewOnly) {
 }
 
 Set-Alm4DataverseDocumentationSource -Repository $documentationRepository -Ref $documentationRef
+Set-SetupReviewOutcomePublicationResult -PublishResults $repoPublishResults
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'Azure DevOps setup completed successfully!' `

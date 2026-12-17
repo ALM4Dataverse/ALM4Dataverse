@@ -74,6 +74,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -86,6 +87,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -98,6 +100,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.com'
                 GraphApiUrl = 'https://graph.microsoft.com'
                 AzureEnvironment = 'AzureCloud'
+                KeyVaultDnsSuffix = 'vault.azure.net'
                 PacCloud = 'Public'
                 PowerAppsServiceResource = 'https://service.powerapps.com/'
             }
@@ -110,6 +113,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGov'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -122,6 +126,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGovHigh'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -134,6 +139,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.microsoftonline.us'
                 GraphApiUrl = 'https://graph.microsoft.us'
                 AzureEnvironment = 'AzureUSGovernment'
+                KeyVaultDnsSuffix = 'vault.usgovcloudapi.net'
                 PacCloud = 'UsGovDod'
                 PowerAppsServiceResource = 'https://service.powerapps.us/'
             }
@@ -146,6 +152,7 @@ function Get-AlmCloudConfiguration {
                 AuthorityHost = 'https://login.chinacloudapi.cn'
                 GraphApiUrl = 'https://microsoftgraph.chinacloudapi.cn'
                 AzureEnvironment = 'AzureChinaCloud'
+                KeyVaultDnsSuffix = 'vault.azure.cn'
                 PacCloud = 'China'
                 PowerAppsServiceResource = 'https://service.powerapps.cn/'
             }
@@ -165,6 +172,7 @@ function Get-AlmCloudConfiguration {
         GraphApiUrl              = $values.GraphApiUrl
         GraphApiBaseUrl          = "$($values.GraphApiUrl)/v1.0"
         AzureEnvironment         = $values.AzureEnvironment
+        KeyVaultDnsSuffix        = $values.KeyVaultDnsSuffix
         PacCloud                 = $values.PacCloud
         PowerAppsServiceResource = $values.PowerAppsServiceResource
     }

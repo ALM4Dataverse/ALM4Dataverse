@@ -223,6 +223,11 @@ For each non-sensitive Dataverse environment variable, provide a value for
 | --- | --- |
 | `DataverseEnvVar_<schema_name>` | Value for the named Dataverse environment variable. |
 
+Selected environments can instead use the optional `environmentValueSources` setting to
+read non-sensitive variables from a repository JSON file and secrets from Azure Key Vault
+by configurable convention or per-variable mapping. Provider storage above remains the
+recommended default; see [Environment value sources](../setup/environment-value-sources.md).
+
 Store sensitive values as secrets and map each one explicitly to its
 `DataverseEnvVar_<schema_name>` runtime name in the action's `secrets-json` input. Only
 entries explicitly listed there are passed; the resolver never enumerates the GitHub

@@ -1655,6 +1655,7 @@ else {
     Set-Alm4DataverseDocumentationSource -Ref $completionDocumentationReference
 }
 
+Set-SetupReviewOutcomePublicationResult -PublishResults $repoPublishResults
 $actionOutcomeReport = Get-SetupReviewOutcomeReport
 Show-SetupCompletionScreen `
     -Heading 'GitHub Actions setup completed successfully!' `
