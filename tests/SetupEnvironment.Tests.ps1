@@ -1171,6 +1171,19 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 3 -and $Items[-1] -eq 'Enter an environment URL' }
     }
 
+    It 'rejects a manually entered URL that matches the excluded URL' {
+        $script:manualUrlAttempts = [System.Collections.Generic.Queue[string]]::new()
+        @('https://dev.example.com', 'https://manual.example.com') |
+            ForEach-Object { $script:manualUrlAttempts.Enqueue($_) }
+        Mock Select-FromMenu { 1 }
+        Mock Read-SetupDataverseEnvironmentUrl { $script:manualUrlAttempts.Dequeue() }
+
+        $result = Select-DataverseEnvironment -Prompt Select -ExcludeUrl https://dev.example.com
+
+        $result.Endpoints.WebApplication | Should -Be 'https://manual.example.com'
+        Should -Invoke Read-SetupDataverseEnvironmentUrl -Times 2 -Exactly
+    }
+
     It 'offers the saved environment URL and manual entry when discovery is empty or filtered' {
         $script:discoveryCatalog = @()
         Mock Select-FromMenu { 0 }

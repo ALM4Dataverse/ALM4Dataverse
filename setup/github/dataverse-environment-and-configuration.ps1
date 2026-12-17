@@ -218,13 +218,22 @@ function Select-DataverseEnvironment {
         -PromptGuidanceRef $PromptGuidanceRef
     if ($null -eq $index) { return $null }
     if ($index -eq $manualEntryIndex) {
-        $manualUrl = Read-SetupDataverseEnvironmentUrl `
-            -PromptGuidanceLines @(
-                'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
-                'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
-            ) `
-            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
-            -PromptGuidanceRef $PromptGuidanceRef
+        while ($true) {
+            $manualUrl = Read-SetupDataverseEnvironmentUrl `
+                -PromptGuidanceLines @(
+                    'Enter the URL of a Dataverse environment even when it is not listed or your account cannot access it.'
+                    'Use the full URL including https://, for example https://contoso.crm.dynamics.com.'
+                ) `
+                -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+                -PromptGuidanceRef $PromptGuidanceRef
+            if (
+                [string]::IsNullOrWhiteSpace($normalizedExcludeUrl) -or
+                -not [string]::Equals($manualUrl, $normalizedExcludeUrl, [System.StringComparison]::OrdinalIgnoreCase)
+            ) {
+                break
+            }
+            Write-Host "The URL '$manualUrl' is excluded for this target. Enter a different environment URL." -ForegroundColor Yellow
+        }
         $manualUri = $null
         $manualName = if ([System.Uri]::TryCreate($manualUrl, [System.UriKind]::Absolute, [ref]$manualUri)) {
             $manualUri.Host
