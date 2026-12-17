@@ -1113,16 +1113,43 @@ function ConvertTo-NormalizedEnvironmentUrl {
     return $uri.GetLeftPart([System.UriPartial]::Authority)
 }
 
+function Test-SetupDataverseEnvironmentHost {
+    <#
+    .SYNOPSIS
+        Checks whether a host belongs to a supported Dataverse environment domain.
+    .DESCRIPTION
+        Accepts organization hosts in the public, US Government and China Dataverse
+        domains, including regional crmN shards. Rejects discovery hosts, lookalike
+        suffixes and arbitrary HTTPS hosts before setup acquires a delegated token.
+    .PARAMETER HostName
+        Host name from a normalized environment URL.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)][string]$HostName
+    )
+
+    $normalized = $HostName.Trim().TrimEnd('.').ToLowerInvariant()
+    if ([string]::IsNullOrWhiteSpace($normalized)) {
+        return $false
+    }
+
+    return (
+        $normalized -match '^(?!globaldisco\.)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.crm[0-9]*\.(?:dynamics\.com|microsoftdynamics\.us|appsplatform\.us|dynamics\.cn)$'
+    )
+}
+
 function Read-SetupDataverseEnvironmentUrl {
     <#
     .SYNOPSIS
         Prompts for a Dataverse environment URL without requiring discovery access.
     .DESCRIPTION
-        Accepts only absolute HTTPS URLs without embedded credentials and returns the
-        normalized authority-only form stored in setup configuration. Invalid input
-        re-prompts so callers can configure environments that discovery does not list
-        or the signed-in user cannot access. Escape returns to the previous setup menu
-        or step.
+        Accepts only absolute HTTPS Dataverse environment URLs without embedded
+        credentials and returns the normalized authority-only form stored in setup
+        configuration. Invalid input re-prompts so callers can configure environments
+        that discovery does not list or the signed-in user cannot access. Escape
+        returns to the previous setup menu or step.
     .PARAMETER Prompt
         Text label for the URL input prompt.
     .PARAMETER PromptGuidanceLines
@@ -1159,9 +1186,10 @@ function Read-SetupDataverseEnvironmentUrl {
             -not [System.Uri]::TryCreate($normalizedUrl, [System.UriKind]::Absolute, [ref]$uri) -or
             $uri.Scheme -ne 'https' -or
             [string]::IsNullOrWhiteSpace($uri.Host) -or
-            -not [string]::IsNullOrWhiteSpace($uri.UserInfo)
+            -not [string]::IsNullOrWhiteSpace($uri.UserInfo) -or
+            -not (Test-SetupDataverseEnvironmentHost -HostName $uri.Host)
         ) {
-            $validationMessage = 'Enter a full HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
+            $validationMessage = 'Enter a full HTTPS Dataverse environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
             continue
         }
 

@@ -5990,7 +5990,7 @@ Describe 'Dataverse access warnings during preview planning' {
 
     It 'accepts a valid environment URL and re-prompts after invalid input' {
         $script:environmentUrlInputs = [System.Collections.Generic.Queue[string]]::new()
-        @('not-a-url', 'ftp://contoso.example.com', 'http://contoso.example.com', 'https://example-user@contoso.example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
+        @('not-a-url', 'ftp://contoso.example.com', 'http://contoso.example.com', 'https://example-user@contoso.example.com', 'https://example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
             ForEach-Object { $script:environmentUrlInputs.Enqueue($_) }
         $script:environmentUrlPromptGuidance = [System.Collections.Generic.List[object]]::new()
         Mock Read-TextWithDefault {
@@ -5999,11 +5999,32 @@ Describe 'Dataverse access warnings during preview planning' {
         }
 
         Read-SetupDataverseEnvironmentUrl -PromptGuidanceLines @('Example guidance') | Should -Be 'https://contoso.crm.dynamics.com'
-        Should -Invoke Read-TextWithDefault -Times 5 -Exactly
+        Should -Invoke Read-TextWithDefault -Times 6 -Exactly
         @($script:environmentUrlPromptGuidance[0]) | Should -Contain 'Example guidance'
-        @($script:environmentUrlPromptGuidance[0]) | Should -Not -Contain 'Enter a full HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
-        ($script:environmentUrlPromptGuidance[4] -join ' ') | Should -Match 'Enter a full HTTPS environment URL without embedded credentials'
-        ($script:environmentUrlPromptGuidance[4] -join ' ') | Should -Match 'Example guidance'
+        @($script:environmentUrlPromptGuidance[0]) | Should -Not -Contain 'Enter a full HTTPS Dataverse environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Enter a full HTTPS Dataverse environment URL without embedded credentials'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Example guidance'
+    }
+
+    It 'allows only supported Dataverse environment hosts' {
+        foreach ($hostName in @(
+                'contoso.crm.dynamics.com'
+                'contoso.crm11.dynamics.com'
+                'contoso.crm9.dynamics.com'
+                'contoso.crm.microsoftdynamics.us'
+                'contoso.crm.appsplatform.us'
+                'contoso.crm.dynamics.cn'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeTrue -Because $hostName
+        }
+        foreach ($hostName in @(
+                'globaldisco.crm.dynamics.com'
+                'contoso.crm.dynamics.com.example.invalid'
+                'contoso.crm.evil.dynamics.com'
+                'example.com'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeFalse -Because $hostName
+        }
     }
 }
 
