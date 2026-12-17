@@ -1260,14 +1260,17 @@ function Resolve-CmrEnvironmentId {
     if (-not [string]::IsNullOrWhiteSpace([string]$EnvironmentContext['EnvironmentId'])) {
         return [string]$EnvironmentContext['EnvironmentId']
     }
-    if (-not [string]::IsNullOrWhiteSpace($env:POWER_PLATFORM_ENVIRONMENT_ID)) {
+    if ($RequireEnvironmentVariable) {
+        if ([string]::IsNullOrWhiteSpace($env:POWER_PLATFORM_ENVIRONMENT_ID)) {
+            throw 'POWER_PLATFORM_ENVIRONMENT_ID is required to resolve the CMR environment when DATAVERSE_URL is not set (for example when requiresDataverse is $false).'
+        }
         $environmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID.Trim()
         $null = Get-CmrEnvironmentApiBaseUrl -EnvironmentId $environmentId
         $EnvironmentContext['EnvironmentId'] = $environmentId
         return $environmentId
     }
-    if ($RequireEnvironmentVariable -or [string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
-        throw 'POWER_PLATFORM_ENVIRONMENT_ID is required to resolve the CMR environment when DATAVERSE_URL is not set (for example when requiresDataverse is $false).'
+    if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+        throw 'DATAVERSE_URL is required to resolve the CMR environment when requiresDataverse is $true.'
     }
 
     $whoAmI = Get-DataverseWhoAmI

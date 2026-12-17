@@ -404,6 +404,25 @@ Describe 'CMR connection reference metadata' {
         }
     }
 
+    It 'uses the Dataverse-derived environment instead of a stale POWER_PLATFORM_ENVIRONMENT_ID when Dataverse is required' {
+        $savedDataverseUrl = $env:DATAVERSE_URL
+        $savedEnvironmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID
+        try {
+            $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = '12345678-1234-1234-1234-1234567890ab'
+            Mock Get-DataverseWhoAmI { @{ OrganizationId = 'organization-id' } }
+            Mock Get-PowerPlatformApiAccessToken { 'token' }
+            Mock Resolve-PowerPlatformEnvironmentId { 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' }
+            $environmentContext = @{}
+            Resolve-CmrEnvironmentId -EnvironmentContext $environmentContext | Should -Be 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+            Should -Invoke Resolve-PowerPlatformEnvironmentId -Times 1 -Exactly
+        }
+        finally {
+            $env:DATAVERSE_URL = $savedDataverseUrl
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $savedEnvironmentId
+        }
+    }
+
     It 'reads target connection IDs from the per-app CMR_CONNECTION_REF variable' {
         $variableName = Get-CmrConnectionReferenceVariableName -AppKey 'customer-contacts'
         $variableName | Should -Be 'CMR_CONNECTION_REF_customer_contacts'
@@ -1096,6 +1115,7 @@ Describe 'CMR app export and deployment' {
         try {
             $env:POWER_PLATFORM_ENVIRONMENT_ID = $environmentId
             Export-CmrApp -Config @{
+                requiresDataverse = $false
                 cmrApps = @(@{ key = $appId; sourceNamePattern = '^contacts$' })
                 cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
@@ -1132,7 +1152,7 @@ Describe 'CMR app export and deployment' {
                 }
                 throw "Unexpected CMR API call $Method $Path"
             }
-            { Export-CmrApp -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
+            { Export-CmrApp -Config @{ requiresDataverse = $false; cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
                 Should -Throw "*No CMR source app for 'contacts' matches sourceNamePattern '^Contacts$'*"
 
             Mock Invoke-CmrApi {
@@ -1146,7 +1166,7 @@ Describe 'CMR app export and deployment' {
                 }
                 throw "Unexpected CMR API call $Method $Path"
             }
-            { Export-CmrApp -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts(?: \(Legacy\))?$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
+            { Export-CmrApp -Config @{ requiresDataverse = $false; cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts(?: \(Legacy\))?$' }); cmrCliVersion = '1.2.0'; cmrNodeVersion = '24.11.1' } -SourceDirectory $sourceRoot } |
                 Should -Throw "*Multiple CMR source apps for 'contacts' match sourceNamePattern*"
         }
         finally {
@@ -1187,6 +1207,7 @@ Describe 'CMR app export and deployment' {
         try {
             $env:POWER_PLATFORM_ENVIRONMENT_ID = $environmentId
             Export-CmrApp -Config @{
+                requiresDataverse = $false
                 cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '^Contacts(?: \(Legacy\))?$' })
                 cmrCliVersion = '1.2.0'
                 cmrNodeVersion = '24.11.1'
