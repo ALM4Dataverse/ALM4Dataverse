@@ -229,9 +229,15 @@ Describe 'Fabric CLI version and configuration' {
     It 'rejects reserved pipeline environment variable names' {
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'AZURE_CLIENT_SECRET' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'AZURE_CLIENT_SECRET' is reserved*"
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'PATH' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'PATH' is reserved*"
-        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:ALM_ENVIRONMENT_NAME"'
+        { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'ACTIONS_ID_TOKEN_REQUEST_TOKEN' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'ACTIONS_ID_TOKEN_REQUEST_TOKEN' is reserved*"
+        { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'FAB_TOKEN' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'FAB_TOKEN' is reserved*"
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:ALM_ENVIRONMENT_NAME $ENV:ACTIONS_ID_TOKEN_REQUEST_TOKEN $ENV:FAB_TOKEN"'
         $config = New-FabricTestConfig -ParameterFile 'parameter.yml'
         { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles } | Should -Throw "*reserved environment variable 'ALM_ENVIRONMENT_NAME'*"
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:ACTIONS_ID_TOKEN_REQUEST_TOKEN"'
+        { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles } | Should -Throw "*reserved environment variable 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'*"
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:FAB_TOKEN"'
+        { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles } | Should -Throw "*reserved environment variable 'FAB_TOKEN'*"
     }
 
     It 'rejects duplicate names, duplicate or overlapping paths and bad environment variable names' {
@@ -687,7 +693,7 @@ Describe 'Fabric guided setup configuration' {
     }
 
     It 'rejects reserved process variable names and backslash traversal in setup and skips them during discovery' {
-        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:AZURE_CLIENT_SECRET"'
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:AZURE_CLIENT_SECRET $ENV:ACTIONS_ID_TOKEN_REQUEST_TOKEN $ENV:FAB_TOKEN"'
         $configuration = Get-SetupFabricConfiguration -Config @{
             fabric = @{
                 workspaces = @(
@@ -701,10 +707,14 @@ Describe 'Fabric guided setup configuration' {
         $messages | Should -Contain "Fabric workspace 'sales' workspaceIdEnvironmentVariable 'PATH' is reserved for pipeline credentials or control variables."
         $messages | Should -Contain "Fabric workspace 'valid-path' workspaceIdEnvironmentVariable 'AZURE_TENANT_ID' is reserved for pipeline credentials or control variables."
         $messages | Should -Contain "Fabric workspace 'valid-path' parameter file references reserved environment variable 'AZURE_CLIENT_SECRET'."
+        $messages | Should -Contain "Fabric workspace 'valid-path' parameter file references reserved environment variable 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'."
+        $messages | Should -Contain "Fabric workspace 'valid-path' parameter file references reserved environment variable 'FAB_TOKEN'."
         $names = @(Get-SetupFabricRuntimeValueRequirement -Configuration $configuration -RepositoryRoot $fixture.Root | ForEach-Object RuntimeName)
         $names | Should -Not -Contain 'PATH'
         $names | Should -Not -Contain 'AZURE_TENANT_ID'
         $names | Should -Not -Contain 'AZURE_CLIENT_SECRET'
+        $names | Should -Not -Contain 'ACTIONS_ID_TOKEN_REQUEST_TOKEN'
+        $names | Should -Not -Contain 'FAB_TOKEN'
     }
 
     It 'renders the Fabric editor form and table with configured rows' {

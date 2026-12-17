@@ -2148,7 +2148,9 @@ find_replace:
 The same `NAME` may be used in each environment mapping when the provider supplies a
 different value for each target, or distinct variable names can be used. Guided setup
 lists the workspace GUID variables and `$ENV:` variable names as required environment
-values for every configured DEV, validation and deployment environment.
+values for every configured DEV, validation and deployment environment. Variable names
+owned by the pipeline or runner (such as `PATH`, `HOME`, `AZURE_*`, `ALM_*`, `ACTIONS_*`
+and `FAB_*`) are rejected for both workspace GUID and `$ENV:` parameter names.
 
 #### Authentication and prerequisites
 
