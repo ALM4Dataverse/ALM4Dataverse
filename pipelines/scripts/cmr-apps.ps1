@@ -769,6 +769,9 @@ function Merge-CmrAppSetting {
                         if (-not [decimal]::TryParse($normalizedValue.Trim(), [System.Globalization.NumberStyles]::Number, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$parsedNumber)) {
                             throw "cmrApps appSettings '$keyName' override must resolve to a number to match the source CMR app setting value."
                         }
+                        if (($baseValue -is [int] -or $baseValue -is [long]) -and [decimal]::Truncate($parsedNumber) -ne $parsedNumber) {
+                            throw "cmrApps appSettings '$keyName' override must resolve to an integer to match the source CMR app setting value."
+                        }
                         if ($baseValue -is [int]) { $normalizedValue = [int]$parsedNumber }
                         elseif ($baseValue -is [long]) { $normalizedValue = [long]$parsedNumber }
                         elseif ($baseValue -is [double]) { $normalizedValue = [double]$parsedNumber }

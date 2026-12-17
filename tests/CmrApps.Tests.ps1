@@ -1899,6 +1899,22 @@ Describe 'CMR per-environment app configuration overrides' {
             Should -Throw '*overrides dataset ''missing'', which is not present in the exported source metadata*'
         { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceMetadataOverrides @{ 'ref-dataverse' = @{ dataSets = @{ current = @{ dataSources = @{ contact = @{ missingField = 'x' } } } } } } } |
             Should -Throw "*cannot override field 'missingField'*not present in the exported source metadata*"
+
+        $numericManifest = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            appSettings = @{ count = 1; ratio = 1.5 }
+            connectionReferences = @()
+        }
+        $numericConfig = Get-CmrTargetProjectConfig -Manifest $numericManifest -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -AppSettingsOverrides @{ count = '2'; ratio = '2.5' }
+        $numericConfig['appSettings']['count'] | Should -Be 2
+        $numericConfig['appSettings']['ratio'] | Should -Be 2.5
+        { Get-CmrTargetProjectConfig -Manifest $numericManifest -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -AppSettingsOverrides @{ count = '1.5' } } |
+            Should -Throw "*appSettings 'count' override must resolve to an integer*"
     }
 
     It 'resolves metadata overrides, app settings and configuration files during artifact deployment' {

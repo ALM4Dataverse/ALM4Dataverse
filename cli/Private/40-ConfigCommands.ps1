@@ -46,6 +46,37 @@ function Get-Alm4dIntentArray {
     return @($value)
 }
 
+function Remove-Alm4dMapValue {
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Updates an in-memory configuration map while the public command stages or applies a reviewed plan.')]
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Map, [Parameter(Mandatory)][string]$Key)
+    foreach ($candidate in @($Map.Keys)) {
+        if ([string]$candidate -ieq $Key) { $Map.Remove($candidate); break }
+    }
+}
+
+function ConvertFrom-Alm4dJsonOption {
+    param([AllowNull()][object]$Value, [Parameter(Mandatory)][string]$Name, [switch]$Array)
+    if ($null -eq $Value) { return $null }
+    $text = [string]$Value
+    if ([string]::IsNullOrWhiteSpace($text)) { return $null }
+    $trimmed = $text.Trim()
+    try {
+        $parsed = ConvertFrom-Json -InputObject $trimmed -AsHashtable -Depth 20 -ErrorAction Stop
+    }
+    catch {
+        Stop-Alm4d -ExitCode 2 -Code 'invalid_json' -Message "--$Name is not valid JSON: $($_.Exception.Message)"
+    }
+    if ($Array) {
+        if (-not $trimmed.StartsWith('[')) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "--$Name must be a JSON array." }
+        if ($null -eq $parsed) { return @() }
+        $items = [System.Collections.Generic.List[object]]::new()
+        foreach ($item in @($parsed)) { $items.Add($item) }
+        return , @($items.ToArray())
+    }
+    if ($parsed -isnot [System.Collections.IDictionary]) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "--$Name must be a JSON object." }
+    return $parsed
+}
+
 function Get-Alm4dConfigMap {
     param([Parameter(Mandatory)][System.Collections.IDictionary]$Config, [Parameter(Mandatory)][string]$Key)
     $value = Get-Alm4dMapValue -Map $Config -Key $Key
@@ -309,6 +340,64 @@ function Invoke-Alm4dConfigIntent {
             $environment = [string](Get-Alm4dIntentOption -Options $o -Name 'environment')
             $name = [string]$p[0]
             Add-Alm4dConfigIntentAction -Actions $actions -Type 'provider.value.remove' -Title "Remove value '$name' from '$environment'" -Summary 'Remove the provider variable or secret.' -Payload @{ environment = $environment; name = $name } -Risk 'destructive'
+        }
+        '^cmr add$|^cmr set$|^cmr remove$' {
+            $list = @(Get-Alm4dConfigArray -Config $Config -Key 'cmrApps')
+            $key = [string]$p[0]
+            $index = Find-Alm4dEntryIndex -Entries $list -Property 'key' -Value $key
+            if ($type -eq 'cmr add' -and $index -ge 0) { Stop-Alm4d -ExitCode 4 -Code 'cmr_app_exists' -Message "CMR app '$key' is already configured." -Hint 'Use cmr set to update it.' }
+            if ($type -ne 'cmr add' -and $index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'cmr_app_not_found' -Message "CMR app '$key' is not configured." }
+            if ($type -eq 'cmr remove') {
+                Set-Alm4dConfigArray -Config $Config -Key 'cmrApps' -Value @(
+                    for ($candidate = 0; $candidate -lt $list.Count; $candidate++) {
+                        if ($candidate -ne $index) { $list[$candidate] }
+                    }
+                )
+                break
+            }
+            if ($key -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "CMR app key '$key' must use letters, digits, '.', '_' or '-' and start with a letter or digit." }
+            $entry = if ($index -ge 0) {
+                if ($list[$index] -is [System.Collections.IDictionary]) { $list[$index] } else { [ordered]@{ key = [string]$list[$index] } }
+            }
+            else { [ordered]@{ key = $key; sourceNamePattern = '^' + [regex]::Escape($key) + '$'; deploymentMode = 'artifact'; roleAssignments = @() } }
+            Set-Alm4dMapValue -Map $entry -Key 'key' -Value $key
+            foreach ($pair in @(@('source-name-pattern', 'sourceNamePattern'), @('display-name', 'displayName'))) {
+                if (Test-Alm4dIntentOption -Options $o -Name $pair[0]) {
+                    $value = [string](Get-Alm4dIntentOption -Options $o -Name $pair[0])
+                    if ([string]::IsNullOrWhiteSpace($value)) { Remove-Alm4dMapValue -Map $entry -Key $pair[1] }
+                    else { Set-Alm4dMapValue -Map $entry -Key $pair[1] -Value $value.Trim() }
+                }
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'deployment-mode') {
+                $mode = ([string](Get-Alm4dIntentOption -Options $o -Name 'deployment-mode')).Trim().ToLowerInvariant()
+                if ($mode -notin @('artifact', 'source')) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message "CMR deployment mode '$mode' must be artifact or source." }
+                Set-Alm4dMapValue -Map $entry -Key 'deploymentMode' -Value $mode
+            }
+            foreach ($jsonOption in @(
+                    @('connection-reference-overrides-json', 'connectionReferenceOverrides', $false),
+                    @('app-settings-json', 'appSettings', $false),
+                    @('role-assignments-json', 'roleAssignments', $true)
+                )) {
+                if (Test-Alm4dIntentOption -Options $o -Name $jsonOption[0]) {
+                    $parsed = ConvertFrom-Alm4dJsonOption -Value (Get-Alm4dIntentOption -Options $o -Name $jsonOption[0]) -Name $jsonOption[0] -Array:([bool]$jsonOption[2])
+                    if ($null -eq $parsed -or @($parsed).Count -eq 0) { Remove-Alm4dMapValue -Map $entry -Key $jsonOption[1] }
+                    else { Set-Alm4dMapValue -Map $entry -Key $jsonOption[1] -Value $parsed }
+                }
+            }
+            if (Test-Alm4dIntentOption -Options $o -Name 'configuration-file') {
+                $files = [System.Collections.Generic.List[object]]::new()
+                foreach ($fileOption in @(Get-Alm4dIntentArray -Options $o -Name 'configuration-file')) {
+                    $text = ([string]$fileOption).Trim()
+                    if ([string]::IsNullOrWhiteSpace($text)) { continue }
+                    $parts = @($text.Split('=', 2))
+                    if ($parts.Count -eq 2) { $files.Add([ordered]@{ path = $parts[0].Trim().Replace('\', '/'); buildPath = $parts[1].Trim().Replace('\', '/') }) }
+                    else { $files.Add($text.Replace('\', '/')) }
+                }
+                if ($files.Count -eq 0) { Remove-Alm4dMapValue -Map $entry -Key 'configurationFiles' }
+                else { Set-Alm4dMapValue -Map $entry -Key 'configurationFiles' -Value @($files.ToArray()) }
+            }
+            if ($index -ge 0) { $list[$index] = $entry } else { $list += $entry }
+            Set-Alm4dConfigArray -Config $Config -Key 'cmrApps' -Value $list
         }
         '^solution add$|^solution set$' {
             $list = @(Get-Alm4dConfigArray -Config $Config -Key 'solutions')
@@ -1031,6 +1120,23 @@ function Invoke-Alm4dConfigRead {
             else {
                 $rows = @(for ($i = 0; $i -lt $items.Count; $i++) { [ordered]@{ Order = $i + 1; Name = [string](Get-Alm4dMapValue -Map $items[$i] -Key 'name'); Unmanaged = [bool](Get-Alm4dMapValue -Map $items[$i] -Key 'deployUnmanaged' -Default $false) } })
                 $data = @{ solutions = @(ConvertTo-Alm4dJsonCompatible -Value $items) }; $properties = @('Order', 'Name', 'Unmanaged')
+            }
+        }
+        'cmr' {
+            $items = @(Get-Alm4dConfigArray -Config $target.Config -Key 'cmrApps')
+            if ($verb -eq 'show') {
+                $index = Find-Alm4dEntryIndex -Entries $items -Property 'key' -Value ([string]$Context.Positionals[0])
+                if ($index -lt 0) { Stop-Alm4d -ExitCode 4 -Code 'cmr_app_not_found' -Message "CMR app '$($Context.Positionals[0])' is not configured." }
+                $data = @{ app = ConvertTo-Alm4dJsonCompatible -Value $items[$index] }
+                $human = @((ConvertTo-Alm4dJsonCompatible -Value $data.app | ConvertTo-Json -Depth 20) -split "`n")
+            }
+            else {
+                $rows = @($items | ForEach-Object {
+                        if ($_ -is [string]) { [ordered]@{ Key = $_; Mode = 'artifact'; DisplayName = ''; SourcePattern = '' } }
+                        else { [ordered]@{ Key = [string](Get-Alm4dMapValue -Map $_ -Key 'key'); Mode = [string](Get-Alm4dMapValue -Map $_ -Key 'deploymentMode'); DisplayName = [string](Get-Alm4dMapValue -Map $_ -Key 'displayName'); SourcePattern = [string](Get-Alm4dMapValue -Map $_ -Key 'sourceNamePattern') } }
+                    })
+                $data = @{ apps = @(ConvertTo-Alm4dJsonCompatible -Value $items) }
+                $properties = @('Key', 'Mode', 'DisplayName', 'SourcePattern')
             }
         }
         'd365-app' {
