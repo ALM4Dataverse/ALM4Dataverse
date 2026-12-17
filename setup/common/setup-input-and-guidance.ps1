@@ -1113,6 +1113,55 @@ function ConvertTo-NormalizedEnvironmentUrl {
     return $uri.GetLeftPart([System.UriPartial]::Authority)
 }
 
+function Read-SetupDataverseEnvironmentUrl {
+    <#
+    .SYNOPSIS
+        Prompts for a Dataverse environment URL without requiring discovery access.
+    .DESCRIPTION
+        Accepts only absolute HTTP(S) URLs and returns the normalized authority-only
+        form stored in setup configuration. Invalid input re-prompts so callers can
+        configure environments that discovery does not list or the signed-in user
+        cannot access. Escape returns to the previous setup menu or step.
+    .PARAMETER Prompt
+        Text label for the URL input prompt.
+    .PARAMETER PromptGuidanceLines
+        Optional prompt-local guidance shown with the URL input.
+    .PARAMETER PromptGuidanceDocRelativePath
+        Optional documentation path attached to prompt help.
+    .PARAMETER PromptGuidanceRef
+        Optional ALM4Dataverse reference attached to prompt help.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter()][string]$Prompt = 'Dataverse environment URL (for example: https://contoso.crm.dynamics.com)',
+        [Parameter()][string[]]$PromptGuidanceLines,
+        [Parameter()][string]$PromptGuidanceDocRelativePath,
+        [Parameter()][string]$PromptGuidanceRef
+    )
+
+    while ($true) {
+        $value = Read-TextWithDefault `
+            -Prompt $Prompt `
+            -PromptGuidanceLines $PromptGuidanceLines `
+            -PromptGuidanceDocRelativePath $PromptGuidanceDocRelativePath `
+            -PromptGuidanceRef $PromptGuidanceRef
+        $normalizedUrl = ConvertTo-NormalizedEnvironmentUrl -Url $value
+        $uri = $null
+        if (
+            [string]::IsNullOrWhiteSpace($normalizedUrl) -or
+            -not [System.Uri]::TryCreate($normalizedUrl, [System.UriKind]::Absolute, [ref]$uri) -or
+            $uri.Scheme -notin @('http', 'https') -or
+            [string]::IsNullOrWhiteSpace($uri.Host)
+        ) {
+            Write-Warning "Enter a full HTTP or HTTPS environment URL such as https://contoso.crm.dynamics.com."
+            continue
+        }
+
+        return $normalizedUrl
+    }
+}
+
 function Test-IsValidTenantIdentifier {
     <#
     .SYNOPSIS

@@ -1154,17 +1154,42 @@ Describe 'Identity and environment discovery in <Provider>' -ForEach @(
     It 'normalizes preferred and excluded environment URLs before selection' {
         $result = Select-DataverseEnvironment -Prompt Select -PreferredUrl https://DEV.example.com -ExcludeUrl https://test.example.com
         $result.UniqueName | Should -Be dev
-        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 1 -and $Items[0] -like 'Use existing*' }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 2 -and $Items[0] -like 'Use existing*' -and $Items[-1] -eq 'Enter an environment URL' }
         Mock Select-FromMenu { $null }
         Select-DataverseEnvironment -Prompt Select | Should -BeNullOrEmpty
     }
 
-    It 'rejects empty catalog results and fully excluded environments' {
+    It 'allows entering an environment URL that discovery does not list' {
+        Mock Select-FromMenu { 2 }
+        Mock Read-SetupDataverseEnvironmentUrl { 'https://unlisted.example.com' }
+
+        $result = Select-DataverseEnvironment -Prompt Select
+
+        $result.FriendlyName | Should -Be 'unlisted.example.com'
+        $result.UniqueName | Should -Be 'unlisted.example.com'
+        $result.Endpoints.WebApplication | Should -Be 'https://unlisted.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 3 -and $Items[-1] -eq 'Enter an environment URL' }
+    }
+
+    It 'offers the saved environment URL and manual entry when discovery is empty or filtered' {
         $script:discoveryCatalog = @()
-        { Get-DataverseEnvironmentCatalog -ForceRefresh } | Should -Throw '*No Dataverse environments*'
+        Mock Select-FromMenu { 0 }
+        Mock Read-SetupDataverseEnvironmentUrl { 'https://manual.example.com' }
+
+        $manual = Select-DataverseEnvironment -Prompt Select
+        $manual.Endpoints.WebApplication | Should -Be 'https://manual.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { @($Items).Count -eq 1 -and $Items[0] -eq 'Enter an environment URL' }
+
         $script:discoveryCatalog = @([pscustomobject]@{ FriendlyName = 'Development'; UniqueName = 'dev'; Endpoints = @{ WebApplication = 'https://dev.example.com/' } })
         Get-DataverseEnvironmentCatalog -ForceRefresh | Out-Null
-        { Select-DataverseEnvironment -Prompt Select -ExcludeUrl https://dev.example.com } | Should -Throw
+        $preferred = Select-DataverseEnvironment -Prompt Select -PreferredUrl https://saved.example.com -ExcludeUrl https://dev.example.com
+        $preferred.Endpoints.WebApplication | Should -Be 'https://saved.example.com'
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter { $Items[0] -like 'Use existing environment:*saved.example.com*' -and $Items[-1] -eq 'Enter an environment URL' }
+    }
+
+    It 'keeps rejecting empty catalog results from explicit discovery refresh' {
+        $script:discoveryCatalog = @()
+        { Get-DataverseEnvironmentCatalog -ForceRefresh } | Should -Throw '*No Dataverse environments*'
     }
 
     It 'reuses existing or cached service-account ownership and re-asks after the user chooses to edit' {

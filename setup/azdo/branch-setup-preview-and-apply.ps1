@@ -1340,7 +1340,7 @@ function Get-AzDoSetupResourceChange {
         foreach ($permissionChange in $variableGroupPermissionChanges) {
             $changes.Add($permissionChange)
         }
-        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
                 -EnvironmentUrl ([string]$environment.Url) `
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `

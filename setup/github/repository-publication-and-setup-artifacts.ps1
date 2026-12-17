@@ -1430,7 +1430,7 @@ function Get-GitHubSetupResourceChange {
             }
         }
 
-        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
                 -EnvironmentUrl ([string]$environment.Url) `
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `

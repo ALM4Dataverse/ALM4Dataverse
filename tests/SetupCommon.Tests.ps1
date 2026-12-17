@@ -5778,6 +5778,109 @@ Describe 'Service account business unit selection' {
     }
 }
 
+Describe 'Dataverse access warnings during preview planning' {
+    It 'shows the requirements and retries until environment inspection succeeds' {
+        $script:inspectionAttempts = 0
+        Mock Get-SetupDataversePrincipalChanges {
+            $script:inspectionAttempts++
+            if ($script:inspectionAttempts -eq 1) { throw 'HTTP 403 Forbidden' }
+            [pscustomobject]@{
+                Action   = 'Create'
+                Resource = 'Dataverse application user'
+                Target   = "$EnvironmentName ($EnvironmentUrl)"
+                Details  = 'Create the missing application user.'
+            }
+        }
+        Mock Select-FromMenu { 0 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit Contoso `
+                -TenantId example.com)
+
+        $script:inspectionAttempts | Should -Be 2
+        $changes.Count | Should -Be 1
+        $changes[0].Resource | Should -Be 'Dataverse application user'
+        Should -Invoke Get-SetupDataversePrincipalChanges -ParameterFilter { $ServiceAccountBusinessUnit -eq 'Contoso' }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -like 'Warning:*' -and
+            @($Items).Count -eq 2 -and
+            ($PromptGuidanceLines -join ' ') -match 'HTTP 403 Forbidden' -and
+            ($PromptGuidanceLines -join ' ') -match 'read access' -and
+            ($PromptGuidanceLines -join ' ') -match 'deployment application user \(service principal\)' -and
+            ($PromptGuidanceLines -join ' ') -match 'System Administrator and System Customizer roles' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account must be an enabled licensed user' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account.*System Administrator role'
+        }
+    }
+
+    It 'continues with a review-only warning item when the user chooses not to retry' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'HTTP 403 Forbidden' }
+        Mock Select-FromMenu { 1 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be 'Review'
+        $changes[0].Resource | Should -Be 'Dataverse environment access'
+        $changes[0].Target | Should -Be 'PROD (https://prod.example.com)'
+        $changes[0].Details | Should -Match 'HTTP 403 Forbidden'
+        $changes[0].Details | Should -Match 'read access'
+        $changes[0].Details | Should -Match 'deployment application user \(service principal\)'
+        $changes[0].Details | Should -Match 'System Administrator and System Customizer roles'
+        $changes[0].Details | Should -Match 'service account must be an enabled licensed user'
+        $changes[0].Details | Should -Match 'service account.*System Administrator role'
+    }
+
+    It 'checks the environment on every call and continues without prompting when headless' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'Environment unavailable' }
+        Mock Select-FromMenu { throw 'A headless run must not show the access warning menu.' }
+        $script:headlessMode = $true
+        try {
+            $first = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+            $second = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+        }
+        finally {
+            Remove-Variable -Name headlessMode -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 2 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        $first[0].Action | Should -Be 'Review'
+        $second[0].Action | Should -Be 'Review'
+    }
+
+    It 'accepts a valid environment URL and re-prompts after invalid input' {
+        $script:environmentUrlInputs = [System.Collections.Generic.Queue[string]]::new()
+        @('not-a-url', 'ftp://contoso.example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
+            ForEach-Object { $script:environmentUrlInputs.Enqueue($_) }
+        Mock Read-TextWithDefault { $script:environmentUrlInputs.Dequeue() }
+        Mock Write-Warning {}
+
+        Read-SetupDataverseEnvironmentUrl | Should -Be 'https://contoso.crm.dynamics.com'
+        Should -Invoke Read-TextWithDefault -Times 3 -Exactly
+        Should -Invoke Write-Warning -Times 2 -Exactly
+    }
+}
+
 Describe 'Side-by-side diff blank lines' {
     It 'preserves added and deleted blank lines' {
         $addedRows = @(Get-SetupSideBySideDiffRow -BeforeContent 'first' -AfterContent "first`n`nlast")
