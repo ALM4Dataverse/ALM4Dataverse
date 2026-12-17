@@ -339,6 +339,25 @@ Describe 'Resolve environment values' {
         }
     }
 
+    It 'emits GitHub secret masking to host output so the action wrapper does not discard it' {
+        $oldGithubEnv = $env:GITHUB_ENV
+        $oldValue = [Environment]::GetEnvironmentVariable('MASKED_TEST_SECRET')
+        $envFile = Join-Path $TestDrive ("github-env-mask-" + [guid]::NewGuid().ToString('N'))
+        Set-Content -LiteralPath $envFile -Value ''
+        try {
+            $env:GITHUB_ENV = $envFile
+            $successOutput = @(Set-AlmEnvironmentValue -Name 'MASKED_TEST_SECRET' -Value 'masked-value' -IsSecret)
+            $successOutput | Should -BeNullOrEmpty
+            $hostOutput = (& { Set-AlmEnvironmentValue -Name 'MASKED_TEST_SECRET' -Value 'masked-value' -IsSecret } 6>&1 | Out-String)
+            $hostOutput | Should -Match '::add-mask::masked-value'
+            [Environment]::GetEnvironmentVariable('MASKED_TEST_SECRET') | Should -Be 'masked-value'
+        }
+        finally {
+            $env:GITHUB_ENV = $oldGithubEnv
+            [Environment]::SetEnvironmentVariable('MASKED_TEST_SECRET', $oldValue)
+        }
+    }
+
     It 'skips unprefixed vault fallback when disabled' {
         $root = Join-Path $TestDrive ("env-kv-nofallback-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $root -Force | Out-Null

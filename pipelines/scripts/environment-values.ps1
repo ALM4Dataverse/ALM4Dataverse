@@ -760,7 +760,9 @@ function Set-AlmEnvironmentValue {
             throw "Secret values loaded from environment value sources must be single-line; the value for '$Name' contains a line break."
         }
         if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_ENV)) {
-            Write-Output "::add-mask::$Value"
+            # Host output is not swallowed when the composite wrapper sends the
+            # resolver's return object to Out-Null; run commands must reach the runner.
+            Write-Host "::add-mask::$Value"
         }
         else {
             Write-Host "##vso[task.setsecret]$Value"
