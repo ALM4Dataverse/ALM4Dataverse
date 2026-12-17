@@ -7,7 +7,7 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
-## Unreleased
+## v1.41.0
 
 ### CMR Apps Use Repository Keys And Per-App Connection Variables
 
