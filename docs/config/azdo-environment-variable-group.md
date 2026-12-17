@@ -213,6 +213,14 @@ Do not echo secrets or include them in a command line. Variable-group approvals 
 | `DataverseEnvVar_contoso_BatchSize` | `100` | Larger batch size for production |
 | `DataverseEnvVar_contoso_FeatureXEnabled` | `false` | Feature disabled in prod initially |
 
+## Alternative Storage
+
+Guided setup and the shared runtime also support optional global and per-environment
+sources in `environmentValueSources`: non-sensitive variables from a repository JSON file
+(optionally read from a branch) and secrets from Azure Key Vault with a configurable
+convention and optional per-variable mappings. Provider storage above remains the
+recommended default. See [Environment value sources](../setup/environment-value-sources.md).
+
 ## Permissions And Checks
 
 Authorize each pipeline that uses the group under **Pipeline permissions**. Add an **Exclusive lock** for operations sharing a target. Add **Approvals** for controlled deployment targets; BUILD's disposable validation environment normally should not require deployment approval. Review existing checks when reusing a group because setup leaves them in place.

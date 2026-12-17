@@ -237,6 +237,9 @@ function Get-SetupConfigurationSettingMaps {
         }
         $maps[$mapName] = $map
     }
+    if ($null -ne $Configuration -and $Configuration.Contains('environmentValueSources')) {
+        $maps['environmentValueSources'] = Get-SetupEnvironmentValueSources -Configuration $Configuration
+    }
     return $maps
 }
 

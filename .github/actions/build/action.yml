@@ -144,6 +144,20 @@ runs:
         "build_version=$env:BUILD_VERSION" >> $env:GITHUB_OUTPUT
         Write-Host "Exact build name: $env:BUILD_NAME"
 
+    # Optional environmentValueSources variables file must populate runtime values
+    # before authentication validation reads them. The file is non-sensitive.
+    - name: Load environment variables file
+      if: inputs.environment-name != ''
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
+
     # An empty validation environment skips mapping/login/deployment, not packing
     # or any enabled solution checks. Secrets are restricted to the caller's selection.
     - name: Resolve prefixed repo variables and explicit secrets
@@ -174,6 +188,20 @@ runs:
         tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      if: inputs.environment-name != ''
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Keep module installation, connection, build and validation in one pwsh process:
     # loaded modules/default Dataverse connection cannot cross action step boundaries.

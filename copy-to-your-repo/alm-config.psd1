@@ -145,6 +145,55 @@
     # }
     branches = @{}
 
+    # Optional per-environment value sources. Provider storage is the recommended
+    # default and applies when this map is empty. Non-sensitive variables and secrets
+    # are configured separately, globally for every environment or per environment:
+    #
+    # environmentValueSources = @{
+    #     # Default for all environments: 'provider' or 'repository'
+    #     variables = @{
+    #         mode = 'repository'
+    #         file = @{
+    #             path = 'environments/{environment}.values.json' # JSON object of names to strings
+    #             # Branch holding deployment values. Keep it separate from branches that
+    #             # build artifacts so changing a value does not invalidate artifact
+    #             # versions or labels. Blank means current branch (not recommended).
+    #             branch = 'main'
+    #         }
+    #     }
+    #     # Default for all environments: 'provider' or 'keyVault'
+    #     secrets = @{
+    #         mode = 'keyVault'
+    #         keyVault = @{
+    #             name = 'contoso-{environmentPrefix}-kv'
+    #             # Convention defaults: '{environmentPrefix}-{name}' with unprefixed
+    #             # fallback enabled. Placeholders: {environment}, {environmentPrefix},
+    #             # {name} (runtime name with '_' replaced by '-').
+    #             convention = @{
+    #                 enabled = $true
+    #                 template = '{environmentPrefix}-{name}'
+    #                 unprefixedFallback = $true
+    #             }
+    #             # Optional per-variable overrides also support placeholders. Map a
+    #             # variable to $false to skip it from convention loading.
+    #             secrets = @{
+    #                 'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key'
+    #             }
+    #         }
+    #     }
+    #     # Optional per-environment overrides of the default variables/secrets blocks.
+    #     environments = @{
+    #         DEV = @{
+    #             variables = @{ mode = 'provider' }  # use provider variables for DEV
+    #         }
+    #         'TEST-main' = @{
+    #             variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json'; branch = 'env-config' } }
+    #             secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv' } }
+    #         }
+    #     }
+    # }
+    environmentValueSources = @{}
+
     # Optional SharePoint PnP provisioning template sets. BUILD packages each
     # configured path automatically; EXPORT and DEPLOY resolve the site URL from
     # the named process environment variable. The default enables EXPORT.

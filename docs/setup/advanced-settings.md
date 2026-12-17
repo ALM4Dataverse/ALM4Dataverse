@@ -14,6 +14,9 @@ The setup map's **Advanced** step lets you configure:
 - **Configuration ownership**: which configuration settings setup keeps unchanged and
   which it does not manage. Preview shows the same report; see
   [configuration ownership](../config/alm-config.md#configuration-ownership).
+- **Environment value sources**: read non-sensitive variables from a repository JSON file
+  and secrets from Azure Key Vault instead of provider storage. See
+  [environment value sources](environment-value-sources.md).
 - Bicep and Terraform modules packaged and deployed with the application. See
   [infrastructure modules](infrastructure-modules.md).
 

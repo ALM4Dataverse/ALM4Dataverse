@@ -15,6 +15,7 @@
         'common/runner-configuration.ps1'
         'common/orgdb-org-settings-catalog.ps1'
         'common/configuration-settings.ps1'
+        'common/environment-value-sources.ps1'
         'common/config-data-configuration.ps1'
         'common/security-assignments.ps1'
         'common/deployment-assets-and-hooks.ps1'

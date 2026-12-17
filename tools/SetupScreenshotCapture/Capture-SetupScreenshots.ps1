@@ -1691,6 +1691,53 @@ function Get-CaptureScene {
             WebWaitText = 'Select a setting to add'
         },
         [pscustomobject]@{
+            Name = 'environment-value-sources-editor'
+            Provider = 'common'
+            ExpectedText = 'Environment variables and secrets storage'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Environment variables and secrets storage'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-variables-editor'
+            Provider = 'common'
+            ExpectedText = 'Default variables source'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Default variables source'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-variables-branch'
+            Provider = 'common'
+            ExpectedText = 'Where should the per-environment values file live?'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Branch: main' }
+            )
+            WebWaitText = 'Where should the per-environment values file live?'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-secrets-editor'
+            Provider = 'common'
+            ExpectedText = 'Default secrets source'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Default secrets source'
+        },
+        [pscustomobject]@{
+            Name = 'environment-value-sources-keyvault-secrets'
+            Provider = 'common'
+            ExpectedText = 'Map Key Vault secrets to runtime variables'
+            Rows = 36
+            Interactions = @()
+            WebActions = @()
+            WebWaitText = 'Map Key Vault secrets to runtime variables'
+        },
+        [pscustomobject]@{
             Name = 'data-entry-add'
             Provider = 'common'
             ExpectedText = 'Table logical name'
@@ -4217,6 +4264,42 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
+    { $_ -in @('environment-value-sources-editor', 'environment-value-sources-variables-editor', 'environment-value-sources-variables-branch', 'environment-value-sources-secrets-editor', 'environment-value-sources-keyvault-secrets') } {
+        $captureSources = [ordered]@{
+            variables = [ordered]@{
+                mode = 'repository'
+                file = [ordered]@{ path = 'environments/{environment}.values.json'; branch = 'main' }
+            }
+            secrets = [ordered]@{
+                mode = 'keyVault'
+                keyVault = [ordered]@{
+                    name = 'contoso-{environmentPrefix}-kv'
+                    convention = [ordered]@{ enabled = $true; template = '{environmentPrefix}-{name}'; unprefixedFallback = $true }
+                    secrets = [ordered]@{ 'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key' }
+                }
+            }
+            environments = [ordered]@{
+                PROD = [ordered]@{ variables = [ordered]@{ mode = 'provider' } }
+            }
+        }
+        $captureTarget = switch ($scene) {
+            'environment-value-sources-variables-editor' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-variables-branch' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-secrets-editor' { [pscustomobject]@{ Kind = 'SecretsSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-keyvault-secrets' { [pscustomobject]@{ Kind = 'KeyVaultMappings'; EnvironmentName = 'TEST-main' } }
+            default { $null }
+        }
+        Invoke-SetupEnvironmentValueSourceEditor `
+            -InitialSources $captureSources `
+            -EnvironmentNames @('DEV', 'TEST-main', 'PROD') `
+            -SecretVariableNames @('DataverseEnvVar_contoso_ApiKey', 'DataverseEnvVar_contoso_ApiSecret') `
+            -DefaultBranch 'main' `
+            -InitialEditTarget $captureTarget `
+            -KeyVaultNameProvider { @('contoso-alm-kv', 'contoso-test-kv') } `
+            -KeyVaultSecretNameProvider { @('TEST-MAIN-DataverseEnvVar-contoso-ApiKey', 'TEST-MAIN-DataverseEnvVar-contoso-ApiSecret') } `
+            -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+            -HelpRef $script:ALM4DataverseRef | Out-Null
+    }
     'data-entry-deletion' {
         $action = {
             Read-SetupDataDeletionMode `
@@ -4424,6 +4507,13 @@ IsOptional = $true
 IsOptional = $true
                 Action = {}
             }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
             New-SetupBuildExportTuningWizardStep -Scope Version -Name 'Version base and branch overrides' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Export -Name 'Export concurrency' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
             New-SetupBuildExportTuningWizardStep -Scope Build -Name 'Build concurrency and version collision guard' -WizardState $tuningState -HelpRef $script:ALM4DataverseRef
@@ -4544,6 +4634,13 @@ IsOptional = $true
                         solutions = @()
                         data = @()
                     }))
+                IsComplete = $true
+IsOptional = $true
+                Action = {}
+            }
+            [pscustomobject]@{
+                Name = 'Configure environment value sources'
+                Summary = 'Variables: repository file environments/{environment}.values.json; Secrets: Azure Key Vault contoso-{environmentPrefix}-kv'
                 IsComplete = $true
 IsOptional = $true
                 Action = {}
@@ -5568,10 +5665,13 @@ IsOptional = $true
                     GroupIcon = 'repo'
                     Label = 'Open or update pull request'
                     Target = 'setup/alm4dataverse-review -> main'
-                    Summary = "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'."
+                    Summary = if ($scene -eq 'setup-action-results-stopped') { "Open or update a pull request from 'setup/alm4dataverse-review' into 'main'." } else { "TODO: Merge the open pull request into 'main' so the setup changes take effect." }
                     Details = 'The pull request contains the reviewed repository file changes.'
-                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Completed' }
-                    Links = @([pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' })
+                    Outcome = if ($scene -eq 'setup-action-results-stopped') { 'Outcome not confirmed' } else { 'Todo for you' }
+                    Links = @(
+                        [pscustomobject]@{ Label = 'Open repository'; Url = 'https://github.com/example-org/sample-app' }
+                        [pscustomobject]@{ Label = 'Open pull request to merge'; Url = 'https://github.com/example-org/sample-app/pull/128' }
+                    )
                 }
             )
         }

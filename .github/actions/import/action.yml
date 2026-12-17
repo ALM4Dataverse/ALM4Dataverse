@@ -105,6 +105,19 @@ runs:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
 
+    # Optional environmentValueSources variables file must populate runtime values
+    # before authentication validation reads them. The file is non-sensitive.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
+
     # Match export's Dev-<branch> default and persist values for following steps;
     # explicit selected secrets override runtime values, variables only fill blanks.
     - name: Resolve prefixed repo variables and explicit secrets
@@ -132,6 +145,19 @@ runs:
         tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Expand connection-reference JSON for deploy.ps1, then retain loaded modules/
     # default connection within one process. Import builds (including enabled

@@ -1434,6 +1434,7 @@ function Set-SetupReviewOutcomePlan {
 
     $script:SetupReviewOutcomePlan = $ActionPlan
     $script:SetupReviewOutcomeFallback = @()
+    $script:SetupReviewOutcomePublicationResults = @()
     $script:SetupReviewOutcomeState = 'NotRun'
     $script:SetupReviewOutcomeFailure = ''
 }
@@ -1483,6 +1484,31 @@ function Set-SetupReviewOutcomeState {
     $script:SetupReviewOutcomeFailure = $FailureMessage
 }
 
+function Set-SetupReviewOutcomePublicationResult {
+    <#
+    .SYNOPSIS
+        Records repository publication results for the completion action list.
+    .DESCRIPTION
+        Lets the completion screen link the open pull request and mark merging it as
+        an outstanding todo for the user.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Stores only in-memory completion state.')]
+    [CmdletBinding()]
+    param([Parameter()][AllowNull()][AllowEmptyCollection()][object[]]$PublishResults)
+
+    $script:SetupReviewOutcomePublicationResults = @(
+        foreach ($result in @($PublishResults)) {
+            if ($null -eq $result) { continue }
+            [pscustomobject]@{
+                Mode           = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'Mode')
+                TargetBranch   = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'TargetBranch')
+                BranchName     = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'BranchName')
+                PullRequestUrl = [string](Get-OptionalObjectPropertyValue -InputObject $result -PropertyName 'PullRequestUrl')
+            }
+        }
+    )
+}
+
 function Get-SetupReviewOutcomeReport {
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -1512,8 +1538,13 @@ function Get-SetupReviewOutcomeReport {
 
     $state = [string](Get-Variable -Name 'SetupReviewOutcomeState' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
     $failureMessage = [string](Get-Variable -Name 'SetupReviewOutcomeFailure' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
+    $publicationResults = @(Get-Variable -Name 'SetupReviewOutcomePublicationResults' -Scope Script -ValueOnly -ErrorAction SilentlyContinue)
     $items = @(
         foreach ($item in $actionPlan.AllItems) {
+            $kind = [string](Get-OptionalObjectPropertyValue -InputObject $item -PropertyName 'Kind')
+            $summaryText = [string]$item.Summary
+            $detailsText = [string]$item.Details
+            $links = @($item.Links)
             $outcome = if ($item.IsAlreadyApplied) {
                 'Completed during setup'
             }
@@ -1524,7 +1555,11 @@ function Get-SetupReviewOutcomeReport {
                 'Optional; verify selection'
             }
             elseif ($state -eq 'Succeeded') {
-                'Completed'
+                if ($kind -eq 'Publication') {
+                    $pullRequestResult = @($publicationResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.TargetBranch) } | Select-Object -First 1)
+                    if ($pullRequestResult.Count -gt 0) { 'Todo for you' } else { 'Completed' }
+                }
+                else { 'Completed' }
             }
             elseif ($state -eq 'Failed') {
                 'Outcome not confirmed'
@@ -1532,8 +1567,26 @@ function Get-SetupReviewOutcomeReport {
             else {
                 'Not run'
             }
+            if ($kind -eq 'Publication' -and $outcome -eq 'Todo for you') {
+                $publicationResult = @($publicationResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.TargetBranch) } | Select-Object -First 1)
+                if ($publicationResult.Count -gt 0) {
+                    $prUrl = [string]$publicationResult[0].PullRequestUrl
+                    $target = [string]$publicationResult[0].TargetBranch
+                    $summaryText = "TODO: Merge the open pull request into '$target' so the setup changes take effect."
+                    if (-not [string]::IsNullOrWhiteSpace($prUrl)) {
+                        $existingLinks = @($links | Where-Object { [string]$_.Url -eq $prUrl })
+                        if ($existingLinks.Count -eq 0) {
+                            $links = @($links) + @([pscustomobject]@{ Label = 'Open pull request to merge'; Url = $prUrl })
+                        }
+                    }
+                }
+                else {
+                    $summaryText = 'TODO: Review and merge the open pull request so the setup changes take effect.'
+                }
+            }
 
             [pscustomobject]@{
+                Kind     = $kind
                 Action   = [string]$item.Action
                 Resource = [string]$item.Resource
                 Type     = [string]$item.Type
@@ -1546,10 +1599,10 @@ function Get-SetupReviewOutcomeReport {
                 GroupIcon = [string]$item.GroupIcon
                 Target   = [string]$item.Target
                 Label    = [string]$item.Label
-                Summary  = [string]$item.Summary
-                Details  = [string]$item.Details
+                Summary  = $summaryText
+                Details  = $detailsText
                 Outcome  = $outcome
-                Links    = @($item.Links)
+                Links    = $links
             }
         }
     )

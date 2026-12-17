@@ -7364,9 +7364,10 @@ $script:SetupWebUiJavaScript = @'
               '<div class="outcome-action-list">' + targetGroup.items.map(function (item) {
                 var statusClass = item.outcome === 'Completed' || item.outcome === 'Completed during setup' ?
                   'is-complete' : (item.outcome === 'Outcome not confirmed' ? 'is-uncertain' : 'is-pending');
+                var outcomeLabel = item.outcome === 'Todo for you' ? 'TODO for you' : (item.outcome || 'Unknown');
                 var links = asArray(item.links);
                 return '<details class="outcome-action"><summary><span class="outcome-action-title"><span class="outcome-status ' + statusClass + '">' +
-                  escapeHtml(item.outcome || 'Unknown') + '</span>' +
+                  escapeHtml(outcomeLabel) + '</span>' +
                   '<strong>' + escapeHtml(item.operationName || item.label || item.resource || 'Setup action') + '</strong></span></summary>' +
                   '<div class="outcome-action-content">' +
                   (item.summary ? '<p class="outcome-action-summary">' + escapeHtml(item.summary) + '</p>' : '') +

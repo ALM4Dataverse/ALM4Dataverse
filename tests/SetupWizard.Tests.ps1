@@ -208,6 +208,7 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         Mock Read-TextWithDefault { $DefaultValue }
         Mock Select-FromMenu { 0 }
         Mock Invoke-SetupConfigurationSettingsEditor { $InitialSettings }
+        Mock Invoke-SetupEnvironmentValueSourceEditor { $InitialSources }
         # Advanced dependency and tuning steps bind their editors before creating
         # closures. Return the current values so the setup menu never waits for
         # terminal input.
@@ -1036,6 +1037,18 @@ Describe '<Provider> branch-aware setup orchestration' -ForEach @(
         $script:setupWizardSteps | Should -Contain 'Advanced'
         $script:setupWizardSteps | Should -Not -Contain 'Configure GitHub OIDC identity'
         $script:allSetupWizardSteps | Should -Contain 'GitHub OIDC subject format'
+    }
+
+    It 'moves environment value source configuration into the Advanced submenu' {
+        $null = & $Wizard @script:wizardParameters
+
+        $script:setupWizardSteps | Should -Not -Contain 'Configure environment value sources'
+        $script:setupWizardSteps | Should -Contain 'Advanced'
+        $script:allSetupWizardSteps | Should -Contain 'Configure environment value sources'
+        $script:setupWizardStepSummary['Advanced'] | Should -Match 'environment value sources'
+        $environmentValueSourcesStep = @($script:nestedWizardSteps | Where-Object { $_.Name -eq 'Configure environment value sources' })[0]
+        $environmentValueSourcesStep | Should -Not -BeNullOrEmpty
+        $environmentValueSourcesStep.IsOptional | Should -BeTrue
     }
 
     It 'exposes runtime dependency editors in the Advanced submenu' {

@@ -12,8 +12,8 @@ steps:
 - pwsh: |
     $ErrorActionPreference = 'Stop'
     $actualVersion = $env:ALM_SHARED_TEMPLATE_VERSION
-    if ($actualVersion -ne '8') {
-      throw "ALM4D_OUTDATED_PIPELINE: This pipeline was generated for shared template version '$actualVersion', but the ALM4Dataverse templates it references require version '8'. Treat this as an upgrade signal: when the repository follows a branch, run APPLY-CONFIG (or setup-azdo.ps1 -ApplyConfig with the latest tooling) to regenerate this file; when it uses a fixed version, upgrade or pin the shared version first. Do not edit it by hand."
+    if ($actualVersion -ne '9') {
+      throw "ALM4D_OUTDATED_PIPELINE: This pipeline was generated for shared template version '$actualVersion', but the ALM4Dataverse templates it references require version '9'. Treat this as an upgrade signal: when the repository follows a branch, run APPLY-CONFIG (or setup-azdo.ps1 -ApplyConfig with the latest tooling) to regenerate this file; when it uses a fixed version, upgrade or pin the shared version first. Do not edit it by hand."
     }
   displayName: 'Validate ALM4Dataverse shared template version'
   env:

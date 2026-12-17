@@ -175,6 +175,7 @@ modules = @(
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
 | `runner` | Hashtable | Optional provider defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
+| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. Provider storage is the default. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
@@ -232,6 +233,103 @@ override. This selects a job container; it does not replace the host runner or
 agent pool. The image must be available to the selected provider and runner,
 and must include the tools required by the jobs it runs, such as PowerShell,
 Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
+
+### Environment Value Sources
+
+Provider variables and provider secrets remain the default and recommended storage for
+every environment. The optional top-level `environmentValueSources` map configures
+non-sensitive **variables** and **secrets** separately, either as global defaults or with
+per-environment overrides:
+
+```powershell
+environmentValueSources = @{
+    variables = @{
+        mode = 'provider' # default; or 'repository'
+    }
+    secrets = @{
+        mode = 'provider' # default; or 'keyVault'
+    }
+}
+```
+
+Global defaults apply to every configured environment. The optional
+`environments.<environment-name>` map overrides only the keys it sets for that environment
+(for example `variables = @{ mode = 'provider' }` while the global variables mode is
+`repository`).
+
+#### Repository variables file
+
+```powershell
+variables = @{
+    mode = 'repository'
+    file = @{
+        path = 'environments/{environment}.values.json'
+        branch = 'main'
+    }
+}
+```
+
+- `path` is required for repository mode and must be a repository-relative JSON file in
+  the application repository containing a flat object of runtime variable names to
+  string, number, or boolean values. Do not store secrets in it.
+- `path` and `branch` support `{environment}` (raw name) and `{environmentPrefix}`
+  (uppercased with hyphens, for example `TEST-MAIN`).
+- `branch` names the branch in the application repository that holds the values file.
+  Keep deployment values on a branch separate from the branches that build artifacts so a
+  value change does not change artifact versions or labels. A blank branch uses the
+  current running branch; that is not recommended and triggers a warning in setup and at
+  runtime.
+- JSON keys may include the environment prefix (`TEST_MAIN_DATAVERSE_URL` for
+  `TEST-main`); prefixed keys take precedence over unprefixed keys. Shared files receive
+  environment-prefixed keys for each environment during Apply. Reserved pipeline
+  credential and control names (including `ALM_*`, `AZURE_*`, `ARM_*`, `GITHUB_*` and
+  `RUNNER_*`) are rejected.
+
+#### Azure Key Vault secrets
+
+```powershell
+secrets = @{
+    mode = 'keyVault'
+    keyVault = @{
+        name = 'contoso-{environmentPrefix}-kv'
+        convention = @{
+            enabled = $true
+            template = '{environmentPrefix}-{name}'
+            unprefixedFallback = $true
+        }
+        secrets = @{
+            'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key'
+            'UnwantedSecret' = $false
+        }
+    }
+}
+```
+
+- `name` is required for Key Vault mode and supports `{environment}` and
+  `{environmentPrefix}` placeholders. The expanded name must be a valid vault name.
+- `convention.enabled` defaults to `$true`. When enabled, `convention.template` must
+  contain `{name}` exactly once and may also use `{environment}` and `{environmentPrefix}`.
+  `{name}` expands to the runtime variable name with underscores replaced by hyphens.
+  `convention.unprefixedFallback` defaults to `$true` and also matches the plain `{name}`
+  convention as a lower-priority fallback.
+- `secrets` is optional. Each key is a runtime variable name and each value is a secret
+  name template (supporting `{environment}`, `{environmentPrefix}`, and `{name}`) or
+  `$false` to exclude that runtime variable from convention loading. Explicit mappings
+  take precedence over convention matches. Reserved pipeline credential and control
+  variable names are rejected; with the convention disabled, setup requires an explicit
+  mapping before writing a sensitive value.
+- By default the convention template is `{environmentPrefix}-{name}`, so `TEST-main`
+  resolves `DataverseEnvVar_contoso_ApiKey` from
+  `TEST-MAIN-DataverseEnvVar-contoso-ApiKey`. Setup writes sensitive values it manages
+  using the configured convention and explicit mappings.
+- The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
+  access) on the vault. Provider authentication credentials stay in provider storage so
+  Azure login can run before Key Vault secrets are read.
+- Guided setup offers this under **Advanced** > **Configure environment value sources**,
+  recommends provider storage, offers accessible vaults and secrets as selectable lists
+  with manual entry when needed, and writes repository file changes through the normal
+  direct-commit or pull-request publication choice. See
+  [Environment value sources](../setup/environment-value-sources.md).
 
 ### Setup Metadata and Branch Environments
 

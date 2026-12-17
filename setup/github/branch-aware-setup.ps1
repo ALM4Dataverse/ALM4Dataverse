@@ -104,6 +104,7 @@ function Invoke-GitHubBranchAwareSetup {
     $runtimeDependenciesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('runtime-dependencies') -FeatureName 'Runtime dependencies' -Configuration $setupVersionConfiguration
     $buildExportTuningGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('build-tuning') -FeatureName 'Build and export tuning' -Configuration $setupVersionConfiguration
     $modulesGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('infrastructure-modules') -FeatureName 'Bicep and Terraform modules' -Configuration $setupVersionConfiguration
+    $environmentValueSourceGate = Get-AlmSetupVersionStepGate -VersionProfile $setupVersionProfile -Capability @('environment-value-sources') -FeatureName 'Configure environment value sources' -Configuration $setupVersionConfiguration
 
     $cachedCredentials = @()
     $cachedServiceAccounts = @()
@@ -1531,7 +1532,7 @@ function Invoke-GitHubBranchAwareSetup {
                     "$([bool]$wizardState.UseImmutableWifSubject)|$($credentialParts -join ';')"
                 }
                 Summary = {
-                    'GitHub OIDC subjects; security assignments; configuration ownership; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
+                    'GitHub OIDC subjects; security assignments; configuration ownership; environment value sources; runtime dependencies; build, export and deployment tuning; Bicep/Terraform modules'
                 }
                 Warning = {
                     $warnings = @(
@@ -1589,6 +1590,40 @@ function Invoke-GitHubBranchAwareSetup {
                             $wizardState.SecurityAssignments = $result.Configuration
                             $wizardState.SecurityAssignmentsChanged = [bool]$wizardState.SecurityAssignmentsChanged -or [bool]$result.Changed
                         }.GetNewClosure()
+                    }
+                    $environmentValueSourcesStep = [pscustomobject]@{
+                        Name = 'Configure environment value sources'
+                        Help = Get-SetupStepHelpText -Name 'Configure environment value sources'
+                        HelpDocRelativePath = 'docs/setup/environment-value-sources.md'
+                        IsComplete = $true
+                        IsOptional = $true
+                        UnavailableReason = $environmentValueSourceGate.Reason
+                        UnavailableWarning = $environmentValueSourceGate.Warning
+                        Summary = {
+                            Get-SetupEnvironmentValueSourcesSummary -Sources $wizardState.ConfigurationSettings['environmentValueSources']
+                        }
+                        Action = {
+                            $initialSources = if ($wizardState.ConfigurationSettings.Contains('environmentValueSources')) { $wizardState.ConfigurationSettings['environmentValueSources'] } else { @{} }
+                            $environmentNames = @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates) |
+                                    ForEach-Object { [string](Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'ShortName') } |
+                                    Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
+                                    Sort-Object -Unique)
+                            $secretVariableNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
+                                    Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
+                                ))
+                            $updatedSources = Invoke-SetupEnvironmentValueSourceEditor `
+                                -InitialSources $initialSources `
+                                -EnvironmentNames $environmentNames `
+                                -SecretVariableNames $secretVariableNames `
+                                -DefaultBranch $DefaultBranch `
+                                -TenantId $TenantId `
+                                -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
+                                -HelpRef $documentationRef
+                            if ($updatedSources.Count -gt 0 -or $wizardState.ConfigurationSettings.Contains('environmentValueSources')) {
+                                Assert-SetupEnvironmentValueSources -Sources $updatedSources
+                                $wizardState.ConfigurationSettings['environmentValueSources'] = $updatedSources
+                            }
+                        }
                     }
                     $advancedSteps = @(
                         [pscustomobject]@{
@@ -1653,7 +1688,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 Show-SetupConfigurationOwnershipForPath -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')
                             }
                         }
-                    ) + @($securityAssignmentStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
+                    ) + @($securityAssignmentStep) + @($environmentValueSourcesStep) + @($runtimeDependencySteps) + @($buildExportTuningSteps) + @($moduleStep)
 
                     $null = Invoke-SetupWizard `
                         -Title 'Advanced GitHub settings' `

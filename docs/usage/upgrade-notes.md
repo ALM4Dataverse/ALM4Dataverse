@@ -7,6 +7,20 @@ are in the [release notes](https://github.com/ALM4Dataverse/ALM4Dataverse/releas
 [update procedure](updating.md#update-an-application) explains how to roll an upgrade out
 safely.
 
+## Unreleased
+
+### Generated Workflows And Pipelines Need Regeneration For Environment Value Sources
+
+**You'll see:** a shared template version error naming setup and the selected ref when an
+application repository still uses template version `8` after upgrading. The shared
+templates and actions now load optional repository variables files and Azure Key Vault
+secrets.
+
+**Do this:** run `setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig` in each
+affected application repository, then publish the regenerated workflows or pipelines.
+See [apply committed configuration](../setup/apply-committed-config.md). Existing
+provider-based environment values continue to work unchanged.
+
 ## v1.34.0
 
 ### Generated Workflows And Pipelines Need Regeneration
