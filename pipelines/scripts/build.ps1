@@ -1000,6 +1000,13 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
         fabricCliVersion   = [string]$config['fabricCliVersion']
         cloud              = [string]$config['cloud']
     }
+    if ($fabricWorkspaces.Count -gt 0) {
+        $resolvedFabricVersion = Get-AlmFabricCliInstalledVersion -Selector ([string]$config['fabricCliVersion'])
+        if ([string]::IsNullOrWhiteSpace($resolvedFabricVersion)) {
+            throw 'Unable to resolve the installed Fabric CLI version from the isolated virtual environment. Ensure installdependencies.ps1 has installed ms-fabric-cli before build.ps1 runs.'
+        }
+        $lockConfig.fabricCliVersion = $resolvedFabricVersion
+    }
     $lockConfig | ConvertTo-Json | Out-File (Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json') -Encoding UTF8
     Write-Host "##[endgroup]"
     Write-Host "##[section]Build completed successfully!"
@@ -1597,6 +1604,13 @@ $lockConfig = @{
     cmrNodeVersion = [string]$config['cmrNodeVersion']
     fabricCliVersion = [string]$config['fabricCliVersion']
     cloud = [string]$config['cloud']
+}
+if ($fabricWorkspaces.Count -gt 0) {
+    $resolvedFabricVersion = Get-AlmFabricCliInstalledVersion -Selector ([string]$config['fabricCliVersion'])
+    if ([string]::IsNullOrWhiteSpace($resolvedFabricVersion)) {
+        throw 'Unable to resolve the installed Fabric CLI version from the isolated virtual environment. Ensure installdependencies.ps1 has installed ms-fabric-cli before build.ps1 runs.'
+    }
+    $lockConfig.fabricCliVersion = $resolvedFabricVersion
 }
 foreach ($moduleName in ([string[]] $lockConfig.scriptDependencies.Keys)) {
     $module = Get-Module -Name $moduleName

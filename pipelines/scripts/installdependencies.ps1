@@ -255,13 +255,6 @@ function Test-AzureCliEnvironment {
     }
 }
 
-function Get-FabricCliPackageVersion {
-    param([Parameter(Mandatory)][string]$Python)
-    $output = @(& $Python -I -c "import importlib.metadata as m; print(m.version('ms-fabric-cli'))" 2>$null)
-    if ($LASTEXITCODE -ne 0 -or $output.Count -eq 0) { return '' }
-    return ([string]$output[-1]).Trim()
-}
-
 function Test-FabricCliEnvironment {
     param(
         [Parameter(Mandatory)][string]$Executable,
@@ -272,7 +265,7 @@ function Test-FabricCliEnvironment {
     if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) { return $false }
     if ([string]::IsNullOrWhiteSpace($Version) -or $Version -eq 'prerelease') { return $true }
     try {
-        return (Get-FabricCliPackageVersion -Python $Python) -eq $Version
+        return (Get-AlmFabricCliPackageVersion -Python $Python) -eq $Version
     }
     catch {
         return $false

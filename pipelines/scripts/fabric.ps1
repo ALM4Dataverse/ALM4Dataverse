@@ -9,8 +9,8 @@
     BUILD packages each configured workspace folder into the artifact. DEPLOY
     generates a fabric-cicd configuration file from alm-config.psd1, resolves
     the target workspace ID from a provider environment variable and invokes
-    the pinned Fabric CLI (fab deploy) using a Fabric token acquired from the
-    existing pipeline identity.
+    the pinned Fabric CLI (fab deploy) authenticated as the existing pipeline
+    identity.
 
     Target workspace IDs and values referenced by parameter.yml with $ENV:NAME
     belong in the provider environment configuration, not in alm-config.psd1.
@@ -40,7 +40,58 @@ function Resolve-AlmFabricCliVersion {
     if ($trimmed -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$') {
         return $trimmed
     }
-    throw "fabricCliVersion '$Value' is invalid. Use '', 'prerelease', or an exact version such as '1.5.0'."
+    throw "fabricCliVersion '$Value' is invalid. Use '', 'prerelease', or an exact version such as '1.9.0'."
+}
+
+function Get-AlmFabricCliPackageVersion {
+    <#
+    .SYNOPSIS
+        Reads the installed ms-fabric-cli package version from a Python environment.
+    .DESCRIPTION
+        Runs the virtual environment's Python in isolated mode so site-packages
+        cannot be influenced by the caller's environment. Returns an empty string
+        when the package metadata cannot be read.
+    .OUTPUTS
+        System.String Installed package version, or empty when unavailable.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$Python)
+
+    try {
+        $output = @(& $Python -I -c "import importlib.metadata as m; print(m.version('ms-fabric-cli'))" 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $output.Count -eq 0) { return '' }
+        return ([string]$output[-1]).Trim()
+    }
+    catch {
+        return ''
+    }
+}
+
+function Get-AlmFabricCliInstalledVersion {
+    <#
+    .SYNOPSIS
+        Resolves the concrete installed Fabric CLI package version for a selector.
+    .DESCRIPTION
+        Maps the configured selector to the same cache directory used by
+        installdependencies.ps1 (empty selector uses 'latest', prerelease uses
+        'prerelease', exact versions use the version) and reads the installed
+        package version from its isolated Python environment. BUILD records this
+        concrete version in scriptDependencies.lock.json so floating selectors
+        resolve reproducibly during deployment.
+    .OUTPUTS
+        System.String Installed package version, or empty when the environment is absent.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter()][AllowNull()][AllowEmptyString()][string]$Selector)
+
+    $versionSelector = Resolve-AlmFabricCliVersion -Value $Selector
+    $cacheKey = if ([string]::IsNullOrWhiteSpace($versionSelector)) { 'latest' } else { $versionSelector }
+    $directory = Join-Path $HOME ".alm4dataverse/tools/fabric-cli/$cacheKey"
+    $venvPython = Join-Path $directory $(if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' })
+    if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) { return '' }
+    return Get-AlmFabricCliPackageVersion -Python $venvPython
 }
 
 function Get-AlmFabricConfiguration {
@@ -159,9 +210,10 @@ function Get-AlmFabricConfiguration {
 
         $parameterFile = ''
         $parameterFilePath = ''
-        if ($workspace.Contains('parameterFile') -and $null -ne $workspace['parameterFile']) {
-            $parameterFile = [string]$workspace['parameterFile']
-            if ([string]::IsNullOrWhiteSpace($parameterFile) -or [System.IO.Path]::IsPathRooted($parameterFile)) {
+        $configuredParameterFile = if ($workspace.Contains('parameterFile') -and $null -ne $workspace['parameterFile']) { [string]$workspace['parameterFile'] } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($configuredParameterFile)) {
+            $parameterFile = $configuredParameterFile.Trim()
+            if ([System.IO.Path]::IsPathRooted($parameterFile)) {
                 throw "Fabric workspace '$name' parameterFile must be a non-empty path relative to the workspace folder."
             }
             $parameterFilePath = [System.IO.Path]::GetFullPath((Join-Path $fullPath $parameterFile))

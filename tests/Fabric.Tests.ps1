@@ -181,6 +181,39 @@ Describe 'Fabric CLI version and configuration' {
         { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = [System.IO.Path]::GetFullPath('outside'); workspaceIdEnvironmentVariable = 'X' }) } } } | Should -Throw '*repository-relative path*'
     }
 
+    It 'treats an empty optional parameterFile as omitted' {
+        $fixture = New-FabricTestWorkspace
+        $config = New-FabricTestConfig -ItemTypes $null
+        $config.fabric.workspaces[0].parameterFile = ''
+        $workspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles)
+        $workspaces.Count | Should -Be 1
+        $workspaces[0].ParameterFile | Should -Be ''
+        $workspaces[0].ParameterFilePath | Should -Be ''
+    }
+
+    It 'resolves the concrete installed Fabric CLI version for floating selectors' {
+        $oldHome = $HOME
+        $tempHome = Join-Path $TestDrive ("fabric-home-" + [guid]::NewGuid().ToString('N'))
+        $null = New-Item -ItemType Directory -Path $tempHome -Force
+        $platformScripts = if ($IsWindows) { 'Scripts/python.exe' } else { 'bin/python' }
+        foreach ($cacheKey in @('latest', 'prerelease')) {
+            $pythonPath = Join-Path $tempHome ".alm4dataverse/tools/fabric-cli/$cacheKey/$platformScripts"
+            $null = New-Item -ItemType Directory -Path (Split-Path -Parent $pythonPath) -Force
+            Set-Content -LiteralPath $pythonPath -Value 'placeholder'
+        }
+        try {
+            Set-Variable -Name HOME -Value $tempHome -Scope Global -Force
+            Mock Get-AlmFabricCliPackageVersion { '1.9.0' }
+            (Get-AlmFabricCliInstalledVersion -Selector '') | Should -Be '1.9.0'
+            (Get-AlmFabricCliInstalledVersion -Selector 'prerelease') | Should -Be '1.9.0'
+            (Get-AlmFabricCliInstalledVersion -Selector '1.9.0') | Should -Be ''
+            { Get-AlmFabricCliInstalledVersion -Selector 'invalid' } | Should -Throw "*fabricCliVersion 'invalid' is invalid*"
+        }
+        finally {
+            Set-Variable -Name HOME -Value $oldHome -Scope Global -Force
+        }
+    }
+
     It 'rejects duplicate names, duplicate or overlapping paths and bad environment variable names' {
         $duplicateNames = @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'A' }, @{ name = 'SALES'; path = 'fabric/b'; workspaceIdEnvironmentVariable = 'B' }) } }
         { Get-AlmFabricConfiguration -Config $duplicateNames -BaseDirectory $TestDrive } | Should -Throw "*duplicate name 'SALES'*"

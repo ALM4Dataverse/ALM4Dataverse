@@ -2321,7 +2321,7 @@ the shared value, and resets an item by removing its key. See
 | Setting | Resolved by | Notes |
 | --- | --- | --- |
 | `pacCliVersion` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the installed version in `scriptDependencies.lock.json`. |
-| `fabricCliVersion` | BUILD, DEPLOY, IMPORT, Environment Analysis | Installed only when Fabric workspaces are configured; recorded in the BUILD lock file. |
+| `fabricCliVersion` | BUILD, DEPLOY, IMPORT, Environment Analysis | Installed only when Fabric workspaces are configured; BUILD records the concrete installed package version in `scriptDependencies.lock.json` even when a floating selector is configured. |
 | `nodeVersion` | BUILD, IMPORT | Installed only when a solution configures `codeApps` or `codeSites`. |
 | `scriptDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | BUILD records the exact loaded versions in the lock file. |
 | `nugetDependencies` | BUILD, EXPORT, DEPLOY, IMPORT | Exact versions; DEPLOY and IMPORT load the assemblies for filtered placeholders. |
@@ -2344,7 +2344,7 @@ scriptDependencies = @{
 - `'prerelease'`: Installs the latest prerelease version
 - Specific version (e.g., `'3.4.0'` or `'1.0.0-beta.1'`): Installs that exact version
 
-The build writes the exact loaded module versions and installed PAC version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
+The build writes the exact loaded module versions, installed PAC version and, when Fabric workspaces are configured, the installed Fabric CLI package version to `scriptDependencies.lock.json` in the artifact. Deployment's dependency installer reads this lock instead of resolving floating versions again. The application configuration itself is copied unchanged, alongside a snapshot of the shared ALM4Dataverse repository.
 
 > [!NOTE]
 > **Advanced: reproducibility and caching.** Packages must still be obtainable from their
