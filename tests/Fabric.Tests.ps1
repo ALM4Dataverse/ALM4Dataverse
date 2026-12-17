@@ -639,6 +639,33 @@ Describe 'Fabric guided setup configuration' {
         $items[2].Label | Should -Be 'Add Fabric workspace'
     }
 
+    It 'only discovers parameter values from files inside the configured workspace and repository' {
+        $root = Join-Path $TestDrive ("fabric-containment-" + [guid]::NewGuid().ToString('N'))
+        $repositoryRoot = Join-Path $root 'repo'
+        $insideContainer = Join-Path $repositoryRoot 'inside'
+        $outsideContainer = Join-Path $root 'outside'
+        $null = New-Item -ItemType Directory -Path $insideContainer, $outsideContainer -Force
+        Set-Content -LiteralPath (Join-Path $insideContainer 'parameter.yml') -Value 'find_replace: TEST: "$ENV:INSIDE_VALUE"'
+        Set-Content -LiteralPath (Join-Path $repositoryRoot 'parameter.yml') -Value 'find_replace: TEST: "$ENV:REPO_ROOT_SECRET"'
+        Set-Content -LiteralPath (Join-Path $outsideContainer 'parameter.yml') -Value 'find_replace: TEST: "$ENV:OUTSIDE_SECRET"'
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'valid'; path = 'inside'; workspaceIdEnvironmentVariable = 'FABRIC_VALID'; parameterFile = 'parameter.yml' }
+                    @{ name = 'escape-workspace'; path = 'inside'; workspaceIdEnvironmentVariable = 'FABRIC_ESCAPE_PARAM'; parameterFile = '../parameter.yml' }
+                    @{ name = 'escape-repo'; path = '../outside'; workspaceIdEnvironmentVariable = 'FABRIC_ESCAPE_REPO'; parameterFile = 'parameter.yml' }
+                )
+            }
+        }
+        $names = @(Get-SetupFabricRuntimeValueRequirement -Configuration $configuration -RepositoryRoot $repositoryRoot | ForEach-Object RuntimeName)
+        $names | Should -Contain 'FABRIC_VALID'
+        $names | Should -Contain 'INSIDE_VALUE'
+        $names | Should -Contain 'FABRIC_ESCAPE_PARAM'
+        $names | Should -Contain 'FABRIC_ESCAPE_REPO'
+        $names | Should -Not -Contain 'REPO_ROOT_SECRET'
+        $names | Should -Not -Contain 'OUTSIDE_SECRET'
+    }
+
     It 'renders the Fabric editor form and table with configured rows' {
         Mock Write-Section {}
         $script:fabricEditorSections = @()

@@ -380,18 +380,34 @@ function Get-SetupFabricRuntimeValueRequirement {
                 -not [string]::IsNullOrWhiteSpace($parameterFile) -and
                 [System.IO.Path]::IsPathRooted($path) -eq $false -and
                 [System.IO.Path]::IsPathRooted($parameterFile) -eq $false) {
-                $parameterPath = Join-Path (Join-Path $RepositoryRoot $path) $parameterFile
-                if (Test-Path -LiteralPath $parameterPath -PathType Leaf) {
-                    try {
-                        $content = Get-Content -LiteralPath $parameterPath -Raw -ErrorAction Stop
-                        foreach ($match in [regex]::Matches($content, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
-                            $envName = $match.Groups['name'].Value
-                            & $addRequirement $envName "Fabric parameter value '$envName' for workspace '$label'"
+                try {
+                    $repositoryFull = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath($RepositoryRoot))
+                    $workspaceFull = [System.IO.Path]::TrimEndingDirectorySeparator([System.IO.Path]::GetFullPath((Join-Path $repositoryFull $path)))
+                    $workspaceRelative = [System.IO.Path]::GetRelativePath($repositoryFull, $workspaceFull)
+                    $workspaceInsideRepository = -not [System.IO.Path]::IsPathRooted($workspaceRelative) -and
+                        $workspaceRelative -ne '..' -and
+                        -not $workspaceRelative.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)
+                    if ($workspaceInsideRepository) {
+                        $parameterPath = [System.IO.Path]::GetFullPath((Join-Path $workspaceFull $parameterFile))
+                        $parameterRelativeToWorkspace = [System.IO.Path]::GetRelativePath($workspaceFull, $parameterPath)
+                        $parameterRelativeToRepository = [System.IO.Path]::GetRelativePath($repositoryFull, $parameterPath)
+                        $parameterInsideWorkspace = -not [System.IO.Path]::IsPathRooted($parameterRelativeToWorkspace) -and
+                            $parameterRelativeToWorkspace -ne '..' -and
+                            -not $parameterRelativeToWorkspace.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)
+                        $parameterInsideRepository = -not [System.IO.Path]::IsPathRooted($parameterRelativeToRepository) -and
+                            $parameterRelativeToRepository -ne '..' -and
+                            -not $parameterRelativeToRepository.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)
+                        if ($parameterInsideWorkspace -and $parameterInsideRepository -and (Test-Path -LiteralPath $parameterPath -PathType Leaf)) {
+                            $content = Get-Content -LiteralPath $parameterPath -Raw -ErrorAction Stop
+                            foreach ($match in [regex]::Matches($content, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
+                                $envName = $match.Groups['name'].Value
+                                & $addRequirement $envName "Fabric parameter value '$envName' for workspace '$label'"
+                            }
                         }
                     }
-                    catch {
-                        Write-Verbose "Could not read Fabric parameter file '$parameterPath': $($_.Exception.Message)"
-                    }
+                }
+                catch {
+                    Write-Verbose "Could not inspect Fabric parameter file for workspace '$label': $($_.Exception.Message)"
                 }
             }
         }
