@@ -69,6 +69,11 @@ BeforeAll {
         $global:LASTEXITCODE = 0
     }
 
+    function Get-DataverseConnection {
+        [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
+        [CmdletBinding()]
+        param([switch]$GetDefault)
+    }
     function Connect-PnPOnline {
         [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Mock command signature; Pester inspects these arguments.')]
         [CmdletBinding()]

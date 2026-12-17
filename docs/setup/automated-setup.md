@@ -314,7 +314,6 @@ the relevant guide:
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
 | Copilot Managed Runtime apps, Dataverse requirement and CMR runtime versions | [CMR apps](cmr.md) |
-| Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
 | Organization and Power Platform settings | [Organization and Power Platform settings](configuration-settings.md) |
 | Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](environment-value-sources.md) |
 | Connection references and environment-variable values | [Dataverse environment values](dataverse-runtime-values.md) |

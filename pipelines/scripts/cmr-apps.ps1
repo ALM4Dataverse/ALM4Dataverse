@@ -250,7 +250,11 @@ function Get-CmrAppEntry {
             throw "Duplicate CMR app key '$key'."
         }
 
-        $sourceNamePattern = ([string]$appSettings['sourceNamePattern']).Trim()
+        $sourceNamePatternValue = $appSettings['sourceNamePattern']
+        if ($null -ne $sourceNamePatternValue -and $sourceNamePatternValue -isnot [string]) {
+            throw "cmrApps sourceNamePattern for app '$key' must be a string."
+        }
+        $sourceNamePattern = ([string]$sourceNamePatternValue).Trim()
         if ([string]::IsNullOrWhiteSpace($sourceNamePattern)) {
             $sourceNamePattern = '^' + [regex]::Escape($key) + '$'
         }
@@ -786,16 +790,19 @@ function Get-CmrApiAppInfo {
 }
 
 function Get-CmrApiAppList {
-    [OutputType([object[]])]
     param(
         [Parameter(Mandatory)]
-        [string]$EnvironmentId
+        [string]$EnvironmentId,
+
+        [Parameter()]
+        [ValidateSet('Repositories.Repositories.Write', 'Repositories.MicrosoftApps.Play.Read')]
+        [string]$Permission = 'Repositories.Repositories.Write'
     )
 
     $items = [System.Collections.Generic.List[object]]::new()
     $seenLinks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $seenAppIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $path = '/appframework/apps?api-version=1&permission=Repositories.Repositories.Write'
+    $path = "/appframework/apps?api-version=1&permission=$Permission"
     while (-not [string]::IsNullOrWhiteSpace($path)) {
         $page = Invoke-CmrApi `
             -EnvironmentId $EnvironmentId `
@@ -1821,7 +1828,13 @@ function Get-CmrTargetApp {
         [string]$EnvironmentId
     )
 
-    $appList = @(Get-CmrApiAppList -EnvironmentId $EnvironmentId)
+    $listPermission = if ($DeploymentMode -eq 'artifact') {
+        'Repositories.MicrosoftApps.Play.Read'
+    }
+    else {
+        'Repositories.Repositories.Write'
+    }
+    $appList = @(Get-CmrApiAppList -EnvironmentId $EnvironmentId -Permission $listPermission)
     $appMatches = @($appList | Where-Object {
             $_ -is [System.Collections.IDictionary] -and [string]$_['displayName'] -ieq $TargetDisplayName
         })

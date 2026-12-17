@@ -142,6 +142,10 @@ Describe 'CMR app configuration and build artifacts' {
         {
             Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = '[' }) } -BaseDirectory $sourceRoot -AllowMissingProject
         } | Should -Throw '*not a valid regular expression*'
+
+        {
+            Get-CmrAppEntry -Config @{ cmrApps = @(@{ key = 'contacts'; sourceNamePattern = 42 }) } -BaseDirectory $sourceRoot -AllowMissingProject
+        } | Should -Throw '*sourceNamePattern*app ''contacts''*must be a string*'
     }
 
     It 'fails explicitly when the CMR CLI returns no output' {
@@ -1942,9 +1946,37 @@ Describe 'CMR environment API' {
         $apps.Count | Should -Be 2
         $apps[1]['displayName'] | Should -Be 'Second'
         $script:cmrListPaths.Count | Should -Be 2
+        $script:cmrListPaths[0] | Should -Be '/appframework/apps?api-version=1&permission=Repositories.Repositories.Write'
+
+        $script:cmrListPaths.Clear()
+        Mock Invoke-CmrApi {
+            $script:cmrListPaths.Add($Path)
+            return @{ value = @(@{ id = '11111111-2222-3333-4444-555555555555'; displayName = 'Artifact Target' }) }
+        }
+        $playApps = @(Get-CmrApiAppList -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -Permission 'Repositories.MicrosoftApps.Play.Read')
+        $playApps.Count | Should -Be 1
+        $script:cmrListPaths[0] | Should -Be '/appframework/apps?api-version=1&permission=Repositories.MicrosoftApps.Play.Read'
 
         { Get-CmrApiAppInfo -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -AppId 'not-a-guid' } |
             Should -Throw '*app identifier*invalid*'
+    }
+
+    It 'uses read access when resolving artifact target apps and repository access for source targets' {
+        $environmentId = '12345678-1234-1234-1234-1234567890ab'
+        $script:cmrTargetListPaths = [System.Collections.Generic.List[string]]::new()
+        Mock Invoke-CmrApi {
+            $script:cmrTargetListPaths.Add($Path)
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        Get-CmrTargetApp -TargetDisplayName 'Externally Built' -DeploymentMode 'artifact' -EnvironmentId $environmentId | Should -BeNullOrEmpty
+        Get-CmrTargetApp -TargetDisplayName 'Native Target' -DeploymentMode 'source' -EnvironmentId $environmentId | Should -BeNullOrEmpty
+        $script:cmrTargetListPaths.Count | Should -Be 2
+        $script:cmrTargetListPaths[0] | Should -Be '/appframework/apps?api-version=1&permission=Repositories.MicrosoftApps.Play.Read'
+        $script:cmrTargetListPaths[1] | Should -Be '/appframework/apps?api-version=1&permission=Repositories.Repositories.Write'
     }
 
     It 'creates native projects and apps through the new API' {
