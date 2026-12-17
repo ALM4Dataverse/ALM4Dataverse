@@ -466,6 +466,7 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Set-GitHubEnvironmentVariable {}
             Mock Set-GitHubEnvironmentSecret {}
             Mock Set-GitHubPrefixedEnvironmentCredential {}
+            Mock Remove-GitHubActionsVariable {}
             Mock Remove-GitHubActionsSecret {}
             Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main
             Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
