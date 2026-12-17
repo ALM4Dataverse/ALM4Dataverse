@@ -16,10 +16,18 @@ form and table. Default provider storage is marked as recommended.
 ## Variables Sources
 
 Choose between provider variables (default) and a repository JSON file. The variables
-editor lets you switch the source, edit the file path, and choose whether the file is read
-from the current branch or another branch.
+editor lets you switch the source, edit the file path, and choose a branch for the values
+file. Guided setup defaults to the repository default branch and recommends storing
+deployment values on a branch separate from the branches that build artifacts; choosing
+the current branch shows a warning because changing values there can invalidate artifact
+versions and labels.
 
 ![Default variables source editor with repository file path and branch fields](./screenshots/environment-value-sources-variables-editor.png)
+
+Choosing the branch shows the recommended separate-branch option and marks the current
+branch as not recommended:
+
+![Variables file branch choice with current branch marked not recommended](./screenshots/environment-value-sources-variables-branch.png)
 
 ```powershell
 environmentValueSources = @{
@@ -27,7 +35,7 @@ environmentValueSources = @{
         mode = 'repository'
         file = @{
             path = 'environments/{environment}.values.json'
-            branch = ''
+            branch = 'main'
         }
     }
 }
@@ -36,8 +44,10 @@ environmentValueSources = @{
 - `mode`: `'provider'` (default) or `'repository'`.
 - `file.path`: repository-relative JSON file containing a flat object of runtime variable
   names to string, number, or boolean values. Store only non-sensitive values here.
-- `file.branch`: optional branch in the same application repository. Blank reads the
-  checked-out branch.
+- `file.branch`: branch in the same application repository. Store per-environment values on
+  a branch separate from the branches that build artifacts so changing a value does not
+  invalidate artifact versions or labels. Leaving it blank uses the current running branch;
+  that mode is not recommended and setup warns when you choose it.
 - `{environment}` (raw name) and `{environmentPrefix}` (uppercased with hyphens, for
   example `TEST-MAIN`) are expanded in `path` and `branch`.
 - JSON keys may carry the environment prefix (`TEST_MAIN_DATAVERSE_URL` for `TEST-main`);

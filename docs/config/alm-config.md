@@ -264,7 +264,7 @@ variables = @{
     mode = 'repository'
     file = @{
         path = 'environments/{environment}.values.json'
-        branch = ''
+        branch = 'main'
     }
 }
 ```
@@ -274,8 +274,11 @@ variables = @{
   string, number, or boolean values. Do not store secrets in it.
 - `path` and `branch` support `{environment}` (raw name) and `{environmentPrefix}`
   (uppercased with hyphens, for example `TEST-MAIN`).
-- `branch` is optional. Blank reads the file from the running branch; a branch name reads
-  the file from that branch in the application repository.
+- `branch` names the branch in the application repository that holds the values file.
+  Keep deployment values on a branch separate from the branches that build artifacts so a
+  value change does not change artifact versions or labels. A blank branch uses the
+  current running branch; that is not recommended and triggers a warning in setup and at
+  runtime.
 - JSON keys may include the environment prefix (`TEST_MAIN_DATAVERSE_URL` for
   `TEST-main`); prefixed keys take precedence over unprefixed keys. Shared files receive
   environment-prefixed keys for each environment during Apply. Reserved pipeline

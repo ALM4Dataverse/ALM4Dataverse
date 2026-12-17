@@ -816,6 +816,9 @@ function Resolve-AlmEnvironmentValues {
     $variableNames = [System.Collections.Generic.List[string]]::new()
     if (-not $SkipVariables -and $source.Variables.Mode -eq 'repository') {
         $file = $source.Variables.File
+        if ([string]::IsNullOrWhiteSpace($file.Branch)) {
+            Write-Warning "Environment variables file '$($file.Path)' for '$EnvironmentName' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
+        }
         $content = Get-AlmEnvironmentVariablesFileContent `
             -RepositoryRoot $RepositoryRoot `
             -Path $file.Path `

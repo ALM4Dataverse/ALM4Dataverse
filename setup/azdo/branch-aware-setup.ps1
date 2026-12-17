@@ -1036,6 +1036,7 @@ function Invoke-AzDoBranchAwareSetup {
                     -InitialSources $initialSources `
                     -EnvironmentNames $environmentNames `
                     -SecretVariableNames $secretVariableNames `
+                    -DefaultBranch $DefaultBranch `
                     -TenantId $TenantId `
                     -HelpDocRelativePath 'docs/setup/environment-value-sources.md' `
                     -HelpRef $ALM4DataverseRef

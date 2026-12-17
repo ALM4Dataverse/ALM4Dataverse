@@ -188,8 +188,10 @@ Describe 'Resolve environment values' {
         $oldValues = @{ DATAVERSE_URL = [Environment]::GetEnvironmentVariable('DATAVERSE_URL'); FALLBACK_VAR = [Environment]::GetEnvironmentVariable('FALLBACK_VAR') }
         try {
             $env:GITHUB_ENV = $githubEnv
-            $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST-main'
+            $warnings = @()
+            $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST-main' -WarningVariable warnings -WarningAction SilentlyContinue
             $result.VariableNames | Should -Be @('DATAVERSE_URL', 'FALLBACK_VAR')
+            ($warnings -join ' ') | Should -Match 'not recommended'
             [Environment]::GetEnvironmentVariable('DATAVERSE_URL') | Should -Be 'prefixed'
             [Environment]::GetEnvironmentVariable('FALLBACK_VAR') | Should -Be 'fallback'
             (Get-Content -LiteralPath $githubEnv -Raw) | Should -Match 'DATAVERSE_URL<<'
@@ -644,9 +646,26 @@ Describe 'Setup environment value source helpers' {
         $editedMappings.secrets.keyVault.secrets['DataverseEnvVar_contoso_ApiKey'] | Should -Be 'old'
     }
 
+    It 'covers defaults to a named branch and warns when choosing the current branch' {
+        Initialize-PromptQueue -Menus @(0, 1, 3)
+        $defaultBlock = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $null -EnvironmentName 'TEST' -DefaultBranch 'main').Block
+        $defaultBlock.mode | Should -Be 'repository'
+        $defaultBlock.file.branch | Should -Be 'main'
+
+        Initialize-PromptQueue -Menus @(2, 0, 3) -Texts @('values-branch')
+        $otherBranchBlock = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock @{ mode = 'repository'; file = @{ path = 'old.json'; branch = 'main' } } -EnvironmentName 'TEST').Block
+        $otherBranchBlock.file.branch | Should -Be 'values-branch'
+
+        Initialize-PromptQueue -Menus @(2, 1, 3) -YesNos @($true)
+        $warnings = @()
+        $currentBranchBlock = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock @{ mode = 'repository'; file = @{ path = 'old.json'; branch = 'main' } } -EnvironmentName 'TEST' -WarningVariable warnings -WarningAction SilentlyContinue).Block
+        $currentBranchBlock.file.branch | Should -Be ''
+        ($warnings -join ' ') | Should -Match 'not recommended'
+    }
+
     It 'covers variable branch reset, provider selection and override use-default action' {
-        Initialize-PromptQueue -Menus @(2, 3)
-        $block = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock @{ mode = 'repository'; file = @{ path = 'old.json'; branch = 'old-branch' } } -EnvironmentName 'TEST').Block
+        Initialize-PromptQueue -Menus @(2, 1, 3) -YesNos @($true)
+        $block = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock @{ mode = 'repository'; file = @{ path = 'old.json'; branch = 'old-branch' } } -EnvironmentName 'TEST' -WarningAction SilentlyContinue).Block
         $block.file.branch | Should -Be ''
         Initialize-PromptQueue -Menus @(0, 0, 1)
         $providerBlock = (Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock @{ mode = 'repository'; file = @{ path = 'old.json' } } -EnvironmentName 'TEST').Block
@@ -751,9 +770,8 @@ Describe 'Setup environment value source helpers' {
 
     It 'edits global variables and secrets sources through guided menus' {
         Initialize-PromptQueue `
-            -Menus @(0, 0, 1, 1, 2, 3, 1, 0, 1, 1, 0, 4, 0, 1, 1, 2, 5, 3) `
-            -Texts @('environments/{environment}.custom.json', 'main') `
-            -YesNos @($false)
+            -Menus @(0, 0, 1, 1, 3, 1, 0, 1, 1, 0, 4, 0, 1, 1, 2, 5, 3) `
+            -Texts @('environments/{environment}.custom.json')
         $sources = Invoke-SetupEnvironmentValueSourceEditor `
             -InitialSources @{} `
             -EnvironmentNames @('TEST') `
@@ -842,6 +860,7 @@ Describe 'Setup environment value source helpers' {
         (Get-SetupEnvironmentValueSourceVariablesSummary -Source $null) | Should -Be 'provider variables'
         (Get-SetupEnvironmentValueSourceSecretsSummary -Source $null) | Should -Be 'provider secrets'
         (Get-SetupEnvironmentValueSourceVariablesSummary -Source ([pscustomobject]@{ Variables = [pscustomobject]@{ Mode = 'repository'; File = [pscustomobject]@{ Path = 'x.json'; Branch = 'dev' } } })) | Should -Match 'branch dev'
+        (Get-SetupEnvironmentValueSourceVariablesSummary -Source ([pscustomobject]@{ Variables = [pscustomobject]@{ Mode = 'repository'; File = [pscustomobject]@{ Path = 'x.json'; Branch = '' } } })) | Should -Match 'not recommended'
         (Get-SetupEnvironmentValueSourceSecretsSummary -Source ([pscustomobject]@{ Secrets = [pscustomobject]@{ Mode = 'keyVault'; KeyVault = [pscustomobject]@{ Name = 'v'; Convention = [pscustomobject]@{ Enabled = $false; Template = '' } } } })) | Should -Match 'explicit mappings only'
         { Get-SetupKeyVaultSecretNameForVariable -RuntimeName 'bad-name' } | Should -Throw
         { Get-SetupKeyVaultSecretNameForVariable -RuntimeName ('A_' + ('b' * 130)) } | Should -Throw '*too long*'

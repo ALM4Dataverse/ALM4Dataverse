@@ -1709,6 +1709,17 @@ function Get-CaptureScene {
             WebWaitText = 'Default variables source'
         },
         [pscustomobject]@{
+            Name = 'environment-value-sources-variables-branch'
+            Provider = 'common'
+            ExpectedText = 'Where should the per-environment values file live?'
+            Rows = 36
+            Interactions = @()
+            WebActions = @(
+                [ordered]@{ clickText = 'Branch: main' }
+            )
+            WebWaitText = 'Where should the per-environment values file live?'
+        },
+        [pscustomobject]@{
             Name = 'environment-value-sources-secrets-editor'
             Provider = 'common'
             ExpectedText = 'Default secrets source'
@@ -4245,11 +4256,11 @@ switch ($scene) {
             -HelpDocRelativePath 'docs/setup/configuration-settings.md' `
             -HelpRef $script:ALM4DataverseRef | Out-Null
     }
-    { $_ -in @('environment-value-sources-editor', 'environment-value-sources-variables-editor', 'environment-value-sources-secrets-editor', 'environment-value-sources-keyvault-secrets') } {
+    { $_ -in @('environment-value-sources-editor', 'environment-value-sources-variables-editor', 'environment-value-sources-variables-branch', 'environment-value-sources-secrets-editor', 'environment-value-sources-keyvault-secrets') } {
         $captureSources = [ordered]@{
             variables = [ordered]@{
                 mode = 'repository'
-                file = [ordered]@{ path = 'environments/{environment}.values.json'; branch = '' }
+                file = [ordered]@{ path = 'environments/{environment}.values.json'; branch = 'main' }
             }
             secrets = [ordered]@{
                 mode = 'keyVault'
@@ -4265,6 +4276,7 @@ switch ($scene) {
         }
         $captureTarget = switch ($scene) {
             'environment-value-sources-variables-editor' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
+            'environment-value-sources-variables-branch' { [pscustomobject]@{ Kind = 'VariablesSource'; EnvironmentName = 'TEST-main' } }
             'environment-value-sources-secrets-editor' { [pscustomobject]@{ Kind = 'SecretsSource'; EnvironmentName = 'TEST-main' } }
             'environment-value-sources-keyvault-secrets' { [pscustomobject]@{ Kind = 'KeyVaultMappings'; EnvironmentName = 'TEST-main' } }
             default { $null }
@@ -4273,6 +4285,7 @@ switch ($scene) {
             -InitialSources $captureSources `
             -EnvironmentNames @('DEV', 'TEST-main', 'PROD') `
             -SecretVariableNames @('DataverseEnvVar_contoso_ApiKey', 'DataverseEnvVar_contoso_ApiSecret') `
+            -DefaultBranch 'main' `
             -InitialEditTarget $captureTarget `
             -KeyVaultNameProvider { @('contoso-alm-kv', 'contoso-test-kv') } `
             -KeyVaultSecretNameProvider { @('TEST-MAIN-DataverseEnvVar-contoso-ApiKey', 'TEST-MAIN-DataverseEnvVar-contoso-ApiSecret') } `

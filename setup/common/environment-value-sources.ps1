@@ -405,7 +405,7 @@ function Get-SetupEnvironmentValueSourceVariablesSummary {
     [OutputType([string])]
     param([Parameter()][AllowNull()][object]$Source)
     if ($null -eq $Source -or $Source.Variables.Mode -eq 'provider') { return 'provider variables' }
-    $branch = if ([string]::IsNullOrWhiteSpace($Source.Variables.File.Branch)) { 'current branch' } else { "branch $($Source.Variables.File.Branch)" }
+    $branch = if ([string]::IsNullOrWhiteSpace($Source.Variables.File.Branch)) { 'current branch - not recommended' } else { "branch $($Source.Variables.File.Branch)" }
     return "repository file '$($Source.Variables.File.Path)' ($branch)"
 }
 
@@ -777,11 +777,13 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
     param(
         [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialBlock,
         [Parameter()][AllowEmptyString()][string]$EnvironmentName = 'TEST',
+        [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][switch]$AllowUseDefault,
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
         [Parameter()][string]$HelpRef
     )
 
+    $defaultBranchName = if ([string]::IsNullOrWhiteSpace($DefaultBranch)) { 'main' } else { $DefaultBranch.Trim() }
     $block = if ($null -ne $InitialBlock) { Copy-SetupDataValue -Value $InitialBlock } else { [ordered]@{ mode = 'provider' } }
     if ($block -isnot [System.Collections.IDictionary]) { $block = [ordered]@{ mode = 'provider' } }
     if ($AllowUseDefault -and $block.Count -eq 0) { $block['mode'] = '' }
@@ -790,7 +792,7 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
         $file = if ($block.Contains('file')) { $block['file'] } else { @{} }
         if ($file -is [string]) { $file = @{ path = $file } }
         $path = if ($file.Contains('path')) { [string]$file['path'] } else { 'environments/{environment}.values.json' }
-        $branch = if ($file.Contains('branch')) { [string]$file['branch'] } else { '' }
+        $branch = if ($file.Contains('branch')) { [string]$file['branch'] } else { $defaultBranchName }
         $items = [System.Collections.Generic.List[string]]::new()
         $actions = [System.Collections.Generic.List[object]]::new()
         $rows = [System.Collections.Generic.List[object]]::new()
@@ -798,7 +800,7 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
         $items.Add("Source: $modeText"); $actions.Add([pscustomobject]@{ Kind = 'Mode' }); $rows.Add([pscustomobject]@{ Cells = @('Source', $modeText) })
         if ($mode -eq 'repository') {
             $items.Add("File path: $path"); $actions.Add([pscustomobject]@{ Kind = 'Path' }); $rows.Add([pscustomobject]@{ Cells = @('File path', $path) })
-            $branchText = if ([string]::IsNullOrWhiteSpace($branch)) { 'Current branch' } else { $branch }
+            $branchText = if ([string]::IsNullOrWhiteSpace($branch)) { 'Current branch (not recommended)' } else { $branch }
             $items.Add("Branch: $branchText"); $actions.Add([pscustomobject]@{ Kind = 'Branch' }); $rows.Add([pscustomobject]@{ Cells = @('Branch', $branchText) })
         }
         $actionStart = $items.Count
@@ -826,6 +828,9 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
                 $block['mode'] = $mode
                 if ($mode -eq 'repository') {
                     if ([string]::IsNullOrWhiteSpace($path)) { Write-Host 'A repository variables file path is required.' -ForegroundColor Yellow; break }
+                    if ([string]::IsNullOrWhiteSpace($branch)) {
+                        Write-Warning "Variables source for '$EnvironmentName' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
+                    }
                     $block['file'] = [ordered]@{ path = $path; branch = $branch }
                 }
                 return [pscustomobject]@{ Block = $block; Cancelled = $false }
@@ -838,17 +843,46 @@ function Invoke-SetupEnvironmentVariablesSourceEditor {
                 if ($null -ne $modeSelection) {
                     $selectedMode = $options[$modeSelection]
                     if ($selectedMode -eq 'Use global default') { $block = [ordered]@{ mode = '' } }
-                    elseif ($selectedMode -eq 'Repository file') { $block['mode'] = 'repository'; if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = 'environments/{environment}.values.json'; branch = '' } } }
+                    elseif ($selectedMode -eq 'Repository file') { $block['mode'] = 'repository'; if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = 'environments/{environment}.values.json'; branch = $defaultBranchName } } }
                     else { $block['mode'] = 'provider' }
                 }
             }
             'Path' {
                 $newPath = Read-TextWithDefault -Prompt 'Repository-relative variables JSON file path' -DefaultValue $path -PromptGuidanceLines @('Use {environment} or {environmentPrefix} placeholders for per-environment files.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                if ($null -ne $newPath) { if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = $newPath; branch = '' } } else { if ($block['file'] -is [string]) { $block['file'] = [ordered]@{ path = $block['file'] } }; $block['file']['path'] = ([string]$newPath).Trim() } }
+                if ($null -ne $newPath) { if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = $newPath; branch = $defaultBranchName } } else { if ($block['file'] -is [string]) { $block['file'] = [ordered]@{ path = $block['file'] } }; $block['file']['path'] = ([string]$newPath).Trim() } }
             }
             'Branch' {
-                $newBranch = Read-TextWithDefault -Prompt 'Repository branch holding the variables file (blank uses current branch)' -DefaultValue '' -AllowEmpty -PromptGuidanceLines @('Leave blank to use the running branch; otherwise enter another branch in this repository.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef
-                if ($null -ne $newBranch) { if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = $path; branch = ([string]$newBranch).Trim() } } else { if ($block['file'] -is [string]) { $block['file'] = [ordered]@{ path = $block['file'] }; }; $block['file']['branch'] = ([string]$newBranch).Trim() } }
+                $branchChoice = Select-FromMenu `
+                    -Title 'Where should the per-environment values file live?' `
+                    -Items @('Store values on another branch (recommended)', 'Use the current branch (not recommended)') `
+                    -PromptGuidanceLines @(
+                        'Recommended: keep deployment values on a branch separate from the branches that build artifacts so changing a value does not invalidate artifact versions or labels.',
+                        'Using the current branch mixes deployment values with source artifacts and is not recommended.'
+                    ) `
+                    -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                    -PromptGuidanceRef $HelpRef
+                if ($null -ne $branchChoice) {
+                    $newBranch = $null
+                    if ($branchChoice -eq 0) {
+                        $existingBranch = if ([string]::IsNullOrWhiteSpace($branch)) { $defaultBranchName } else { $branch }
+                        $newBranch = Read-TextWithDefault `
+                            -Prompt 'Repository branch holding the variables file' `
+                            -DefaultValue $existingBranch `
+                            -PromptGuidanceLines @('Use a branch separate from the artifact build branches; a dedicated values branch keeps artifact versions and labels stable when deployment values change.') `
+                            -PromptGuidanceDocRelativePath $HelpDocRelativePath `
+                            -PromptGuidanceRef $HelpRef
+                    }
+                    else {
+                        Write-Warning "Using the current branch for deployment values is not recommended. Store per-environment values on a separate branch so changing a value does not invalidate artifact versions or labels."
+                        if (Read-YesNo -Prompt 'Use the current branch for deployment values anyway?' -DefaultNo -PromptGuidanceLines @('The current branch ties deployment values to the artifact source branch and can invalidate artifact versions or labels when a value changes.') -PromptGuidanceDocRelativePath $HelpDocRelativePath -PromptGuidanceRef $HelpRef) {
+                            $newBranch = ''
+                        }
+                    }
+                    if ($null -ne $newBranch) {
+                        if (-not $block.Contains('file')) { $block['file'] = [ordered]@{ path = $path; branch = ([string]$newBranch).Trim() } }
+                        else { if ($block['file'] -is [string]) { $block['file'] = [ordered]@{ path = $block['file'] } }; $block['file']['branch'] = ([string]$newBranch).Trim() }
+                    }
+                }
             }
         }
     }
@@ -980,6 +1014,7 @@ function Invoke-SetupEnvironmentOverrideEditor {
         [Parameter(Mandatory)][string]$EnvironmentName,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$InitialOverride,
         [Parameter()][AllowEmptyCollection()][string[]]$SecretVariableNames = @(),
+        [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][string]$TenantId = '',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
@@ -1021,7 +1056,7 @@ function Invoke-SetupEnvironmentOverrideEditor {
             }
             'Variables' {
                 $initialBlock = if ($override.Contains('variables')) { $override['variables'] } else { $null }
-                $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName $EnvironmentName -AllowUseDefault -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName $EnvironmentName -DefaultBranch $DefaultBranch -AllowUseDefault -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if (-not $edit.Cancelled) {
                     if ($null -eq $edit.Block) { if ($override.Contains('variables')) { $override.Remove('variables') } }
                     else { $override['variables'] = $edit.Block }
@@ -1052,6 +1087,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
         [Parameter()][AllowEmptyCollection()][string[]]$SecretVariableNames = @(),
         [Parameter()][string]$TenantId = '',
         [Parameter()][AllowNull()][object]$InitialEditTarget,
+        [Parameter()][string]$DefaultBranch = 'main',
         [Parameter()][scriptblock]$KeyVaultNameProvider,
         [Parameter()][scriptblock]$KeyVaultSecretNameProvider,
         [Parameter()][string]$HelpDocRelativePath = 'docs/setup/environment-value-sources.md',
@@ -1065,7 +1101,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
         $targetEnvironment = [string](Get-OptionalObjectPropertyValue -InputObject $InitialEditTarget -PropertyName 'EnvironmentName')
         if ($kind -eq 'VariablesSource') {
             $initialBlock = if ($sources.Contains('variables')) { $sources['variables'] } else { $null }
-            $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName $(if ([string]::IsNullOrWhiteSpace($targetEnvironment)) { 'TEST' } else { $targetEnvironment }) -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+            $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName $(if ([string]::IsNullOrWhiteSpace($targetEnvironment)) { 'TEST' } else { $targetEnvironment }) -DefaultBranch $DefaultBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
             if (-not $edit.Cancelled -and $null -ne $edit.Block) { $sources['variables'] = $edit.Block }
             return $sources
         }
@@ -1141,7 +1177,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
         switch ($action.Kind) {
             'Variables' {
                 $initialBlock = if ($sources.Contains('variables')) { $sources['variables'] } else { $null }
-                $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName 'TEST' -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $edit = Invoke-SetupEnvironmentVariablesSourceEditor -InitialBlock $initialBlock -EnvironmentName 'TEST' -DefaultBranch $DefaultBranch -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if (-not $edit.Cancelled -and $null -ne $edit.Block) { $sources['variables'] = $edit.Block }
             }
             'Secrets' {
@@ -1152,7 +1188,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
             'Environment' {
                 if (-not $sources.Contains('environments') -or $sources['environments'] -isnot [System.Collections.IDictionary]) { $sources['environments'] = [ordered]@{} }
                 $initialOverride = if ($sources['environments'].Contains($action.EnvironmentName)) { $sources['environments'][$action.EnvironmentName] } else { $null }
-                $updated = Invoke-SetupEnvironmentOverrideEditor -EnvironmentName ([string]$action.EnvironmentName) -InitialOverride $initialOverride -SecretVariableNames $SecretVariableNames -TenantId $TenantId -KeyVaultNameProvider $KeyVaultNameProvider -KeyVaultSecretNameProvider $KeyVaultSecretNameProvider -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $updated = Invoke-SetupEnvironmentOverrideEditor -EnvironmentName ([string]$action.EnvironmentName) -InitialOverride $initialOverride -SecretVariableNames $SecretVariableNames -DefaultBranch $DefaultBranch -TenantId $TenantId -KeyVaultNameProvider $KeyVaultNameProvider -KeyVaultSecretNameProvider $KeyVaultSecretNameProvider -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($null -eq $updated -or $updated.Count -eq 0) { $sources['environments'].Remove([string]$action.EnvironmentName); if ($sources['environments'].Count -eq 0) { $sources.Remove('environments') } }
                 else { $sources['environments'][[string]$action.EnvironmentName] = $updated }
             }
@@ -1167,7 +1203,7 @@ function Invoke-SetupEnvironmentValueSourceEditor {
                 else { [string]$candidates[$selection] }
                 if ([string]::IsNullOrWhiteSpace($envName)) { continue }
                 $existingOverride = if ($sources.Contains('environments') -and $sources['environments'].Contains($envName)) { $sources['environments'][$envName] } else { @{} }
-                $updated = Invoke-SetupEnvironmentOverrideEditor -EnvironmentName $envName -InitialOverride $existingOverride -SecretVariableNames $SecretVariableNames -TenantId $TenantId -KeyVaultNameProvider $KeyVaultNameProvider -KeyVaultSecretNameProvider $KeyVaultSecretNameProvider -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
+                $updated = Invoke-SetupEnvironmentOverrideEditor -EnvironmentName $envName -InitialOverride $existingOverride -SecretVariableNames $SecretVariableNames -DefaultBranch $DefaultBranch -TenantId $TenantId -KeyVaultNameProvider $KeyVaultNameProvider -KeyVaultSecretNameProvider $KeyVaultSecretNameProvider -HelpDocRelativePath $HelpDocRelativePath -HelpRef $HelpRef
                 if ($null -eq $updated -or $updated.Count -eq 0) { continue }
                 if (-not $sources.Contains('environments') -or $sources['environments'] -isnot [System.Collections.IDictionary]) { $sources['environments'] = [ordered]@{} }
                 $sources['environments'][$envName] = $updated
@@ -1225,6 +1261,9 @@ function Write-SetupEnvironmentVariablesFiles {
         foreach ($entry in $groupEntries) {
             $file = $entry.File
             $path = [string]$file.Path
+            if ([string]::IsNullOrWhiteSpace($file.Branch)) {
+                Write-Warning "Environment variables file '$path' for '$($entry.EnvironmentName)' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
+            }
             if (-not [string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $file.Branch -ine $PublishBranch) {
                 Write-Warning "Environment variables file '$path' for '$($entry.EnvironmentName)' is configured on branch '$($file.Branch)', not the publication branch '$PublishBranch'. Update that branch separately; setup did not overwrite it."
                 continue

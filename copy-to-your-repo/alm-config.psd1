@@ -155,7 +155,10 @@
     #         mode = 'repository'
     #         file = @{
     #             path = 'environments/{environment}.values.json' # JSON object of names to strings
-    #             branch = ''                                    # optional branch in this repository
+    #             # Branch holding deployment values. Keep it separate from branches that
+    #             # build artifacts so changing a value does not invalidate artifact
+    #             # versions or labels. Blank means current branch (not recommended).
+    #             branch = 'main'
     #         }
     #     }
     #     # Default for all environments: 'provider' or 'keyVault'
