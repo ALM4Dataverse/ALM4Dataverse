@@ -54,20 +54,24 @@ BeforeAll {
             [string]$BuildPath = 'dist',
             [string]$BuildEntryPoint = 'index.html',
             [string]$Cloud = 'public',
-            [object[]]$DataSources = @(
+            [object[]]$ConnectionReferences = @(
                 @{
-                    connectionReferenceName = '11111111-2222-3333-4444-555555555555'
+                    name = '11111111-2222-3333-4444-555555555555'
                     connectorId = 'shared_commondataserviceforapps'
-                    displayName = 'Microsoft Dataverse'
-                    dataSources = @('commondataserviceforapps', 'contact')
-                    tables = @('contact')
-                    tableBindings = @(
-                        @{
-                            logicalName = 'contact'
-                            tableName = 'contacts'
-                            binding = 'current'
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        displayName = 'Microsoft Dataverse'
+                        dataSources = @('commondataserviceforapps', 'contact')
+                        authenticationType = 'Oauth'
+                        dataSets = @{
+                            current = @{
+                                dataSources = @{
+                                    contact = @{ tableName = 'contacts' }
+                                }
+                            }
                         }
-                    )
+                    }
                 }
             )
         )
@@ -84,7 +88,7 @@ BeforeAll {
             Set-Content -LiteralPath (Join-Path $sourceRoot 'src/main.ts') -Value 'export const app = true'
         }
         $manifest = [ordered]@{
-            schemaVersion = 2
+            schemaVersion = 3
             schema = ''
             targetDisplayName = $TargetDisplayName
             deploymentMode = $DeploymentMode
@@ -93,9 +97,9 @@ BeforeAll {
             buildEntryPoint = $BuildEntryPoint
             cloud = $Cloud
             version = '0.0'
-            dataSources = $DataSources
+            connectionReferences = $ConnectionReferences
         }
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $appPath 'cmr-app.json')
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath (Join-Path $appPath 'cmr-app.json')
         return $appPath
     }
 
@@ -172,14 +176,14 @@ Describe 'CMR app configuration and build artifacts' {
         $manifestText | Should -Not -Match ([regex]::Escape($appId))
         $manifestText | Should -Not -Match ([regex]::Escape($environmentId))
         $manifest = $manifestText | ConvertFrom-Json
-        $manifest.schemaVersion | Should -Be 2
-        $manifest.dataSources[0].connectionReferenceName | Should -Be '11111111-2222-3333-4444-555555555555'
-        $manifest.dataSources[0].connectorId | Should -Be 'shared_commondataserviceforapps'
-        $manifest.dataSources[0].tables | Should -Contain 'contact'
-        $manifest.dataSources[0].dataSources | Should -Contain 'commondataserviceforapps'
-        $manifest.dataSources[0].tableBindings[0].logicalName | Should -Be 'contact'
-        $manifest.dataSources[0].tableBindings[0].tableName | Should -Be 'contacts'
-        $manifest.dataSources[0].tableBindings[0].binding | Should -Be 'current'
+        $manifest.schemaVersion | Should -Be 3
+        $manifest.connectionReferences[0].name | Should -Be '11111111-2222-3333-4444-555555555555'
+        $manifest.connectionReferences[0].connectorId | Should -Be 'shared_commondataserviceforapps'
+        $manifest.connectionReferences[0].usedSharedConnection | Should -BeFalse
+        $manifest.connectionReferences[0].connectionReference.id | Should -Be '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+        $manifest.connectionReferences[0].connectionReference.displayName | Should -Be 'Microsoft Dataverse'
+        $manifest.connectionReferences[0].connectionReference.dataSources | Should -Contain 'contact'
+        $manifest.connectionReferences[0].connectionReference.dataSets.current.dataSources.contact.tableName | Should -Be 'contacts'
         Should -Invoke Invoke-CmrNpmCommand -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'ci' }
         Should -Invoke Invoke-CmrCli -Times 1 -Exactly -ParameterFilter { $Arguments -contains 'pack' }
     }
@@ -212,7 +216,7 @@ Describe 'CMR app configuration and build artifacts' {
 
         $manifestPath = Join-Path (Join-Path $artifactRoot (Join-Path 'cmr-apps' $appId)) 'cmr-app.json'
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
-        @($manifest['dataSources']).Count | Should -Be 0
+        @($manifest['connectionReferences']).Count | Should -Be 0
     }
 
     It 'stages filtered source files when source deployment is configured' {
@@ -270,123 +274,165 @@ Describe 'CMR app configuration and build artifacts' {
     }
 }
 
-Describe 'CMR Dataverse table data-source metadata' {
-    It 'reads current and organization bindings and defaults omitted data source names' {
-        $plans = @(Get-CmrDataSourcePlan -AppConfig @{
-                connectionReferences = @{
-                    '11111111-2222-3333-4444-555555555555' = @{
-                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
-                        displayName = 'Microsoft Dataverse'
-                        dataSources = @('commondataserviceforapps', 'contact', 'extra_source')
-                        dataSets = @{
-                            current = @{
-                                dataSources = @{
-                                    contact = @{ tableName = 'contacts' }
-                                }
+Describe 'CMR connection reference metadata' {
+    It 'captures arbitrary connector and dataset metadata without a source shared connection ID' {
+        $appConfig = @{
+            connectionReferences = @{
+                '11111111-2222-3333-4444-555555555555' = @{
+                    id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                    displayName = 'Microsoft Dataverse'
+                    dataSources = @('commondataserviceforapps', 'contact')
+                    authenticationType = 'Oauth'
+                    dataSets = @{
+                        current = @{
+                            dataSources = @{
+                                contact = @{ tableName = 'contacts' }
                             }
-                            'https://source.crm.dynamics.com/' = @{
-                                dataSources = @{
-                                    account = @{ tableName = 'accounts' }
+                        }
+                    }
+                }
+                '22222222-3333-4444-5555-666666666666' = @{
+                    id = '/providers/Microsoft.PowerApps/apis/shared_office365'
+                    displayName = 'Office 365 Outlook'
+                    dataSources = @('shared_office365', 'SendEmailV2')
+                    authenticationType = 'Oauth'
+                    sharedConnectionId = 'source-office-connection'
+                    allowedActions = @('SendEmailV2')
+                }
+                '33333333-4444-5555-6666-777777777777' = @{
+                    id = '/providers/Microsoft.PowerApps/apis/shared_sharepointonline'
+                    displayName = 'SharePoint'
+                    dataSources = @('shared_sharepointonline', 'GetItems')
+                    authenticationType = 'ServicePrincipalOauth'
+                    sharedConnectionId = 'source-sharepoint-connection'
+                    dataSets = @{
+                        'https://contoso.sharepoint.com/sites/dev' = @{
+                            dataSources = @{
+                                GetItems = @{
+                                    tableName = 'Shared Documents'
+                                    allowedActions = @('get')
                                 }
                             }
                         }
                     }
                 }
-            })
+            }
+        }
 
-        $plans.Count | Should -Be 1
-        $plans[0].ConnectionReferenceName | Should -Be '11111111-2222-3333-4444-555555555555'
-        $plans[0].ConnectorId | Should -Be 'shared_commondataserviceforapps'
-        $plans[0].DisplayName | Should -Be 'Microsoft Dataverse'
-        $plans[0].DataSources | Should -Contain 'commondataserviceforapps'
-        $plans[0].DataSources | Should -Contain 'extra_source'
-        $plans[0].DataSources | Should -Contain 'contact'
-        $plans[0].DataSources | Should -Contain 'account'
-        $contactBinding = @($plans[0].TableBindings | Where-Object { $_.LogicalName -eq 'contact' })[0]
-        $contactBinding.TableName | Should -Be 'contacts'
-        $contactBinding.Binding | Should -Be 'current'
-        $accountBinding = @($plans[0].TableBindings | Where-Object { $_.LogicalName -eq 'account' })[0]
-        $accountBinding.TableName | Should -Be 'accounts'
-        $accountBinding.Binding | Should -Be 'organization'
+        $plans = @(Get-CmrConnectionReferencePlan -AppConfig $appConfig)
 
-        $defaultPlans = @(Get-CmrDataSourcePlan -AppConfig @{
-                connectionReferences = @{
-                    ref = @{
-                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
-                        dataSets = @{
-                            current = @{
-                                dataSources = @{
-                                    contact = @{ tableName = 'contacts' }
-                                }
-                            }
-                        }
-                    }
-                }
-            })
-        $defaultPlans[0].DisplayName | Should -Be 'Microsoft Dataverse'
-        $defaultPlans[0].DataSources | Should -Contain 'commondataserviceforapps'
-        $defaultPlans[0].DataSources | Should -Contain 'contact'
+        $plans.Count | Should -Be 3
+        $dataverse = @($plans | Where-Object ConnectorId -eq 'shared_commondataserviceforapps')[0]
+        $dataverse.ConnectionReferenceName | Should -Be '11111111-2222-3333-4444-555555555555'
+        $dataverse.DisplayName | Should -Be 'Microsoft Dataverse'
+        $dataverse.UsedSharedConnection | Should -BeFalse
+        $dataverse.ConnectionReference['dataSets']['current']['dataSources']['contact']['tableName'] | Should -Be 'contacts'
+        $dataverse.ConnectionReference['authenticationType'] | Should -Be 'Oauth'
 
-        @(Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{} }).Count | Should -Be 0
+        $office = @($plans | Where-Object ConnectorId -eq 'shared_office365')[0]
+        $office.UsedSharedConnection | Should -BeTrue
+        $office.ConnectionReference.Contains('sharedConnectionId') | Should -BeFalse
+        $office.ConnectionReference['authenticationType'] | Should -Be 'Oauth'
+        $office.ConnectionReference['dataSources'] | Should -Contain 'SendEmailV2'
+        $office.ConnectionReference['allowedActions'] | Should -Contain 'SendEmailV2'
+
+        $sharePoint = @($plans | Where-Object ConnectorId -eq 'shared_sharepointonline')[0]
+        $sharePoint.UsedSharedConnection | Should -BeTrue
+        $sharePoint.ConnectionReference.Contains('sharedConnectionId') | Should -BeFalse
+        $sharePoint.ConnectionReference['dataSets']['https://contoso.sharepoint.com/sites/dev']['dataSources']['GetItems']['tableName'] | Should -Be 'Shared Documents'
+
+        $office.ConnectionReference['allowedActions'] = @('Changed')
+        $appConfig['connectionReferences']['22222222-3333-4444-5555-666666666666']['allowedActions'] | Should -Contain 'SendEmailV2'
+
+        @(Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{} }).Count | Should -Be 0
+        @(Get-CmrConnectionReferencePlan -AppConfig @{}).Count | Should -Be 0
     }
 
-    It 'rejects unsupported connectors, datasets and table metadata' {
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = 'not-a-hashtable' } } |
+    It 'rejects malformed connection reference metadata' {
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = 'not-a-hashtable' } } |
             Should -Throw '*connectionReferences must be a hashtable*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = 'not-a-reference' } } } |
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = 'not-a-reference' } } } |
             Should -Throw '*connection reference is invalid*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = 'invalid'; dataSets = @{} } } } } |
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = 'invalid'; displayName = 'x' } } } } |
             Should -Throw '*invalid connector identifier*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; dataSets = @{} } } } } |
-            Should -Throw '*is not supported for automated environment provisioning*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps' } } } } |
-            Should -Throw '*has no Dataset metadata*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ Default = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } } } } } } |
-            Should -Throw '*unsupported Dataverse dataset ''Default''*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = 'not-a-hashtable' } } } } } } |
-            Should -Throw '*has no data sources*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{} } } } } } } } |
-            Should -Throw '*valid logical name and entity set name*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ 'bad-name' = @{ tableName = 'contacts' } } } } } } } } |
-            Should -Throw '*valid logical name and entity set name*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }; dataSources = 'contact' } } } } |
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365' } } } } |
+            Should -Throw '*has no displayName*'
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; dataSources = 'shared_office365' } } } } |
             Should -Throw '*invalid dataSources metadata*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }; dataSources = @('bad-name') } } } } |
-            Should -Throw '*invalid data source name*'
-        { Get-CmrDataSourcePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'; dataSets = @{ current = @{ dataSources = @{} } } } } } } |
-            Should -Throw '*no Dataverse table metadata*'
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; dataSources = @('') } } } } |
+            Should -Throw '*invalid dataSources metadata*'
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; dataSets = 'bad' } } } } |
+            Should -Throw '*invalid dataSets metadata*'
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; authenticationType = 5 } } } } |
+            Should -Throw '*invalid authenticationType*'
+        { Get-CmrConnectionReferencePlan -AppConfig @{ connectionReferences = @{ ref = @{ id = '/providers/Microsoft.PowerApps/apis/shared_office365'; displayName = 'Office'; sharedConnectionId = 5 } } } } |
+            Should -Throw '*invalid sharedConnectionId*'
     }
 
-    It 'rejects conflicting or duplicate Dataverse table bindings' {
-        { Get-CmrDataSourcePlan -AppConfig @{
-                connectionReferences = @{
-                    ref = @{
-                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
-                        dataSets = @{
-                            current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } }
-                            'https://source.crm.dynamics.com' = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } }
-                        }
-                    }
-                }
-            } } | Should -Throw '*conflicting dataset bindings*'
+    It 'resolves CMR environment IDs from POWER_PLATFORM_ENVIRONMENT_ID when Dataverse is not required' {
+        $savedDataverseUrl = $env:DATAVERSE_URL
+        $savedEnvironmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID
+        try {
+            $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $null
+            { Resolve-CmrEnvironmentId -EnvironmentContext @{} -RequireEnvironmentVariable } |
+                Should -Throw '*POWER_PLATFORM_ENVIRONMENT_ID is required*'
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = '12345678-1234-1234-1234-1234567890ab'
+            $environmentContext = @{}
+            Resolve-CmrEnvironmentId -EnvironmentContext $environmentContext -RequireEnvironmentVariable | Should -Be '12345678-1234-1234-1234-1234567890ab'
+            $environmentContext['EnvironmentId'] | Should -Be '12345678-1234-1234-1234-1234567890ab'
+        }
+        finally {
+            $env:DATAVERSE_URL = $savedDataverseUrl
+            $env:POWER_PLATFORM_ENVIRONMENT_ID = $savedEnvironmentId
+        }
+    }
 
-        { Get-CmrDataSourcePlan -AppConfig @{
-                connectionReferences = @{
-                    one = @{
-                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
-                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }
-                    }
-                    two = @{
-                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
-                        dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = 'contacts' } } } }
-                    }
-                }
-            } } | Should -Throw '*more than one connection reference*'
+    It 'reads target connection IDs from CMR_CONNECTION_REFS for the matching app' {
+        $saved = $env:CMR_CONNECTION_REFS
+        try {
+            $appId = '11111111-2222-3333-4444-555555555555'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref-one":"target-connection-id","ref-two":" target-connection-two "}}'
+            $connectionIds = Get-CmrConnectionReferenceMap -AppId $appId.ToUpperInvariant()
+            $connectionIds.Count | Should -Be 2
+            $connectionIds['ref-one'] | Should -Be 'target-connection-id'
+            $connectionIds['ref-two'] | Should -Be 'target-connection-two'
+
+            (Get-CmrConnectionReferenceMap -AppId ([guid]::NewGuid().ToString())).Count | Should -Be 0
+
+            $env:CMR_CONNECTION_REFS = ''
+            (Get-CmrConnectionReferenceMap -AppId $appId).Count | Should -Be 0
+
+            $env:CMR_CONNECTION_REFS = '{"private":"secret-value"'
+            try {
+                Get-CmrConnectionReferenceMap -AppId $appId
+                throw 'Expected invalid JSON to fail.'
+            }
+            catch {
+                $_.Exception.Message | Should -Match 'CMR_CONNECTION_REFS is not valid JSON'
+                $_.Exception.Message | Should -Not -Match 'secret-value'
+            }
+            $env:CMR_CONNECTION_REFS = '["private"]'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*must be a JSON object*'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":"not-an-object"}'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*must be a JSON object*'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"":"id"}}'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*empty connection reference name*'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":""}}'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":{"sharedConnectionId":"id"}}}'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
+            $env:CMR_CONNECTION_REFS = '{"11111111-2222-3333-4444-555555555555":{"ref":5}}'
+            { Get-CmrConnectionReferenceMap -AppId $appId } | Should -Throw '*non-empty target connection ID string*'
+        }
+        finally {
+            $env:CMR_CONNECTION_REFS = $saved
+        }
     }
 }
 
 Describe 'CMR target project configuration' {
-    It 'writes organization-bound Dataverse tables against DATAVERSE_URL and rejects invalid URLs' {
+    It 'keeps source connector metadata and substitutes only target connection IDs' {
         $manifest = @{
             schema = ''
             buildCommand = 'npm run build'
@@ -394,15 +440,113 @@ Describe 'CMR target project configuration' {
             buildPath = 'dist'
             cloud = 'public'
             version = '0.0'
-            dataSources = @(
+            connectionReferences = @(
                 @{
-                    connectionReferenceName = '11111111-2222-3333-4444-555555555555'
+                    name = 'ref-sharepoint'
+                    connectorId = 'shared_sharepointonline'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sharepointonline'
+                        displayName = 'SharePoint'
+                        dataSources = @('shared_sharepointonline', 'GetItems')
+                        authenticationType = 'ServicePrincipalOauth'
+                        dataSets = @{
+                            'https://contoso.sharepoint.com/sites/dev' = @{
+                                dataSources = @{ GetItems = @{ tableName = 'Shared Documents'; allowedActions = @('get') } }
+                            }
+                        }
+                    }
+                }
+                @{
+                    name = 'ref-dataverse'
                     connectorId = 'shared_commondataserviceforapps'
-                    displayName = 'Microsoft Dataverse'
-                    dataSources = @('commondataserviceforapps', 'contact')
-                    tableBindings = @(
-                        @{ logicalName = 'contact'; tableName = 'contacts'; binding = 'organization' }
-                    )
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        displayName = 'Microsoft Dataverse'
+                        dataSources = @('commondataserviceforapps', 'contact')
+                        authenticationType = 'Oauth'
+                        dataSets = @{
+                            current = @{
+                                dataSources = @{ contact = @{ tableName = 'contacts' } }
+                            }
+                        }
+                    }
+                }
+            )
+        }
+        $arguments = @{
+            Manifest = $manifest
+            TargetDisplayName = 'Contacts'
+            AppId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+            EnvironmentId = '12345678-1234-1234-1234-1234567890ab'
+            DeploymentMode = 'artifact'
+            ConnectionReferenceOverrides = @{ 'ref-sharepoint' = 'target-sharepoint-connection' }
+        }
+
+        $config = Get-CmrTargetProjectConfig @arguments
+        $sharePoint = $config['connectionReferences']['ref-sharepoint']
+        $sharePoint['sharedConnectionId'] | Should -Be 'target-sharepoint-connection'
+        $sharePoint['authenticationType'] | Should -Be 'ServicePrincipalOauth'
+        $sharePoint['dataSources'] | Should -Contain 'GetItems'
+        $sharePoint['dataSets']['https://contoso.sharepoint.com/sites/dev']['dataSources']['GetItems']['tableName'] | Should -Be 'Shared Documents'
+        $sharePoint['dataSets']['https://contoso.sharepoint.com/sites/dev']['dataSources']['GetItems']['allowedActions'] | Should -Contain 'get'
+
+        $dataverse = $config['connectionReferences']['ref-dataverse']
+        $dataverse.Contains('sharedConnectionId') | Should -BeFalse
+        $dataverse['authenticationType'] | Should -Be 'Oauth'
+        $dataverse['dataSets']['current']['dataSources']['contact']['tableName'] | Should -Be 'contacts'
+
+        $manifest['connectionReferences'][0]['connectionReference'].Contains('sharedConnectionId') | Should -BeFalse
+    }
+
+    It 'requires IDs for shared source references and rejects unexpected or invalid shared metadata' {
+        $manifest = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'shared-action'
+                    connectorId = 'shared_office365'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_office365'
+                        displayName = 'Office 365 Outlook'
+                        dataSources = @('shared_office365', 'SendEmailV2')
+                        authenticationType = 'Oauth'
+                        allowedActions = @('SendEmailV2')
+                    }
+                }
+                @{
+                    name = 'shared-table'
+                    connectorId = 'shared_sql'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sql'
+                        displayName = 'SQL Server'
+                        dataSources = @('shared_sql', 'GetRows')
+                        authenticationType = 'SqlAuthentication'
+                        dataSets = @{
+                            default = @{
+                                dataSources = @{ GetRows = @{ tableName = 'dbo.Orders'; allowedActions = @('get') } }
+                            }
+                        }
+                    }
+                }
+                @{
+                    name = 'sso-dataverse'
+                    connectorId = 'shared_commondataserviceforapps'
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps'
+                        displayName = 'Microsoft Dataverse'
+                        dataSources = @('commondataserviceforapps', 'contact')
+                        authenticationType = 'Oauth'
+                    }
                 }
             )
         }
@@ -414,42 +558,473 @@ Describe 'CMR target project configuration' {
             DeploymentMode = 'artifact'
         }
 
-        $config = Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://Example.crm.dynamics.com/'
-        $reference = $config['connectionReferences']['11111111-2222-3333-4444-555555555555']
-        $reference['authenticationType'] | Should -Be 'Oauth'
-        $reference.Contains('sharedConnectionId') | Should -BeFalse
-        $reference['dataSets'].Contains('https://example.crm.dynamics.com') | Should -BeTrue
-        $reference['dataSets']['https://example.crm.dynamics.com']['dataSources']['contact']['tableName'] | Should -Be 'contacts'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = 'target-office' } } |
+            Should -Throw '*shared-table*uses a shared connection*source app*CMR_CONNECTION_REFS*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = 'target-office'; 'shared-table' = 'target-sql'; 'sso-dataverse' = 'extra-id' } } |
+            Should -Throw '*configures a connection ID for ''sso-dataverse''*does not use a shared connection*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = ''; 'shared-table' = 'target-sql' } } |
+            Should -Throw '*connection ID for reference ''shared-action'' must be a non-empty string*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = @{ sharedConnectionId = 'target-office' }; 'shared-table' = 'target-sql' } } |
+            Should -Throw '*connection ID for reference ''shared-action'' must be a non-empty string*'
+        { Get-CmrTargetProjectConfig @arguments -ConnectionReferenceOverrides @{ 'shared-action' = 'target-office'; 'shared-table' = 'target-sql' } } |
+            Should -Not -Throw
 
-        { Get-CmrTargetProjectConfig @arguments -DataverseUrl '' } | Should -Throw '*DATAVERSE_URL is required*'
-        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'http://example.crm.dynamics.com' } | Should -Throw '*HTTPS*'
-        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://example.crm.dynamics.com/path' } | Should -Throw '*without a path*'
-        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://user:pass@example.crm.dynamics.com' } | Should -Throw '*credentials*'
-        { Get-CmrTargetProjectConfig @arguments -DataverseUrl 'https://example.crm.dynamics.com:8443' } | Should -Throw '*HTTPS*'
-    }
-
-    It 'rejects unsupported table bindings in build metadata' {
-        $manifest = @{
+        $missingActions = @{
             schema = ''
             buildCommand = 'npm run build'
             buildEntryPoint = 'index.html'
             buildPath = 'dist'
             cloud = 'public'
             version = '0.0'
-            dataSources = @(
+            connectionReferences = @(
                 @{
-                    connectionReferenceName = 'ref'
-                    connectorId = 'shared_commondataserviceforapps'
-                    displayName = ''
-                    tableBindings = @(
-                        @{ logicalName = 'contact'; tableName = 'contacts'; binding = 'other' }
-                    )
+                    name = 'missing-actions'
+                    connectorId = 'shared_office365'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_office365'
+                        displayName = 'Office 365 Outlook'
+                        dataSources = @('shared_office365')
+                    }
                 }
             )
         }
-        {
-            Get-CmrTargetProjectConfig -Manifest $manifest -TargetDisplayName 'Contacts' -AppId 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -DeploymentMode 'artifact'
-        } | Should -Throw '*unsupported Dataverse table binding*'
+        { Get-CmrTargetProjectConfig -Manifest $missingActions -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'missing-actions' = 'target-office' } } |
+            Should -Throw '*connector-level allowedActions*'
+
+        $badActions = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'missing-actions'
+                    connectorId = 'shared_office365'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_office365'
+                        displayName = 'Office 365 Outlook'
+                        dataSources = @('shared_office365')
+                        allowedActions = @()
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $badActions -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'missing-actions' = 'target-office' } } |
+            Should -Throw '*non-empty array of action names*'
+
+        $missingTableActions = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'table-actions'
+                    connectorId = 'shared_sql'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sql'
+                        displayName = 'SQL Server'
+                        dataSources = @('shared_sql')
+                        dataSets = @{ default = @{ dataSources = @{ GetRows = @{ tableName = 'dbo.Orders' } } } }
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $missingTableActions -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'table-actions' = 'target-sql' } } |
+            Should -Throw '*every table data source must declare allowedActions*'
+
+        $badTableMetadata = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'table-ref'
+                    connectorId = 'shared_sql'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sql'
+                        displayName = 'SQL Server'
+                        dataSources = @('shared_sql')
+                        dataSets = @{ default = @{ dataSources = @{ GetRows = 'bad' } } }
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $badTableMetadata -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'table-ref' = 'target-sql' } } |
+            Should -Throw '*has invalid metadata*'
+
+        $badDataSetValue = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'table-ref'
+                    connectorId = 'shared_sql'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sql'
+                        displayName = 'SQL Server'
+                        dataSources = @('shared_sql')
+                        dataSets = @{ default = 'bad' }
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $badDataSetValue -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'table-ref' = 'target-sql' } } |
+            Should -Throw '*dataset ''default'' is invalid*'
+
+        $badDataSetSources = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'table-ref'
+                    connectorId = 'shared_sql'
+                    usedSharedConnection = $true
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_sql'
+                        displayName = 'SQL Server'
+                        dataSources = @('shared_sql')
+                        dataSets = @{ default = @{ dataSources = 'bad' } }
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $badDataSetSources -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' -ConnectionReferenceOverrides @{ 'table-ref' = 'target-sql' } } |
+            Should -Throw '*dataset ''default'' has invalid dataSources*'
+
+        $invalidField = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'field-ref'
+                    connectorId = 'shared_office365'
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = 'invalid'
+                        displayName = 'Office 365 Outlook'
+                    }
+                }
+            )
+        }
+        { Get-CmrTargetProjectConfig -Manifest $invalidField -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' } |
+            Should -Throw '*invalid connector identifier*'
+
+        $performanceFields = @{
+            schema = ''
+            buildCommand = 'npm run build'
+            buildEntryPoint = 'index.html'
+            buildPath = 'dist'
+            cloud = 'public'
+            version = '0.0'
+            connectionReferences = @(
+                @{
+                    name = 'field-ref'
+                    connectorId = 'shared_office365'
+                    usedSharedConnection = $false
+                    connectionReference = @{
+                        id = '/providers/Microsoft.PowerApps/apis/shared_office365'
+                        displayName = 'Office 365 Outlook'
+                    }
+                }
+            )
+        }
+        $performanceFields.connectionReferences[0].connectionReference.displayName = ''
+        { Get-CmrTargetProjectConfig -Manifest $performanceFields -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' } |
+            Should -Throw '*has no displayName*'
+        $performanceFields.connectionReferences[0].connectionReference.displayName = 'Office'
+        $performanceFields.connectionReferences[0].connectionReference.dataSources = 'bad'
+        { Get-CmrTargetProjectConfig -Manifest $performanceFields -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' } |
+            Should -Throw '*invalid dataSources metadata*'
+        $performanceFields.connectionReferences[0].connectionReference.dataSources = @('shared_office365')
+        $performanceFields.connectionReferences[0].connectionReference.dataSets = 'bad'
+        { Get-CmrTargetProjectConfig -Manifest $performanceFields -TargetDisplayName 'Contacts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' } |
+            Should -Throw '*invalid dataSets metadata*'
+        $performanceFields.connectionReferences[0].connectionReference.dataSets = @{}
+        $performanceFields.connectionReferences[0].connectionReference.authenticationType = 5
+        { Get-CmrTargetProjectConfig -Manifest $performanceFields -TargetDisplayName 'Contracts' -AppId 'a' -EnvironmentId 'b' -DeploymentMode 'artifact' } |
+            Should -Throw '*invalid authenticationType*'
+    }
+}
+
+Describe 'CMR app sharing' {
+    It 'parses and validates configured sharing rules for actual platform roles' {
+        $sourceRoot = Join-Path $TestDrive 'sharing-config'
+        $appId = [guid]::NewGuid().ToString()
+        $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
+        Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId ([guid]::NewGuid().ToString())
+        $entry = @(Get-CmrAppEntry -Config @{
+                cmrApps = @(@{
+                        appId   = $appId
+                        sharing = @(
+                            @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com', '$(TEST_READERS)') }
+                            @{ role = 'MicrosoftAppContributor'; principals = '$(TEST_EDITORS)' }
+                        )
+                    })
+            } -BaseDirectory $sourceRoot)[0]
+        $entry.SharingRules.Count | Should -Be 2
+        $entry.SharingRules[0].Role | Should -Be 'MicrosoftAppReader'
+        @($entry.SharingRules[0].Principals) | Should -Be @('alice@example.com', '$(TEST_READERS)')
+        $entry.SharingRules[1].Role | Should -Be 'MicrosoftAppContributor'
+        @($entry.SharingRules[1].Principals) | Should -Be @('$(TEST_EDITORS)')
+
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @{ role = 'MicrosoftAppReader'; principals = 'a@example.com' } }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*must be an array of role rules*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = ''; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*actual platform role name*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'Owner'; principals = 'a@example.com' }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*actual platform role name*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader' }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*must specify principals*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @{ x = 1 } }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*must be a string or an array of strings*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('') }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*empty or invalid principal*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com'); extra = 1 }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*unknown properties: extra*'
+        { Get-CmrAppEntry -Config @{ cmrApps = @(@{ appId = $appId; sharing = @(@{ role = 'MicrosoftAppReader'; principals = @('a@example.com') }, @{ role = 'microsoftappreader'; principals = @('b@example.com') }) }) } -BaseDirectory $sourceRoot } |
+            Should -Throw '*configures role ''microsoftappreader'' more than once*'
+    }
+
+    It 'builds sharing plans from configured static principals and placeholders' {
+        $savedPrincipals = $env:ALM_TEST_SHARING_READERS
+        $savedEmpty = $env:ALM_TEST_SHARING_EMPTY
+        try {
+            $env:ALM_TEST_SHARING_READERS = 'bob@example.com, 22222222-3333-4444-5555-666666666666'
+            $env:ALM_TEST_SHARING_EMPTY = ''
+            $appId = '11111111-2222-3333-4444-555555555555'
+            $rules = @(
+                [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com', '$(ALM_TEST_SHARING_READERS)', 'ALICE@example.com') }
+                [pscustomobject]@{ Role = 'MicrosoftAppContributor'; Principals = @('$(ALM_TEST_SHARING_EMPTY)') }
+                [pscustomobject]@{ Role = 'RepositoryContributor'; Principals = @('admin@example.com') }
+            )
+            $plan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'source' -SharingRules $rules
+            $reader = @($plan.App['MicrosoftAppReader'])
+            $reader.Count | Should -Be 3
+            $reader[0].Input | Should -Be 'alice@example.com'
+            $reader[1].Email | Should -Be 'bob@example.com'
+            $reader[2].ObjectId | Should -Be '22222222-3333-4444-5555-666666666666'
+            $reader[2].Principal['id'] | Should -Be '22222222-3333-4444-5555-666666666666'
+            @($plan.App['MicrosoftAppContributor']).Count | Should -Be 0
+            $repo = @($plan.Repository['RepositoryContributor'])
+            $repo.Count | Should -Be 1
+            $repo[0].Email | Should -Be 'admin@example.com'
+
+            $artifactPlan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
+            )
+            $artifactPlan.App.Count | Should -Be 1
+            $artifactPlan.Repository.Count | Should -Be 0
+
+            $emptyPlan = Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @()
+            $emptyPlan.App.Count | Should -Be 0
+            $emptyPlan.Repository.Count | Should -Be 0
+
+            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                    [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
+                    [pscustomobject]@{ Role = 'RepositoryContributor'; Principals = @('admin@example.com') }
+                ) } | Should -Throw '*repository roles apply only to source deployment mode*'
+            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                    [pscustomobject]@{ Role = 'Owner'; Principals = @('alice@example.com') }
+                ) } | Should -Throw '*actual platform role name*'
+            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                    [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('alice@example.com') }
+                    [pscustomobject]@{ Role = 'microsoftappreader'; Principals = @('bob@example.com') }
+                ) } | Should -Throw '*configures role ''microsoftappreader'' more than once*'
+
+            $env:ALM_TEST_SHARING_READERS = $null
+            try {
+                Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                    [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('$(ALM_TEST_SHARING_READERS)') }
+                )
+                throw 'Expected a missing placeholder variable to fail.'
+            }
+            catch {
+                $_.Exception.Message | Should -Match 'Environment variable ''ALM_TEST_SHARING_READERS'' required by setting'
+                $_.Exception.Message | Should -Match 'is missing'
+            }
+
+            { Get-CmrAppSharePlan -AppId $appId -DeploymentMode 'artifact' -SharingRules @(
+                    [pscustomobject]@{ Role = 'MicrosoftAppReader'; Principals = @('not-a-principal') }
+                ) } | Should -Throw '*must be an email address or Entra object ID*'
+        }
+        finally {
+            $env:ALM_TEST_SHARING_READERS = $savedPrincipals
+            $env:ALM_TEST_SHARING_EMPTY = $savedEmpty
+        }
+    }
+
+    It 'syncs desired role assignments, paginates existing shares and removes unlisted principals' {
+        $environmentId = '12345678-1234-1234-1234-1234567890ab'
+        $appId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        $alice = [pscustomobject]@{ Input = 'alice@example.com'; ObjectId = $null; Email = 'alice@example.com'; Principal = [ordered]@{ email = 'alice@example.com' } }
+        $bob = [pscustomobject]@{ Input = 'bob@example.com'; ObjectId = $null; Email = 'bob@example.com'; Principal = [ordered]@{ email = 'bob@example.com' } }
+        $guidPrincipal = [pscustomobject]@{ Input = '22222222-3333-4444-5555-666666666666'; ObjectId = '22222222-3333-4444-5555-666666666666'; Email = $null; Principal = [ordered]@{ id = '22222222-3333-4444-5555-666666666666' } }
+        $script:cmrShareCalls = [System.Collections.Generic.List[object]]::new()
+        Mock Invoke-CmrApi {
+            $script:cmrShareCalls.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $Body; Operation = $Operation })
+            if ($Method -eq 'GET' -and $Path -eq "/appframework/apps/$appId/roleAssignments?api-version=1") {
+                return @{
+                    value = @(
+                        @{ roleAssignmentId = 'assignment-1'; roleDefinitionName = 'MicrosoftAppReader'; principalObjectId = '11111111-1111-1111-1111-111111111111'; principalEmail = 'alice@example.com' }
+                        @{ roleAssignmentId = 'assignment-2'; roleDefinitionName = 'MicrosoftAppReader'; principalObjectId = '33333333-3333-3333-3333-333333333333'; principalEmail = 'old@example.com' }
+                        @{ roleAssignmentId = 'assignment-3'; roleDefinitionName = 'MicrosoftAppContributor'; principalObjectId = '44444444-4444-4444-4444-444444444444'; principalEmail = 'admin@example.com' }
+                    )
+                    nextLink = "https://123456781234123412341234567890.ab.environment.api.powerplatform.com/appframework/apps/$appId/roleAssignments?api-version=1&`$skiptoken=next"
+                }
+            }
+            if ($Method -eq 'GET' -and $Path -like "*`$skiptoken=next") {
+                return @{
+                    value = @(
+                        @{ roleAssignmentId = 'assignment-4'; roleDefinitionName = 'MicrosoftAppReader'; principalObjectId = '22222222-3333-4444-5555-666666666666'; principalEmail = '' }
+                    )
+                }
+            }
+            if ($Method -eq 'POST') {
+                return @{}
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        $result = Sync-CmrRoleAssignment `
+            -EnvironmentId $environmentId `
+            -ResourcePath "/appframework/apps/$appId" `
+            -RoleName 'MicrosoftAppReader' `
+            -Principals @($alice, $bob, $guidPrincipal) `
+            -Operation 'share app'
+        $result.Added | Should -Be 1
+        $result.Removed | Should -Be 1
+        $getCalls = @($script:cmrShareCalls | Where-Object Method -eq 'GET')
+        $getCalls.Count | Should -Be 2
+        $postCall = @($script:cmrShareCalls | Where-Object Method -eq 'POST')
+        $postCall.Count | Should -Be 1
+        $postCall[0].Path | Should -Be "/appframework/apps/$appId/modifyRoleAssignments?api-version=1"
+        $postCall[0].Body['put'].Count | Should -Be 1
+        $postCall[0].Body['put'][0]['properties']['roleName'] | Should -Be 'MicrosoftAppReader'
+        $postCall[0].Body['put'][0]['properties']['principal']['email'] | Should -Be 'bob@example.com'
+        $postCall[0].Body['delete'].Count | Should -Be 1
+        $postCall[0].Body['delete'][0]['roleAssignmentId'] | Should -Be 'assignment-2'
+    }
+
+    It 'does not post unchanged role assignments and applies configured roles through app and repository endpoints' {
+        $environmentId = '12345678-1234-1234-1234-1234567890ab'
+        $appId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        $repositoryId = 'bbbbbbbb-cccc-dddd-eeee-ffffffffffff'
+        $alice = [pscustomobject]@{ Input = 'alice@example.com'; ObjectId = $null; Email = 'alice@example.com'; Principal = [ordered]@{ email = 'alice@example.com' } }
+        $bob = [pscustomobject]@{ Input = 'bob@example.com'; ObjectId = $null; Email = 'bob@example.com'; Principal = [ordered]@{ email = 'bob@example.com' } }
+        $script:cmrShareCalls = [System.Collections.Generic.List[object]]::new()
+        $script:cmrExistingShares = @()
+        Mock Invoke-CmrApi {
+            $script:cmrShareCalls.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $Body; Operation = $Operation })
+            if ($Method -eq 'GET') {
+                return @{ value = $script:cmrExistingShares }
+            }
+            if ($Method -eq 'POST') {
+                return @{}
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        $script:cmrExistingShares = @(
+            @{ roleAssignmentId = 'one'; roleDefinitionName = 'MicrosoftAppReader'; principalObjectId = '11111111-1111-1111-1111-111111111111'; principalEmail = 'alice@example.com' }
+        )
+        $unchanged = Sync-CmrRoleAssignment `
+            -EnvironmentId $environmentId `
+            -ResourcePath "/appframework/apps/$appId" `
+            -RoleName 'MicrosoftAppReader' `
+            -Principals @($alice) `
+            -Operation 'share app'
+        $unchanged.Added | Should -Be 0
+        $unchanged.Removed | Should -Be 0
+        @($script:cmrShareCalls | Where-Object Method -eq 'POST').Count | Should -Be 0
+
+        $script:cmrShareCalls.Clear()
+        $script:cmrExistingShares = @()
+        $plan = [pscustomobject]@{
+            App        = [ordered]@{
+                MicrosoftAppReader      = @($alice)
+                MicrosoftAppContributor = @($bob)
+            }
+            Repository = [ordered]@{
+                RepositoryContributor = @($bob)
+            }
+        }
+        $result = Invoke-CmrAppSharing `
+            -EnvironmentId $environmentId `
+            -AppId $appId `
+            -DeploymentMode 'source' `
+            -RepositoryId $repositoryId `
+            -SharePlan $plan
+        $result.Added | Should -Be 3
+        $result.Removed | Should -Be 0
+        $postCalls = @($script:cmrShareCalls | Where-Object Method -eq 'POST')
+        $postCalls.Count | Should -Be 3
+        $appReaderPost = @($postCalls | Where-Object Path -eq "/appframework/apps/$appId/modifyRoleAssignments?api-version=1" | Where-Object { $_.Body['put'][0]['properties']['roleName'] -eq 'MicrosoftAppReader' })
+        $appReaderPost.Count | Should -Be 1
+        $appContributorPost = @($postCalls | Where-Object Path -eq "/appframework/apps/$appId/modifyRoleAssignments?api-version=1" | Where-Object { $_.Body['put'][0]['properties']['roleName'] -eq 'MicrosoftAppContributor' })
+        $appContributorPost.Count | Should -Be 1
+        $repoPost = @($postCalls | Where-Object Path -eq "/appframework/git/repositories/$repositoryId/modifyRoleAssignments?api-version=1")
+        $repoPost.Count | Should -Be 1
+        $repoPost[0].Body['put'][0]['properties']['roleName'] | Should -Be 'RepositoryContributor'
+        $repoPost[0].Body['put'][0]['properties']['principal']['email'] | Should -Be 'bob@example.com'
+
+        $script:cmrShareCalls.Clear()
+        (Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId $repositoryId -SharePlan @{}).Added | Should -Be 0
+        $script:cmrShareCalls.Count | Should -Be 0
+
+        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'artifact' -SharePlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
+            Should -Throw '*repository sharing roles require a source deployment target*'
+        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId $appId -DeploymentMode 'source' -RepositoryId '' -SharePlan ([pscustomobject]@{ App = [ordered]@{}; Repository = [ordered]@{ RepositoryContributor = @($bob) } }) } |
+            Should -Throw '*require the target app repository ID*'
+    }
+
+    It 'rejects invalid role assignment responses, repeated pagination and invalid share plans' {
+        $environmentId = '12345678-1234-1234-1234-1234567890ab'
+        Mock Invoke-CmrApi { return @{ notValue = @() } }
+        { Get-CmrRoleAssignment -EnvironmentId $environmentId -RoleAssignmentsPath '/appframework/apps/test/roleAssignments?api-version=1' -Operation 'share app' } |
+            Should -Throw '*invalid role assignment list*'
+
+        Mock Invoke-CmrApi { return @{ value = @('bad') } }
+        { Get-CmrRoleAssignment -EnvironmentId $environmentId -RoleAssignmentsPath '/appframework/apps/test/roleAssignments?api-version=1' -Operation 'share app' } |
+            Should -Throw '*invalid role assignment*'
+
+        Mock Invoke-CmrApi {
+            return @{
+                value = @()
+                nextLink = 'https://123456781234123412341234567890.ab.environment.api.powerplatform.com/appframework/apps/test/roleAssignments?api-version=1&$skiptoken=loop'
+            }
+        }
+        { Get-CmrRoleAssignment -EnvironmentId $environmentId -RoleAssignmentsPath '/appframework/apps/test/roleAssignments?api-version=1' -Operation 'share app' } |
+            Should -Throw '*repeated pagination link*'
+
+        { Sync-CmrRoleAssignment -EnvironmentId $environmentId -ResourcePath '/appframework/apps/test' -RoleName 'MicrosoftAppReader' -Principals @('bad') -Operation 'share app' } |
+            Should -Throw '*invalid principal*'
+        { Invoke-CmrAppSharing -EnvironmentId $environmentId -AppId 'test' -DeploymentMode 'artifact' -SharePlan ([pscustomobject]@{ App = [ordered]@{ MicrosoftAppReader = @('bad') }; Repository = [ordered]@{} }) } |
+            Should -Throw '*invalid principal*'
     }
 }
 
@@ -461,6 +1036,7 @@ Describe 'CMR app export and deployment' {
         $appPath = Join-Path $sourceRoot (Join-Path 'cmr-apps' $appId)
         Write-CmrTestProject -Path $appPath -AppId $appId -EnvironmentId $environmentId
         $expectedCloneUrl = 'https://example.environment.api.powerplatform.com/appframework/projects/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e51/git/repositories/3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
+        $expectedRepositoryId = '3e9efc1a-2c67-4d5d-98e8-9f3156bc4e52'
         Mock Invoke-CmrApi {
             if ($Method -eq 'GET' -and $Path -match '^/appframework/apps/[0-9a-f-]+\?api-version=1$') {
                 return @{
@@ -468,8 +1044,15 @@ Describe 'CMR app export and deployment' {
                     repoType = 'Native'
                     displayName = 'Contacts'
                     cloneUrl = $expectedCloneUrl
+                    repositoryId = $expectedRepositoryId
                     environmentId = $environmentId
                 }
+            }
+            if ($Method -eq 'GET' -and $Path -eq "/appframework/apps/$appId/roleAssignments?api-version=1") {
+                return @{ value = @(@{ roleDefinitionName = 'MicrosoftAppReader' }) }
+            }
+            if ($Method -eq 'GET' -and $Path -eq "/appframework/git/repositories/$expectedRepositoryId/roleAssignments?api-version=1") {
+                return @{ value = @(@{ roleDefinitionName = 'RepositoryContributor' }) }
             }
             throw "Unexpected CMR API call $Method $Path"
         }
@@ -494,6 +1077,7 @@ Describe 'CMR app export and deployment' {
 
         Test-Path (Join-Path $appPath 'source.ts') | Should -BeTrue
         Test-Path (Join-Path $appPath '.git') | Should -BeFalse
+        Test-Path (Join-Path $appPath 'cmr-sharing.json') | Should -BeFalse
         Should -Invoke Invoke-CmrGitCommand -Times 1 -Exactly -ParameterFilter {
             $Arguments[0] -eq 'clone' -and
             $GitAuthorizationUrl -eq $expectedCloneUrl -and
@@ -504,7 +1088,7 @@ Describe 'CMR app export and deployment' {
         }
     }
 
-    It 'provisions SSO table data sources and deploys a ZIP containing built assets and target config' {
+    It 'deploys a ZIP containing built assets and a target config without the CMR CLI' {
         $artifactRoot = Join-Path $TestDrive 'artifacts'
         $sourceAppId = [guid]::NewGuid().ToString()
         $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId
@@ -561,9 +1145,11 @@ Describe 'CMR app export and deployment' {
 
         $savedDataverseUrl = $env:DATAVERSE_URL
         $savedClientSecret = $env:AZURE_CLIENT_SECRET
+        $savedConnectionRefs = $env:CMR_CONNECTION_REFS
         try {
             $env:DATAVERSE_URL = $null
             $env:AZURE_CLIENT_SECRET = $null
+            $env:CMR_CONNECTION_REFS = $null
             Deploy-CmrApp -Config @{
                 cmrApps = @(@{ appId = $sourceAppId; targetDisplayName = 'Contacts (ALM4Dataverse)' })
                 cmrCliVersion = '1.2.0'
@@ -573,6 +1159,7 @@ Describe 'CMR app export and deployment' {
         finally {
             $env:DATAVERSE_URL = $savedDataverseUrl
             $env:AZURE_CLIENT_SECRET = $savedClientSecret
+            $env:CMR_CONNECTION_REFS = $savedConnectionRefs
         }
 
         $script:cmrZipEntries | Should -Contain 'dist/index.html'
@@ -598,7 +1185,108 @@ Describe 'CMR app export and deployment' {
         }
     }
 
-    It 'rejects stale or invalid artifact data-source metadata' {
+    It 'applies environment-specific sharing after a successful deployment' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-sharing'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -ConnectionReferences @()
+        $targetAppId = [guid]::NewGuid().ToString()
+        $environmentId = [guid]::NewGuid().ToString()
+        $uploadedCommit = '0123456789abcdef0123456789abcdef01234567'
+        $script:cmrShareCalls = [System.Collections.Generic.List[object]]::new()
+        $script:cmrShareDeployCalls = [System.Collections.Generic.List[object]]::new()
+
+        Mock Invoke-CmrApi {
+            if ($Path -like '*/roleAssignments?*' -or $Path -like '*/modifyRoleAssignments?*') {
+                $script:cmrShareCalls.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $Body; Operation = $Operation })
+                if ($Method -eq 'GET') {
+                    return @{ value = @() }
+                }
+                return @{}
+            }
+            $script:cmrShareDeployCalls.Add([pscustomobject]@{ Method = $Method; Path = $Path; Body = $Body })
+            if ($Method -eq 'GET' -and $Path -match '^/appframework/apps\?api-version=1&permission=') {
+                return @{ value = @() }
+            }
+            if ($Method -eq 'POST' -and $Path -eq '/appframework/apps?api-version=1') {
+                return @{
+                    id = $targetAppId
+                    displayName = 'Contacts (ALM4Dataverse)'
+                    environmentId = $environmentId
+                    repoType = 'ExternallyProvidedBuild'
+                    cloneUrl = ''
+                }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/uploadBuild?api-version=1") {
+                return @{ commitSha = $uploadedCommit }
+            }
+            if ($Method -eq 'POST' -and $Path -eq "/appframework/apps/$targetAppId/deploy?api-version=1") {
+                return $null
+            }
+            throw "Unexpected CMR API call $Method $Path"
+        }
+
+        $savedPlaceholder = $env:ALM_TEST_DEPLOY_ADMINS
+        $savedConnectionRefs = $env:CMR_CONNECTION_REFS
+        try {
+            $env:CMR_CONNECTION_REFS = $null
+            $env:ALM_TEST_DEPLOY_ADMINS = '22222222-3333-4444-5555-666666666666'
+            Deploy-CmrApp -Config @{
+                cmrApps = @(@{
+                        appId             = $sourceAppId
+                        targetDisplayName = 'Contacts (ALM4Dataverse)'
+                        sharing           = @(
+                            @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') }
+                            @{ role = 'MicrosoftAppContributor'; principals = @('$(ALM_TEST_DEPLOY_ADMINS)') }
+                        )
+                    })
+                cmrCliVersion = '1.2.0'
+                cmrNodeVersion = '24.11.1'
+            } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = $environmentId }
+        }
+        finally {
+            $env:ALM_TEST_DEPLOY_ADMINS = $savedPlaceholder
+            $env:CMR_CONNECTION_REFS = $savedConnectionRefs
+        }
+
+        $deployPost = @($script:cmrShareCalls | Where-Object Method -eq 'POST')
+        $deployPost.Count | Should -Be 2
+        $readerPost = @($deployPost | Where-Object { $_.Body['put'][0]['properties']['roleName'] -eq 'MicrosoftAppReader' })
+        $readerPost.Count | Should -Be 1
+        $readerPost[0].Path | Should -Be "/appframework/apps/$targetAppId/modifyRoleAssignments?api-version=1"
+        $readerPost[0].Body['put'][0]['properties']['principal']['email'] | Should -Be 'alice@example.com'
+        $contributorPost = @($deployPost | Where-Object { $_.Body['put'][0]['properties']['roleName'] -eq 'MicrosoftAppContributor' })
+        $contributorPost.Count | Should -Be 1
+        $contributorPost[0].Body['put'][0]['properties']['principal']['id'] | Should -Be '22222222-3333-4444-5555-666666666666'
+        Should -Invoke Invoke-CmrApi -Times 2 -Exactly -ParameterFilter { $Method -eq 'GET' -and $Path -like '*/roleAssignments?*' }
+    }
+
+    It 'fails deployment before creating the target when a sharing placeholder is missing' {
+        $artifactRoot = Join-Path $TestDrive 'artifacts-sharing-missing'
+        $sourceAppId = [guid]::NewGuid().ToString()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -ConnectionReferences @()
+        Mock Invoke-CmrApi { throw 'No CMR API call should occur.' }
+        $savedPlaceholder = $env:ALM_TEST_DEPLOY_ADMINS
+        try {
+            $env:ALM_TEST_DEPLOY_ADMINS = $null
+            { Deploy-CmrApp -Config @{
+                    cmrApps = @(@{
+                            appId             = $sourceAppId
+                            targetDisplayName = 'Contacts (ALM4Dataverse)'
+                            sharing           = @(
+                                @{ role = 'MicrosoftAppReader'; principals = @('$(ALM_TEST_DEPLOY_ADMINS)') }
+                            )
+                        })
+                    cmrCliVersion = '1.2.0'
+                    cmrNodeVersion = '24.11.1'
+                } -ArtifactsPath $artifactRoot -EnvironmentContext @{ EnvironmentId = ([guid]::NewGuid().ToString()) } } |
+                Should -Throw '*Environment variable ''ALM_TEST_DEPLOY_ADMINS'' required by setting*is missing*'
+        }
+        finally {
+            $env:ALM_TEST_DEPLOY_ADMINS = $savedPlaceholder
+        }
+    }
+
+    It 'rejects stale or invalid artifact connection metadata' {
         $artifactRoot = Join-Path $TestDrive 'artifacts-invalid-metadata'
         $sourceAppId = [guid]::NewGuid().ToString()
         $appPath = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId
@@ -606,55 +1294,74 @@ Describe 'CMR app export and deployment' {
         $original = Get-Content -LiteralPath $manifestPath -Raw
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['schemaVersion'] = 1
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        $manifest['schemaVersion'] = 2
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
         { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*unsupported schema*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'] = 'contact'
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid dataSources*'
+        $manifest['connectionReferences'] = 'contact'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid connectionReferences*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0]['connectorId'] = 'shared_office365'
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*unsupported data source*'
+        $manifest['connectionReferences'] = @('not-an-entry')
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid connection reference*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0]['connectionReferenceName'] = ''
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        $manifest['connectionReferences'][0]['name'] = ''
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
         { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid or duplicate connection reference name*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0]['dataSources'] = @('bad-name')
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid data source names*'
+        $manifest['connectionReferences'][0]['connectorId'] = 'bad id'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid connector identifier*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0].Remove('tableBindings')
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid Dataverse table bindings*'
+        $manifest['connectionReferences'][0]['usedSharedConnection'] = 'yes'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid shared connection metadata*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0]['tableBindings'][0]['binding'] = 'other'
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid Dataverse table binding*'
+        $manifest['connectionReferences'][0]['connectionReference'] = 'bad'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid connection reference details*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $manifest['dataSources'][0]['tableBindings'] = @(
-            $manifest['dataSources'][0]['tableBindings'][0],
-            $manifest['dataSources'][0]['tableBindings'][0]
-        )
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
-        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*duplicate Dataverse table ''contact''*'
+        $manifest['connectionReferences'][0]['connectionReference']['id'] = 'invalid'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid connector identifier*'
 
         $manifest = $original | ConvertFrom-Json -AsHashtable
-        $duplicateReference = $manifest['dataSources'][0].Clone()
-        $duplicateReference['tableBindings'] = @(
-            @{ logicalName = 'account'; tableName = 'accounts'; binding = 'current' }
-        )
-        $manifest['dataSources'] = @($manifest['dataSources'][0], $duplicateReference)
-        $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $manifestPath
+        $manifest['connectionReferences'][0]['connectionReference']['displayName'] = ''
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*has no displayName*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['connectionReferences'][0]['connectionReference']['dataSources'] = @('')
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid dataSources metadata*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['connectionReferences'][0]['connectionReference']['dataSets'] = 'bad'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid dataSets metadata*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['connectionReferences'][0]['connectionReference']['authenticationType'] = 5
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid authenticationType*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $manifest['connectionReferences'][0]['connectorId'] = 'shared_office365'
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
+        { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*does not match its connector identifier*'
+
+        $manifest = $original | ConvertFrom-Json -AsHashtable
+        $duplicateReference = $manifest['connectionReferences'][0].Clone()
+        $manifest['connectionReferences'] = @($manifest['connectionReferences'][0], $duplicateReference)
+        $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath
         { Read-CmrArtifactManifest -AppArtifactPath $appPath } | Should -Throw '*invalid or duplicate connection reference name*'
     }
 
@@ -679,7 +1386,7 @@ Describe 'CMR app export and deployment' {
     It 'deploys source through the target managed Git repository without an artifact' {
         $artifactRoot = Join-Path $TestDrive 'artifacts'
         $sourceAppId = [guid]::NewGuid().ToString()
-        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'source' -DataSources @()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DeploymentMode 'source' -ConnectionReferences @()
         $targetAppId = [guid]::NewGuid().ToString()
         $projectId = [guid]::NewGuid().ToString()
         $repositoryId = [guid]::NewGuid().ToString()
@@ -771,7 +1478,7 @@ Describe 'CMR app export and deployment' {
     It 'reports the target environment policy when external artifact deployment is disabled' {
         $artifactRoot = Join-Path $TestDrive 'artifacts'
         $sourceAppId = [guid]::NewGuid().ToString()
-        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -DataSources @()
+        $null = Write-CmrTestArtifact -ArtifactsPath $artifactRoot -AppId $sourceAppId -ConnectionReferences @()
         $environmentId = [guid]::NewGuid().ToString()
         $targetAppId = [guid]::NewGuid().ToString()
 

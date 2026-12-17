@@ -790,16 +790,33 @@
     # Only 'public' has been tested; report results for other clouds.
     # cloud = 'public'
     #
+    # Whether every configured Power Platform environment must include Dataverse.
+    # Defaults to $true. Set to $false for CMR-only repositories; EXPORT, BUILD and
+    # DEPLOY then allow CMR apps and fail with a clear error for Dataverse-dependent
+    # settings. Setup exposes this as the repository Dataverse requirement.
+    # requiresDataverse = $true
+    #
     # Experimental: Copilot Managed Runtime (CMR) apps.
     # EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity;
     # the CMR CLI is used only to pack the local client build output. DEPLOY writes
-    # SSO Dataverse table connection references directly, so Dataverse table data
-    # sources also work with workload identity federation (WIF).
+    # target connection references directly for any connector, so CMR apps work with
+    # workload identity federation (WIF). Connection metadata comes from the exported
+    # source app; only target connection IDs vary per environment. Set the
+    # non-sensitive provider variable CMR_CONNECTION_REFS (JSON keyed by source app ID
+    # and connection reference name with target connection IDs). Missing required
+    # connection IDs fail deployment.
     # Optional CMR app IDs, or hashtables with appId, deploymentMode
-    # ('artifact' or 'source') and optional targetDisplayName. EXPORT stores source
-    # under cmr-apps/<appId>. An omitted targetDisplayName uses the source app name
-    # plus '(ALM4Dataverse)' and is saved with the build. Artifact mode requires an
-    # externally provided build target app (repoType 'none') with
+    # ('artifact' or 'source'), targetDisplayName and optional sharing rules.
+    # sharing is an array of rules using actual platform role names. App roles start
+    # with MicrosoftApp (for example MicrosoftAppReader, MicrosoftAppContributor);
+    # repository roles start with Repository (for example RepositoryContributor) and
+    # apply only to source deployment mode. Each rule's principals accepts a static
+    # string or list and/or $(ENV_VAR) placeholders resolved from provider variables
+    # or secrets. Missing placeholder variables fail deployment; empty variables
+    # contribute no principals. Unlisted roles are left untouched.
+    # EXPORT stores source under cmr-apps/<appId>. An omitted targetDisplayName uses
+    # the source app name plus '(ALM4Dataverse)' and is saved with the build. Artifact
+    # mode requires an externally provided build target app (repoType 'none') with
     # AllowExternalArtifactDeployment enabled; create the target first and match its
     # display name when the pipeline identity cannot create apps.
     # cmrApps = @(
@@ -807,6 +824,11 @@
     #         appId = '<managed-app-id-guid>'
     #         deploymentMode = 'artifact' # or 'source' to use a platform-managed target Git repository
     #         targetDisplayName = 'Customer Contacts (ALM4Dataverse)' # Optional
+    #         sharing = @( # Optional desired sharing rules
+    #             @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
+    #             @{ role = 'MicrosoftAppContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
+    #             @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') } # source mode only
+    #         )
     #     }
     # )
     #

@@ -100,7 +100,7 @@ runs:
     - name: Validate authentication inputs
       shell: pwsh
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -ConfigPath "$env:GITHUB_WORKSPACE/self/alm-config.psd1"
 
     # Use OIDC without a client secret, otherwise mapper-produced login credentials.
     - name: Log in to Azure

@@ -44,6 +44,11 @@
     cmrNodeVersion = '24.11.1'
     cmrApps = @()
 
+    # Whether every configured Power Platform environment must include Dataverse.
+    # Set to $false for CMR-only repositories. EXPORT, BUILD and DEPLOY then allow
+    # CMR apps and fail clearly when Dataverse-dependent features are configured.
+    requiresDataverse = $true
+
     # Timeout in seconds for each solution import operation.
     # Increase this value if solution imports time out in large or complex environments.
     importTimeoutSeconds = 10800

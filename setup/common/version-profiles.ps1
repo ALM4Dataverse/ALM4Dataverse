@@ -180,7 +180,7 @@ function Get-AlmConfigKeyCapability {
         '^(modules)$' { return 'infrastructure-modules' }
         '^(data|dataJobs)$' { return 'configuration-data' }
         '^(buildVersion|export|build|buildValidation)$' { return 'build-tuning' }
-        '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
+        '^(scriptDependencies|nugetDependencies|pacCliVersion|nodeVersion|azureCliVersion|bicepCliVersion|terraformCliVersion|requiresDataverse|cmrApps|cmrCliVersion|cmrNodeVersion)$' { return 'runtime-dependencies' }
         '^(assets)$' { return 'assets' }
         '^(hooks)$' { return 'hooks' }
         '^(runner)$' { return 'runner-configuration' }
@@ -503,7 +503,7 @@ function Test-AlmSetupFeatureConfigured {
             foreach ($key in @('scriptDependencies', 'nugetDependencies')) {
                 if ($Configuration.Contains($key) -and $Configuration[$key] -is [System.Collections.IDictionary] -and $Configuration[$key].Count -gt 0) { return $true }
             }
-            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
+            foreach ($key in @('pacCliVersion', 'nodeVersion', 'azureCliVersion', 'bicepCliVersion', 'terraformCliVersion', 'requiresDataverse', 'cmrApps', 'cmrCliVersion', 'cmrNodeVersion')) {
                 if ($Configuration.Contains($key) -and (Test-AlmSetupConfigurationValue -Value $Configuration[$key])) { return $true }
             }
             return $false

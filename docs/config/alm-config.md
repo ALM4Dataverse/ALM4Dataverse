@@ -157,6 +157,7 @@ modules = @(
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
+| `requiresDataverse` | Boolean | `$true`; set to `$false` for CMR-only repositories whose Power Platform environments do not include Dataverse. See [Dataverse requirement](#dataverse-requirement). |
 | `cmrApps` | Array of app IDs or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
@@ -180,6 +181,28 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
+
+### Dataverse requirement
+
+`requiresDataverse` defaults to `$true`, so every configured Power Platform environment
+must include Dataverse. Set it to `$false` only for repositories that deploy CMR apps
+without Dataverse:
+
+- EXPORT, BUILD and DEPLOY allow only `cmrApps` (plus non-Dataverse settings such as
+  cloud and visual/formatting preferences). Any configured `solutions`, `d365Apps`,
+  `data`, `assets`, `hooks`, infrastructure modules, SharePoint PnP, Power Pages,
+  organization/Power Platform setting maps or security assignments fail with an error
+  naming the incompatible settings.
+- The default Dataverse connection is skipped. Target environment ID resolution uses
+  `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub repository variable or environment variable,
+  GitHub environment variable, or Azure DevOps variable group variable) instead of
+  `DATAVERSE_URL`/WhoAmI.
+- IMPORT and Environment Analysis are Dataverse-dependent and fail with a clear
+  `requiresDataverse` error.
+- Guided setup preserves the manually edited setting and reports it as a supported
+  preserved configuration key. Guided setup still discovers and configures Dataverse
+  environment metadata for provider resources, so CMR-only environment identifiers and
+  the `cmrApps` entries remain manual configuration.
 
 ### Job runners
 
@@ -859,12 +882,13 @@ service principal and WIF; other clouds use the endpoint mapping in
 does not edit them because the feature is experimental; select the matching cloud with
 **Select cloud**.
 
-Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
-optional `targetDisplayName`. The source app must use a platform-managed Git
-repository (`repoType = 'native'`). EXPORT reads the app metadata from the CMR API and
-clones the app from the currently connected environment into the derived path, then
-removes the nested `.git` directory so the source belongs to the application
-repository. The configured ID must match the app ID in the exported `ms.config.json`.
+Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`,
+optional `targetDisplayName`, and optional `sharing` rules. The source app must use a
+platform-managed Git repository (`repoType = 'native'`). EXPORT reads the app metadata
+from the CMR API and clones the app from the currently connected environment into the
+derived path, then removes the nested `.git` directory so the source belongs to the
+application repository. The configured ID must match the app ID in the exported
+`ms.config.json`.
 
 When `targetDisplayName` is omitted, the source app display name plus
 `(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
@@ -888,7 +912,7 @@ set `targetDisplayName` to its display name so DEPLOY reuses it.
 `deploymentMode = 'source'` also runs the local build during BUILD, and includes a
 filtered source tree in the build artifact. During DEPLOY, ALM4Dataverse creates or
 reuses a target app with a platform-managed Git repository, applies target-specific
-configuration and Dataverse connections, commits and pushes the source, then starts a
+configuration and connection references, commits and pushes the source, then starts a
 CMR build for that commit and waits for it to succeed before calling deploy. This mode
 does not require external artifact deployment to be enabled. It does require Git push
 access to the target app's managed repository. CMR performs a remote build, so
@@ -903,17 +927,103 @@ the resolved target display name in the connected environment. Names must be uni
 within the target environment. Artifact mode requires an externally provided build
 target app; source mode uses a platform-managed Git-backed target app.
 
-Automated target connection provisioning supports Dataverse table data sources only.
-BUILD reads each table's logical name, entity set name and binding from the source
-app's `ms.config.json`. Each table entry must include its `tableName` entity set name,
-which `ms app add data-source` writes when you develop the source app. DEPLOY writes
-the target `ms.config.json` connection references directly as per-user SSO bindings
-(`authenticationType = 'Oauth'`, with no shared connection ID), using the pipeline
-identity. Current-environment tables keep the `dataSets.current` binding and do not
-require `DATAVERSE_URL`. Organization-bound tables target the connected environment's
-`DATAVERSE_URL`. Other connectors and unsupported dataset shapes fail at BUILD or
-DEPLOY. No CLI data-source command or client secret is needed, so WIF works for CMR
-apps with Dataverse table data sources.
+#### Connection references
+
+Automated target configuration works with any connector and dataset shape supported by
+CMR. The source app's `ms.config.json` exported from the development environment is the
+fixed definition of what the app needs: connector, display name, data sources,
+authentication type, datasets, table names and `allowedActions`. BUILD copies that
+metadata into the build artifact and does not copy the development environment's
+`sharedConnectionId`. DEPLOY writes the target `ms.config.json` directly, replacing
+only connection IDs, without using the CMR CLI or a client secret. This works with WIF
+for all connectors.
+
+Only the target environment's connection IDs vary per environment. Configure them in
+the non-sensitive provider variable `CMR_CONNECTION_REFS` as JSON keyed by source app
+ID and connection reference name:
+
+```json
+{
+  "<source-app-id>": {
+    "<connection-reference-name>": "<target-connection-id>"
+  }
+}
+```
+
+- Every source connection reference that had a `sharedConnectionId` in the development
+  environment must have a target connection ID. If it is missing, DEPLOY fails with an
+  error naming the reference.
+- Supplying an ID for a reference that does not use a shared connection is also
+  rejected so configuration drift is visible.
+- References with no `sharedConnectionId` in the source app keep their credential-less
+  SSO metadata unchanged. Source `allowedActions` and all other connection metadata
+  are reused as-is.
+- Connections must already exist and be authenticated in the target environment.
+  Supply the connection ID from the target environment, not a connection-reference
+  record ID. The pipeline writes the binding into the CMR app configuration; it does
+  not create connections or grant permissions on them.
+
+CMR uses its own `CMR_CONNECTION_REFS` variable instead of the solution
+`DataverseConnRef_*` or `DATAVERSE_CONNECTION_REFS` variables. GitHub actions resolve
+either the unprefixed `CMR_CONNECTION_REFS` or an environment-prefixed variable such
+as `TEST_MAIN_CMR_CONNECTION_REFS`; Azure DevOps variable groups expose the runtime
+name directly.
+
+#### Sharing
+
+Configure optional per-app sharing rules in `cmrApps` using the actual platform role
+names. EXPORT does not copy development environment role assignments; the rules are
+the desired sharing state for the target app. Each rule supplies a static principal
+value, a list of values, or values containing `$(ENV_VAR)` placeholders:
+
+```powershell
+cmrApps = @(
+    @{
+        appId = '<managed-app-id-guid>'
+        deploymentMode = 'source'
+        sharing = @(
+            @{
+                role = 'MicrosoftAppReader'
+                principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)')
+            }
+            @{
+                role = 'MicrosoftAppContributor'
+                principals = @('$(CONTOSO_CMR_ADMINS)')
+            }
+            @{
+                role = 'RepositoryContributor'
+                principals = @('$(CONTOSO_CMR_ADMINS)')
+            }
+        )
+    }
+)
+```
+
+- Each rule has `role`, an actual platform role name, and `principals`, a string or
+  array of strings. App roles start with `MicrosoftApp` (for example
+  `MicrosoftAppReader` and `MicrosoftAppContributor`) and apply to the target app.
+  Repository roles start with `Repository` (for example `RepositoryContributor`) and
+  apply to the app's platform-managed Git repository. A principal is an email address
+  or Microsoft Entra object ID. Use an object ID for groups, teams, and service
+  principals.
+- `$(ENV_VAR)` placeholders use the same configuration placeholder rules as other
+  settings. DEPLOY fails with an error when a referenced provider variable or secret is
+  missing. An existing empty variable is valid and contributes no principals. A
+  placeholder may also expand to several principals separated by commas, semicolons,
+  or newlines (surrounding whitespace is ignored).
+- Omit `sharing` or a role rule to leave that role untouched. Rules are optional; any
+  role you list is applied as desired state.
+- Repository roles apply only to `deploymentMode = 'source'`; an artifact target has no
+  source repository and rejects repository rules.
+- Place the placeholder variables or secrets in each target environment using the
+  normal provider variable and secret configuration. Do not store real principal IDs in
+  committed configuration when they vary by environment.
+- Each configured role is managed as desired state after deployment: missing assignments
+  are added and existing assignments for that role that are not in the target list are
+  removed. Other roles are untouched.
+- A target app must be accessible to the pipeline identity for role management. Apps
+  created by DEPLOY are owned by the pipeline identity. For a pre-created artifact
+  target, grant the identity ownership or sufficient sharing permissions.
 
 For artifact mode, enable **AllowExternalArtifactDeployment** (the Copilot governance
 setting key is `ManagedApps_AllowExternalArtifactDeploy`) on every target environment.

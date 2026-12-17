@@ -96,6 +96,21 @@ Write-Host "##[section]Exporting Solutions from $EnvironmentName"
 
 # Read solutions configuration
 $solutionsConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
+# CMR-only repositories support EXPORT without a Dataverse connection and reject
+# Dataverse-dependent settings before any API or filesystem work starts.
+if (Assert-AlmCmrOnlyConfiguration -Config $solutionsConfig -Operation 'EXPORT') {
+    Export-CmrApp -Config $solutionsConfig -SourceDirectory $SourceDirectory
+    Write-Host "##[section]Export completed successfully!"
+    $exportClock.Stop()
+    if ($PassThru) {
+        [pscustomobject]@{
+            Parallel      = $false
+            TotalSeconds  = $exportClock.Elapsed.TotalSeconds
+            WorkerTimings = @()
+        }
+    }
+    return
+}
 # Validate declarative data before exporting solutions.
 $null = @(Get-AlmDataEntry -Config $solutionsConfig)
 $null = Export-AlmD365AppMinimumVersion -Config $solutionsConfig -SourceDirectory $SourceDirectory

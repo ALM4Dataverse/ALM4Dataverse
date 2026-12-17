@@ -486,6 +486,14 @@ if ($configuredCmrApps.Count -gt 0) {
     Install-ConfiguredNodeVersion -VersionSpecifier ([string]$config.cmrNodeVersion)
 }
 
+if (-not (Test-AlmRequiresDataverse -Config $config)) {
+    Write-Host 'requiresDataverse is $false; skipping Dataverse PowerShell modules, PAC CLI and infrastructure dependency installation for CMR-only operations.'
+    Install-AlmConfiguredNuGetDependency -Config $config
+    Write-Host 'Dependencies Installed'
+    Write-Host '##[endgroup]'
+    return
+}
+
 if ($ForBuild) {
     $configuredCodeApps = @()
     $configuredCodeSites = @()

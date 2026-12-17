@@ -952,6 +952,30 @@ function Invoke-AlmInfrastructureValidation {
 
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
+# CMR-only repositories build CMR apps and package deployment scripts without
+# Dataverse solutions, PAC, or Dataverse-dependent configuration.
+if (Assert-AlmCmrOnlyConfiguration -Config $config -Operation 'BUILD') {
+    New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
+    Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+    Write-Host "##[group]Copying deployment scripts"
+    Copy-Item (Join-Path $PSScriptRoot '../..') -Destination (Join-Path $ArtifactStagingDirectory 'alm') -Recurse -Force -Verbose
+    Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
+    $lockConfig = @{
+        scriptDependencies = if ($config.scriptDependencies -is [hashtable]) { $config.scriptDependencies.Clone() } else { @{} }
+        nugetDependencies  = if ($config.ContainsKey('nugetDependencies') -and $config.nugetDependencies -is [hashtable]) { $config.nugetDependencies.Clone() } else { @{} }
+        pacCliVersion      = [string]$config.pacCliVersion
+        azureCliVersion    = [string]$config.azureCliVersion
+        bicepCliVersion    = [string]$config.bicepCliVersion
+        terraformCliVersion = [string]$config.terraformCliVersion
+        cmrCliVersion      = [string]$config['cmrCliVersion']
+        cmrNodeVersion     = [string]$config['cmrNodeVersion']
+        cloud              = [string]$config['cloud']
+    }
+    $lockConfig | ConvertTo-Json | Out-File (Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json') -Encoding UTF8
+    Write-Host "##[endgroup]"
+    Write-Host "##[section]Build completed successfully!"
+    return
+}
 $buildSettings = Get-AlmBuildSetting -Config $config
 # BUILD artifacts require the minimum versions that EXPORT records from development.
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)

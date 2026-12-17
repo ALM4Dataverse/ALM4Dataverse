@@ -47,6 +47,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'pacCliVersion'                    = 'Managed'
         'nodeVersion'                      = 'Managed'
         'cloud'                         = 'Managed'
+        'requiresDataverse'               = 'Preserved'
         'cmrApps'                          = 'Preserved'
         'cmrCliVersion'                    = 'Preserved'
         'cmrNodeVersion'                   = 'Preserved'

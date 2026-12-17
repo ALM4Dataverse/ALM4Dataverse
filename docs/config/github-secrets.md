@@ -330,6 +330,43 @@ Guided setup can discover selected solutions' connection references and environm
 variables, edit values per environment, and generate the required explicit secret
 mappings. See [Dataverse environment values](../setup/dataverse-runtime-values.md).
 
+### CMR app connection references and sharing
+
+Experimental CMR apps use a separate non-sensitive provider variable instead of the
+solution connection-reference variables. Configure it per environment, either directly
+with the runtime name or with the environment prefix, for example
+`TEST_MAIN_CMR_CONNECTION_REFS`:
+
+| Variable name | Description |
+| --- | --- |
+| `CMR_CONNECTION_REFS` | JSON mapping source app IDs and connection reference names to target connection IDs |
+
+For example:
+
+```json
+{
+  "<source-app-id>": {
+    "<connection-reference-name>": "<target-connection-id>"
+  }
+}
+```
+
+`CMR_CONNECTION_REFS` supplies only the target connection IDs for references that use a
+shared connection in the source app. Connection metadata and datasets are fixed by the
+exported source app from the development environment. Missing IDs fail DEPLOY. See
+[CMR connection references](../config/alm-config.md#connection-references).
+
+Sharing principal values are configured in each `cmrApps` entry using actual platform
+roles and static values or `$(ENV_VAR)` placeholders. Supply each placeholder name as
+an ordinary provider variable or explicitly selected secret mapped to that exact runtime
+name (for example `CONTOSO_CMR_ADMINS`). Missing placeholder variables fail DEPLOY; an
+existing empty variable contributes no principals. See
+[CMR sharing](../config/alm-config.md#sharing). When `requiresDataverse = $false`,
+provide `POWER_PLATFORM_ENVIRONMENT_ID` in each GitHub environment or as a prefixed
+repository variable so CMR-only EXPORT, BUILD and DEPLOY can resolve the target
+environment without `DATAVERSE_URL`. Connections must exist in the target environment;
+the variables supply IDs, not credentials.
+
 For each sensitive value, add its target name such as `DataverseEnvVar_contoso_APIKey`
 to the `secrets-json` object with the corresponding individual GitHub secret reference.
 Only entries explicitly listed there are passed. The generated analysis workflow
@@ -523,6 +560,7 @@ The ALM4Dataverse PowerShell scripts use the following OS environment variables:
 | `AZURE_TENANT_ID` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `AZURE_CLIENT_SECRET` | Explicitly passed in `secrets-json` from the selected repository or GitHub environment secret |
 | `DATAVERSE_URL` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
+| `POWER_PLATFORM_ENVIRONMENT_ID` | Optional target Power Platform environment ID, auto-mapped from an unprefixed or environment-prefixed repository variable or supplied directly as a GitHub environment variable. Required for CMR-only operations when `requiresDataverse = $false` and `DATAVERSE_URL` is not used. |
 | `DATAVERSESERVICEACCOUNTUPN` | GitHub environment variable, or auto-mapped from an unprefixed or environment-prefixed repository variable |
 | `DATAVERSESERVICEACCOUNTBUSINESSUNIT` | Guided setup environment variable, or discovered from an unprefixed or environment-prefixed repository variable. Deployment scripts do not require it; setup uses it to place the service account and assign its business-unit role. |
 | `DataverseConnRef_<name>` | GitHub environment variable (direct), repository variable auto-mapped, **or** expanded from connection-reference JSON |

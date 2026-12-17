@@ -530,6 +530,107 @@ function Get-AlmConfig {
     return $config
 }
 
+function Test-AlmRequiresDataverse {
+    <#
+    .SYNOPSIS
+        Returns whether configured environments must include Dataverse.
+    .DESCRIPTION
+        Reads requiresDataverse from the merged configuration. Missing or null
+        values default to true; non-Boolean values fail so typos cannot silently
+        disable Dataverse integration.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config
+    )
+
+    if (-not $Config.Contains('requiresDataverse') -or $null -eq $Config['requiresDataverse']) {
+        return $true
+    }
+    if ($Config['requiresDataverse'] -isnot [bool]) {
+        throw 'requiresDataverse must be $true or $false.'
+    }
+    return [bool]$Config['requiresDataverse']
+}
+
+function Assert-AlmCmrOnlyConfiguration {
+    <#
+    .SYNOPSIS
+        Rejects Dataverse-dependent settings when requiresDataverse is false.
+    .DESCRIPTION
+        EXPORT, BUILD and DEPLOY support CMR apps only in this mode. Any non-empty
+        Dataverse-dependent setting fails with a clear list so a partial CMR-only
+        deployment cannot silently skip solutions or data. Returns true when
+        CMR-only handling should be used, false for the normal Dataverse path.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config,
+
+        [Parameter(Mandatory)]
+        [string]$Operation
+    )
+
+    if (Test-AlmRequiresDataverse -Config $Config) {
+        return $false
+    }
+
+    $dependentKeys = [System.Collections.Generic.List[string]]::new()
+    foreach ($key in @('solutions', 'd365Apps', 'data', 'sharepointpnp', 'classicPowerPagesSites', 'modules', 'assets', 'hooks', 'securityAssignments')) {
+        if (-not $Config.Contains($key) -or $null -eq $Config[$key]) {
+            continue
+        }
+        $value = $Config[$key]
+        $hasValue = if ($value -is [string]) {
+            -not [string]::IsNullOrWhiteSpace($value)
+        }
+        elseif ($value -is [System.Collections.IDictionary]) {
+            $value.Count -gt 0
+        }
+        elseif ($value -is [System.Collections.IEnumerable]) {
+            @($value).Count -gt 0
+        }
+        else {
+            $true
+        }
+        if ($hasValue) {
+            $dependentKeys.Add($key)
+        }
+    }
+    foreach ($mapName in @('organizationSettings', 'postDeployOrganizationSettings', 'orgDbOrgSettings', 'postDeployOrgDbOrgSettings', 'powerPlatformSettings', 'postDeployPowerPlatformSettings')) {
+        if ($Config.Contains($mapName) -and $Config[$mapName] -is [System.Collections.IDictionary] -and $Config[$mapName].Count -gt 0) {
+            $dependentKeys.Add($mapName)
+        }
+    }
+    if ($dependentKeys.Count -gt 0) {
+        throw "requiresDataverse is `$false, so $Operation supports only CMR apps. Remove or move these Dataverse-dependent settings before retrying: $($dependentKeys -join ', ')."
+    }
+    return $true
+}
+
+function Assert-AlmRequiresDataverse {
+    <#
+    .SYNOPSIS
+        Fails with a clear error when an operation requires Dataverse but it is disabled.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)]
+        [System.Collections.IDictionary]$Config,
+
+        [Parameter(Mandatory)]
+        [string]$Operation
+    )
+
+    if (-not (Test-AlmRequiresDataverse -Config $Config)) {
+        throw "requiresDataverse is `$false, so $Operation requires Dataverse and is not available. Use only CMR app operations or set requiresDataverse to `$true."
+    }
+}
+
 function Get-AlmSharePointPnpConfiguration {
     <#
     .SYNOPSIS

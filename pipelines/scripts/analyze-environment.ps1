@@ -194,9 +194,6 @@ foreach ($directory in $artifactDirectories) {
 if ([string]::IsNullOrWhiteSpace($EnvironmentName)) {
     throw 'EnvironmentName must not be empty.'
 }
-if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
-    throw 'DATAVERSE_URL is not set. Connect to the intended Dataverse environment before running environment analysis.'
-}
 if (-not [string]::IsNullOrWhiteSpace($env:ALM_ENVIRONMENT_NAME) -and $env:ALM_ENVIRONMENT_NAME -cne $EnvironmentName) {
     throw "EnvironmentName '$EnvironmentName' does not match ALM_ENVIRONMENT_NAME '$($env:ALM_ENVIRONMENT_NAME)'."
 }
@@ -208,9 +205,13 @@ else {
     Get-AnalysisArtifactConfiguration -ArtifactsPath $BaselineArtifactsPath
 }
 $candidateConfiguration = Get-AnalysisArtifactConfiguration -ArtifactsPath $CandidateArtifactsPath
+Assert-AlmRequiresDataverse -Config $candidateConfiguration -Operation 'environment analysis'
 # Get-AlmConfig updates the process-wide configured cloud; the candidate is the
 # deployment target, so keep its cloud active after loading the baseline.
 $script:AlmCloudConfiguration = Get-AlmConfiguredCloud -Config $candidateConfiguration
+if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
+    throw 'DATAVERSE_URL is not set. Connect to the intended Dataverse environment before running environment analysis.'
+}
 $baselineSolutions = if ([string]::IsNullOrWhiteSpace($BaselineArtifactsPath)) {
     @()
 }

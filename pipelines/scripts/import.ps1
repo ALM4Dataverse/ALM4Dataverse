@@ -34,6 +34,8 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "##[section]Importing"
 
+$importConfig = Get-AlmConfig -BaseDirectory $SourceDirectory -LogConfig:$false
+Assert-AlmRequiresDataverse -Config $importConfig -Operation 'IMPORT'
 
 # Step 1: Build/pack the solutions
 Write-Host "##[group]Step 1: Packing solutions"

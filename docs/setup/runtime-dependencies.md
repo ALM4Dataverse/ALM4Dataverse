@@ -24,10 +24,15 @@ For the complete property rules, see
 [`nodeVersion`](../config/alm-config.md#nodejs-for-code-apps).
 
 > [!NOTE]
-> The experimental Copilot Managed Runtime settings `cloud`, `cmrApps`,
-> `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup but edited manually.
-> CMR app automation uses the Power Platform API with the pipeline identity, including
-> Dataverse table data sources, and has been validated on the public cloud. See
+> The experimental Copilot Managed Runtime settings `cloud`, `requiresDataverse`,
+> `cmrApps`, `cmrCliVersion` and `cmrNodeVersion` are preserved by guided setup; edit
+> them manually. Share connection IDs and sharing rules use the variables or secrets
+> named by their configuration placeholders.
+> CMR app automation uses the Power Platform API with the pipeline identity. Connection
+> definitions come from the exported source app, while per-environment target connection
+> IDs come from `CMR_CONNECTION_REFS`. Sharing rules are configured per app with actual
+> platform role names and static values or `$(ENV_VAR)` placeholders. This has been
+> validated on the public cloud. See
 > [Copilot Managed Runtime Apps](../config/alm-config.md#copilot-managed-runtime-apps).
 
 ## Which jobs resolve each dependency

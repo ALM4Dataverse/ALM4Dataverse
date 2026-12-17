@@ -108,6 +108,26 @@ value is applied by DEPLOY and compared by Environment Analysis.
 6. The Connection ID is in the URL: `https://make.powerapps.com/environments/{envid}/connections/{connectiontype}/{connectionid}`
 7. Copy the `{connectionid}` exactly; use the connection identifier, not the Dataverse connection-reference record ID.
 
+### CMR app connection references and sharing
+
+Experimental CMR apps use an additional non-sensitive variable in each target
+variable group instead of `DataverseConnRef_*`:
+
+- `CMR_CONNECTION_REFS`: JSON keyed by source app ID and connection reference name
+  whose values are target connection IDs. Only references that use a shared connection
+  in the source app need entries.
+
+Sharing principal values are configured in each `cmrApps` entry using actual platform
+role names and static values or `$(ENV_VAR)` placeholders. Add each placeholder name
+to the variable group, or map a selected secret to that runtime name with the normal
+variable-group secret mapping. Missing placeholder variables fail deployment; an
+existing empty variable contributes no principals. When `requiresDataverse = $false`,
+provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target variable group so CMR-only
+operations can resolve the environment without a Dataverse URL. Connections must
+already exist in the target environment; these variables supply IDs, not credentials
+or connection creation. See [CMR connection references](../config/alm-config.md#connection-references)
+and [CMR sharing](../config/alm-config.md#sharing).
+
 ### Environment Variable Values
 
 Environment variables in Dataverse can have different values in each environment.

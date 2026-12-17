@@ -45,4 +45,33 @@ Describe 'Dataverse pipeline connection' {
         Mock Get-DataverseWhoAmI { throw 'WhoAmI denied' }
         { & $script:connectionScript -Url 'https://example.crm.dynamics.com' } | Should -Throw '*WhoAmI denied*'
     }
+
+    It 'skips connecting when requiresDataverse is false' {
+        $configRoot = Join-Path $TestDrive 'cmr-only-connect'
+        New-Item -ItemType Directory -Path $configRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value '@{ requiresDataverse = $false }'
+        Push-Location $configRoot
+        try {
+            & $script:connectionScript
+        }
+        finally {
+            Pop-Location
+        }
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+        Should -Invoke Invoke-ConnectionTestPac -Times 0 -Exactly
+    }
+
+    It 'requires a Dataverse URL when requiresDataverse is true' {
+        $configRoot = Join-Path $TestDrive 'dataverse-required-connect'
+        New-Item -ItemType Directory -Path $configRoot -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $configRoot 'alm-config.psd1') -Value '@{ requiresDataverse = $true }'
+        Push-Location $configRoot
+        try {
+            { & $script:connectionScript } | Should -Throw '*DATAVERSE_URL is required*'
+        }
+        finally {
+            Pop-Location
+        }
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+    }
 }

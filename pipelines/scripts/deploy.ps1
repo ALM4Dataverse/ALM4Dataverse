@@ -89,6 +89,13 @@ Write-Host "##[section]Deploying "
 # Read solution configuration
 # Simplified logic: alm-config.psd1 should be in the artifacts root
 $solutionsConfig = Get-AlmConfig -BaseDirectory $ArtifactsPath
+# CMR-only repositories deploy configured CMR apps without requiring a Dataverse
+# connection or any Dataverse-dependent settings.
+if (Assert-AlmCmrOnlyConfiguration -Config $solutionsConfig -Operation 'DEPLOY') {
+    Deploy-CmrApp -Config $solutionsConfig -ArtifactsPath $ArtifactsPath -EnvironmentContext @{}
+    Write-Host "##[section]Deployment  completed successfully!"
+    return
+}
 # Validate declarative data and security assignments before staging or importing
 # any solution. Security rules are resolved later, after data and the postDeploy
 # hook can create the teams and users they reference.

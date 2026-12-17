@@ -87,6 +87,47 @@ Describe 'ALM configuration loading' {
     }
 }
 
+Describe 'Dataverse requirement configuration' {
+    It 'defaults requiresDataverse to true and validates the boolean' {
+        Test-AlmRequiresDataverse -Config @{} | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $null } | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $true } | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $false } | Should -BeFalse
+        { Test-AlmRequiresDataverse -Config @{ requiresDataverse = 'false' } } | Should -Throw '*requiresDataverse must be $true or $false*'
+    }
+
+    It 'allows CMR-only configuration when Dataverse is not required' {
+        $config = @{
+            requiresDataverse = $false
+            cmrApps           = @(@{ appId = '11111111-2222-3333-4444-555555555555' })
+            solutions         = @()
+            data              = @()
+            hooks             = @{}
+            organizationSettings = @{}
+        }
+        Assert-AlmCmrOnlyConfiguration -Config $config -Operation 'BUILD' | Should -BeTrue
+
+        Assert-AlmCmrOnlyConfiguration -Config @{ requiresDataverse = $true; solutions = @(@{ name = 'Core' }) } -Operation 'BUILD' | Should -BeFalse
+    }
+
+    It 'fails clearly when Dataverse-dependent settings or operations are used without Dataverse' {
+        {
+            Assert-AlmCmrOnlyConfiguration -Config @{
+                requiresDataverse = $false
+                solutions         = @(@{ name = 'Core' })
+                d365Apps          = @(@{ uniqueName = 'msdyn_SalesApp' })
+                organizationSettings = @{ isemailmonitoringallowed = $true }
+            } -Operation 'EXPORT'
+        } | Should -Throw 'requiresDataverse is `$false, so EXPORT supports only CMR apps*Remove or move these Dataverse-dependent settings*: solutions, d365Apps, organizationSettings*'
+
+        {
+            Assert-AlmRequiresDataverse -Config @{ requiresDataverse = $false } -Operation 'IMPORT'
+        } | Should -Throw 'requiresDataverse is `$false, so IMPORT requires Dataverse and is not available*'
+
+        { Assert-AlmRequiresDataverse -Config @{ requiresDataverse = $true } -Operation 'IMPORT' } | Should -Not -Throw
+    }
+}
+
 Describe 'Connection reference resolution' {
     BeforeEach {
         $script:savedConnectionReferenceEnvironment = @{}
