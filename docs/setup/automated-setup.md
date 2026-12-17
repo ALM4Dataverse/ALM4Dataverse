@@ -232,9 +232,10 @@ Open **Choose branches and environments**:
    ![Branch strategy prompt when main requires pull requests](./screenshots/branch-strategy-pull-requests-required.png)
 2. Enable the branch's DEV environment and select your development Dataverse environment.
    The menu lists environments returned by discovery. Choose **Enter an environment URL**
-   to enter a full `https://` URL for an environment that is not listed. Setup also offers
-   a saved environment URL when discovery does not return it. To discover solutions from
-   DEV in **Configure solutions**, your account needs access to that environment.
+   to enter a full `https://` URL without embedded credentials for an environment that is
+   not listed. Setup also offers a saved environment URL when discovery does not return
+   it. To discover solutions from DEV in **Configure solutions**, your account needs
+   access to that environment.
 3. Choose or create an application identity and configure its authentication. WIF is
    recommended. Select the licensed service account that will own processes. Optionally
    choose the Dataverse business unit for that service account; leave it empty for the

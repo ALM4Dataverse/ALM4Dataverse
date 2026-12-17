@@ -1152,9 +1152,10 @@ function Read-SetupDataverseEnvironmentUrl {
             [string]::IsNullOrWhiteSpace($normalizedUrl) -or
             -not [System.Uri]::TryCreate($normalizedUrl, [System.UriKind]::Absolute, [ref]$uri) -or
             $uri.Scheme -notin @('http', 'https') -or
-            [string]::IsNullOrWhiteSpace($uri.Host)
+            [string]::IsNullOrWhiteSpace($uri.Host) -or
+            -not [string]::IsNullOrWhiteSpace($uri.UserInfo)
         ) {
-            Write-Warning "Enter a full HTTP or HTTPS environment URL such as https://contoso.crm.dynamics.com."
+            Write-Warning "Enter a full HTTP or HTTPS environment URL without embedded credentials, such as https://contoso.crm.dynamics.com."
             continue
         }
 
