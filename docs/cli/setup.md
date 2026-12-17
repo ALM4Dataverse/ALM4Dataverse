@@ -2,7 +2,11 @@
 
 Open guided setup for the selected application repository. Guided setup edits configuration interactively; `--apply-config` regenerates callers from committed configuration.
 
-Version checks show keep, optional upgrade and pin choices when relevant. In non-interactive mode, pass `--keep-floating`, `--pin-to <version>` or `--upgrade-to <version>` as appropriate. Add `--preview` to inspect ApplyConfig changes without publishing.
+Version checks show keep, optional upgrade and pin choices when relevant. A moving
+branch (such as `main` or `stable`) receives updates over time, while a pinned version
+stays fixed until changed. In non-interactive mode, pass `--keep-floating` to keep
+following a moving branch, or `--pin-to <version>` or `--upgrade-to <version>` as
+appropriate. Add `--preview` to inspect ApplyConfig changes without publishing.
 
 ## Commands
 
@@ -14,15 +18,13 @@ Version checks show keep, optional upgrade and pin choices when relevant. In non
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d setup` | none | --apply-config, --console, --keep-floating, --pin-to <value>, --preview, --upgrade-to <value> |
+| `alm4d setup` | none | `--console` (switch): use the terminal setup menu instead of the browser wizard. `--apply-config` (switch): regenerate callers from committed configuration without editing settings. `--preview` (switch): show ApplyConfig changes without publishing; requires `--apply-config`. `--keep-floating` (switch): keep following the current moving shared branch in non-interactive setup. `--pin-to <version>`: pin the shared version to a supported release tag or commit. `--upgrade-to <version>`: upgrade the shared version to a supported release. |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

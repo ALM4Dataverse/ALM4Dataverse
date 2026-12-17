@@ -304,6 +304,9 @@ Describe 'Setup screenshot capture infrastructure' {
             Should -Be "Create shared repository 'ALM4Dataverse' in project 'Contoso ALM' now?"
         ($scenes | Where-Object Name -eq 'azdo-shared-history-confirmation').ExpectedText |
             Should -Be "Reset Azure DevOps shared repository 'ALM4Dataverse' to 'v1.34.0' now?"
+        $scenes.Name | Should -Contain 'preview-dataverse-access-warning'
+        ($scenes | Where-Object Name -eq 'preview-dataverse-access-warning').ExpectedText |
+            Should -Be 'Warning: could not check Dataverse access'
         ($scenes | Where-Object Name -eq 'setup-change-side-by-side-diff').ExpectedText |
             Should -Be 'Up/Down=scroll'
     }

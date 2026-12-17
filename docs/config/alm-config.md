@@ -4,13 +4,14 @@ The `alm-config.psd1` file in your application repository configures both Azure 
 
 > [!TIP]
 > **Edit with setup, not by hand.** The easiest way to change this file is to run
-> `./edit-alm-config.ps1` in a clone of your application repository. The launcher opens
+> `./alm4d.ps1 setup` in a clone of your application repository. The launcher opens
 > guided setup from the shared ALM4Dataverse version the file already uses, writes
 > supported settings with validation, reports which keys setup preserves, and
 > regenerates the caller workflows or pipelines.
 > See [Re-Running Setup](../setup/automated-setup.md#re-running-setup) for prerequisites
 > and cautions, and [Apply a Committed Configuration](../setup/apply-committed-config.md)
-> when you only need to regenerate files from changes you committed yourself.
+> to regenerate files from configuration you already committed with
+> `./alm4d.ps1 setup --apply-config` (add `--preview` to review the changes first).
 
 ## Location
 
@@ -86,6 +87,10 @@ parameter files are access-restricted and removed after deployment. Resolved mod
 scope and parameter values stay local to deployment or plan-only analysis; hooks receive
 the merged configuration with unresolved module declarations and environment-variable
 names, and default hook diagnostics redact resolved module values.
+
+When infrastructure modules are configured, Bicep and Terraform archives are downloaded
+only after their vendor-published SHA-256 digests have been checked. The verified tools
+are cached under the runner user's `.alm4dataverse/tools` directory.
 
 Local module paths are packaged automatically, but dependencies outside those
 paths must be listed explicitly in [`assets`](#assets), using their repository
@@ -163,10 +168,6 @@ modules = @(
 | `cmrApps` | Array of app keys or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
 | `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
-
-When infrastructure modules are configured, Bicep and Terraform archives are downloaded
-only after their vendor-published SHA-256 digests have been checked. The verified tools
-are cached under the runner user's `.alm4dataverse/tools` directory.
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
 | `repository`, `ref` | Strings | Shared ALM4Dataverse repository and source ref used by generated workflows and pipelines. |
@@ -177,6 +178,7 @@ are cached under the runner user's `.alm4dataverse/tools` directory.
 | `azDOUseAlm4DataverseExtension` | Boolean | `$true`; use the ALM4Dataverse Azure DevOps extension. |
 | `runner` | Hashtable | Optional provider defaults and per-job overrides; omitted settings retain current hosted-runner defaults. |
 | `branches` | Hashtable keyed by branch name | Per-branch development, deployment, and BUILD-validation environment names. |
+| `environmentValueSources` | Hashtable | Optional global and per-environment variable and secret sources. Provider storage is the default. |
 | `branches.<branch>.buildValidation.baselineRelease` | String | `''`; no baseline for that branch. |
 | `buildValidation.baselineRelease` | String | Legacy fallback for configurations without a branch-specific baseline. |
 | `solutionCheck` | Hashtable | `enabled = $false` in the template; full settings below. |
@@ -284,6 +286,103 @@ override. This selects a job container; it does not replace the host runner or
 agent pool. The image must be available to the selected provider and runner,
 and must include the tools required by the jobs it runs, such as PowerShell,
 Git, .NET, Azure CLI, and PAC CLI for the standard ALM4Dataverse workflows.
+
+### Environment Value Sources
+
+Provider variables and provider secrets remain the default and recommended storage for
+every environment. The optional top-level `environmentValueSources` map configures
+non-sensitive **variables** and **secrets** separately, either as global defaults or with
+per-environment overrides:
+
+```powershell
+environmentValueSources = @{
+    variables = @{
+        mode = 'provider' # default; or 'repository'
+    }
+    secrets = @{
+        mode = 'provider' # default; or 'keyVault'
+    }
+}
+```
+
+Global defaults apply to every configured environment. The optional
+`environments.<environment-name>` map overrides only the keys it sets for that environment
+(for example `variables = @{ mode = 'provider' }` while the global variables mode is
+`repository`).
+
+#### Repository variables file
+
+```powershell
+variables = @{
+    mode = 'repository'
+    file = @{
+        path = 'environments/{environment}.values.json'
+        branch = 'main'
+    }
+}
+```
+
+- `path` is required for repository mode and must be a repository-relative JSON file in
+  the application repository containing a flat object of runtime variable names to
+  string, number, or boolean values. Do not store secrets in it.
+- `path` and `branch` support `{environment}` (raw name) and `{environmentPrefix}`
+  (uppercased with hyphens, for example `TEST-MAIN`).
+- `branch` names the branch in the application repository that holds the values file.
+  Keep deployment values on a branch separate from the branches that build artifacts so a
+  value change does not change artifact versions or labels. A blank branch uses the
+  current running branch; that is not recommended and triggers a warning in setup and at
+  runtime.
+- JSON keys may include the environment prefix (`TEST_MAIN_DATAVERSE_URL` for
+  `TEST-main`); prefixed keys take precedence over unprefixed keys. Shared files receive
+  environment-prefixed keys for each environment during Apply. Reserved pipeline
+  credential and control names (including `ALM_*`, `AZURE_*`, `ARM_*`, `GITHUB_*` and
+  `RUNNER_*`) are rejected.
+
+#### Azure Key Vault secrets
+
+```powershell
+secrets = @{
+    mode = 'keyVault'
+    keyVault = @{
+        name = 'contoso-{environmentPrefix}-kv'
+        convention = @{
+            enabled = $true
+            template = '{environmentPrefix}-{name}'
+            unprefixedFallback = $true
+        }
+        secrets = @{
+            'DataverseEnvVar_contoso_ApiKey' = '{environmentPrefix}-custom-api-key'
+            'UnwantedSecret' = $false
+        }
+    }
+}
+```
+
+- `name` is required for Key Vault mode and supports `{environment}` and
+  `{environmentPrefix}` placeholders. The expanded name must be a valid vault name.
+- `convention.enabled` defaults to `$true`. When enabled, `convention.template` must
+  contain `{name}` exactly once and may also use `{environment}` and `{environmentPrefix}`.
+  `{name}` expands to the runtime variable name with underscores replaced by hyphens.
+  `convention.unprefixedFallback` defaults to `$true` and also matches the plain `{name}`
+  convention as a lower-priority fallback.
+- `secrets` is optional. Each key is a runtime variable name and each value is a secret
+  name template (supporting `{environment}`, `{environmentPrefix}`, and `{name}`) or
+  `$false` to exclude that runtime variable from convention loading. Explicit mappings
+  take precedence over convention matches. Reserved pipeline credential and control
+  variable names are rejected; with the convention disabled, setup requires an explicit
+  mapping before writing a sensitive value.
+- By default the convention template is `{environmentPrefix}-{name}`, so `TEST-main`
+  resolves `DataverseEnvVar_contoso_ApiKey` from
+  `TEST-MAIN-DataverseEnvVar-contoso-ApiKey`. Setup writes sensitive values it manages
+  using the configured convention and explicit mappings.
+- The pipeline identity needs **Key Vault Secrets User** (or equivalent data-plane read
+  access) on the vault. Provider authentication credentials stay in provider storage so
+  Azure login can run before Key Vault secrets are read.
+- Guided setup offers this under **Advanced** > **Configure environment value sources**,
+  recommends provider storage, offers accessible vaults and secrets as selectable lists
+  with manual entry when needed, and writes repository file changes through the normal
+  direct-commit or pull-request publication choice. See
+  [Environment value sources](../setup/environment-value-sources.md).
 
 ### Setup Metadata and Branch Environments
 
@@ -399,9 +498,17 @@ preserved value. Unknown properties on an existing branch entry and inside its
 `buildValidation` block are copied into the regenerated branches block, so a later
 setup edit cannot silently drop them.
 
-### Organization Settings
+<a id="organization-settings"></a>
 
-Use six top-level hashtables to configure organization-wide and Power Platform settings:
+### Organization and Power Platform settings
+
+Guided setup can manage organization-table columns, `OrgDbOrgSettings` and Power
+Platform environment-management settings through six top-level setting maps. Use these
+maps to configure environment-wide switches that are not solution components. Deployment
+applies them at two points so a setting can be relaxed during import and restored or
+tightened afterward. See the
+[organization and Power Platform settings setup guide](../setup/configuration-settings.md)
+for the guided editors.
 
 | Key | Setting type | When applied |
 | --- | --- | --- |
@@ -413,9 +520,19 @@ Use six top-level hashtables to configure organization-wide and Power Platform s
 | `postDeployPowerPlatformSettings` | Power Platform environment-management settings | After the `postDeploy` hook, as the last deployment work. |
 
 The unprefixed maps are the pre-deployment defaults. Each is optional; an omitted or
-empty map does nothing. Values can be static PowerShell values or scriptblocks that
-accept a `$Context` argument and emit exactly one value. The argument is a hashtable
-with this shape:
+empty map does nothing. Values can be static PowerShell values, strings containing
+`$(ENV_VAR)` or `$(ENV_VAR | filter)` placeholders, or scriptblocks that accept a
+`$Context` argument and emit exactly one value. Placeholders may be embedded in a
+larger value. The simple `$(ENV_VAR)` form inserts the variable unchanged and fails when
+it is missing. The filtered form renders the variable with
+[DotLiquid](https://github.com/dotliquid/dotliquid) filters, for example
+`$(YAMMER_LINK | url_encode)` or `$(NAME | strip | downcase)`. Filter arguments can
+contain nested `$(OTHER)` placeholders or Liquid `env.OTHER` references. A missing
+variable still fails unless the filter chain contains `default`, such as
+`$(OPTIONAL | default: 'fallback')`. An existing empty variable is accepted by the simple
+form and is replaced by `default` in the filtered form.
+
+Scriptblocks receive a hashtable with this shape:
 
 ```powershell
 @{
@@ -434,13 +551,7 @@ environment ID as a string.
 Scriptblocks are trusted PowerShell executed in the deployment process; use them to
 compute setting values, not as a security boundary. A scriptblock error or invalid
 number of output values fails deployment. Updates already applied aren't rolled back.
-The organization-table and OrgDb maps use `Set-DataverseOrganizationSettings`; the
-OrgDb maps use its `-OrgDbOrgSettings` mode rather than updating the organization
-table's XML column. Power Platform maps are sent as a PATCH request to the Power
-Platform Environment Management API using the pipeline's authenticated Azure identity.
-Organization-map keys can use the SchemaName casing shown in Microsoft's reference;
-the pipeline converts them to the lowercase logical names required by the Dataverse
-settings cmdlet. OrgDbOrgSettings names keep their documented casing.
+
 When `AZURE_CLIENT_SECRET` is configured, that service-principal credential is used;
 otherwise the Dataverse module's `DefaultAzureCredential` supports workload identity
 federation, managed identity, Azure CLI, and other configured Azure identities.
@@ -463,12 +574,19 @@ powerPlatformSettings = @{
 }
 ```
 
-This example enables PCF controls in canvas apps, temporarily allows
-unmanaged customizations during deployment, then blocks them after successful
-deployment, and enables Code Apps. The setting keys and types must match the
+This example enables Power Apps component framework (PCF) controls in canvas apps,
+temporarily allows unmanaged customizations during deployment, then blocks them after
+successful deployment, and enables Code Apps. The setting keys and types must match the
 target feature's documentation.
-Microsoft lists organization-table columns in the [Organization table reference](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/organization)
+
+Organization-table setting keys can use the SchemaName casing shown in Microsoft's
+reference; deployment converts them to the lowercase logical names required by Dataverse.
+OrgDbOrgSettings names keep their documented casing. Microsoft lists organization-table
+columns in the [Organization table reference](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/reference/entities/organization)
 and describes supported setting updates in [Read and update environment settings](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/organization-table).
+Power Platform environment-management settings are sent to the Power Platform API using
+the pipeline's authenticated Azure identity.
+
 For OrgDbOrgSettings, setup uses the [community-maintained settings XML](https://github.com/seanmcne/OrgDbOrgSettings/blob/master/mspfedyn_/OrgDbOrgSettings/Solution/WebResources/mspfedyn_/OrgDbOrgSettings/Settings.xml)
 as its maintained catalog, maps its organization-attribute entries to
 `organizationSettings`, adds newer settings validated against current
@@ -481,8 +599,9 @@ verify each name and its type against current feature guidance before using it.
 Setup reads the current Power Platform environment-management settings from the
 DEV environment at runtime; unavailable or unsupported settings are therefore
 not fabricated by setup. To discover a name that is not currently returned by
-DEV, change the setting manually in PPAC and inspect the request and payload in
-your browser's developer tools Network tab. See Microsoft's
+DEV, change the setting manually in the Power Platform admin center (PPAC) and
+inspect the request and payload in your browser's developer tools Network tab. See
+Microsoft's
 [Environment Management Settings API](https://learn.microsoft.com/en-us/rest/api/power-platform/environmentmanagement/environment-management-settings)
 and [EnvironmentManagementSetting model reference](https://learn.microsoft.com/en-us/dotnet/api/microsoft.powerplatform.management.models.environmentmanagementsetting?view=power-platform-latest)
 and [Power Platform API authentication guidance](https://learn.microsoft.com/en-us/power-platform/admin/programmability-authentication-v2).
@@ -682,7 +801,7 @@ selected artifact. With the default `'solution'` method, it updates the app file
 manifest in the solution package before import. With `'pac'`, deployment runs
 `pac code push` after publishing Dataverse customizations, targeting the current
 environment and the owning solution. PAC uses the authentication established by the
-normal `connect.ps1` step.
+normal connection step.
 Dataverse `canvasapp` row CRUD can update metadata, but the `assets` file column is marked
 non-creatable and non-updatable; direct row updates cannot publish or replace the app's
 code.
@@ -1227,7 +1346,7 @@ the development environment, then run EXPORT again so `.portalconfig/manifest.ym
 deletion. The next BUILD and DEPLOY remove it from the other environments.
 
 > [!NOTE]
-> Deployment uses the PAC profile that `connect.ps1` establishes and the `--environment`
+> Deployment uses the PAC profile established by the connection step and the `--environment`
 > URL of the target. The identity needs permission to write website content in the
 > target environment.
 
@@ -1381,13 +1500,10 @@ ALM4Dataverse generates the XML mapping file from `mappings` in a temporary
 location for packing and unpacking and removes it afterward; users do not
 maintain a separate mapping file. The former `mappingFile` and solution-level
 `buildCommands` settings are not accepted. BUILD and export package comparison
-require a version of `Rnwood.Dataverse.Data.PowerShell` that supports
-`Compress-DataverseSolutionFile -MappingFile`. EXPORT also requires
-`Expand-DataverseSolutionFile -MappingFile` when parallel export is enabled, or
-`Export-DataverseSolution -MappingFile` when it is disabled. The pipeline fails
-early with an instruction to update the module dependency if a required
-parameter is unavailable. The mapping-aware unpack cmdlets retain automatic
-`.msapp` folder preprocessing.
+require a version of `Rnwood.Dataverse.Data.PowerShell` that supports mapping-aware
+packaging and unpacking; the pipeline fails early with an instruction to update the
+module dependency if that support is unavailable. The mapping-aware unpack operations
+retain automatic `.msapp` folder preprocessing.
 
 Build commands use an executable and an argument array (not a shell command
 string); each argument is passed as a distinct process argument.
@@ -1408,8 +1524,6 @@ package directly rather than publishing a release artifact.
 On a mismatch, increment the solution version and rebuild. EXPORT does not run
 mapping `buildCommand` entries, so make sure version changes for generated
 solution content are made in source or are otherwise visible to EXPORT.
-
-### Configuration Data
 
 ### Security assignments
 
@@ -1508,41 +1622,27 @@ the same team membership in both `data` and `securityAssignments`. See
 [Security assignments](../usage/security-assignments.md) for the operating guide and
 [Configure security assignments in guided setup](../setup/security-assignments.md).
 
-### Organization and Power Platform settings
-
-The setup applications can manage organization-table columns, `OrgDbOrgSettings`
-and Power Platform environment-management settings through the six setting maps:
-`organizationSettings`, `postDeployOrganizationSettings`, `orgDbOrgSettings`,
-`postDeployOrgDbOrgSettings`, `powerPlatformSettings`, and
-`postDeployPowerPlatformSettings`. Values can be static, trusted scriptblocks, or
-strings containing `$(ENV_VAR)` or `$(ENV_VAR | filter)` placeholders.
-Placeholders may be embedded in a larger value. The simple form inserts the variable
-unchanged and fails when it is missing. The filtered form renders the variable with
-[DotLiquid](https://github.com/dotliquid/dotliquid) filters, for example
-`$(YAMMER_LINK | url_encode)` or `$(NAME | strip | downcase)`. Filter arguments can
-contain nested `$(OTHER)` placeholders or Liquid `env.OTHER` references. A missing
-variable still fails unless the filter chain contains `default`, such as
-`$(OPTIONAL | default: 'fallback')`. Deployment fails when a referenced environment
-variable is missing; an existing empty variable is accepted by the simple form and
-is replaced by `default` in the filtered form.
-
-See the task-focused [organization and Power Platform settings setup guide](../setup/configuration-settings.md).
-
-Guided setup edits the common fields and a typed **Advanced query, matching and
-deletion fields** submenu for filters, ordering, matching, lookup, write behavior,
-deletion state and cmdlet parameter overrides. The per-entry **Advanced editing**
-option remains available for the complete PowerShell expression, including FetchXML.
+### Configuration Data
 
 Use `data` to version small, intentional sets of configuration or reference records
-with your solutions. EXPORT writes each entry to a folder of JSON files, BUILD packages
-those folders, and DEPLOY, IMPORT and BUILD validation create or update them after solutions are
-imported. The operations use `Get-DataverseRecord`, `Set-DataverseRecordsFolder`,
-`Get-DataverseRecordsFolder`, `Set-DataverseRecord` and `Remove-DataverseRecord`, so the
-folder format remains compatible with existing hook scripts.
+with your solutions. Each entry is a table logical name string or a hashtable.
+EXPORT writes each entry to a folder of JSON files, BUILD packages those folders, and
+DEPLOY, IMPORT and BUILD validation create or update them after solutions are imported.
+The underlying Dataverse cmdlets provide commands for reading and writing the folder
+format, so folders remain compatible with existing hook scripts.
+
+For organization-table, OrgDbOrgSettings and Power Platform environment-management
+settings, use the [setting maps](#organization-and-power-platform-settings) instead.
 
 Guided setup can also convert an existing Configuration Migration Tool schema XML file
 into `data` entries without touching record files. See
 [Convert from a CMT schema](../usage/versioning-configuration-data.md#convert-from-a-cmt-schema).
+
+Guided setup edits the common `data` fields and provides a typed **Advanced query,
+matching and deletion fields** submenu for filters, ordering, matching, lookup, write
+behavior, deletion state and cmdlet parameter overrides. The per-entry **Advanced
+editing** option remains available for the complete PowerShell expression, including
+FetchXML.
 
 For a task-focused guide, including migration from hooks, see
 [Version configuration data](../usage/versioning-configuration-data.md).
@@ -1588,8 +1688,8 @@ look them up. Deletion markers are processed in reverse order.
 | `filterValues`, `excludeFilterValues`, `excludeFilterOr`, `activeOnly` | Export | Passed to `Get-DataverseRecord`. Filters accept the cmdlet's `field:Operator` syntax and grouped `and`/`or`/`not` hashtables. |
 | `orderBy`, `top` | Export | Passed to `Get-DataverseRecord`. |
 | `fetchXml` | Export | Complete FetchXML query; see [FetchXML](#fetchxml). Cannot be combined with the simple query properties above. |
-| `idProperties` | Export | Column or columns used to name JSON files. Defaults to `@('Id')`. Use a natural key when IDs differ between environments, for example `@('contoso_name')` or `@('firstname', 'lastname')`. When changed and `matchOn` is omitted, the same columns become the default `matchOn`. These columns must be exported: include them in `columns` or keep them out of `excludeColumns`. |
-| `matchOn` | Deploy | Identifies existing target records. A flat list (`@('contoso_name')`) is one match set; nested lists (`@(@('emailaddress1'), @('firstname', 'lastname'))`) are fallbacks tried in order. Defaults to `Id`, or to `idProperties` when those are not `Id`. The columns must be exported. |
+| `idProperties` | Export | Column or columns used to name JSON files. Defaults to `@('Id')`. Use a natural key when IDs differ between environments, for example `@('contoso_name')` or `@('firstname', 'lastname')`. These columns must be exported: include them in `columns` or keep them out of `excludeColumns`. |
+| `matchOn` | Deploy | Identifies existing target records. A flat list (`@('contoso_name')`) is one match set; nested lists (`@(@('emailaddress1'), @('firstname', 'lastname'))`) are fallbacks tried in order. Defaults to `Id`, or to the configured `idProperties` when `idProperties` is not `Id`. The columns must be exported. |
 | `lookupColumns`, `ignoreProperties`, `noUpdateColumns` | Deploy | Passed to `Set-DataverseRecord`. Use `ignoreProperties` to break circular lookup assignments, then set them in a later entry. |
 | `noCreate`, `noUpdate`, `createOnly`, `upsert` | Deploy | Passed to `Set-DataverseRecord`. `upsert` requires a single `matchOn` set that is an alternate key. |
 | `onDelete` | Both | `'delete'` (default), `'deactivate'`, `'none'`, or a scriptblock. See [Removed records](#removed-records). |
@@ -1651,8 +1751,8 @@ The scheduler applies the same dependency graph to export, upsert and deletion p
 two independent tables. Parallel jobs use cloned Dataverse connections and require the
 `Rnwood.Dataverse.Data.PowerShell` module to support cloning.
 
-A `files` subfolder produced by `Set-DataverseRecordsFolder` for file columns is uploaded
-automatically through `Set-DataverseRecord -FileDirectory`. Keep credentials and
+A `files` subfolder produced for file columns is uploaded
+automatically during deployment through file-column upload support. Keep credentials and
 environment-specific values out of every configured folder.
 
 #### FetchXML
@@ -1719,8 +1819,7 @@ production. Replayable operations such as `-IfExists` keep later releases safe.
 #### Advanced cmdlet parameters
 
 `exportParameters`, `deployParameters` and `deleteParameters` pass additional parameters
-to `Get-DataverseRecord`, `Set-DataverseRecord`, and `Remove-DataverseRecord` (or
-`Set-DataverseRecord` for deactivation). Values can be scriptblocks that receive the
+to the underlying Dataverse data operations. Values can be scriptblocks that receive the
 operation context and emit exactly one value. The context contains `HookType`,
 `BaseDirectory`, `Config`, and the matching hook context: export scriptblocks receive
 `SourceDirectory`, `ArtifactStagingDirectory`, `TempDirectory` and `EnvironmentName`;
@@ -1757,9 +1856,18 @@ moves that configuration data cannot express, see
 
 Extra folders or files to include in build artifacts. Without Terraform modules,
 assets are copied verbatim. With Terraform modules configured, BUILD excludes
-Terraform state and `.terraform` directories. Assets overlapping a Terraform
-module path also retain that module copy's filtering of common variable, plan,
-and credential filenames. Other asset contents are copied as-is.
+Terraform state files and `.terraform` directories from assets and automatically
+packaged `data` folders. Assets inside a Terraform module path also omit `.git`, `.aws`
+and `.azure` directories and files that look like Terraform variables or saved plans
+(`*.tfvars`, `*.tfvars.json`, `tfplan`, `*.tfplan`), environment files (`.env`,
+`.env.*`, `.npmrc`, `.terraformrc`, `terraform.rc`), credentials or service-account
+files (`credentials*`, `serviceaccount.json`, names containing `privatekey`,
+`clientsecret` or their separator variants), key and certificate extensions (`.pem`,
+`.key`, `.pfx`, `.p12`, `.p8`, `.jks`, `.crt`, `.cer`, `.der`, `.cert`) and SSH private
+keys (`id_rsa`, `id_ecdsa`, `id_ed25519` with an optional suffix). State files match
+names containing `tfstate` such as `terraform.tfstate` and backups. Other asset contents
+are copied as-is. This filename filtering is not secret-content detection; never place
+secrets in assets.
 
 ```powershell
 assets = @(
@@ -1777,8 +1885,8 @@ entry; listing a parent folder such as `data` still works and is not copied twic
 > Include every application-owned deployment hook and its supporting files in `assets`.
 > Listing a hook does not automatically package its script. Do not include credentials
 > or environment-specific secrets in assets. Also exclude Terraform variable
-> files and saved plans. When Terraform modules are configured, BUILD omits files named
-> `*.tfstate` and their backups, and `.terraform` directories, even if explicitly
+> files and saved plans. When Terraform modules are configured, BUILD omits files whose
+> names contain `tfstate` and `.terraform` directories, even if explicitly
 > listed as assets or found in automatically packaged data folders. Without
 > Terraform modules, assets and data folders are not filtered. This filename filtering is
 > not secret-content detection; keep sensitive files out of all packaged paths.
@@ -2043,7 +2151,7 @@ nugetDependencies = @{
 }
 ```
 
-`installdependencies.ps1` downloads each package from the NuGet flat container and
+The dependency installer downloads each package from the NuGet flat container and
 extracts its same-named assembly from the first compatible `lib` folder
 (`netstandard2.0` for PowerShell 7, `net45` for Windows PowerShell) under
 `HOME/.alm4dataverse/tools/nuget`. The cache and the `scriptDependencies.lock.json`
@@ -2079,7 +2187,7 @@ The selector is chosen in this order:
 1. Start with `pacCliVersion` from the application configuration merged with
    [the shared defaults](../../alm-config-defaults.psd1). The default is
    `'2.16.1'`.
-2. During BUILD, `installdependencies.ps1` installs or updates
+2. During BUILD, the dependency installer installs or updates
    `Microsoft.PowerApps.CLI.Tool` using that selector. An empty value means the
    latest stable release, `'prerelease'` means the latest prerelease, and an
    explicit version means that exact NuGet version.
@@ -2094,7 +2202,7 @@ The selector is chosen in this order:
 > **Advanced: PAC on Azure DevOps.**
 > Azure DevOps templates intentionally set `PowerPlatformToolInstaller@2` with `AddToolsToPath: false`.
 > This prevents the Power Platform Build Tools `pac` from being added to `PATH` and ensures
-> the pinned `pacCliVersion` installed by `installdependencies.ps1` is the one used.
+> the pinned `pacCliVersion` installed by the dependency installer is the one used.
 
 ### Import Timeout
 
@@ -2270,7 +2378,7 @@ clear error. BUILD validation is the usual way a GitHub Actions run receives the
 environment-scoped identity.
 
 > [!NOTE]
-> `connect.ps1` also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
+> The connection step also initializes PAC auth unconditionally so future PAC-based operations can reuse the same behavior.
 
 #### Reports and failure visibility
 

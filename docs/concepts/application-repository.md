@@ -20,13 +20,18 @@ data/
   contoso_category/             # Example configuration data folder, written by EXPORT
     <record-id>.json
     deletions/                  # Removed records, processed at deployment
-.github/workflows/              # GitHub Actions workflows: BUILD, EXPORT, IMPORT,
-                                #   DEPLOY-<branch>, CLEANUP-RELEASES
-pipelines/                      # Azure DevOps pipelines: BUILD, EXPORT, IMPORT, DEPLOY-<branch>
+.github/workflows/              # GitHub Actions: generated BUILD, EXPORT, IMPORT,
+                                #   DEPLOY-<branch>, COMPARE; copied APPLY-CONFIG,
+                                #   CLEANUP-RELEASES
+pipelines/                      # Azure DevOps: generated BUILD, EXPORT, IMPORT,
+                                #   DEPLOY-<branch>, COMPARE; copied APPLY-CONFIG
 ```
 
 Only one platform's files run: `.github/workflows/` on GitHub, `pipelines/` on Azure
-DevOps. Setup generates them from `alm-config.psd1`; the other platform's
+DevOps. Setup generates most workflows or pipelines from `alm-config.psd1`. A small set
+of files is copied as static starters instead: on GitHub, `APPLY-CONFIG.yml` and
+`CLEANUP-RELEASES.yml`; on Azure DevOps, `APPLY-CONFIG.yml`. Setup also copies
+`alm4d.ps1`, `AGENTS.md` and the initial `alm-config.psd1` template. The other platform's
 folder is inert, and you can delete it. Setup adds it back on a re-run.
 Additional folders are yours to add, for example `plugins/`, `webresources/` or
 `code-apps/` for components built from source; see
@@ -43,7 +48,7 @@ Additional folders are yours to add, for example `plugins/`, `webresources/` or
 | `data/` folders configured under `data` | **EXPORT** | Records are written and committed by EXPORT; BUILD packages the folders automatically. See [version configuration data](../usage/versioning-configuration-data.md). |
 | Hook scripts and their supporting folders | You, plus your export hooks | Export hooks can write files here, which EXPORT then commits. Package deployment hook files in `assets`. |
 | Source projects mapped into solutions | You | Built during BUILD by `buildCommand` mappings. |
-| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand; each file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
+| Workflows/pipelines | **Setup** | Generated from `alm-config.psd1` and not edited by hand (except the copied static starters listed above); each generated file carries a notice and a shared template version that stops stale files. Change `alm-config.psd1`, commit it, and re-run setup or APPLY-CONFIG. See [re-running setup](../usage/updating.md#re-run-setup-carefully). |
 | `AGENTS.md` | Setup creates it, then you | Setup never overwrites it once it exists. Add application-specific agent notes. |
 
 ## What Never Goes In The Repository

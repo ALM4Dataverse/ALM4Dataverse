@@ -42,7 +42,7 @@ so apply does not depend on the context still existing.
 The interactive `setup` command starts guided setup directly for a person or an agent
 with an interactive terminal. Before launching the wizard it checks the configured
 ALM4Dataverse version and shows keep, optional upgrade and pin choices when relevant.
-In non-interactive mode, pass `--keep-floating` when following a branch, or
+In non-interactive mode, pass `--keep-floating` when following a moving branch, or
 `--pin-to <version>` / `--upgrade-to <version>` to use a fixed version; an older fixed
 version is kept unless `--upgrade-to` is supplied.
 
@@ -68,11 +68,14 @@ target and intent kind: configuration and action intents cannot be mixed.
    closes the change set name.
 
 Plans are immutable; changing the change set does not change an existing plan. A plan
-becomes stale if files, branch state or relevant preconditions change.
+becomes stale if the CLI version, files, configuration digest (a fingerprint of
+`alm-config.psd1`) or branch state change. Create and review a new plan instead of
+applying a stale one.
 
 Recommended shell sequence for a multi-step change:
 
 ```powershell
+$Repo = 'C:\src\contoso-app'
 $alm = './cli/bin/alm4d.ps1'
 $changeSet = 'setup-test'
 $null = & $alm branch add develop --dev Dev-develop --local $Repo --change-set $changeSet --output json | ConvertFrom-Json

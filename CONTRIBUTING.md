@@ -61,10 +61,12 @@ test; they change real resources.
   comment by hand after reading the code, its callers and its tests.
 - **Documentation:** update the affected guide and reference pages in the same pull
   request. Write in friendly, clear language, keep guides task-focused, and link to
-  advanced guides and `docs/config` instead of repeating details. Maintain screenshots
+  advanced guides and `docs/config` instead of repeating details. Keep implementation and
+  maintainer detail out of user guides; follow the
+  [user documentation style](AGENTS.md#user-documentation-style) and the
+  [documentation guidelines](AGENTS.md#documentation). Maintain screenshots
   for every guided setup step, but include them in guides sparingly. Use expandable
-  sections for optional information, not essential steps or safety warnings. Follow the
-  [documentation guidelines](AGENTS.md#documentation).
+  sections for optional information, not essential steps or safety warnings.
   Don't rename existing documentation files; setup output and application repositories
   link to them.
 - **Upgrade impact:** add an [upgrade note](docs/usage/upgrade-notes.md) only when the

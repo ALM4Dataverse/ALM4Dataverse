@@ -26,6 +26,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'GitHubUseImmutableWifSubject'     = 'Managed'
         'azDOUseAlm4DataverseExtension'    = 'Managed'
         'runner'                            = 'Managed'
+        'environmentValueSources'          = 'Managed'
         'branches'                         = 'Managed'
         'solutions'                        = 'Managed'
         'modules'                          = 'Managed'
@@ -109,6 +110,12 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'sharepointpnp'              = @('siteUrlEnvironmentVariable', 'sets')
         'sharepointpnp.sets'         = @('name', 'path', 'siteUrlEnvironmentVariable', 'export')
         'runner'                       = @('GitHub', 'azDO')
+        'environmentValueSources'      = @('variables', 'secrets', 'environments')
+        'environmentValueSources.variables' = @('mode', 'file')
+        'environmentValueSources.variables.file' = @('path', 'branch')
+        'environmentValueSources.secrets' = @('mode', 'keyVault')
+        'environmentValueSources.secrets.keyVault' = @('name', 'convention', 'secrets')
+        'environmentValueSources.secrets.keyVault.convention' = @('enabled', 'template', 'unprefixedFallback')
         'hooks'                       = @()
     }
 }

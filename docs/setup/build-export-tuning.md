@@ -43,11 +43,13 @@ fail at the first export.
 | --- | --- | --- |
 | Export in parallel | `$true` | Exports managed and unmanaged packages concurrently. `$false` keeps sequential export. |
 | Maximum parallel exports | `2` | Limits simultaneous package exports, including both packages of one solution. |
-| Maximum concurrent export operations | `4` | Shares a limit between package exports and environment version updates. Per-solution parallel hooks can share the same budget. |
+| Maximum concurrent export operations | `4` | Shared limit for package exports and environment version updates. Per-solution parallel hooks that use the provided `OperationBudget` also count against this shared limit. |
 
 Parallel export shortens runs but increases concurrent Dataverse calls. Lower the limits
 when exports time out, when the environment throttles requests, or when agents run out of
-resources. Hooks are not counted in the operation limit.
+resources. Hooks do not run under a separate limit: a hook that uses its provided
+`OperationBudget` shares the operation limit, while any Dataverse calls it makes directly
+outside that budget are not counted.
 
 ## Build concurrency and version collision guard
 

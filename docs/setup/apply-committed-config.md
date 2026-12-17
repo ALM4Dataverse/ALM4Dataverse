@@ -2,8 +2,13 @@
 
 Use this guide to regenerate workflows or pipelines from `alm-config.psd1` without
 running the guided editors or provisioning resources. Review the configuration and
-merge it into the application's default branch first. Neither route reads uncommitted
-edits. Both also package any configured data folders.
+merge it into the application's default branch first. All three routes read only
+committed changes, not uncommitted edits, and each also packages any configured data
+folders.
+
+On GitHub, prefer the workstation route when you can run PowerShell: it publishes with
+your own credentials and avoids the workflow replacement step described under
+[Run on GitHub Actions](#run-on-github-actions).
 
 ## Run From A Workstation
 
@@ -24,28 +29,32 @@ to the target branch. A pull request takes effect after you review and merge it.
 GitHub, if the PR contains `replace-github-workflows/`, follow the replacement steps
 below before merging.
 
-If the launcher is missing, copy `alm4d.ps1` from the matching version's
-`copy-to-your-repo` folder, or use the matching [reviewed provider setup script](automated-setup.md#run-setup)
-with `-ApplyConfig`, adding `-PreviewOnly` for preview.
+If `alm4d.ps1` is missing from your clone, copy it from the same ALM4Dataverse release
+into the repository root, or use the matching
+[reviewed provider setup script](automated-setup.md#run-setup) with `-ApplyConfig`
+(`setup-github.ps1 -ApplyConfig` or `setup-azdo.ps1 -ApplyConfig`), adding `-PreviewOnly`
+for preview.
 
 ## Run On GitHub Actions
 
 1. In your application repository, open **Actions > APPLY-CONFIG > Run workflow**.
    Enable **preview** to see diffs in the run log without publishing. Run it again
    with preview off to publish.
-2. If there are changes, open the pull request into the default branch. The built-in
-   Actions token cannot write to `.github/workflows/`, so the PR may contain
-   `replace-github-workflows/` instead.
-3. If the replacement folder is present, check out the PR branch. Compare its
-   replacement files with `.github/workflows/` and check for workflow changes made
-   since the run. Replace `.github/workflows/` with `replace-github-workflows/`
-   (rename the replacement folder, leaving no copy at the repository root). Commit
-   and push to the PR branch using an account allowed to update workflow files. If you
-   cannot push to that branch, ask a maintainer who can.
-4. Review the actual workflow diff in the PR and merge it. If the PR was already
-   merged with the replacement folder still present, make the same replacement in a
-   follow-up PR targeting the default branch. BUILD fails on a branch that still
-   contains the replacement folder.
+2. If there are changes, open the pull request into the default branch.
+3. The built-in Actions token cannot write to `.github/workflows/`. If the pull request
+   contains a `replace-github-workflows/` folder instead of updated workflow files,
+   check out the pull request branch and complete these replacement steps:
+   1. Compare the files in `replace-github-workflows/` with `.github/workflows/`, and
+      check whether anyone changed workflows since the run.
+   2. Replace the contents of `.github/workflows/` with the files from
+      `replace-github-workflows/`, then delete the `replace-github-workflows/` folder so
+      no copy remains at the repository root.
+   3. Commit and push to the pull request branch using an account allowed to update
+      workflow files. If you cannot push to that branch, ask a maintainer who can.
+4. Review the actual workflow diff in the pull request and merge it. If the pull request
+   was already merged with the replacement folder still present, make the same
+   replacement in a follow-up pull request targeting the default branch. BUILD fails on
+   a branch that still contains the replacement folder.
 
 If the workflow pushes a branch but cannot open the pull request, open it manually
 from the branch named in the run log. See [GitHub apply permissions and recovery](../config/github-secrets.md#apply-configuration).

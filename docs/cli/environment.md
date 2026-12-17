@@ -16,19 +16,17 @@ Manage deployment environments, ordering, approval settings and scheduled analys
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d environment add` | 1 required | --branch <value>, --dataverse <value>, --order <int> |
+| `alm4d environment add` | `<environment>` (required): deployment environment name to add. | `--branch <branch>` (required unless the environment is already assigned): branch that owns the environment. `--order <int>`: 1-based position in the branch deployment order; defaults to the end. `--dataverse <url>`: target Dataverse URL recorded for provider environment provisioning. |
 | `alm4d environment list` | none | none |
-| `alm4d environment remove` | 1 required | --branch <value> |
-| `alm4d environment set` | 1 required | --approval-mode <value>, --branch <value>, --compare-schedule <on\|off>, --reviewer <value> (repeatable) |
-| `alm4d environment show` | 1 required | --branch <value> |
+| `alm4d environment remove` | `<environment>` (required): deployment environment name to remove. | `--branch <branch>`: limit removal to this branch; otherwise remove from matching branches. |
+| `alm4d environment set` | `<environment>` (required): deployment environment name to update. | `--branch <branch>`: owning branch; optional when the environment is already assigned. `--compare-schedule <on\|off>`: include or remove the environment in daily scheduled COMPARE. `--approval-mode <value>`: provider approval mode for the environment. `--reviewer <identity>` (repeatable): reviewer to apply for environment approval. |
+| `alm4d environment show` | `<environment>` (required): deployment environment name to show. | `--branch <name>`: listed in the command schema; show matches the environment name across branches. |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

@@ -59,9 +59,11 @@ not include credentials, environment-specific values or build output in assets.
 ## Configure hooks
 
 Hook scripts run at fixed lifecycle stages. Select a stage, then choose **Add a script**.
-Repository scripts are selected from the same repository browser and must be files. The
-shared `[alm]` option accepts a typed path to a script supplied by the ALM4Dataverse
-checkout, which is not available to the repository browser.
+Repository scripts are selected from the same repository browser and must be files.
+**Advanced:** if you need a script supplied by the shared ALM4Dataverse repository rather
+than your application repository, the `[alm]` option accepts a typed path to it because
+those scripts are not shown in the repository browser. See
+[hooks](../config/alm-config.md#hooks).
 
 ![Hook stage menu with script actions](./screenshots/assets-and-hooks-hook-stage.png)
 

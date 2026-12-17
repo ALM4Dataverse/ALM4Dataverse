@@ -136,6 +136,36 @@ browser capture downloads the pinned Playwright browser.
 Pass `-Console` to capture the console setup instead. Do not add `.cs` or `.csproj`
 files to the screenshot workflow.
 
+### User documentation style
+
+README files, getting-started pages, setup/usage guides, FAQs, CLI/config references and other
+user-facing pages must be written for the person completing the task, not for maintainers:
+
+- Lead with the user's goal and recommended path. State prerequisites, permissions, defaults and
+  expected results plainly, and recommend a choice when several options exist.
+- Use short, task-focused sections and descriptive headings. Prefer complete, copy-and-run examples
+  with clearly marked placeholder values; do not present examples that fail until manually edited.
+- Use plain language. Expand acronyms and explain necessary technical terms on first use. Keep
+  internal script/function/class names, workflow YAML conditions, provider/API/protocol details,
+  implementation notes and maintainer test observations out of user guides unless the user must act
+  on them; put maintainer detail in `docs/maintainers.md`, `docs/development/` or the relevant
+  reference instead.
+- Keep guides, references and generated summaries consistent. Remove contradictions, repeated
+  instructions and stale commands or UI labels. Check option names, anchors and commands against the
+  implementation instead of relying on “above”/“below”.
+- Keep safety and side effects prominent: explain what happens before confirmation, what cannot be
+  rolled back, and how to recover. Do not hide essential steps or warnings in expandable sections.
+- Keep each fact in one canonical place and link to it from other pages (for example connection
+  contracts, defaults, CLI options, pricing/limits and shared options). Do not repeat long tables or
+  implementation contracts across pages.
+- Keep READMEs and other published guides user-focused. Do not put maintainer steps, build/test
+  instructions or maintainer links on landing pages or in marketplace/user overviews.
+- Package metadata, generated release notes and user-facing links must point at the documentation for
+  the matching release tag (for example `/vX.Y.Z/`), never a floating `latest` or unversioned URL.
+- When behavior, defaults, UI text, commands, packaging or release metadata changes, update every
+  affected README, guide, reference, example and landing-page source in the same change. Validate
+  Markdown links, heading anchors, fenced examples and commands before merging.
+
 ## Comments and Help
 
 Follow the [commenting standard](docs/development/powershell.md#commenting-standard)

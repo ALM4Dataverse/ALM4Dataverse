@@ -188,6 +188,11 @@ stages:
                 $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
               }
 
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/environment-values.ps1"
+              Resolve-AlmEnvironmentValues `
+                -ConfigRoot "$(Pipeline.Workspace)/self" `
+                -RepositoryRoot "$(Pipeline.Workspace)/self" `
+                -EnvironmentName $env:BUILD_VALIDATION_ENVIRONMENT_NAME | Out-Null
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
 
               Write-Host "##vso[task.setvariable variable=BuildSnapshotStarted]true"
@@ -200,7 +205,10 @@ stages:
           env:
             BUILD_VALIDATION_ENVIRONMENT_NAME: $(BuildValidationEnvironmentName)
             ${{ if eq(parameters.useAlm4DataverseExtension, true) }}:
+              AZURE_CLIENT_ID: $(AZURE_CLIENT_ID)
+              AZURE_TENANT_ID: $(AZURE_TENANT_ID)
               AZURE_CLIENT_SECRET: $(AZURE_CLIENT_SECRET)
+              AZURE_FEDERATED_TOKEN_FILE: $(AZURE_FEDERATED_TOKEN_FILE)
             ${{ if ne(parameters.useAlm4DataverseExtension, true) }}:
               AZURE_CLIENT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.ApplicationId)
               AZURE_TENANT_ID: $(PowerPlatformSetConnectionVariables.BuildTools.TenantId)
@@ -372,6 +380,11 @@ stages:
               if ($baselineHasModules -or $candidateHasModules) {
                 & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect-az.ps1"
               }
+              . "$(Pipeline.Workspace)/alm/pipelines/scripts/environment-values.ps1"
+              Resolve-AlmEnvironmentValues `
+                -ConfigRoot "$(Build.ArtifactStagingDirectory)" `
+                -RepositoryRoot "$(Pipeline.Workspace)/self" `
+                -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
               & "$(Pipeline.Workspace)/alm/pipelines/scripts/connect.ps1" -Url $environmentUrl
 
               if (-not [string]::IsNullOrWhiteSpace($baselineBuildId) -and $baselineBuildId -notmatch '^\$\(.+\)$') {

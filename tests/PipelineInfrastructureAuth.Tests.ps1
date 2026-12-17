@@ -22,6 +22,7 @@ BeforeAll {
         $Script = $Script.Replace('$(Build.ArtifactStagingDirectory)', '/candidate')
         $Script = $Script.Replace('$(snapshot.BaselinePath)', '/workspace/build-validation-baseline')
         $Script = $Script.Replace('$(BuildValidationBaselineBuildId)', $BaselineId)
+        $Script = $Script.Replace('. "/workspace/alm/pipelines/scripts/environment-values.ps1"', 'function Resolve-AlmEnvironmentValues { param([string]$ConfigRoot, [string]$RepositoryRoot, [string]$EnvironmentName, [switch]$SkipVariables, [switch]$SkipSecrets) $null = @($ConfigRoot, $RepositoryRoot, $EnvironmentName, $SkipVariables, $SkipSecrets) }')
         $Script = $Script.Replace('. "/workspace/alm/pipelines/scripts/common.ps1"', 'Initialize-TestCommon')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/installdependencies.ps1"', 'Invoke-TestInstall')
         $Script = $Script.Replace('& "/workspace/alm/pipelines/scripts/connect-az.ps1"', 'Invoke-TestAzure')

@@ -65,11 +65,14 @@ repository-relative location. For example, a Bicep file at
 `infrastructure/app` using `../shared` needs `'infrastructure/shared'` in
 `assets`. BUILD stages these assets before validation; DEPLOY uses the same layout.
 
-When Terraform modules are configured, BUILD excludes Terraform state files, their backups,
-and `.terraform` directories from assets and automatically packaged data folders,
-including explicitly listed paths. Assets overlapping a Terraform module path
-also exclude common variable, plan, and credential filenames. Other asset files
-are copied as-is.
+When Terraform modules are configured, BUILD excludes Terraform state files (for example
+`terraform.tfstate` and its `.backup` copies) and `.terraform` directories from assets
+and automatically packaged data folders, including explicitly listed paths. Assets inside
+a Terraform module path also exclude `.git`, `.aws` and `.azure` directories, variable
+and plan files such as `terraform.tfvars` and `tfplan`, environment files such as `.env`
+and `.npmrc`, credential files and private keys, and certificate files such as `.pfx`,
+`.pem` and `.cer`. The [assets reference](../config/alm-config.md#assets) lists the full
+set of filtered names and extensions. Other asset files are copied as-is.
 Never include variable files, saved plans, credentials, or other secrets in an
 asset. Check module folders too: filename filtering is not a substitute for
 keeping sensitive files out of the repository and build artifact.

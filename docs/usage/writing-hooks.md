@@ -158,12 +158,12 @@ running for DEPLOY or BUILD validation. `$Context.UseUnmanagedSolutions` is `$tr
 for IMPORT. When a hook must behave differently per target:
 
 - compare `$env:DATAVERSE_URL` with known URLs, or
-- define a variable such as `ContosoTargetName` for each target, and read it with a clear failure when it's missing.
+- define a variable such as `CONTOSOTARGETNAME` for each target, and read it with a clear failure when it's missing.
 
 ```powershell
 $targetName = [Environment]::GetEnvironmentVariable('CONTOSOTARGETNAME')
 if ([string]::IsNullOrWhiteSpace($targetName)) {
-    throw 'Set ContosoTargetName in this target''s environment settings.'
+    throw 'Set CONTOSOTARGETNAME in this target''s environment settings.'
 }
 if ($targetName -eq 'PROD') {
     Write-Host 'Skipping sample data in production.'
@@ -171,12 +171,22 @@ if ($targetName -eq 'PROD') {
 }
 ```
 
+Environment variable names are case-sensitive on Linux. Define and read the exact same
+casing for every target, for example uppercase `CONTOSOTARGETNAME`, which also matches
+Azure DevOps's uppercase variable names on both Windows and Linux. On Windows the case
+does not matter, but a script that works on Windows can fail on Linux if it reads a
+different casing from the configured name.
+
 ## Test A Hook
 
-1. **Parse it.** Run `[System.Management.Automation.Language.Parser]::ParseFile()` or open
-   the script in an editor with PowerShell diagnostics.
-2. **Run it locally against a non-production environment.** Sign in, connect, then call
-   the hook with a context like the one the pipeline supplies:
+1. **Check the syntax.** Open the script in an editor with PowerShell support or run a
+   PowerShell syntax check before testing.
+2. **Run it locally against a non-production environment.** Run these commands from your
+   application repository root with an ALM4Dataverse checkout beside it (for this example,
+   `../ALM4Dataverse`), and sign in first with `az login` or set the `AZURE_*` variables
+   for a non-production application identity. Install dependencies from the shared
+   checkout, connect, then call the hook with a context like the one the pipeline
+   supplies:
 
    ```powershell
    $almRoot = (Resolve-Path '../ALM4Dataverse').Path
@@ -193,12 +203,10 @@ if ($targetName -eq 'PROD') {
    }
    ```
 
-   `connect.ps1` uses `DefaultAzureCredential`, so sign in first with `az login` or set
-   the `AZURE_*` variables for a non-production application identity. The local
-   `Config` is your unmerged file; the pipeline passes it merged with the shared defaults.
-   Infrastructure module entries remain unresolved in `$Context.Config`; read resolved
-   parameter values from their configured environment variables instead of expecting them
-   in the configuration object or hook logs.
+   The local `Config` is your unmerged file; the pipeline passes it merged with the
+   shared defaults. Infrastructure module entries remain unresolved in `$Context.Config`;
+   read resolved parameter values from their configured environment variables instead of
+   expecting them in the configuration object or hook logs.
 3. **Run it twice.** The second run should succeed and change nothing unexpected.
 4. **Exercise it through the pipeline.** Run IMPORT on a development branch, or BUILD with
    validation enabled, before deploying to a shared target.

@@ -7,6 +7,25 @@ For GitHub Actions, use the [GitHub quickstart](quickstart-github.md).
 Expect about an hour, most of it answering setup prompts and waiting for the first
 EXPORT, BUILD and DEPLOY.
 
+## Before You Start
+
+- An Azure DevOps organization and permission to create or configure a project,
+  repositories, pipelines, variable groups and service connections. Creating a project or
+  installing extensions can require organization-level permissions. See
+  [organization requirements](../setup/azdo-organisation-requirements.md) and
+  [platform pricing and runner limits](../setup/platform-pricing-and-limits.md) for
+  hosted pipeline capacity.
+- A development Dataverse environment and at least one non-production deployment
+  environment, with permission to create application users and assign security roles.
+- Permission to create an Entra app registration, or an existing app registration you
+  can use for each environment. A separate identity for production is recommended.
+- A licensed Dataverse user in each environment to own and activate processes (the
+  service account). This is separate from the application identity.
+- The unique names of the unmanaged solutions in development, in dependency order.
+- Windows PowerShell 5.1 or PowerShell 7 on Windows, or PowerShell 7 and Git on Linux,
+  with internet access. You can also run setup in
+  [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell).
+
 ## Choose A Setup Route
 
 Both routes end the same way: the pipelines in `pipelines/` are generated
@@ -45,10 +64,12 @@ menu and the wizard opens in the new tab.
 You can also run setup in [Azure Cloud Shell](../setup/automated-setup.md#run-in-azure-cloud-shell);
 choose PowerShell and download and run the script as described there.
 
-Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a
-first deployment, use the ALM4Dataverse extension (workload identity federation needs
-it), choose your solutions in dependency order, your test environment first, and skip
-BUILD validation; you can enable it later (see
+Follow the [guided setup steps](../setup/automated-setup.md#guided-setup). For a first
+deployment, keep the ALM4Dataverse Azure DevOps extension enabled. The extension is
+required for workload identity federation (WIF), which lets Azure DevOps sign in to Entra
+without storing a client secret and is the recommended authentication choice. Choose your
+solutions in dependency order, your test environment first, and skip BUILD validation for
+now; you can enable it later (see
 [BUILD validation](../usage/building-releases.md#build-validation)). At the end, setup
 lists what it changed. If it opened pull requests, review and complete them before
 continuing.

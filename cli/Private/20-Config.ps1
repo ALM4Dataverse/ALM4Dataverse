@@ -298,6 +298,15 @@ function Test-Alm4dConfigData {
             }
         }
     }
+    if ($Config.Contains('environmentValueSources') -and $null -ne $Config['environmentValueSources']) {
+        foreach ($issue in @(Get-SetupEnvironmentValueSourceIssue -Sources $Config['environmentValueSources'])) {
+            $issues.Add([pscustomobject]@{
+                    Severity = if ([string]$issue.Severity -eq 'Error') { 'error' } else { 'warning' }
+                    Path     = 'environmentValueSources'
+                    Message  = [string]$issue.Message
+                })
+        }
+    }
     return @($issues)
 }
 

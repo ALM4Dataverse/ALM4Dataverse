@@ -21,7 +21,7 @@ your solutions.
 
 ## Register And Package The Hooks
 
-The supplied template no longer includes example data hook scripts; create them from the
+The supplied template does not include example data hook scripts; create them from the
 examples below. Register them in `alm-config.psd1`:
 
 ```powershell

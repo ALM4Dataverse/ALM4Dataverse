@@ -7,6 +7,17 @@ Application teams should start with [updating and customizing](usage/updating.md
 > Cloud setup, dependency-PR creation, and release publication change real resources.
 > Do not run them as offline tests.
 
+## User Documentation Style
+
+Keep user-facing READMEs, guides, setup/usage pages, FAQs, CLI/config references and landing-page
+copy written for the person completing the task. Follow the
+[user documentation style](../AGENTS.md#user-documentation-style): lead with the recommended path,
+state prerequisites clearly, use plain language, keep implementation and maintainer detail out of
+user guides, avoid duplicated or contradictory instructions, and verify commands, links and anchors.
+Put maintainer details in `docs/maintainers.md`, `docs/development/` or the relevant reference, and do
+not put maintainer steps or links on landing pages. Package metadata and generated release notes must
+link to the documentation for the matching release tag.
+
 ## Source Map
 
 | Location | Responsibility |

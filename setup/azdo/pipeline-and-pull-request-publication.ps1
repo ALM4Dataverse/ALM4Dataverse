@@ -612,6 +612,7 @@ function Invoke-AzDoSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -627,6 +628,14 @@ function Invoke-AzDoSetupArtifactGeneration {
         -TargetRoot $RepoRoot `
         -SharedRepositoryName $SharedRepositoryName `
         -SharedRepositoryRef $SharedRepositoryRef | Out-Null
+
+    if ($BranchStates.Count -gt 0 -and $SetupSettings -and $SetupSettings.Contains('environmentValueSources')) {
+        [void](Write-SetupEnvironmentVariablesFiles `
+                -RepositoryRoot $RepoRoot `
+                -BranchStates $BranchStates `
+                -Sources $SetupSettings['environmentValueSources'] `
+                -PublishBranch $Branch)
+    }
 
     $runtimeSecretVariablesByEnvironment = @{}
     $runtimeSecretVariablesByTarget = @{}
@@ -767,6 +776,7 @@ function Publish-AzDoBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$PreserveDeployBuildPipelineSource
     )
 
@@ -909,6 +919,7 @@ function Publish-AzDoBranchSetupChange {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -BranchStates $BranchStates `
             -PreserveDeployBuildPipelineSource:$PreserveDeployBuildPipelineSource
 
         $publishResult = Publish-AzDoRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan -AccessToken $AccessToken -Repository $Repository

@@ -1398,6 +1398,17 @@ function Confirm-SetupApplyPlan {
         }
         $optionalNotes += $optionalActionGuidance
     }
+    $unassessedDataverseCount = [int]$actionPlan.UnassessedDataverseAccessCount
+    if ($unassessedDataverseCount -gt 0) {
+        $unassessedTargets = @($actionPlan.UnassessedDataverseAccessTargets) -join '; '
+        $environmentLabel = if ($unassessedDataverseCount -eq 1) {
+            '1 environment'
+        }
+        else {
+            "$unassessedDataverseCount environments"
+        }
+        $optionalNotes += "Preview could not assess Dataverse user and role changes for $environmentLabel ($unassessedTargets). Apply will still attempt those writes, which are not included in the reviewed action count."
+    }
 
     $seenEnvironmentUrls = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $environmentNames = [System.Collections.Generic.List[string]]::new()
@@ -1422,16 +1433,23 @@ function Confirm-SetupApplyPlan {
         'Setup can leave partial changes if it fails or is interrupted.'
         'You are responsible for being able to roll back any changes if needed; check your backups before proceeding.'
     )
+    $applyPrompt = if ($actionPlan.ActionCount -eq 0 -and $unassessedDataverseCount -gt 0) {
+        'Apply these 0 reviewed actions and attempt the unassessed Dataverse writes now?'
+    }
+    else {
+        "Apply these $($actionPlan.ActionCount) reviewed $actionUnit now?"
+    }
     $confirmed = Read-SetupApplyConfirmation `
-        -Prompt "Apply these $($actionPlan.ActionCount) reviewed $actionUnit now?" `
+        -Prompt $applyPrompt `
         -ActionPlan $actionPlan `
         -Context $context `
         -PlanNotes $optionalNotes `
         -Warnings $warnings
 
     return [pscustomobject]@{
-        Confirmed       = [bool]$confirmed
-        ActionCount     = [int]$actionPlan.ActionCount
+        Confirmed                          = [bool]$confirmed
+        ActionCount                        = [int]$actionPlan.ActionCount
+        UnassessedDataverseAccessCount     = $unassessedDataverseCount
     }
 }
 
@@ -1560,6 +1578,7 @@ function Get-SetupStepHelpText {
         'Configure Solution Checker'                       = 'Optional. Set up the solution checker, an automated Power Platform quality scan that runs on your solutions during builds.'
         'Configure Copilot Managed Runtime apps'           = 'Optional. Configure whether environments include Dataverse, CMR app entries, role assignment rules and the CMR CLI and Node.js versions.'
         'Configure environment settings'                   = 'Optional. Keep Dataverse and Power Platform settings the same in every environment, so you do not change them by hand.'
+        'Configure environment value sources'              = 'Optional. Choose whether variables and secrets stay in provider storage or come from repository files and Azure Key Vault.'
         'Configure plug-ins, Code Apps and web resources'  = 'Optional. Tell setup where your plug-in, Code App, Power Pages code site and web resource source code lives so it is built and added to your solution.'
         'Configure data'                                   = 'Optional. Choose Dataverse table rows, such as lookup values, to keep in the repository and load into each environment, or convert a CMT schema into data entries.'
         'Configure assets and hooks'                       = 'Optional. Add extra files to ship with each release, and your own scripts (hooks) that run at set points in a build or deployment.'

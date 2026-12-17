@@ -47,15 +47,12 @@ For a fork, change the action/workflow owner consistently. Your shared workflow 
 can [track upstream releases](#track-upstream-releases) and open a pull request for each
 new one. Ensure dispatch-driven
 workflow definitions exist on the default branch. Review
-permissions, job environments, OIDC subjects, selected secret mappings, and promotion
-conditions when adopting newer workflows.
+permissions, job environments, OpenID Connect (OIDC) subjects, selected secret mappings,
+and promotion conditions when adopting newer workflows.
 
-Shared workflows pin third-party actions to full commit SHAs with a trailing release
-comment. Treat each pin as a supply-chain choice: when you change owners, keep the SHA
-and its comment together, and review a newer action release, its licence and its SHA
-deliberately. Dependency Review can show these actions as unknown licences even though
-their repositories publish MIT licences; verify the licence at the reviewed tag before
-changing a pin or adding a licence exception.
+Shared workflows pin third-party actions to reviewed commits. When you change action
+owners or adopt newer workflows, review the pinned actions and their versions as you
+would any other dependency.
 
 ### Azure DevOps
 
@@ -184,7 +181,7 @@ is created by that identity, so your branch policies apply to it as usual.
 Azure DevOps limits a pull-request description to 4,000 characters, so the file list and
 conflicts are posted as an *Upstream release details* comment.
 
-## Upgrade A Repository That Follows A Branch With APPLY-CONFIG
+## Regenerate Callers With APPLY-CONFIG
 
 A repository configured to follow a branch such as `main` or `stable` receives shared
 updates automatically. When the branch moves to a newer template version than the one
@@ -247,9 +244,10 @@ for workstation and hosted instructions.
 ## Rotate Credentials And Review Access
 
 Rotate client secrets before expiry and update the appropriate platform secret/service
-connection. Verify a non-production run before removing the old credential. WIF removes
-the client secret but still requires correct trust, application-user roles, and periodic
-access review. Branch or environment renames may require updated OIDC subjects and workflows or pipelines.
+connection. Verify a non-production run before removing the old credential. Workload
+identity federation (WIF) removes the client secret but still requires correct trust,
+application-user roles, and periodic access review. Branch or environment renames may
+require updated OIDC subjects and workflows or pipelines.
 
 Do not rebuild solely to rotate a runtime credential, and never add that credential to
 the artifact. Review process-owner accounts, connection access, approvals, tag-write

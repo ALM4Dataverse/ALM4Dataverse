@@ -86,6 +86,19 @@ runs:
         key: ${{ steps.dependency-cache.outputs.pac_cache_key }}
         path: ~/.alm4dataverse/tools
 
+    # Optional environmentValueSources variables file must populate runtime values
+    # before authentication validation reads them. The file is non-sensitive.
+    - name: Load environment variables file
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipSecrets
+
     # Default the mapping environment to Dev-<branch>; the display label below can
     # differ and does not choose credentials or the actual Dataverse connection.
     - name: Resolve prefixed repo variables and explicit secrets
@@ -112,6 +125,19 @@ runs:
         tenant-id: ${{ env.AZURE_CLIENT_SECRET == '' && env.AZURE_TENANT_ID || '' }}
         creds: ${{ env.ALM_AZURE_CREDENTIALS || '' }}
         allow-no-subscriptions: true
+
+    # Key Vault-backed secrets are read only after Azure login; values are masked
+    # and persisted to GITHUB_ENV for later steps without printing them.
+    - name: Load environment Key Vault secrets
+      shell: pwsh
+      env:
+        ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name != '' && inputs.environment-name || format('Dev-{0}', github.ref_name) }}
+      run: |
+        & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
+          -ConfigRoot "$env:GITHUB_WORKSPACE/self" `
+          -RepositoryRoot "$env:GITHUB_WORKSPACE/self" `
+          -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -SkipVariables
 
     # Export needs explicit scratch paths, branch version policy and the repository
     # default branch for warnings. Modules and default connection stay in this process.

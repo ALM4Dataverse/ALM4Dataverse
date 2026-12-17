@@ -129,6 +129,11 @@ stages:
                       $env:AZURE_CLIENT_SECRET = $resolvedClientSecret
                     }
 
+                    . "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/environment-values.ps1"
+                    Resolve-AlmEnvironmentValues `
+                      -ConfigRoot "$(Pipeline.Workspace)/build/artifacts" `
+                      -RepositoryRoot "$(Pipeline.Workspace)/s" `
+                      -EnvironmentName $env:ALM_ENVIRONMENT_NAME | Out-Null
                     $connectAzScript = "$(Pipeline.Workspace)/build/artifacts/alm/pipelines/scripts/connect-az.ps1"
                     if (-not (Test-Path -LiteralPath $connectAzScript -PathType Leaf)) {
                       throw "The selected build artifact does not include pipelines/scripts/connect-az.ps1. Rebuild the artifact using the updated shared ALM4Dataverse version, then deploy that new artifact."

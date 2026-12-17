@@ -65,26 +65,32 @@ and [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-git
 
 ## 2. Copy The Application Files
 
-Copy these items from a consistent ALM4Dataverse release into your application repository:
+Copy these static starter files from a consistent ALM4Dataverse release into your
+application repository:
 
-| Source | Destination |
-| --- | --- |
-| [alm-config.psd1](../../copy-to-your-repo/alm-config.psd1) | Repository root |
-| [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the repository root |
+| Source | Destination | Purpose |
+| --- | --- | --- |
+| [alm-config.psd1](../../copy-to-your-repo/alm-config.psd1) | Repository root | Your application configuration; edit and commit this file. |
+| [AI-agent context](../../copy-to-your-repo/AGENTS.md) | `AGENTS.md` at the repository root | Instructions for AI coding agents. |
+| [APPLY-CONFIG workflow](../../copy-to-your-repo/.github/workflows/APPLY-CONFIG.yml) | `.github/workflows/APPLY-CONFIG.yml` | Static workflow that regenerates the other workflow files from committed configuration. |
+| [CLEANUP-RELEASES workflow](../../copy-to-your-repo/.github/workflows/CLEANUP-RELEASES.yml) | `.github/workflows/CLEANUP-RELEASES.yml` | Static workflow that removes old GitHub Releases according to retention settings. |
+| [CLI launcher](../../copy-to-your-repo/alm4d.ps1) | `alm4d.ps1` at the repository root | Optional launcher for the `alm4d` command-line interface. |
 
-The workflows that call the shared automation are generated from `alm-config.psd1`, not copied or edited by hand:
-applying the configuration writes BUILD, EXPORT, IMPORT and DEPLOY-<branch> into
-`.github/workflows/` (CLEANUP-RELEASES and the static APPLY-CONFIG workflow are the only
-workflows copied from the shared scaffold). Set the setup metadata in `alm-config.psd1` —
-`provider = 'GitHub'`, the shared repository name in `repository`, its ref in `ref`, the
-application branches with their environments under `branches`, and the GitHub options
-such as `GitHubDeploymentPromotionMode` — commit it, and then apply the configuration:
+The other workflow files are **generated** from `alm-config.psd1` by APPLY-CONFIG, not
+copied or edited by hand: applying the configuration writes BUILD, EXPORT, IMPORT,
+COMPARE and DEPLOY-<branch> into `.github/workflows/`. Set the setup metadata in
+`alm-config.psd1` — `provider = 'GitHub'`, the shared repository name in `repository`, its
+version in `ref`, the application branches with their environments under `branches`, and
+the GitHub options such as `GitHubDeploymentPromotionMode` — commit it, and then apply the
+configuration:
 
 Before the first hosted run, enable **Allow GitHub Actions to create and approve pull requests**
 under **Settings > Actions > General > Workflow permissions**. Guided setup does this for
 you, but manual setup does not. Then [run APPLY-CONFIG on GitHub Actions](apply-committed-config.md#run-on-github-actions)
 and install any replacement workflows on the pull request branch before merging.
 Alternatively, [apply the configuration from a workstation](apply-committed-config.md#run-from-a-workstation).
+APPLY-CONFIG writes all generated workflow files, including the DEPLOY workflow for each
+configured deployment branch.
 
 See
 [setup metadata and branch environments](../config/alm-config.md#setup-metadata-and-branch-environments)
@@ -106,10 +112,17 @@ targets, and optional BUILD validation environment. The generated workflow's
 which configuration prefix to resolve. Keep the names in `alm-config.psd1` consistent with
 the checklist names.
 
-Pass `${{ toJSON(vars) }}` as `vars-json`. Explicitly select each secret in `secrets-json`,
-using `toJSON(secrets.NAME)` to escape its value. For prefixed repository secrets, map the
-stored prefixed name to the runtime unprefixed name in each stage. Do not duplicate a
-setting in multiple forms and rely on ambiguous precedence.
+Each generated workflow passes repository and environment variables to its actions
+automatically. GitHub Actions does not give workflows secrets automatically: for every
+secret an action needs, the workflow's `secrets-json` input must explicitly map the
+stored secret name to the runtime name, for example `toJSON(secrets.NAME)`. When setup or
+APPLY-CONFIG regenerates a workflow, it preserves your existing `secrets-json` mappings
+while regenerating the rest of the file, so keep custom secret mappings there instead of
+editing other workflow steps. For prefixed repository secrets, map the stored prefixed
+name to the unprefixed runtime name in each deployment stage. Do not duplicate a setting
+in multiple forms and rely on ambiguous precedence. See the
+[explicit secret mapping](../config/github-secrets.md#per-solution-environment-variable-values)
+for examples and name rules.
 
 The complete settings are maintained in one
 [credential reference](../config/github-secrets.md):
@@ -131,9 +144,9 @@ or `'manual-gate-tag'`. Guided setup edits the same setting in its deployment st
 
 ### Environment Approval Mode
 
-Set `GitHubDeploymentPromotionMode = 'environment-approval'`. A successful BUILD sends
-`alm4dataverse-build-deploy-<branch-token>` through `repository_dispatch`; the first stage
-starts, and later stages follow successful predecessors.
+Set `GitHubDeploymentPromotionMode = 'environment-approval'`. A successful BUILD
+automatically starts the first deployment stage, and later stages run after their
+predecessor stages succeed.
 
 > [!IMPORTANT]
 > Configure required reviewers on each GitHub environment where your plan supports them.
@@ -152,13 +165,11 @@ private Pro/Team repositories. It does not make private GitHub Free repositories
 supplied jobs still need GitHub environments, which private Free repositories lack. See
 [plan limitations](#github-licence-limitations).
 
-Set `GitHubDeploymentPromotionMode = 'manual-gate-tag'` and re-run setup. The generated
-workflow keeps `target-environment` as a required choice containing your target names and
-gives each job a manual selection condition, such as:
-
-```yaml
-if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.target-environment == 'PROD' }}
-```
+Set `GitHubDeploymentPromotionMode = 'manual-gate-tag'` in `alm-config.psd1`, commit it, and
+then [apply the configuration on GitHub Actions](apply-committed-config.md#run-on-github-actions)
+or [from a workstation](apply-committed-config.md#run-from-a-workstation) so the DEPLOY
+workflow is regenerated. In this mode, `target-environment` is a required choice
+containing your target names, and a manual run deploys only the selected stage.
 
 Run DEPLOY manually for the first target, inspect the result, then run it again for the
 next target with the same build identity. Later stages require a success tag for that
@@ -169,19 +180,22 @@ affect that control, so secure those permissions.
 ### Branches And Additional Stages
 
 For another deployment branch, add an entry to the `branches` map in `alm-config.psd1` with
-its own `developmentEnvironment` and `deploymentEnvironments`, then re-run setup. Add a UAT
-stage by adding `UAT` to the branch's `deploymentEnvironments` in promotion order; the
-generated jobs chain and update predecessors automatically. Test automatic and targeted
-manual runs. The dispatch token is the lowercase branch name with non-alphanumeric runs
-replaced by `-`, trimmed at the ends: `feature/customer-import` becomes
-`feature-customer-import`. Avoid normalized-name collisions. The
-[action reference](../config/pipelines.md#deploy) defines all supported inputs.
+its own `developmentEnvironment` and `deploymentEnvironments`, commit it, then
+[apply the configuration](apply-committed-config.md#run-on-github-actions) (or apply from a
+workstation). Add a UAT stage by adding `UAT` to the branch's `deploymentEnvironments` in
+promotion order; the generated jobs chain and update predecessors automatically. Test
+automatic and targeted manual runs.
 
 > [!NOTE]
-> Repository-dispatch workflows must exist on the default branch. They use the payload to
-> select the source branch and build, but the workflow's GitHub ref still comes from the
-> default branch. Account for that in environment deployment-branch policies. See
-> [branching strategies](../usage/branching-strategies.md).
+> Automatic deployment identifies branches by a normalized name: lowercase the branch name,
+> replace runs of non-alphanumeric characters with `-`, and trim `-` from the ends. For
+> example, `feature/customer-import` becomes `feature-customer-import`. Avoid branch names
+> that normalize to the same value. The
+> [action reference](../config/pipelines.md#deploy) defines all supported inputs.
+
+Automatic deployment starts from workflows on the default branch even when the build
+comes from another source branch. Keep environment deployment branch and tag policies
+consistent with that behavior. See [branching strategies](../usage/branching-strategies.md).
 
 ## BUILD Validation And Pull Requests
 
@@ -224,9 +238,18 @@ with cancellation disabled. Review the consequences of cancellation for server-s
 imports. See [timeouts](../config/alm-config.md#import-timeout).
 
 > [!NOTE]
-> EXPORT normally uses `GITHUB_TOKEN` to dispatch BUILD. Its default mapping also accepts
-> an optional `WORKFLOW_DISPATCH_TOKEN` or legacy `GH_WORKFLOW_TOKEN` secret when policy
-> requires one. Dataverse credentials do not grant GitHub repository access.
+> EXPORT normally uses the workflow's built-in `GITHUB_TOKEN` to start BUILD. Dataverse
+> credentials do not grant GitHub repository access.
+
+<details>
+<summary>Advanced: separate workflow dispatch token</summary>
+
+If repository policy requires a separate token to start BUILD, store a secret named
+`WORKFLOW_DISPATCH_TOKEN` (or the legacy alias `GH_WORKFLOW_TOKEN`) and add it to the
+EXPORT workflow's `secrets-json` mapping. See
+[repository dispatch token for EXPORT to BUILD](../config/github-secrets.md#repository-dispatch-token-for-export--build).
+
+</details>
 
 ## GitHub Licence Limitations
 
@@ -239,8 +262,9 @@ imports. See [timeouts](../config/alm-config.md#import-timeout).
 
 For private-repository required reviewers, check the applicable GitHub Enterprise
 offering. These are platform capabilities, not features ALM4Dataverse can enable on an
-unsupported plan. Prefixed repository credentials and manual gate tags are not equivalent
-to protected environment secrets and independent approval.
+unsupported plan. Storing credentials as prefixed repository variables or secrets, or
+using manual gate tags, does not provide protected environment secrets or an independent
+approval step.
 
 Consult [environment availability](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments),
 [protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments),

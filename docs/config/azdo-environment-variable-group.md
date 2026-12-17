@@ -14,7 +14,7 @@ These variable groups are used by the pipelines to:
 - Provide settings for custom hooks
 
 > [!NOTE]
-> **Advanced: custom workflows.** EXPORT and IMPORT pipelines attach the development group,
+> **Advanced: custom pipelines.** EXPORT and IMPORT pipelines attach the development group,
 > DEPLOY uses each target group, and optional BUILD validation uses its own group.
 > Preserve those declarations when customizing pipelines; the shared export/import
 > templates do not attach the group themselves.
@@ -194,7 +194,7 @@ secretVariables:
   - DataverseEnvVar_contoso_APIKey
 ```
 
-Setup preserves these per-target lists when regenerating the workflow. The analysis
+Setup preserves these per-target lists when regenerating the pipeline. The analysis
 compares supplied environment-variable values and connection IDs with the current
 Dataverse values using the same connection-reference precedence as DEPLOY, but never
 includes the values in its report. Non-secret values in the selected environment group
@@ -236,6 +236,14 @@ Do not echo secrets or include them in a command line. Variable-group approvals 
 | `DataverseEnvVar_contoso_APIEndpoint` | `https://api.contoso.com` | Production API endpoint |
 | `DataverseEnvVar_contoso_BatchSize` | `100` | Larger batch size for production |
 | `DataverseEnvVar_contoso_FeatureXEnabled` | `false` | Feature disabled in prod initially |
+
+## Alternative Storage
+
+Guided setup and the shared runtime also support optional global and per-environment
+sources in `environmentValueSources`: non-sensitive variables from a repository JSON file
+(optionally read from a branch) and secrets from Azure Key Vault with a configurable
+convention and optional per-variable mappings. Provider storage above remains the
+recommended default. See [Environment value sources](../setup/environment-value-sources.md).
 
 ## Permissions And Checks
 

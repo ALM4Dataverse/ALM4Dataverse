@@ -16,19 +16,17 @@ Manage classic Power Pages sites downloaded and uploaded by EXPORT and DEPLOY.
 
 | Command | Positional arguments | Options |
 | --- | --- | --- |
-| `alm4d classic-pages add` | 1 required | --model-version <value>, --path <value>, --website-id <value> |
+| `alm4d classic-pages add` | `<name>` (required): unique label for the site. | `--path <path>` (required for add): repository-relative site folder. `--website-id <guid>`: site ID in the development environment. `--model-version <1\|2>`: data model version (default `1`). |
 | `alm4d classic-pages list` | none | none |
-| `alm4d classic-pages remove` | 1 required | none |
-| `alm4d classic-pages set` | 1 required | --model-version <value>, --path <value>, --website-id <value> |
-| `alm4d classic-pages show` | 1 required | none |
+| `alm4d classic-pages remove` | `<name>` (required): configured site label to remove. | none |
+| `alm4d classic-pages set` | `<name>` (required): configured site label to update. | `--path <path>`, `--website-id <guid>`, `--model-version <1\|2>`: update the supplied properties only. |
+| `alm4d classic-pages show` | `<name>` (required): configured site label to show. | none |
 
 ## Shared Options And Behavior
 
-- **Targets.** Commands whose target is Required accept exactly one of `--local <path>`, `--github <owner>/<repository>`, `--azdo <organization>/<project>/<repository>`, or `--context <name>`. See [targets](overview.md#targets).
-- **Output and prompts.** Use `--output human|json|ndjson`, `--json`, or `--ndjson`. JSON and NDJSON imply `--no-input`; add `--yes` when a mutation needs confirmation. Use `--state-dir <path>` or `ALM_STATE_DIR` to isolate plans and results.
-- **Plans and change sets.** Mutating commands plan first and apply after confirmation. Pass `--change-set <name>` to stage several configuration or action intents for review with `change-set plan` and `change-set apply`.
-- **Version compatibility.** Commands on targets check the configured ALM4Dataverse version profile and reject unsupported versions or features with `version_profile_unsupported` or `feature_unsupported`. See [version compatibility](overview.md#version-compatibility-and-version-pinning).
-- **Help and discovery.** Run `alm4d help <command>` for concise usage, `alm4d schema --output json` for the complete catalog, or read [the agent guide](agents.md) for exit codes, envelopes and automation rules.
+See [Shared options and behavior](overview.md#shared-options-and-behavior) for target
+selectors, output modes, on/off values, plans and change sets, version compatibility and
+help.
 
 ## Related Pages
 

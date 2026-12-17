@@ -1057,6 +1057,11 @@ Describe 'Setup access token preauthentication' {
         Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
             $ResourceUrl -eq 'https://test.example.com' -and $TenantId -eq 'example.com'
         }
+
+        Get-SetupAccessToken -ResourceUrl 'https://test.example.com' -SilentOnly | Should -Be 'fake-token'
+        Should -Invoke Get-AuthToken -Times 1 -Exactly -ParameterFilter {
+            $ResourceUrl -eq 'https://test.example.com' -and $SilentOnly
+        }
     }
 
     It 'rejects invalid resources and missing access tokens' {
@@ -4865,6 +4870,34 @@ Describe 'Setup repository change review' {
         }
     }
 
+    It 'warns about unassessed Dataverse writes in the Apply confirmation' {
+        Mock Read-YesNo {
+            param($Prompt, $PromptGuidanceLines)
+            $script:unassessedApplyPrompt = $Prompt
+            $script:unassessedApplyGuidance = @($PromptGuidanceLines)
+            $true
+        }
+        $confirmation = Confirm-SetupApplyPlan `
+            -ProviderName 'GitHub Actions' `
+            -TargetName 'owner/repo' `
+            -ResourceChanges @(
+                [pscustomobject]@{
+                    Action   = 'Review'
+                    Resource = 'Dataverse environment access'
+                    Target   = 'E2E (https://e2e-unlisted.invalid)'
+                    Details  = 'Could not inspect Dataverse users and roles.'
+                }
+            )
+
+        $confirmation.Confirmed | Should -BeTrue
+        $confirmation.ActionCount | Should -Be 0
+        $confirmation.UnassessedDataverseAccessCount | Should -Be 1
+        $script:unassessedApplyPrompt | Should -Be 'Apply these 0 reviewed actions and attempt the unassessed Dataverse writes now?'
+        $guidance = $script:unassessedApplyGuidance -join "`n"
+        $guidance | Should -Match 'Preview could not assess Dataverse user and role changes for 1 environment \(E2E \(https://e2e-unlisted\.invalid\)\)'
+        $guidance | Should -Match 'not included in the reviewed action count'
+    }
+
     It 'counts the pull-request action from the reviewed publication target' {
         Mock Read-YesNo { $true }
         $confirmation = Confirm-SetupApplyPlan `
@@ -5042,6 +5075,12 @@ Describe 'Setup repository change review' {
                 Details = "Grant the System Administrator role to the existing application user 'example-app-id'."
             }
             [pscustomobject]@{
+                Action = 'Grant'
+                Resource = 'Dataverse System Customizer role'
+                Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Grant the System Customizer role to the existing application user 'example-app-id'."
+            }
+            [pscustomobject]@{
                 Action = 'Create'
                 Resource = 'Dataverse service-account user'
                 Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
@@ -5056,7 +5095,8 @@ Describe 'Setup repository change review' {
         )
 
         $applicationUser = @($plan.Items | Where-Object Resource -eq 'Dataverse application user')[0]
-        $applicationRole = @($plan.Items | Where-Object { $_.Details -like '*existing application user*' })[0]
+        $applicationRole = @($plan.Items | Where-Object { $_.Resource -eq 'Dataverse System Administrator role' -and $_.Details -like '*existing application user*' })[0]
+        $customizerRole = @($plan.Items | Where-Object Resource -eq 'Dataverse System Customizer role')[0]
         $serviceAccount = @($plan.Items | Where-Object Resource -eq 'Dataverse service-account user')[0]
         $serviceAccountRole = @($plan.Items | Where-Object { $_.Details -like '*existing service-account user*' })[0]
         $applicationRole.ParentName | Should -Be $applicationUser.ParentName
@@ -5064,6 +5104,9 @@ Describe 'Setup repository change review' {
         $applicationUser.GroupName | Should -Be $applicationRole.GroupName
         $serviceAccount.GroupName | Should -Be $serviceAccountRole.GroupName
         $applicationRole.OperationName | Should -Be 'Grant System Administrator role'
+        $customizerRole.ParentName | Should -Be $applicationUser.ParentName
+        $customizerRole.Icon | Should -Be 'shield'
+        $customizerRole.OperationName | Should -Be 'Grant System Customizer role'
         $serviceAccountRole.OperationName | Should -Be 'Grant System Administrator role'
     }
 
@@ -5517,7 +5560,14 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         return $null
@@ -5535,14 +5585,59 @@ Describe 'Dataverse principal change planning' {
                 -ServiceAccountUPN automation@example.com `
                 -TenantId example.com)
 
-        $changes.Count | Should -Be 3
+        $changes.Count | Should -Be 4
         $changes[0].Resource | Should -Be 'Dataverse application user'
         $changes[0].Action | Should -Be Create
         $changes[0].Details | Should -Match "application user 'app-id' in the root business unit"
         $changes[1].Resource | Should -Be 'Dataverse System Administrator role'
         $changes[1].Details | Should -Match "new application user 'app-id'"
-        $changes[2].Resource | Should -Be 'Dataverse System Administrator role'
-        $changes[2].Details | Should -Match "existing service-account user 'automation@example.com'"
+        $changes[2].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[2].Details | Should -Match "new application user 'app-id'"
+        $changes[3].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[3].Details | Should -Match "existing service-account user 'automation@example.com'"
+    }
+
+    It 'plans a missing System Customizer role for an existing application user' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    }
+                }
+                'systemuserroles' {
+                    if ($FilterValues.roleid -eq 'system-customizer-role') {
+                        return $null
+                    }
+                    [pscustomobject]@{ systemuserid = $FilterValues.systemuserid }
+                }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be Grant
+        $changes[0].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[0].Details | Should -Match "root-business-unit System Customizer role.*existing application user 'app-id'"
     }
 
     It 'plans no changes when both users already have the role' {
@@ -5550,7 +5645,14 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
@@ -5618,6 +5720,29 @@ Describe 'Dataverse principal change planning' {
         } | Should -Throw '*System Administrator role was not found*'
     }
 
+    It 'fails closed when the System Customizer role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Administrator') {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*System Customizer role was not found*'
+    }
+
     It 'plans named business unit creation, movement, and role lookup for the service account' {
         Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
         $script:serviceAccountInNamedBusinessUnit = $true
@@ -5637,6 +5762,9 @@ Describe 'Dataverse principal change planning' {
                     if ($FilterValues.businessunitid -eq 'contoso-business-unit') {
                         [pscustomobject]@{ roleid = 'contoso-admin-role' }
                     }
+                    elseif ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'root-customizer-role' }
+                    }
                     else {
                         [pscustomobject]@{ roleid = 'root-admin-role' }
                     }
@@ -5652,7 +5780,7 @@ Describe 'Dataverse principal change planning' {
                 'systemuserroles' {
                     if (
                         ($FilterValues.systemuserid -eq 'service-account-user' -and $FilterValues.roleid -eq 'contoso-admin-role') -or
-                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -eq 'root-admin-role')
+                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -in @('root-admin-role', 'root-customizer-role'))
                     ) {
                         [pscustomobject]@{ systemuserroleid = 'association-id' }
                     }
@@ -5775,6 +5903,138 @@ Describe 'Service account business unit selection' {
 
         Mock Select-FromMenu { $null }
         { Read-ServiceAccountBusinessUnit -EnvironmentName 'TEST' -ExistingValue '' } | Should -Throw '*No service account business unit selected*'
+    }
+}
+
+Describe 'Dataverse access warnings during preview planning' {
+    It 'shows the requirements and retries until environment inspection succeeds' {
+        $script:inspectionAttempts = 0
+        Mock Get-SetupDataversePrincipalChanges {
+            $script:inspectionAttempts++
+            if ($script:inspectionAttempts -eq 1) { throw 'HTTP 403 Forbidden' }
+            [pscustomobject]@{
+                Action   = 'Create'
+                Resource = 'Dataverse application user'
+                Target   = "$EnvironmentName ($EnvironmentUrl)"
+                Details  = 'Create the missing application user.'
+            }
+        }
+        Mock Select-FromMenu { 0 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -ServiceAccountBusinessUnit Contoso `
+                -TenantId example.com)
+
+        $script:inspectionAttempts | Should -Be 2
+        $changes.Count | Should -Be 1
+        $changes[0].Resource | Should -Be 'Dataverse application user'
+        Should -Invoke Get-SetupDataversePrincipalChanges -ParameterFilter { $ServiceAccountBusinessUnit -eq 'Contoso' }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { $SilentOnly }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { -not $SilentOnly }
+        Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
+            $Title -like 'Warning:*' -and
+            @($Items).Count -eq 2 -and
+            ($PromptGuidanceLines -join ' ') -match 'HTTP 403 Forbidden' -and
+            ($PromptGuidanceLines -join ' ') -match 'read access' -and
+            ($PromptGuidanceLines -join ' ') -match 'deployment application user \(service principal\)' -and
+            ($PromptGuidanceLines -join ' ') -match 'System Administrator and System Customizer roles' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account must be an enabled licensed user' -and
+            ($PromptGuidanceLines -join ' ') -match 'service account.*System Administrator role'
+        }
+    }
+
+    It 'continues with a review-only warning item when the user chooses not to retry' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'HTTP 403 Forbidden' }
+        Mock Select-FromMenu { 1 }
+
+        $changes = @(Get-SetupDataversePrincipalChangePlan `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be 'Review'
+        $changes[0].Resource | Should -Be 'Dataverse environment access'
+        $changes[0].Target | Should -Be 'PROD (https://prod.example.com)'
+        $changes[0].Details | Should -Match 'HTTP 403 Forbidden'
+        $changes[0].Details | Should -Match 'read access'
+        $changes[0].Details | Should -Match 'deployment application user \(service principal\)'
+        $changes[0].Details | Should -Match 'System Administrator and System Customizer roles'
+        $changes[0].Details | Should -Match 'service account must be an enabled licensed user'
+        $changes[0].Details | Should -Match 'service account.*System Administrator role'
+    }
+
+    It 'checks the environment on every call and continues without prompting when headless' {
+        Mock Get-SetupDataversePrincipalChanges { throw 'Environment unavailable' }
+        Mock Select-FromMenu { throw 'A headless run must not show the access warning menu.' }
+        $script:headlessMode = $true
+        try {
+            $first = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+            $second = @(Get-SetupDataversePrincipalChangePlan `
+                    -EnvironmentUrl 'https://prod.example.com' `
+                    -EnvironmentName PROD `
+                    -ApplicationId app-id `
+                    -ServiceAccountUPN automation@example.com `
+                    -TenantId example.com)
+        }
+        finally {
+            Remove-Variable -Name headlessMode -Scope Script -ErrorAction SilentlyContinue
+        }
+
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 2 -Exactly
+        Should -Invoke Select-FromMenu -Times 0 -Exactly
+        $first[0].Action | Should -Be 'Review'
+        $second[0].Action | Should -Be 'Review'
+    }
+
+    It 'accepts a valid environment URL and re-prompts after invalid input' {
+        $script:environmentUrlInputs = [System.Collections.Generic.Queue[string]]::new()
+        @('not-a-url', 'ftp://contoso.example.com', 'http://contoso.example.com', 'https://example-user@contoso.example.com', 'https://example.com', 'https://contoso.crm.dynamics.com/some/path?x=1') |
+            ForEach-Object { $script:environmentUrlInputs.Enqueue($_) }
+        $script:environmentUrlPromptGuidance = [System.Collections.Generic.List[object]]::new()
+        Mock Read-TextWithDefault {
+            $script:environmentUrlPromptGuidance.Add(@($PromptGuidanceLines))
+            $script:environmentUrlInputs.Dequeue()
+        }
+
+        Read-SetupDataverseEnvironmentUrl -PromptGuidanceLines @('Example guidance') | Should -Be 'https://contoso.crm.dynamics.com'
+        Should -Invoke Read-TextWithDefault -Times 6 -Exactly
+        @($script:environmentUrlPromptGuidance[0]) | Should -Contain 'Example guidance'
+        @($script:environmentUrlPromptGuidance[0]) | Should -Not -Contain 'Enter a full HTTPS Dataverse environment URL without embedded credentials, such as https://contoso.crm.dynamics.com.'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Enter a full HTTPS Dataverse environment URL without embedded credentials'
+        ($script:environmentUrlPromptGuidance[5] -join ' ') | Should -Match 'Example guidance'
+    }
+
+    It 'allows only supported Dataverse environment hosts' {
+        foreach ($hostName in @(
+                'contoso.crm.dynamics.com'
+                'contoso.crm11.dynamics.com'
+                'contoso.crm9.dynamics.com'
+                'contoso.crm.microsoftdynamics.us'
+                'contoso.crm.appsplatform.us'
+                'contoso.crm.dynamics.cn'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeTrue -Because $hostName
+        }
+        foreach ($hostName in @(
+                'globaldisco.crm.dynamics.com'
+                'contoso.crm.dynamics.com.example.invalid'
+                'contoso.crm.evil.dynamics.com'
+                'example.com'
+            )) {
+            Test-SetupDataverseEnvironmentHost -HostName $hostName | Should -BeFalse -Because $hostName
+        }
     }
 }
 

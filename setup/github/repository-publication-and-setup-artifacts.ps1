@@ -313,6 +313,7 @@ function Invoke-GitHubSetupArtifactGeneration {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -343,6 +344,14 @@ function Invoke-GitHubSetupArtifactGeneration {
         -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
         -BuildExportTuning $BuildExportTuning `
         -Modules $Modules | Out-Null
+
+    if ($BranchStates.Count -gt 0 -and $SetupSettings -and $SetupSettings.Contains('environmentValueSources')) {
+        [void](Write-SetupEnvironmentVariablesFiles `
+                -RepositoryRoot $RepoRoot `
+                -BranchStates $BranchStates `
+                -Sources $SetupSettings['environmentValueSources'] `
+                -PublishBranch $ConfiguredBranch)
+    }
 
     $buildEnvironmentName = if ($BuildValidationEnabled) { [string]$BuildValidationEnvironmentName } else { '' }
     Update-BuildWorkflowInRepoClone `
@@ -446,6 +455,7 @@ function Publish-GitHubBranchSetupChange {
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
         [Parameter()][AllowNull()][pscustomobject]$Modules,
+        [Parameter()][AllowEmptyCollection()][object[]]$BranchStates = @(),
         [Parameter()][switch]$SkipDeployWorkflow
     )
 
@@ -564,6 +574,7 @@ function Publish-GitHubBranchSetupChange {
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
             -Modules $Modules `
+            -BranchStates $BranchStates `
             -SkipDeployWorkflow:$SkipDeployWorkflow
 
         return Publish-GitHubRepoChange -RepoRoot $RepoRoot -PublishPlan $PublishPlan
@@ -736,7 +747,8 @@ function Get-GitHubSetupArtifactsPreview {
             -RuntimeDependencies $RuntimeDependencies `
             -RuntimeDependencyDefaults $RuntimeDependencyDefaults `
             -BuildExportTuning $BuildExportTuning `
-            -Modules $Modules
+            -Modules $Modules `
+            -BranchStates $BranchStates
 
         $configPath = Join-Path $previewRoot 'alm-config.psd1'
         if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
@@ -914,7 +926,8 @@ function Invoke-GitHubBranchAwareSetupApply {
                 -RuntimeDependencies $runtimeDependencies `
                 -RuntimeDependencyDefaults $runtimeDependencyDefaults `
                 -BuildExportTuning $buildExportTuning `
-                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null })
+                -Modules $(if ($WizardState.ModulesChanged) { $moduleConfiguration } else { $null }) `
+                -BranchStates $branchStates
         }
 
     $publishResults += [pscustomobject]@{
@@ -929,6 +942,7 @@ function Invoke-GitHubBranchAwareSetupApply {
     $enabledBuildBranches = @($branchStates | Where-Object { $_.BuildValidationEnabled -and $_.BuildValidationEnvironmentConfiguration })
     return [pscustomobject]@{
         BranchStates                              = $branchStates
+        EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
         SolutionResult                            = $WizardState.SolutionResult
         RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
@@ -1437,7 +1451,7 @@ function Get-GitHubSetupResourceChange {
             }
         }
 
-        $principalChanges = @(Get-SetupDataversePrincipalChanges `
+        $principalChanges = @(Get-SetupDataversePrincipalChangePlan `
                 -EnvironmentUrl ([string]$environment.Url) `
                 -EnvironmentName $environmentName `
                 -ApplicationId $applicationId `
@@ -1478,6 +1492,13 @@ function Invoke-GitHubSetupPostApply {
     )
 
     $branchStates = @($SetupResult.BranchStates)
+    $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
+    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'BranchName') } else { '' }
+    if ([string]::IsNullOrWhiteSpace($publishBranch) -and $publishResults.Count -gt 0) {
+        $publishBranch = [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch')
+    }
+    $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
     if ($null -eq $runtimeValueRequirements) {
@@ -1538,7 +1559,10 @@ function Invoke-GitHubSetupPostApply {
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
-                        -EnableApprovals:$false
+                        -EnableApprovals:$false `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } | Out-Null
         }
     }
@@ -1581,7 +1605,10 @@ function Invoke-GitHubSetupPostApply {
                         -RuntimeValueRequirements $runtimeValueRequirements `
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
-                        -EnableApprovals:$false
+                        -EnableApprovals:$false `
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch `
+                        -PreserveProviderValues:$preserveProviderValues
                 } `
                 -StatusMessage "Applying BUILD validation environment '$environmentName'..." `
                 -CaptureOutputInPanel | Out-Null
@@ -1624,7 +1651,10 @@ function Invoke-GitHubSetupPostApply {
                             -UseGitHubEnvironments $UseGitHubEnvironments `
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `
-                            -RequiredReviewerIds $RequiredReviewerIds
+                            -RequiredReviewerIds $RequiredReviewerIds `
+                            -EnvironmentValueSources $environmentValueSources `
+                            -PublishBranch $publishBranch `
+                            -PreserveProviderValues:$preserveProviderValues
                     } `
                     -StatusMessage "Applying configuration for environment '$($environment.ShortName)'..." `
                     -CaptureOutputInPanel | Out-Null
