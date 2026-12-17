@@ -156,7 +156,8 @@ function Test-SetupFabricConfiguration {
             & $addIssue "Fabric workspace name '$name' is duplicated."
         }
 
-        $path = [string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'path')
+        $path = ([string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'path')) -replace '\\', '/'
+        $validatedParameterPath = $null
         if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) {
             & $addIssue "Fabric workspace '$label' must have a non-empty repository-relative path."
         }
@@ -180,7 +181,7 @@ function Test-SetupFabricConfiguration {
                 }
                 else {
                     $fullPaths.Add($normalized)
-                    $parameterFile = [string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'parameterFile')
+                    $parameterFile = ([string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'parameterFile')) -replace '\\', '/'
                     if (-not [string]::IsNullOrWhiteSpace($parameterFile)) {
                         if ([System.IO.Path]::IsPathRooted($parameterFile)) {
                             & $addIssue "Fabric workspace '$label' parameterFile must be relative to the workspace folder."
@@ -192,6 +193,9 @@ function Test-SetupFabricConfiguration {
                                 $parameterRelative.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [StringComparison]::Ordinal)) {
                                 & $addIssue "Fabric workspace '$label' parameterFile must remain inside the workspace folder."
                             }
+                            else {
+                                $validatedParameterPath = $parameterFull
+                            }
                         }
                     }
                 }
@@ -201,6 +205,23 @@ function Test-SetupFabricConfiguration {
         $variable = [string](Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'workspaceIdEnvironmentVariable')
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
             & $addIssue "Fabric workspace '$label' must set workspaceIdEnvironmentVariable to a valid environment variable name."
+        }
+        elseif (Test-SetupEnvironmentValueNameIsReserved -Name $variable) {
+            & $addIssue "Fabric workspace '$label' workspaceIdEnvironmentVariable '$variable' is reserved for pipeline credentials or control variables."
+        }
+        if ($null -ne $validatedParameterPath -and (Test-Path -LiteralPath $validatedParameterPath -PathType Leaf)) {
+            try {
+                $parameterContent = Get-Content -LiteralPath $validatedParameterPath -Raw -ErrorAction Stop
+                foreach ($match in [regex]::Matches($parameterContent, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
+                    $envName = $match.Groups['name'].Value
+                    if (Test-SetupEnvironmentValueNameIsReserved -Name $envName) {
+                        & $addIssue "Fabric workspace '$label' parameter file references reserved environment variable '$envName'."
+                    }
+                }
+            }
+            catch {
+                & $addIssue "Fabric workspace '$label' parameter file could not be read: $($_.Exception.Message)"
+            }
         }
 
         $itemTypes = @(Get-OptionalObjectPropertyValue -InputObject $workspace -PropertyName 'itemTypes')
@@ -370,12 +391,12 @@ function Get-SetupFabricRuntimeValueRequirement {
         $name = [string]$workspace['name']
         $label = if ([string]::IsNullOrWhiteSpace($name)) { "#$workspaceIndex" } else { $name }
         $variable = [string]$workspace['workspaceIdEnvironmentVariable']
-        if ($variable -match '^[A-Za-z_][A-Za-z0-9_]*$') {
+        if ($variable -match '^[A-Za-z_][A-Za-z0-9_]*$' -and -not (Test-SetupEnvironmentValueNameIsReserved -Name $variable)) {
             & $addRequirement $variable "Fabric target workspace GUID for '$label'"
         }
         if (-not [string]::IsNullOrWhiteSpace($RepositoryRoot)) {
-            $path = [string]$workspace['path']
-            $parameterFile = [string]$workspace['parameterFile']
+            $path = ([string]$workspace['path']) -replace '\\', '/'
+            $parameterFile = ([string]$workspace['parameterFile']) -replace '\\', '/'
             if (-not [string]::IsNullOrWhiteSpace($path) -and
                 -not [string]::IsNullOrWhiteSpace($parameterFile) -and
                 [System.IO.Path]::IsPathRooted($path) -eq $false -and
@@ -401,7 +422,9 @@ function Get-SetupFabricRuntimeValueRequirement {
                             $content = Get-Content -LiteralPath $parameterPath -Raw -ErrorAction Stop
                             foreach ($match in [regex]::Matches($content, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
                                 $envName = $match.Groups['name'].Value
-                                & $addRequirement $envName "Fabric parameter value '$envName' for workspace '$label'"
+                                if (-not (Test-SetupEnvironmentValueNameIsReserved -Name $envName)) {
+                                    & $addRequirement $envName "Fabric parameter value '$envName' for workspace '$label'"
+                                }
                             }
                         }
                     }

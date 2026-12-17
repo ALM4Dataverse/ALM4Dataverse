@@ -214,6 +214,26 @@ Describe 'Fabric CLI version and configuration' {
         }
     }
 
+    It 'normalizes backslash separators and rejects backslash traversal paths' {
+        $fixture = New-FabricTestWorkspace
+        $config = New-FabricTestConfig -ItemTypes $null
+        $config.fabric.workspaces[0].path = 'fabric\sales'
+        $workspaces = @(Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths)
+        $workspaces[0].Path | Should -Be 'fabric/sales'
+        $config.fabric.workspaces[0].path = '..\outside'
+        { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root } | Should -Throw '*must remain inside the repository*'
+        $config = New-FabricTestConfig -ParameterFile '..\outside.yml'
+        { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root } | Should -Throw '*must remain inside the workspace folder*'
+    }
+
+    It 'rejects reserved pipeline environment variable names' {
+        { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'AZURE_CLIENT_SECRET' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'AZURE_CLIENT_SECRET' is reserved*"
+        { Get-AlmFabricConfiguration -Config @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'PATH' }) } } -BaseDirectory $TestDrive } | Should -Throw "*workspaceIdEnvironmentVariable 'PATH' is reserved*"
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:ALM_ENVIRONMENT_NAME"'
+        $config = New-FabricTestConfig -ParameterFile 'parameter.yml'
+        { Get-AlmFabricConfiguration -Config $config -BaseDirectory $fixture.Root -RequirePaths -RequireParameterFiles } | Should -Throw "*reserved environment variable 'ALM_ENVIRONMENT_NAME'*"
+    }
+
     It 'rejects duplicate names, duplicate or overlapping paths and bad environment variable names' {
         $duplicateNames = @{ fabric = @{ workspaces = @(@{ name = 'sales'; path = 'fabric/a'; workspaceIdEnvironmentVariable = 'A' }, @{ name = 'SALES'; path = 'fabric/b'; workspaceIdEnvironmentVariable = 'B' }) } }
         { Get-AlmFabricConfiguration -Config $duplicateNames -BaseDirectory $TestDrive } | Should -Throw "*duplicate name 'SALES'*"
@@ -664,6 +684,27 @@ Describe 'Fabric guided setup configuration' {
         $names | Should -Contain 'FABRIC_ESCAPE_REPO'
         $names | Should -Not -Contain 'REPO_ROOT_SECRET'
         $names | Should -Not -Contain 'OUTSIDE_SECRET'
+    }
+
+    It 'rejects reserved process variable names and backslash traversal in setup and skips them during discovery' {
+        $fixture = New-FabricTestWorkspace -ParameterFileContent 'find_replace: TEST: "$ENV:AZURE_CLIENT_SECRET"'
+        $configuration = Get-SetupFabricConfiguration -Config @{
+            fabric = @{
+                workspaces = @(
+                    @{ name = 'sales'; path = '..\outside'; workspaceIdEnvironmentVariable = 'PATH'; parameterFile = 'parameter.yml' }
+                    @{ name = 'valid-path'; path = 'fabric/sales'; workspaceIdEnvironmentVariable = 'AZURE_TENANT_ID'; parameterFile = 'parameter.yml' }
+                )
+            }
+        }
+        $messages = @(Test-SetupFabricConfiguration -Configuration $configuration -RepositoryRoot $fixture.Root | ForEach-Object Message)
+        $messages | Should -Contain "Fabric workspace 'sales' path must remain inside the repository."
+        $messages | Should -Contain "Fabric workspace 'sales' workspaceIdEnvironmentVariable 'PATH' is reserved for pipeline credentials or control variables."
+        $messages | Should -Contain "Fabric workspace 'valid-path' workspaceIdEnvironmentVariable 'AZURE_TENANT_ID' is reserved for pipeline credentials or control variables."
+        $messages | Should -Contain "Fabric workspace 'valid-path' parameter file references reserved environment variable 'AZURE_CLIENT_SECRET'."
+        $names = @(Get-SetupFabricRuntimeValueRequirement -Configuration $configuration -RepositoryRoot $fixture.Root | ForEach-Object RuntimeName)
+        $names | Should -Not -Contain 'PATH'
+        $names | Should -Not -Contain 'AZURE_TENANT_ID'
+        $names | Should -Not -Contain 'AZURE_CLIENT_SECRET'
     }
 
     It 'renders the Fabric editor form and table with configured rows' {

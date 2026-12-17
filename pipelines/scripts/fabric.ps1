@@ -94,6 +94,30 @@ function Get-AlmFabricCliInstalledVersion {
     return Get-AlmFabricCliPackageVersion -Python $venvPython
 }
 
+function Test-AlmFabricEnvironmentNameReserved {
+    <#
+    .SYNOPSIS
+        Reports whether an environment variable name is reserved for pipeline control.
+    .DESCRIPTION
+        Mirrors Test-AlmEnvironmentValueNameIsReserved in environment-values.ps1 so
+        Fabric workspace and parameter variables cannot overwrite pipeline
+        authentication, tool discovery or control variables.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    $reservedNames = @(
+        'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
+    )
+    if ($reservedNames -icontains $Name) { return $true }
+    foreach ($prefix in @('ALM_', 'AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+        if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 function Get-AlmFabricConfiguration {
     <#
     .SYNOPSIS
@@ -154,7 +178,7 @@ function Get-AlmFabricConfiguration {
             throw "fabric.workspaces[$index] has duplicate name '$name'."
         }
 
-        $path = [string]$workspace['path']
+        $path = ([string]$workspace['path']) -replace '\\', '/'
         if ([string]::IsNullOrWhiteSpace($path) -or [System.IO.Path]::IsPathRooted($path)) {
             throw "Fabric workspace '$name' path must be a non-empty repository-relative path."
         }
@@ -180,6 +204,9 @@ function Get-AlmFabricConfiguration {
         $variable = [string]$workspace['workspaceIdEnvironmentVariable']
         if ($variable -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') {
             throw "Fabric workspace '$name' must set workspaceIdEnvironmentVariable to a valid process environment variable name."
+        }
+        if (Test-AlmFabricEnvironmentNameReserved -Name $variable) {
+            throw "Fabric workspace '$name' workspaceIdEnvironmentVariable '$variable' is reserved for pipeline credentials or control."
         }
 
         $itemTypes = @()
@@ -210,7 +237,7 @@ function Get-AlmFabricConfiguration {
 
         $parameterFile = ''
         $parameterFilePath = ''
-        $configuredParameterFile = if ($workspace.Contains('parameterFile') -and $null -ne $workspace['parameterFile']) { [string]$workspace['parameterFile'] } else { '' }
+        $configuredParameterFile = if ($workspace.Contains('parameterFile') -and $null -ne $workspace['parameterFile']) { ([string]$workspace['parameterFile']) -replace '\\', '/' } else { '' }
         if (-not [string]::IsNullOrWhiteSpace($configuredParameterFile)) {
             $parameterFile = $configuredParameterFile.Trim()
             if ([System.IO.Path]::IsPathRooted($parameterFile)) {
@@ -226,6 +253,14 @@ function Get-AlmFabricConfiguration {
             if ($RequirePaths -or $RequireParameterFiles) {
                 if (-not (Test-Path -LiteralPath $parameterFilePath -PathType Leaf)) {
                     throw "Fabric workspace '$name' parameterFile was not found: $parameterFilePath"
+                }
+            }
+            if (Test-Path -LiteralPath $parameterFilePath -PathType Leaf) {
+                $parameterContent = Get-Content -LiteralPath $parameterFilePath -Raw -ErrorAction Stop
+                foreach ($parameterVariable in @(Get-AlmFabricParameterEnvironmentVariables -Content $parameterContent)) {
+                    if (Test-AlmFabricEnvironmentNameReserved -Name $parameterVariable) {
+                        throw "Fabric workspace '$name' parameter file references reserved environment variable '$parameterVariable'."
+                    }
                 }
             }
         }
@@ -397,6 +432,9 @@ function Assert-AlmFabricParameterEnvironmentVariables {
         if ([string]::IsNullOrWhiteSpace([string]$workspace.ParameterFilePath)) { continue }
         $content = Get-Content -LiteralPath $workspace.ParameterFilePath -Raw -ErrorAction Stop
         foreach ($variableName in @(Get-AlmFabricParameterEnvironmentVariables -Content $content)) {
+            if (Test-AlmFabricEnvironmentNameReserved -Name $variableName) {
+                throw "Fabric workspace '$($workspace.Name)' parameter file references reserved environment variable '$variableName'."
+            }
             $value = [Environment]::GetEnvironmentVariable($variableName)
             if ([string]::IsNullOrWhiteSpace($value)) {
                 throw "Fabric workspace '$($workspace.Name)' parameter file references environment variable '$variableName', which is not set or is empty. Configure it in the provider environment or environment value source."
