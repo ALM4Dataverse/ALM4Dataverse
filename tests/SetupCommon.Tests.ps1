@@ -5923,6 +5923,8 @@ Describe 'Dataverse access warnings during preview planning' {
         $changes.Count | Should -Be 1
         $changes[0].Resource | Should -Be 'Dataverse application user'
         Should -Invoke Get-SetupDataversePrincipalChanges -ParameterFilter { $ServiceAccountBusinessUnit -eq 'Contoso' }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { $SilentOnly }
+        Should -Invoke Get-SetupDataversePrincipalChanges -Times 1 -Exactly -ParameterFilter { -not $SilentOnly }
         Should -Invoke Select-FromMenu -Times 1 -Exactly -ParameterFilter {
             $Title -like 'Warning:*' -and
             @($Items).Count -eq 2 -and

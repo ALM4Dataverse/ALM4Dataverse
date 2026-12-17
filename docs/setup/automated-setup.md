@@ -357,8 +357,8 @@ when applying changes. In the target environment, the deployment application use
 **System Customizer**, and the service account must be an enabled licensed user that
 exists or can be created with **System Administrator** in its target business unit.
 Choose **Retry** to check the
-environment again, or **Continue without checking** to keep the plan with a review-only
-item. Every later Preview checks that environment again, and Apply still attempts the
+environment again (retrying may prompt for Azure sign-in when no cached token exists), or
+**Continue without checking** to keep the plan with a review-only item. Every later Preview checks that environment again, and Apply still attempts the
 Dataverse user and role changes. Apply confirmation warns when these unassessed writes
 are not included in the reviewed action count.
 

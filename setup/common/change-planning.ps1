@@ -228,6 +228,8 @@ function Get-SetupDataversePrincipalChanges {
         service-account users in another business unit plan a move before the target
         business unit role association is checked. Missing or ambiguous business units
         and missing roles throw rather than guessing.
+    .PARAMETER SilentOnly
+        Uses only a cached Dataverse token instead of prompting for interactive sign-in.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the pending principal and role changes for one environment.')]
     [CmdletBinding()]
@@ -238,12 +240,20 @@ function Get-SetupDataversePrincipalChanges {
         [Parameter(Mandatory)][string]$ApplicationId,
         [Parameter(Mandatory)][string]$ServiceAccountUPN,
         [Parameter(Mandatory)][string]$TenantId,
-        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = ''
+        [Parameter()][AllowEmptyString()][string]$ServiceAccountBusinessUnit = '',
+        [Parameter()][switch]$SilentOnly
     )
 
+    $tokenParameters = @{
+        ResourceUrl = $EnvironmentUrl
+        TenantId    = $TenantId
+    }
+    if ($SilentOnly) {
+        $tokenParameters.SilentOnly = $true
+    }
     $connection = Get-DataverseConnection `
         -Url $EnvironmentUrl `
-        -AccessToken (Get-SetupAccessTokenCallback -ResourceUrl $EnvironmentUrl -TenantId $TenantId -SilentOnly)
+        -AccessToken (Get-SetupAccessTokenCallback @tokenParameters)
     if (-not $connection) {
         throw "Could not inspect Dataverse users and roles in '$EnvironmentName' ($EnvironmentUrl); the review cannot determine the changes."
     }
@@ -393,10 +403,11 @@ function Get-SetupDataversePrincipalChangePlan {
         Plans Dataverse user and role changes, warning when a target environment cannot be inspected.
     .DESCRIPTION
         Calls Get-SetupDataversePrincipalChanges for one environment on every call; results
-        are not cached. On any inspection error the user sees the access and target-environment
-        requirements and can retry or continue. Continuing returns a Review resource change so
-        Preview and Apply still disclose the unassessed environment. Headless runs record the
-        warning and continue without prompting.
+        are not cached. The first attempt uses a cached Dataverse token; choosing Retry allows
+        interactive sign-in when no cached token exists. On any inspection error the user sees
+        the access and target-environment requirements and can retry or continue. Continuing
+        returns a Review resource change so Preview and Apply still disclose the unassessed
+        environment. Headless runs record the warning and continue without prompting.
     .PARAMETER EnvironmentUrl
         Dataverse environment URL to inspect.
     .PARAMETER EnvironmentName
@@ -429,16 +440,17 @@ function Get-SetupDataversePrincipalChangePlan {
         'In the target environment, the service account must be an enabled licensed user that exists or can be created, with the System Administrator role in its target business unit.'
     )
     $requirementText = $requirementLines -join ' '
-    $parameters = @{
-        EnvironmentUrl             = $EnvironmentUrl
-        EnvironmentName            = $EnvironmentName
-        ApplicationId              = $ApplicationId
-        ServiceAccountUPN          = $ServiceAccountUPN
-        ServiceAccountBusinessUnit = $ServiceAccountBusinessUnit
-        TenantId                   = $TenantId
-    }
-
+    $silentOnly = $true
     while ($true) {
+        $parameters = @{
+            EnvironmentUrl             = $EnvironmentUrl
+            EnvironmentName            = $EnvironmentName
+            ApplicationId              = $ApplicationId
+            ServiceAccountUPN          = $ServiceAccountUPN
+            ServiceAccountBusinessUnit = $ServiceAccountBusinessUnit
+            TenantId                   = $TenantId
+            SilentOnly                 = $silentOnly
+        }
         try {
             return @(Get-SetupDataversePrincipalChanges @parameters)
         }
@@ -466,6 +478,7 @@ function Get-SetupDataversePrincipalChangePlan {
                     throw "Dataverse access check for '$EnvironmentName' was cancelled."
                 }
                 if ($choice -eq 0) {
+                    $silentOnly = $false
                     continue
                 }
                 if ($choice -ne 1) {
