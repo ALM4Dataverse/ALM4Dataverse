@@ -270,14 +270,18 @@ CMR_CONNECTION_REF_customer_contacts = {"shared-ref":"<target-connection-id>"}
 ```
 
 The variable supplies only the target connection IDs for references that use a shared
-connection in the source app. Connection metadata and datasets are fixed by the exported
-source app from the development environment. Missing IDs fail DEPLOY. See
-[CMR connection references](../config/alm-config.md#connection-references).
+connection in the source app. Connection metadata, datasets and app settings default to
+the exported source app from the development environment and can be overridden per
+environment with `$(ENV_VAR)` placeholders in `connectionReferenceOverrides`,
+`appSettings` and `configurationFiles`. Missing IDs or placeholder values fail DEPLOY.
+See [CMR connection references](../config/alm-config.md#connection-references),
+[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides)
+and [configuration files](../config/alm-config.md#configuration-files).
 
-Role assignment principal values and display-name placeholders are configured in each
-`cmrApps` entry using actual platform role names and static values or `$(ENV_VAR)`
-placeholders. Supply each placeholder name as an ordinary provider variable or
-explicitly selected secret mapped to that exact runtime name (for example
+Role assignment principal values, display-name placeholders, connection reference
+override placeholders, app setting placeholders and configuration file placeholders are
+configured in each `cmrApps` entry. Supply each placeholder name as an ordinary provider
+variable or explicitly selected secret mapped to that exact runtime name (for example
 `CONTOSO_CMR_ADMINS`). Missing placeholder variables fail DEPLOY; an existing empty
 variable contributes no principals. Guided setup checks each environment's
 variables and secrets and can create or update these values in its **Environment values**

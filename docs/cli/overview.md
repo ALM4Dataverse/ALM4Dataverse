@@ -180,7 +180,7 @@ groups are:
 | --- | --- |
 | Session | `setup`, `version`, `help`, `schema`, `completion`, `target show`, `context`, `auth`, `doctor` |
 | Repository | `repo show`, `repo create`, `repo initialize`, `provider show`, `provider project create`, `provider extension ensure`, `shared`, `publication`, `cloud` |
-| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `runtime`, `deployment`, `config` |
+| Configuration | `branch`, `environment`, `identity`, `value`, `solution`, `solution mapping`, `solution-check`, `d365-app`, `classic-pages`, `cmr`, `data`, `asset`, `hook`, `sharepoint`, `infrastructure-module`, `setting`, `runner`, `tuning`, `runtime`, `deployment`, `config` |
 | Lifecycle | `change-set`, `plan`, `apply`, `result` |
 | Operations | `generate`, `export`, `build`, `compare`, `deploy` with `request`; `run`; `approval`; `dashboard` |
 
@@ -252,7 +252,7 @@ options returned by `alm4d schema --output json`.
 - **Configuration:** [branch](branch.md), [environment](environment.md),
   [identity](identity.md), [value](value.md), [solution](solution.md),
   [solution-check](solution-check.md), [d365-app](d365-app.md),
-  [classic-pages](classic-pages.md), [data](data.md), [asset](asset.md),
+  [classic-pages](classic-pages.md), [cmr](cmr.md), [data](data.md), [asset](asset.md),
   [hook](hook.md), [sharepoint](sharepoint.md), [fabric](fabric.md),
   [infrastructure-module](infrastructure-module.md), [setting](setting.md),
   [runner](runner.md), [tuning](tuning.md), [runtime](runtime.md),

@@ -10811,7 +10811,13 @@ Describe 'Configuration ownership reporting' {
             cloud            = 'test'
             requiresDataverse = $false
             dataverseDependentModules = @('solutions')
-            cmrApps             = @()
+            cmrApps             = @(@{
+                    key                          = 'contacts'
+                    connectionReferenceOverrides = @{}
+                    appSettings                  = @{}
+                    configurationFiles           = @()
+                    customAppSetting             = 'keep'
+                })
             cmrCliVersion       = '1.2.0'
             cmrNodeVersion      = '24.11.1'
             buildValidation     = @{ baselineRelease = '@TEST'; handEdited = 'keep' }
@@ -10870,6 +10876,10 @@ Describe 'Configuration ownership reporting' {
         ($ownership | Where-Object Path -eq 'requiresDataverse').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'dataverseDependentModules').Status | Should -Be 'Preserved'
         ($ownership | Where-Object Path -eq 'cmrApps').Status | Should -Be 'Managed'
+        ($ownership | Where-Object Path -eq 'cmrApps[contacts].customAppSetting').Status | Should -Be 'Preserved'
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].connectionReferenceOverrides').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].appSettings').Count | Should -Be 0
+        @($ownership | Where-Object Path -eq 'cmrApps[contacts].configurationFiles').Count | Should -Be 0
         ($ownership | Where-Object Path -eq 'cmrCliVersion').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'cmrNodeVersion').Status | Should -Be 'Managed'
         ($ownership | Where-Object Path -eq 'branches[main].customBranchSetting').Status | Should -Be 'Preserved'
@@ -11963,5 +11973,227 @@ Describe 'Setup CMR configuration' {
         @($app.roleAssignments).Count | Should -Be 2
         @($app.roleAssignments)[1].role | Should -Be 'RepositoryContributor'
         @(@($app.roleAssignments)[1].principals) | Should -Be @('bob@example.com', '$(CONTRIBUTORS)')
+    }
+
+    It 'reads, validates and synchronizes per-environment CMR override configuration' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            authenticationType = '$(CMR_AUTH_TYPE)'
+                            allowedActions     = @('get')
+                            dataSets           = @{
+                                current = @{
+                                    datasetName = '$(CMR_DATASET_NAME)'
+                                    dataSources = @{ contact = @{ tableName = '$(CMR_TABLE)' } }
+                                }
+                            }
+                        }
+                    }
+                    appSettings                = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                    configurationFiles         = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+                    custom                     = 'keep'
+                })
+        }
+        $app = @($configuration.Apps)[0]
+        $app.connectionReferenceOverrides['shared-ref'].dataSets.current.dataSources.contact.tableName | Should -Be '$(CMR_TABLE)'
+        $app.appSettings.showHeader | Should -Be '$(CMR_SHOW_HEADER)'
+        $app.configurationFiles[0].buildPath | Should -Be 'settings.json'
+        @(Test-SetupCmrConfiguration -Configuration $configuration) | Should -BeNullOrEmpty
+
+        $invalidConfiguration = [pscustomobject]@{
+            RequiresDataverse = $true
+            Apps              = @(
+                [ordered]@{
+                    key = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{
+                            id                 = '/changed'
+                            sharedConnectionId = 'changed'
+                            dataSets           = @{ missing = @{ dataSources = @{ contact = @{ tableName = 'x' } } } }
+                            allowedActions     = @()
+                        }
+                    }
+                    appSettings = @{ handler = { 'not executed' } }
+                    configurationFiles = @(
+                        @{ path = '../outside.json'; buildPath = 'settings.json' }
+                        @{ path = 'public/settings.json'; buildPath = 'settings.json' }
+                        @{ path = 'public/settings.json'; buildPath = 'settings-2.json' }
+                    )
+                }
+            )
+        }
+        $issues = @(Test-SetupCmrConfiguration -Configuration $invalidConfiguration)
+        ($issues.Message -join "`n") | Should -Match "cannot override field 'id'"
+        ($issues.Message -join "`n") | Should -Match "cannot override field 'sharedConnectionId'"
+        ($issues.Message -join "`n") | Should -Match 'contain a scriptblock'
+        ($issues.Message -join "`n") | Should -Match 'must not contain empty'
+        ($issues.Message -join "`n") | Should -Match 'lists build output path ''settings.json'' more than once'
+        ($issues.Message -join "`n") | Should -Match 'lists source path ''public/settings.json'' more than once'
+
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; connectionReferenceOverrides = 'bad' }) } } |
+            Should -Throw '*connectionReferenceOverrides must be a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; appSettings = 'bad' }) } } |
+            Should -Throw '*appSettings must be a hashtable*'
+        { Get-SetupCmrConfiguration -Config @{ cmrApps = @(@{ key = 'contacts'; configurationFiles = @{} }) } } |
+            Should -Throw '*configurationFiles must be an array*'
+
+        $data = ConvertTo-SetupCmrConfigurationData -Configuration $configuration
+        $data.cmrApps[0].custom | Should -Be 'keep'
+        $data.cmrApps[0].connectionReferenceOverrides['shared-ref'].dataSets.current.datasetName | Should -Be '$(CMR_DATASET_NAME)'
+        $data.cmrApps[0].appSettings.showHeader | Should -Be '$(CMR_SHOW_HEADER)'
+        $data.cmrApps[0].configurationFiles[0].path | Should -Be 'public/settings.json'
+    }
+
+    It 'derives CMR runtime requirements from overrides, app settings and configuration files' {
+        $repoRoot = Join-Path $TestDrive 'cmr-override-prereq-repo'
+        $sourcePath = Join-Path $repoRoot (Join-Path 'cmr-apps' 'contacts')
+        New-Item -ItemType Directory -Path (Join-Path $sourcePath 'public') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $sourcePath 'public/settings.json') -Value '{"table":"$(CMR_TABLE)","api":"$(CMR_API | default: ''none'')"}'
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            requiresDataverse = $false
+            cmrApps           = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{
+                        'shared-ref' = @{ dataSets = @{ current = @{ dataSources = @{ contact = @{ tableName = '$(CMR_TABLE)' } } } } }
+                    }
+                    appSettings                = @{ showHeader = '$(CMR_SHOW_HEADER)' }
+                    configurationFiles         = @(@{ path = 'public/settings.json'; buildPath = 'settings.json' })
+                })
+        }
+        $requirements = @(Get-SetupCmrRuntimeValueRequirement -Configuration $configuration -RepositoryRoot $repoRoot)
+        $requirements.RuntimeName | Should -Contain 'CMR_TABLE'
+        $requirements.RuntimeName | Should -Contain 'CMR_SHOW_HEADER'
+        $requirements.RuntimeName | Should -Contain 'CMR_API'
+        ($requirements | Where-Object RuntimeName -eq 'CMR_SHOW_HEADER').DisplayName | Should -Match 'App setting placeholder'
+        ($requirements | Where-Object RuntimeName -eq 'CMR_API').DisplayName | Should -Match "Configuration file placeholder in 'public/settings\.json'"
+        $missingRoot = Join-Path $TestDrive 'cmr-override-missing-repo'
+        New-Item -ItemType Directory -Path (Join-Path $missingRoot (Join-Path 'cmr-apps' 'contacts')) -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $missingRoot (Join-Path 'cmr-apps/contacts' 'ms.config.json')) -Value @{ appId = [guid]::NewGuid().ToString(); connectionReferences = @{} } | ConvertTo-Json
+        Get-SetupCmrConfigurationWarning -Configuration $configuration -RepositoryRoot $missingRoot | Should -Match "configurationFiles source path 'public/settings\.json' does not exist"
+    }
+
+    It 'edits connection reference metadata overrides in the app editor' {
+        $app = [ordered]@{
+            key = 'contacts'
+            connectionReferenceOverrides = [ordered]@{
+                'shared-ref' = [ordered]@{
+                    dataSets = [ordered]@{
+                        current = [ordered]@{
+                            dataSources = [ordered]@{ contact = [ordered]@{ tableName = 'contacts' } }
+                        }
+                    }
+                }
+            }
+        }
+        $script:cmrMenuQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($choice in @(
+                'Connection reference override: shared-ref'
+                'Authentication type override:'
+                'Data set overrides:'
+                'Dataset override: current'
+                'Target dataset name:'
+                'Data source overrides:'
+                'Metadata override: contact.tableName'
+                'Done'
+                'Done'
+                'Done'
+                'Done'
+                'Done'
+            )) { $script:cmrMenuQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            $choice = $script:cmrMenuQueue.Dequeue()
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Authentication type override') { return 'ServicePrincipalOauth' }
+            if ($Prompt -match 'Target dataset name') { return 'target-current' }
+            if ($Prompt -match "Value for data source 'contact' field 'tableName'") { return "'`$(CMR_TABLE)'" }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrConnectionReferenceOverridesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $override = $app.connectionReferenceOverrides['shared-ref']
+        $override.authenticationType | Should -Be 'ServicePrincipalOauth'
+        $override.dataSets.current.datasetName | Should -Be 'target-current'
+        $override.dataSets.current.dataSources.contact.tableName | Should -Be '$(CMR_TABLE)'
+    }
+
+    It 'edits app settings overrides and configuration files in the app editor' {
+        $app = [ordered]@{ key = 'contacts' }
+        $script:cmrMenuQueue = [System.Collections.Generic.Queue[string]]::new()
+        foreach ($choice in @('Add app setting override', 'Done')) { $script:cmrMenuQueue.Enqueue($choice) }
+        Mock Select-FromMenu {
+            $choice = $script:cmrMenuQueue.Dequeue()
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'CMR app setting name') { return 'showHeader' }
+            if ($Prompt -match "Value for CMR app setting 'showHeader'") { return '$false' }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrAppSettingsEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        $app.appSettings.showHeader | Should -BeFalse
+
+        $script:cmrMenuResponses = [System.Collections.Generic.Queue[object]]::new()
+        $script:cmrMenuResponses.Enqueue(@{ Pattern = '^CMR app .* configuration files$'; Choice = 'Add configuration file' })
+        $script:cmrMenuResponses.Enqueue(@{ Pattern = '^CMR app .* configuration files$'; Choice = 'Done' })
+        Mock Select-FromMenu {
+            $response = $script:cmrMenuResponses.Dequeue()
+            $choice = [string]$response.Choice
+            $match = @($Items | Where-Object { ([string]$_).StartsWith($choice, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1)
+            if ($match.Count -eq 0) { throw "Menu item '$choice' was not found in '$Title'." }
+            return [array]::IndexOf($Items, $match[0])
+        }
+        Mock Read-TextWithDefault {
+            if ($Prompt -match 'Configuration file source path') { return 'public/settings.json' }
+            if ($Prompt -match 'Build output path') { return 'settings.json' }
+            throw "Unexpected prompt: $Prompt"
+        }
+        Invoke-SetupCmrConfigurationFilesEditor -App $app -AppKey 'contacts' -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test'
+        @($app.configurationFiles).Count | Should -Be 1
+        $app.configurationFiles[0].path | Should -Be 'public/settings.json'
+        $app.configurationFiles[0].buildPath | Should -Be 'settings.json'
+    }
+
+    It 'exposes override editors as rows in the CMR app form' {
+        $configuration = Get-SetupCmrConfiguration -Config @{
+            cmrApps = @(@{
+                    key                        = 'contacts'
+                    connectionReferenceOverrides = @{ 'shared-ref' = @{ authenticationType = 'Oauth' } }
+                    appSettings                = @{ showHeader = $true }
+                    configurationFiles         = @('public/settings.json')
+                })
+        }
+        $script:cmrMainMenuCalls = 0
+        $script:cmrAppForm = $null
+        Mock Select-FromMenu {
+            if ($Title -eq 'Copilot Managed Runtime apps') {
+                $script:cmrMainMenuCalls++
+                if ($script:cmrMainMenuCalls -eq 1) {
+                    $match = @($Items | Where-Object { ([string]$_).StartsWith('CMR app: contacts') } | Select-Object -First 1)
+                    return [array]::IndexOf($Items, $match[0])
+                }
+                return [array]::IndexOf($Items, 'Done')
+            }
+            if ($Title -like "CMR app '*'") {
+                $script:cmrAppForm = $MenuSections[0]
+                return [array]::IndexOf($Items, 'Done')
+            }
+            throw "Unexpected menu '$Title'."
+        }
+        Invoke-SetupCmrEditor -Configuration $configuration -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef 'test' | Out-Null
+        $labels = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[0] })
+        $values = @($script:cmrAppForm.Rows | ForEach-Object { $_.Cells[1] })
+        $labels | Should -Contain 'Connection reference overrides'
+        $labels | Should -Contain 'App settings overrides'
+        $labels | Should -Contain 'Configuration files'
+        ($values[$labels.IndexOf('Connection reference overrides')]) | Should -Be '1 connection reference(s)'
+        ($values[$labels.IndexOf('App settings overrides')]) | Should -Be '1 app setting(s)'
+        ($values[$labels.IndexOf('Configuration files')]) | Should -Be '1 file(s)'
     }
 }

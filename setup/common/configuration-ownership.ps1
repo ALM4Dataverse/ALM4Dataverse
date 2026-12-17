@@ -82,6 +82,7 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'solutions'                   = @('name', 'deployUnmanaged', 'serviceAccountUpnConfigKey', 'codeApps', 'codeSites', 'codeAppPublishMethod', 'mappings', 'solutionCheck', 'managedIdentities')
         'd365Apps'                    = @('uniqueName', 'minimumVersion')
         'classicPowerPagesSites'      = @('name', 'path', 'websiteId', 'modelVersion', 'deploymentProfiles')
+        'cmrApps'                     = @('key', 'sourceNamePattern', 'displayName', 'deploymentMode', 'roleAssignments', 'connectionReferenceOverrides', 'appSettings', 'configurationFiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
         'securityAssignments'         = @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments', 'maxParallel')
@@ -301,6 +302,26 @@ function Get-SetupConfigurationOwnership {
                             -Path "d365Apps[$applicationName].$property" `
                             -Status 'Preserved' `
                             -Description 'Unknown Dynamics 365 app property. Setup reports it and preserves it.'))
+            }
+        }
+    }
+
+    if ($Configuration.Contains('cmrApps') -and
+        $Configuration.cmrApps -is [System.Collections.IEnumerable] -and
+        $Configuration.cmrApps -isnot [System.Collections.IDictionary] -and
+        $Configuration.cmrApps -isnot [string]) {
+        $appIndex = 0
+        foreach ($app in @($Configuration.cmrApps)) {
+            $appIndex++
+            if ($app -isnot [System.Collections.IDictionary]) { continue }
+            $appKey = [string](Get-OptionalObjectPropertyValue -InputObject $app -PropertyName 'key')
+            if ([string]::IsNullOrWhiteSpace($appKey)) { $appKey = "#$appIndex" }
+            foreach ($property in @($app.Keys | Sort-Object)) {
+                if ([string]$property -in $nested['cmrApps']) { continue }
+                $records.Add((Get-SetupConfigurationOwnershipMember `
+                            -Path "cmrApps[$appKey].$property" `
+                            -Status 'Preserved' `
+                            -Description 'Supported CMR app setting that guided setup does not edit.'))
             }
         }
     }

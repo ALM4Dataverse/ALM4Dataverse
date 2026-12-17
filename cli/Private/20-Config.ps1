@@ -245,6 +245,21 @@ function Test-Alm4dConfigData {
             else { $seen[$name] = $true }
         }
     }
+    if ($Config.Contains('cmrApps') -and $null -ne $Config['cmrApps']) {
+        try {
+            $cmrConfiguration = Get-SetupCmrConfiguration -Config $Config
+            foreach ($issue in @(Test-SetupCmrConfiguration -Configuration $cmrConfiguration)) {
+                $issues.Add([pscustomobject]@{
+                        Severity = if ([string]$issue.Severity -eq 'Error') { 'error' } else { 'warning' }
+                        Path     = 'cmrApps'
+                        Message  = [string]$issue.Message
+                    })
+            }
+        }
+        catch {
+            $issues.Add([pscustomobject]@{ Severity = 'error'; Path = 'cmrApps'; Message = $_.Exception.Message })
+        }
+    }
     if ($Config.Contains('modules') -and $null -ne $Config['modules']) {
         $seen = @{}
         foreach ($module in @($Config['modules'])) {

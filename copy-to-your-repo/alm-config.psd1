@@ -892,7 +892,8 @@
     # the CMR CLI is used only to pack the local client build output. DEPLOY writes
     # target connection references directly for any connector, so CMR apps work with
     # workload identity federation (WIF). Connection metadata comes from the exported
-    # source app; only target connection IDs vary per environment. Set one
+    # source app as the authoritative default; per-environment metadata can vary through
+    # connectionReferenceOverrides, appSettings and configurationFiles. Set one
     # CMR_CONNECTION_REF_<app-key> provider variable per app whose connections are
     # shared, with a JSON object mapping connection reference names to target
     # connection IDs (characters outside letters, digits and underscores in the app
@@ -900,8 +901,9 @@
     # Optional CMR app entries are hashtables with a stable key, a sourceNamePattern
     # regular expression matched case-insensitively against app display names in the
     # current DEV environment, deploymentMode ('artifact' or 'source'), optional
-    # displayName template and optional role assignment rules. A key string is shorthand
-    # for a key whose sourceNamePattern matches that key exactly.
+    # displayName template, role assignment rules, connection reference metadata
+    # overrides, app settings overrides and configuration files. A key string is
+    # shorthand for a key whose sourceNamePattern matches that key exactly.
     # displayName supports $(ENV_VAR) and filtered $(ENV_VAR | filter) placeholders
     # resolved per target environment at DEPLOY, so the target app can be named per
     # environment (for example 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'). When
@@ -913,6 +915,16 @@
     # string or list and/or $(ENV_VAR) placeholders resolved from provider variables
     # or secrets. Missing placeholder variables fail deployment; empty variables
     # contribute no principals. Unlisted roles are left untouched.
+    # connectionReferenceOverrides is keyed by source connection reference name and can
+    # override only existing metadata fields permitted by CMR: authenticationType,
+    # connector allowedActions, and dataSets (datasetName rename plus existing data
+    # source metadata fields such as tableName or allowedActions). Connector id,
+    # displayName, dataSources and sharedConnectionId cannot be overridden. Values
+    # support $(ENV_VAR) and filtered placeholders resolved per target environment.
+    # appSettings deep-merges CMR ms.config.json appSettings overrides and also supports
+    # placeholders. configurationFiles lists app-relative source paths (or hashtables
+    # with path and buildPath) whose text placeholders resolve per target environment
+    # at DEPLOY in both artifact and source deployment modes.
     # EXPORT stores source under cmr-apps/<key>. The source name pattern must match
     # exactly one app in each DEV environment, allowing an older display name to match.
     # Artifact mode requires an externally provided build target app (repoType 'none')
@@ -928,6 +940,25 @@
     #             @{ role = 'MicrosoftAppReader'; principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)') }
     #             @{ role = 'MicrosoftAppContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') }
     #             @{ role = 'RepositoryContributor'; principals = @('$(CONTOSO_CMR_ADMINS)') } # source mode only
+    #         )
+    #         connectionReferenceOverrides = @{ # Optional per-environment metadata overrides
+    #             'shared-ref' = @{
+    #                 dataSets = @{
+    #                     current = @{
+    #                         datasetName = '$(CONTOSO_CMR_DATASET)' # Optional target dataset rename
+    #                         dataSources = @{
+    #                             contact = @{ tableName = '$(CONTOSO_CMR_CONTACT_TABLE)' }
+    #                         }
+    #                     }
+    #                 }
+    #             }
+    #         }
+    #         appSettings = @{ # Optional ms.config.json appSettings overrides
+    #             showHeader = '$(CONTOSO_CMR_SHOW_HEADER)'
+    #         }
+    #         configurationFiles = @( # Optional placeholder-resolved app config files
+    #             'public/appsettings.json'
+    #             @{ path = 'public/runtime.json'; buildPath = 'runtime.json' }
     #         )
     #     }
     # )

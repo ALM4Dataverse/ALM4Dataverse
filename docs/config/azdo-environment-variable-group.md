@@ -119,17 +119,20 @@ variable group instead of `DataverseConnRef_*`:
 
 Only references that use a shared connection in the source app need entries.
 
-Role assignment principal values and display-name placeholders are configured in each
-`cmrApps` entry using actual platform role names and static values or `$(ENV_VAR)`
-placeholders. Add each placeholder name to the variable group, or map a selected secret
-to that runtime name with the normal variable-group secret mapping. Missing placeholder
-variables fail deployment; an existing empty variable contributes no principals. Guided setup checks each environment's
+Role assignment principal values, display-name placeholders, connection reference
+override placeholders, app setting placeholders and configuration file placeholders are
+configured in each `cmrApps` entry. Add each placeholder name to the variable group, or
+map a selected secret to that runtime name with the normal variable-group secret
+mapping. Missing placeholder variables fail deployment; an existing empty variable
+contributes no principals. Guided setup checks each environment's
 variable group and can create or update these values in its **Environment values** item.
 When `requiresDataverse = $false`, provide `POWER_PLATFORM_ENVIRONMENT_ID` in each target
 variable group so Dataverse-independent operations can resolve the environment without a
 Dataverse URL. Connections must already exist in the target environment; these variables
 supply IDs, not credentials or connection creation. See
-[CMR connection references](../config/alm-config.md#connection-references) and
+[CMR connection references](../config/alm-config.md#connection-references),
+[per-environment metadata overrides](../config/alm-config.md#per-environment-metadata-overrides),
+[configuration files](../config/alm-config.md#configuration-files) and
 [CMR role assignments](../config/alm-config.md#role-assignments).
 
 ### Environment Variable Values

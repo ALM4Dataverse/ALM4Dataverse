@@ -153,6 +153,7 @@ function Get-AlmCommandCapability {
     if ($command -match '^(sharepoint|sharepoint pnp)(\s|$)') { return 'sharepoint-pnp' }
     if ($command -match '^(fabric|fabric workspace)(\s|$)') { return 'fabric' }
     if ($command -match '^(d365-app|d365-apps|dynamics 365 apps)(\s|$)') { return 'd365-apps' }
+    if ($command -match '^(cmr|cmr-apps)(\s|$)') { return 'runtime-dependencies' }
     if ($command -match '^solution(\s+mapping|\s+mappings|$)') { return 'solution-mappings' }
     if ($command -match '^(infrastructure-module|infrastructure modules|modules)(\s|$)') { return 'infrastructure-modules' }
     if ($command -match '^(data|configuration data)(\s|$)') { return 'configuration-data' }
