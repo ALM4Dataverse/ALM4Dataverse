@@ -11,6 +11,7 @@ param(
     [Parameter()][string]$ConfigRoot = '.',
     [Parameter()][string]$RepositoryRoot = '',
     [Parameter()][AllowEmptyString()][string]$EnvironmentName = '',
+    [Parameter()][AllowEmptyString()][string]$BranchName = '',
     [Parameter()][switch]$SkipVariables,
     [Parameter()][switch]$SkipSecrets
 )
@@ -20,5 +21,6 @@ Resolve-AlmEnvironmentValues `
     -ConfigRoot $ConfigRoot `
     -RepositoryRoot $RepositoryRoot `
     -EnvironmentName $EnvironmentName `
+    -BranchName $BranchName `
     -SkipVariables:$SkipVariables `
     -SkipSecrets:$SkipSecrets | Out-Null

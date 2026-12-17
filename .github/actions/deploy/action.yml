@@ -189,12 +189,14 @@ runs:
       shell: pwsh
       env:
         ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_BRANCH_NAME: ${{ steps.resolve.outputs.build_source_branch }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
         & "$env:GITHUB_ACTION_PATH/../common/resolve-environment-values.ps1" `
           -ConfigRoot "$env:GITHUB_WORKSPACE/artifacts" `
           -RepositoryRoot "$env:GITHUB_WORKSPACE" `
           -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -BranchName $env:ALM_BRANCH_NAME `
           -SkipSecrets
 
     # Persist mapped environment values before validation/login in later processes.

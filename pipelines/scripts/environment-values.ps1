@@ -787,6 +787,7 @@ function Resolve-AlmEnvironmentValues {
         [Parameter()][string]$ConfigRoot = '.',
         [Parameter()][string]$RepositoryRoot = '',
         [Parameter()][AllowEmptyString()][string]$EnvironmentName = '',
+        [Parameter()][AllowEmptyString()][string]$BranchName = '',
         [Parameter()][switch]$SkipVariables,
         [Parameter()][switch]$SkipSecrets,
         [Parameter()][scriptblock]$KeyVaultCommandRunner
@@ -819,10 +820,11 @@ function Resolve-AlmEnvironmentValues {
         if ([string]::IsNullOrWhiteSpace($file.Branch)) {
             Write-Warning "Environment variables file '$($file.Path)' for '$EnvironmentName' uses the current branch, which is not recommended. Store deployment values on a branch separate from the artifact branches so changing a value does not invalidate artifact versions or labels."
         }
+        $effectiveBranch = if ([string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($BranchName)) { $BranchName } else { $file.Branch }
         $content = Get-AlmEnvironmentVariablesFileContent `
             -RepositoryRoot $RepositoryRoot `
             -Path $file.Path `
-            -Branch $file.Branch
+            -Branch $effectiveBranch
         $values = ConvertFrom-AlmEnvironmentVariablesFileContent `
             -Content $content `
             -SourceDescription "environment variables file '$($file.Path)'"

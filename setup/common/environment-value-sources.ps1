@@ -1271,7 +1271,7 @@ function Write-SetupEnvironmentVariablesFiles {
         $effective = Get-SetupEffectiveEnvironmentValueSource -Sources $Sources -EnvironmentName ([string]$sourceName)
         if ($effective.Variables.Mode -ne 'repository' -or $null -eq $effective.Variables.File) { continue }
         $path = $effective.Variables.File.Path
-        $groupKey = $path.ToLowerInvariant()
+        $groupKey = $path
         if (-not $pathGroups.ContainsKey($groupKey)) { $pathGroups[$groupKey] = [System.Collections.Generic.List[object]]::new() }
         $pathGroups[$groupKey].Add([pscustomobject]@{
                 EnvironmentName = [string]$sourceName

@@ -425,6 +425,62 @@ Describe 'Resolve environment values' {
         (Test-AlmEnvironmentValueNameIsReserved -Name 'DataverseEnvVar_contoso_Url') | Should -BeFalse
     }
 
+    It 'uses the supplied branch context for a branchless variables file through GitHub' {
+        $root = Join-Path $TestDrive ("env-branch-context-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        variables = @{ mode = 'repository'; file = @{ path = 'values.json' } }
+    }
+}
+'@
+        $oldRepo = $env:GITHUB_REPOSITORY
+        $oldToken = $env:GITHUB_TOKEN
+        $oldValue = [Environment]::GetEnvironmentVariable('BRANCH_CONTEXT_VAR')
+        try {
+            $env:GITHUB_REPOSITORY = 'owner/repo'
+            $env:GITHUB_TOKEN = 'token'
+            Remove-Item Env:GITHUB_ENV -ErrorAction SilentlyContinue
+            Mock Invoke-RestMethod {
+                [pscustomobject]@{ encoding = 'base64'; content = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"BRANCH_CONTEXT_VAR":"release-value"}')) }
+            }
+            $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -RepositoryRoot $root -EnvironmentName 'TEST' -BranchName 'release' -SkipSecrets -WarningAction SilentlyContinue
+            $result.VariableNames | Should -Be @('BRANCH_CONTEXT_VAR')
+            [Environment]::GetEnvironmentVariable('BRANCH_CONTEXT_VAR') | Should -Be 'release-value'
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $Uri -like '*contents/values.json?ref=release*' }
+        }
+        finally {
+            $env:GITHUB_REPOSITORY = $oldRepo
+            $env:GITHUB_TOKEN = $oldToken
+            [Environment]::SetEnvironmentVariable('BRANCH_CONTEXT_VAR', $oldValue)
+        }
+    }
+
+    It 'keeps case-distinct repository variables file paths separate on case-sensitive runners' -Skip:$IsWindows {
+        $root = Join-Path $TestDrive ("setup-env-case-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'values') -Force | Out-Null
+        $sources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'values/{environment}.json' } } }
+        $branchStates = @(
+            [pscustomobject]@{
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName = 'Prod'
+                    DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://upper.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
+                }
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{
+                        ShortName = 'prod'
+                        DataverseRuntimeValues = @{ DATAVERSE_URL = [pscustomobject]@{ Value = 'https://lower.example.invalid'; IsConfigured = $true; IsSensitive = $false } }
+                    }
+                )
+            }
+        )
+        $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main' -WarningAction SilentlyContinue)
+        $written.Count | Should -Be 2
+        (Get-Content -LiteralPath (Join-Path $root 'values/Prod.json') -Raw | ConvertFrom-Json -AsHashtable)['DATAVERSE_URL'] | Should -Be 'https://upper.example.invalid'
+        (Get-Content -LiteralPath (Join-Path $root 'values/prod.json') -Raw | ConvertFrom-Json -AsHashtable)['DATAVERSE_URL'] | Should -Be 'https://lower.example.invalid'
+    }
+
     It 'handles missing files, branch errors and invalid vault responses' {
         $missingRoot = Join-Path $TestDrive ("missing-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $missingRoot -Force | Out-Null

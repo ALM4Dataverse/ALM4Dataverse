@@ -62,6 +62,7 @@ runs:
       shell: pwsh
       env:
         ALM_ENVIRONMENT_NAME: ${{ inputs.environment-name }}
+        ALM_BRANCH_NAME: ${{ inputs.branch-name }}
         ALM_CONFIG_ROOT: ${{ steps.artifacts.outputs.candidate_path }}
         GITHUB_TOKEN: ${{ github.token }}
       run: |
@@ -69,6 +70,7 @@ runs:
           -ConfigRoot $env:ALM_CONFIG_ROOT `
           -RepositoryRoot "$env:GITHUB_WORKSPACE" `
           -EnvironmentName $env:ALM_ENVIRONMENT_NAME `
+          -BranchName $env:ALM_BRANCH_NAME `
           -SkipSecrets
 
     - name: Resolve environment authentication variables
