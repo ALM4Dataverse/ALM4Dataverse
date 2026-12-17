@@ -817,6 +817,50 @@ function Resolve-AlmEnvironmentValues {
         return $result
     }
 
+    $environmentPrefix = Get-AlmEnvironmentVariablePrefix -EnvironmentName $EnvironmentName
+    $knownEnvironmentNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    if (-not [string]::IsNullOrWhiteSpace($EnvironmentName)) { [void]$knownEnvironmentNames.Add($EnvironmentName.Trim()) }
+    if ($configuration.Contains('environmentValueSources') -and $configuration['environmentValueSources'] -is [System.Collections.IDictionary]) {
+        $valueSourceRoot = $configuration['environmentValueSources']
+        if ($valueSourceRoot.Contains('environments') -and $valueSourceRoot['environments'] -is [System.Collections.IDictionary]) {
+            foreach ($environmentOverrideName in @($valueSourceRoot['environments'].Keys)) {
+                $overrideNameText = [string]$environmentOverrideName
+                if (-not [string]::IsNullOrWhiteSpace($overrideNameText)) { [void]$knownEnvironmentNames.Add($overrideNameText.Trim()) }
+            }
+        }
+    }
+    if ($configuration.Contains('branches') -and $configuration['branches'] -is [System.Collections.IDictionary]) {
+        foreach ($branchConfiguration in @($configuration['branches'].Values)) {
+            if ($branchConfiguration -isnot [System.Collections.IDictionary]) { continue }
+            foreach ($nameProperty in @('developmentEnvironment', 'deploymentEnvironment')) {
+                if ($branchConfiguration.Contains($nameProperty) -and $branchConfiguration[$nameProperty] -is [string] -and -not [string]::IsNullOrWhiteSpace($branchConfiguration[$nameProperty])) {
+                    [void]$knownEnvironmentNames.Add(([string]$branchConfiguration[$nameProperty]).Trim())
+                }
+            }
+            if ($branchConfiguration.Contains('deploymentEnvironments')) {
+                foreach ($deploymentEnvironment in @($branchConfiguration['deploymentEnvironments'])) {
+                    if ($deploymentEnvironment -is [string] -and -not [string]::IsNullOrWhiteSpace($deploymentEnvironment)) {
+                        [void]$knownEnvironmentNames.Add(([string]$deploymentEnvironment).Trim())
+                    }
+                }
+            }
+            if ($branchConfiguration.Contains('buildValidation') -and $branchConfiguration['buildValidation'] -is [System.Collections.IDictionary]) {
+                $buildValidationConfiguration = $branchConfiguration['buildValidation']
+                if ($buildValidationConfiguration.Contains('environmentName') -and $buildValidationConfiguration['environmentName'] -is [string] -and -not [string]::IsNullOrWhiteSpace($buildValidationConfiguration['environmentName'])) {
+                    [void]$knownEnvironmentNames.Add(([string]$buildValidationConfiguration['environmentName']).Trim())
+                }
+            }
+        }
+    }
+    $knownEnvironmentPrefixes = @(
+        foreach ($knownEnvironmentName in $knownEnvironmentNames) {
+            $knownPrefix = Get-AlmEnvironmentVariablePrefix -EnvironmentName $knownEnvironmentName
+            if (-not [string]::IsNullOrWhiteSpace($knownPrefix.Underscore) -or -not [string]::IsNullOrWhiteSpace($knownPrefix.Hyphen)) {
+                [pscustomobject]@{ Underscore = $knownPrefix.Underscore; Hyphen = $knownPrefix.Hyphen }
+            }
+        }
+    )
+
     $variableNames = [System.Collections.Generic.List[string]]::new()
     if (-not $SkipVariables -and $source.Variables.Mode -eq 'repository') {
         $file = $source.Variables.File
@@ -831,17 +875,30 @@ function Resolve-AlmEnvironmentValues {
         $values = ConvertFrom-AlmEnvironmentVariablesFileContent `
             -Content $content `
             -SourceDescription "environment variables file '$($file.Path)'"
-        $environmentPrefix = Get-AlmEnvironmentVariablePrefix -EnvironmentName $EnvironmentName
         $prefixedValues = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         $unprefixedValues = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
         foreach ($name in @($values.Keys | Sort-Object)) {
             $variableName = [string]$name
-            if (-not [string]::IsNullOrWhiteSpace($environmentPrefix.Underscore) -and
-                $variableName.StartsWith($environmentPrefix.Underscore, [System.StringComparison]::OrdinalIgnoreCase) -and
-                $variableName.Length -gt $environmentPrefix.Underscore.Length) {
-                $targetName = $variableName.Substring($environmentPrefix.Underscore.Length)
-                if ($targetName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
-                    $prefixedValues[$targetName] = [string]$values[$name]
+            $matchedPrefix = $null
+            foreach ($candidatePrefix in @($knownEnvironmentPrefixes | Where-Object {
+                        -not [string]::IsNullOrWhiteSpace($_.Underscore) -and
+                        $variableName.StartsWith($_.Underscore, [System.StringComparison]::OrdinalIgnoreCase) -and
+                        $variableName.Length -gt $_.Underscore.Length
+                    })) {
+                if (
+                    $null -eq $matchedPrefix -or
+                    $candidatePrefix.Underscore.Length -gt $matchedPrefix.Underscore.Length -or
+                    ($candidatePrefix.Underscore.Length -eq $matchedPrefix.Underscore.Length -and $candidatePrefix.Underscore -ieq $environmentPrefix.Underscore)
+                ) {
+                    $matchedPrefix = $candidatePrefix
+                }
+            }
+            if ($null -ne $matchedPrefix) {
+                if ($matchedPrefix.Underscore -ieq $environmentPrefix.Underscore) {
+                    $targetName = $variableName.Substring($environmentPrefix.Underscore.Length)
+                    if ($targetName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
+                        $prefixedValues[$targetName] = [string]$values[$name]
+                    }
                 }
                 continue
             }
@@ -893,6 +950,13 @@ function Resolve-AlmEnvironmentValues {
             $unprefixedSecretNames = @{}
             $primaryPattern = ConvertFrom-AlmEnvironmentSecretNamePattern -Template $vault.Convention.Template -EnvironmentName $EnvironmentName
             $fallbackPattern = ConvertFrom-AlmEnvironmentSecretNamePattern -Template '{name}' -EnvironmentName $EnvironmentName
+            $otherEnvironmentHyphenPrefixes = @(
+                foreach ($knownEnvironmentPrefix in $knownEnvironmentPrefixes) {
+                    if ($knownEnvironmentPrefix.Underscore -ine $environmentPrefix.Underscore -and -not [string]::IsNullOrWhiteSpace($knownEnvironmentPrefix.Hyphen)) {
+                        $knownEnvironmentPrefix.Hyphen
+                    }
+                }
+            ) | Sort-Object -Unique
             foreach ($vaultSecretName in @(Get-AlmKeyVaultSecretList -VaultName $vault.Name -CommandRunner $KeyVaultCommandRunner)) {
                 if ($explicitSecretNames.Contains($vaultSecretName)) { continue }
                 $runtimeName = ''
@@ -905,12 +969,21 @@ function Resolve-AlmEnvironmentValues {
                     }
                 }
                 if ($vault.Convention.UnprefixedFallback) {
-                    $fallbackMatch = $fallbackPattern.Match($vaultSecretName)
-                    if ($fallbackMatch.Success) {
-                        $runtimeName = ([string]$fallbackMatch.Groups['name'].Value) -replace '-', '_'
-                        if ($runtimeName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
-                            $unprefixedSecretNames[$runtimeName] = $vaultSecretName
-                            continue
+                    $matchesOtherEnvironmentPrefix = $false
+                    foreach ($otherHyphenPrefix in $otherEnvironmentHyphenPrefixes) {
+                        if ($vaultSecretName.StartsWith($otherHyphenPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            $matchesOtherEnvironmentPrefix = $true
+                            break
+                        }
+                    }
+                    if (-not $matchesOtherEnvironmentPrefix) {
+                        $fallbackMatch = $fallbackPattern.Match($vaultSecretName)
+                        if ($fallbackMatch.Success) {
+                            $runtimeName = ([string]$fallbackMatch.Groups['name'].Value) -replace '-', '_'
+                            if ($runtimeName -match '^[A-Za-z_][A-Za-z0-9_]*$') {
+                                $unprefixedSecretNames[$runtimeName] = $vaultSecretName
+                                continue
+                            }
                         }
                     }
                 }

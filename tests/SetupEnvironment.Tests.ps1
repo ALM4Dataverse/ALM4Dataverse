@@ -445,8 +445,11 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             IsBuildValidationEnvironment = $false
             DataverseRuntimeValues = @{
                 DataverseEnvVar_contoso_ApiKey = [pscustomobject]@{ Value = 'api-secret'; IsConfigured = $true; IsSensitive = $true }
+                DataverseEnvVar_contoso_RemovedUrl = [pscustomobject]@{ Value = 'https://old.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                DataverseEnvVar_contoso_RemovedSecret = [pscustomobject]@{ Value = 'old-secret'; IsConfigured = $true; IsSensitive = $true }
             }
         }
+        $runtimeRequirements = @([pscustomobject]@{ RuntimeName = 'DataverseEnvVar_contoso_ApiKey' })
         $sources = [ordered]@{
             variables = @{ mode = 'repository'; file = @{ path = 'environments/TEST.values.json'; branch = 'config-branch' } }
             secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv'; convention = @{ enabled = $true; template = '{environmentPrefix}-{name}' } } }
@@ -462,10 +465,12 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Set-GitHubPrefixedEnvironmentCredential {}
             Mock Remove-GitHubActionsVariable {}
             Mock Remove-GitHubActionsSecret {}
-            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -EnvironmentValueSources $sources -PublishBranch main
+            Set-GitHubEnvironmentConfiguration -EnvironmentConfiguration $environment -TenantId example.com -RepoOwner owner -RepoName repo -RepoFullName owner/repo -RepoOwnerId 1 -RepoId 2 -UseImmutableWifSubject $true -RuntimeValueRequirements $runtimeRequirements -EnvironmentValueSources $sources -PublishBranch main
             Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 0 -Exactly
             Should -Invoke Set-GitHubEnvironmentSecret -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' -and $SecretValue -eq 'api-secret' }
             Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly -ParameterFilter { $SecretName -eq 'DataverseEnvVar_contoso_ApiKey' }
+            Should -Invoke Remove-GitHubActionsVariable -Times 0 -Exactly
+            Should -Invoke Remove-GitHubActionsSecret -Times 0 -Exactly
         }
         else {
             Mock Initialize-AzDoServiceEndpoint { [pscustomobject]@{ id = 3 } }
@@ -473,9 +478,9 @@ Describe '<Provider> credential and environment configuration' -ForEach @(
             Mock Initialize-AzDoPipelinePermission {}
             Mock Initialize-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
             Mock Update-AzDoVariableGroup { [pscustomobject]@{ id = 5 } }
-            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -EnvironmentValueSources $sources -PublishBranch main
+            Set-AzDoEnvironmentConfiguration -EnvironmentConfiguration $environment -OrganizationName org -ProjectName project -DeployPipeline ([pscustomobject]@{ id = 2 }) -AnalysisPipeline ([pscustomobject]@{ id = 3 }) -RuntimeValueRequirements $runtimeRequirements -EnvironmentValueSources $sources -PublishBranch main
             Should -Invoke Set-SetupEnvironmentKeyVaultSecrets -Times 0 -Exactly
-            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($SecretsToDelete) -notcontains 'DataverseEnvVar_contoso_ApiKey' }
+            Should -Invoke Update-AzDoVariableGroup -Times 1 -Exactly -ParameterFilter { $SecretVariables.ContainsKey('DataverseEnvVar_contoso_ApiKey') -and @($VariablesToDelete).Count -eq 0 }
         }
     }
 

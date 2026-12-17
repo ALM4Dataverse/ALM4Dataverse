@@ -235,7 +235,7 @@ function Set-AzDoEnvironmentConfiguration {
         }
     }
     $variableUpdates = @{}
-    if ($PreserveProviderValues) {
+    if ($PreserveProviderValues -or $variablesFileBranchMismatch) {
         $runtimeValueWriteSet.VariablesToDelete = @()
         $runtimeValueWriteSet.SecretsToDelete = @()
     }

@@ -912,7 +912,7 @@ function Set-GitHubEnvironmentConfiguration {
         @($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0 -or
         @($runtimeValueWriteSet.SecretsToDelete).Count -gt 0
     )
-    if ($PreserveProviderValues) {
+    if ($PreserveProviderValues -or $variablesFileBranchMismatch) {
         $runtimeValueWriteSet.VariablesToDelete = @()
         $runtimeValueWriteSet.SecretsToDelete = @()
         $hasRuntimeValueSecrets = (@($runtimeValueWriteSet.SecretVariables.Keys).Count -gt 0)
@@ -989,7 +989,7 @@ function Set-GitHubEnvironmentConfiguration {
             -UseEnvironmentPrefix $UseRepositoryVariablePrefix
     }
 
-    if (-not $PreserveProviderValues) {
+    if (-not $PreserveProviderValues -and -not $variablesFileBranchMismatch) {
         foreach ($runtimeName in $runtimeValueWriteSet.SensitiveVariableNames) {
             Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName) -EnvironmentName $EnvironmentConfiguration.ShortName
             Remove-GitHubActionsVariable -Owner $RepoOwner -Repo $RepoName -VariableName ([string]$runtimeName)

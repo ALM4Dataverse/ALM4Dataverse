@@ -202,6 +202,100 @@ Describe 'Resolve environment values' {
         }
     }
 
+    It 'ignores keys prefixed for other environments in shared variables files' {
+        $root = Join-Path $TestDrive ("env-shared-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'values') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        variables = @{ mode = 'repository'; file = @{ path = 'values/shared.json' } }
+        environments = @{
+            PROD = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/shared.json' } } }
+            'TEST-MAIN' = @{ variables = @{ mode = 'repository'; file = @{ path = 'values/shared.json' } } }
+        }
+    }
+    branches = @{
+        main = @{
+            developmentEnvironment = 'DEV'
+            deploymentEnvironments = @('TEST')
+            buildValidation = @{ environmentName = 'TEST' }
+        }
+    }
+}
+'@
+        Set-Content -LiteralPath (Join-Path $root 'values/shared.json') -Value '{"TEST_SHARED_VALUE":"test-value","DEV_SHARED_VALUE":"dev-value","PROD_SHARED_VALUE":"prod-value","TEST_MAIN_SCOPE_ONLY":"nested-value","UNPREFIXED_VALUE":"unprefixed"}'
+        $oldGithubEnv = $env:GITHUB_ENV
+        $names = @('SHARED_VALUE', 'UNPREFIXED_VALUE', 'MAIN_SCOPE_ONLY', 'DEV_SHARED_VALUE', 'PROD_SHARED_VALUE', 'TEST_MAIN_SCOPE_ONLY', 'SCOPE_ONLY')
+        $oldValues = @{}
+        foreach ($name in $names) { $oldValues[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try {
+            $env:GITHUB_ENV = ''
+            $testResult = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -SkipSecrets
+            $testResult.VariableNames | Should -Be @('SHARED_VALUE', 'UNPREFIXED_VALUE')
+            [Environment]::GetEnvironmentVariable('SHARED_VALUE') | Should -Be 'test-value'
+            [Environment]::GetEnvironmentVariable('UNPREFIXED_VALUE') | Should -Be 'unprefixed'
+            foreach ($name in @('MAIN_SCOPE_ONLY', 'DEV_SHARED_VALUE', 'PROD_SHARED_VALUE', 'TEST_MAIN_SCOPE_ONLY')) {
+                [Environment]::GetEnvironmentVariable($name) | Should -BeNullOrEmpty
+            }
+            $nestedResult = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST-MAIN' -SkipSecrets
+            $nestedResult.VariableNames | Should -Be @('SCOPE_ONLY', 'UNPREFIXED_VALUE')
+            [Environment]::GetEnvironmentVariable('SCOPE_ONLY') | Should -Be 'nested-value'
+        }
+        finally {
+            $env:GITHUB_ENV = $oldGithubEnv
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+        }
+    }
+
+    It 'does not load other-environment prefixed vault secrets through the unprefixed fallback' {
+        $root = Join-Path $TestDrive ("env-kv-isolation-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        secrets = @{
+            mode = 'keyVault'
+            keyVault = @{
+                name = 'contoso-test-kv'
+                convention = @{ enabled = $true; template = '{environmentPrefix}-{name}'; unprefixedFallback = $true }
+            }
+        }
+        environments = @{
+            PROD = @{ secrets = @{ mode = 'keyVault'; keyVault = @{ name = 'contoso-test-kv' } } }
+        }
+    }
+}
+'@
+        $oldGithubEnv = $env:GITHUB_ENV
+        $names = @('API_SECRET', 'UNPREFIXED_SECRET', 'PROD_APIKEY')
+        $oldValues = @{}
+        foreach ($name in $names) { $oldValues[$name] = [Environment]::GetEnvironmentVariable($name) }
+        try {
+            $env:GITHUB_ENV = ''
+            $runner = {
+                param([string]$Name, [string[]]$Arguments)
+                $null = $Name
+                $global:LASTEXITCODE = 0
+                if ($Arguments -contains 'account') { return }
+                if ($Arguments -contains 'list') { return @('["TEST-API-SECRET","PROD-APIKEY","UNPREFIXED-SECRET"]') }
+                if ($Arguments -contains 'show') {
+                    $secretName = $Arguments[$Arguments.IndexOf('--name') + 1]
+                    return @("{`"value`":`"$secretName-value`"}")
+                }
+                return @()
+            }
+            $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -KeyVaultCommandRunner $runner
+            $result.SecretNames | Should -Be @('API_SECRET', 'UNPREFIXED_SECRET')
+            [Environment]::GetEnvironmentVariable('API_SECRET') | Should -Be 'TEST-API-SECRET-value'
+            [Environment]::GetEnvironmentVariable('UNPREFIXED_SECRET') | Should -Be 'UNPREFIXED-SECRET-value'
+            [Environment]::GetEnvironmentVariable('PROD_APIKEY') | Should -BeNullOrEmpty
+        }
+        finally {
+            $env:GITHUB_ENV = $oldGithubEnv
+            foreach ($name in $names) { [Environment]::SetEnvironmentVariable($name, $oldValues[$name]) }
+        }
+    }
+
     It 'reads variables file from another branch in the project repository' {
         $root = Join-Path $TestDrive ("env-git-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $root -Force | Out-Null
