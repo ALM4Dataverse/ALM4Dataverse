@@ -106,12 +106,13 @@ $directMappings = @(
     @{ SourceLabel = 'variables'; Source = $variableData; Names = @('AZURE_CLIENT_ID'); TargetName = 'AZURE_CLIENT_ID'; IsSensitive = $false },
     @{ SourceLabel = 'variables'; Source = $variableData; Names = @('AZURE_TENANT_ID'); TargetName = 'AZURE_TENANT_ID'; IsSensitive = $false },
     @{ SourceLabel = 'variables'; Source = $variableData; Names = @('DATAVERSE_URL'); TargetName = 'DATAVERSE_URL'; IsSensitive = $false },
+    @{ SourceLabel = 'variables'; Source = $variableData; Names = @('POWER_PLATFORM_ENVIRONMENT_ID', 'POWERPLATFORMENVIRONMENTID'); TargetName = 'POWER_PLATFORM_ENVIRONMENT_ID'; IsSensitive = $false },
     @{ SourceLabel = 'variables'; Source = $variableData; Names = @('DATAVERSESERVICEACCOUNTUPN', 'DATAVERSE_SERVICE_ACCOUNT_UPN'); TargetName = 'DATAVERSESERVICEACCOUNTUPN'; IsSensitive = $false },
     @{ SourceLabel = 'variables'; Source = $variableData; Names = @('DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS'); TargetName = 'DATAVERSE_CONNECTION_REFS'; IsSensitive = $false }
 )
 
 foreach ($variableName in $variableData.Keys) {
-    if ($variableName -like 'DataverseConnRef_*' -or $variableName -like 'DataverseEnvVar_*') {
+    if ($variableName -like 'DataverseConnRef_*' -or $variableName -like 'DataverseEnvVar_*' -or $variableName -like 'CMR_CONNECTION_REF_*') {
         $directMappings += @{
             SourceLabel = 'variables'
             Source = $variableData

@@ -18,15 +18,30 @@
 #>
 
 param(
-    [Parameter(Mandatory=$true)]
-    [string]$url
+    [Parameter(Mandatory=$false)]
+    [AllowNull()]
+    [AllowEmptyString()]
+    [string]$url = ''
 )
 
 . (Join-Path $PSScriptRoot 'common.ps1')
 
 $configPath = Join-Path (Get-Location).Path 'alm-config.psd1'
-$cloud = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
-    Get-AlmConfiguredCloud -Config (Get-AlmConfig -BaseDirectory (Split-Path -Parent $configPath) -LogConfig:$false)
+$configuration = if (Test-Path -LiteralPath $configPath -PathType Leaf) {
+    Get-AlmConfig -BaseDirectory (Split-Path -Parent $configPath) -LogConfig:$false
+}
+else {
+    $null
+}
+if ($null -ne $configuration -and -not (Test-AlmRequiresDataverse -Config $configuration)) {
+    Write-Host 'requiresDataverse is $false; skipping the default Dataverse connection for this Dataverse-independent run.'
+    return
+}
+if ([string]::IsNullOrWhiteSpace($url)) {
+    throw 'DATAVERSE_URL is required to connect to Dataverse. Set DATAVERSE_URL, or set requiresDataverse to $false for CMR app operations.'
+}
+$cloud = if ($null -ne $configuration) {
+    Get-AlmConfiguredCloud -Config $configuration
 }
 else {
     Get-AlmCloudConfiguration

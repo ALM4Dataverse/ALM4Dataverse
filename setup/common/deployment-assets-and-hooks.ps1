@@ -25,13 +25,150 @@ function Get-SetupDeploymentHookStageName {
     )
 }
 
+function ConvertTo-SetupDeploymentHookEntryDetail {
+    <#
+    .SYNOPSIS
+        Reads one hook entry path and optional skipWhenDataverseDisabled marker for setup.
+    .DESCRIPTION
+        Hook entries are script path strings or hashtables with a non-empty path and
+        optional Boolean skipWhenDataverseDisabled. Setup reports malformed entries instead of
+        treating a hashtable as a path string.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Entry
+    )
+
+    if ($Entry -is [string]) {
+        $path = $Entry.Trim()
+        return [pscustomobject]@{
+            Path              = $path
+            SkipWhenDataverseDisabled = $false
+            Error             = if ([string]::IsNullOrWhiteSpace($path)) { 'The hook path is empty.' } else { '' }
+        }
+    }
+    if ($Entry -is [System.Collections.IDictionary]) {
+        $unknownProperties = @($Entry.Keys | Where-Object { [string]$_ -notin @('path', 'skipWhenDataverseDisabled') })
+        if ($unknownProperties.Count -gt 0) {
+            return [pscustomobject]@{
+                Path              = if ($Entry.Contains('path')) { [string]$Entry['path'] } else { '' }
+                SkipWhenDataverseDisabled = $false
+                Error             = "Hook entry has unsupported properties: $($unknownProperties -join ', '). Supported properties: path, skipWhenDataverseDisabled."
+            }
+        }
+        if (-not $Entry.Contains('path') -or $Entry['path'] -isnot [string] -or [string]::IsNullOrWhiteSpace($Entry['path'])) {
+            return [pscustomobject]@{
+                Path              = ''
+                SkipWhenDataverseDisabled = $false
+                Error             = 'Hook entry must specify a non-empty path.'
+            }
+        }
+        $skipWhenDataverseDisabled = $false
+        if ($Entry.Contains('skipWhenDataverseDisabled') -and $null -ne $Entry['skipWhenDataverseDisabled']) {
+            if ($Entry['skipWhenDataverseDisabled'] -isnot [bool]) {
+                return [pscustomobject]@{
+                    Path              = ([string]$Entry['path']).Trim()
+                    SkipWhenDataverseDisabled = $false
+                    Error             = 'Hook entry skipWhenDataverseDisabled must be $true or $false.'
+                }
+            }
+            $skipWhenDataverseDisabled = [bool]$Entry['skipWhenDataverseDisabled']
+        }
+        return [pscustomobject]@{
+            Path              = ([string]$Entry['path']).Trim()
+            SkipWhenDataverseDisabled = $skipWhenDataverseDisabled
+            Error             = ''
+        }
+    }
+    return [pscustomobject]@{
+        Path              = ''
+        SkipWhenDataverseDisabled = $false
+        Error             = 'Hook entries must be a script path string or a hashtable with path and optional skipWhenDataverseDisabled.'
+    }
+}
+
+function ConvertTo-SetupDeploymentHookEntryValue {
+    <#
+    .SYNOPSIS
+        Builds the stored hook entry for a path and Dataverse skip marker.
+    .DESCRIPTION
+        Unmarked hooks stay plain path strings so existing configuration stays compact.
+        Marked hooks use a hashtable with path and skipWhenDataverseDisabled = $true.
+    #>
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary], [string])]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter()][switch]$SkipWhenDataverseDisabled
+    )
+
+    if ($SkipWhenDataverseDisabled) {
+        return [ordered]@{
+            path              = $Path
+            skipWhenDataverseDisabled = $true
+        }
+    }
+    return $Path
+}
+
+function Get-SetupDeploymentHookEntryDisplay {
+    <#
+    .SYNOPSIS
+        Formats one hook entry for setup menus and summaries.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowNull()]$Entry)
+
+    $detail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $Entry
+    if ($detail.Error -and [string]::IsNullOrWhiteSpace($detail.Path)) {
+        return '[invalid hook entry]'
+    }
+    if ($detail.SkipWhenDataverseDisabled) {
+        return "$($detail.Path) (skip when Dataverse is disabled)"
+    }
+    return $detail.Path
+}
+
+function Copy-SetupDeploymentHookEntry {
+    # Copies one raw hook entry so cancelling the editor leaves the source untouched.
+    [CmdletBinding()]
+    [OutputType([System.Collections.Specialized.OrderedDictionary], [object])]
+    param([Parameter(Mandatory)][AllowNull()]$Entry)
+
+    if ($Entry -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($key in $Entry.Keys) {
+            $copy[[string]$key] = Copy-SetupDataValue -Value $Entry[$key]
+        }
+        return $copy
+    }
+    return $Entry
+}
+
+function Get-SetupDeploymentHookEntryComparisonKey {
+    # Builds a stable key including unknown properties so edits are detected.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowNull()]$Entry)
+
+    if ($Entry -is [System.Collections.IDictionary]) {
+        $parts = @($Entry.Keys | Sort-Object | ForEach-Object { "$([string]$_)=$([string]$Entry[$_])" })
+        return $parts -join ';'
+    }
+    return [string]$Entry
+}
+
 function Get-SetupDeploymentAssetAndHookConfiguration {
     <#
     .SYNOPSIS
         Reads the assets and hooks values from an imported alm-config.psd1 hashtable.
     .DESCRIPTION
         Returns every configured stage, including unknown ones, so that a later write
-        can preserve values setup does not edit. Missing keys return empty collections.
+        can preserve values setup does not edit. Hook entries may be path strings or
+        hashtables with a path and skipWhenDataverseDisabled marker. Missing keys return empty
+        collections.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -46,7 +183,9 @@ function Get-SetupDeploymentAssetAndHookConfiguration {
     }
     if ($Config -and $Config.Contains('hooks') -and $Config['hooks'] -is [System.Collections.IDictionary]) {
         foreach ($stage in $Config['hooks'].GetEnumerator()) {
-            $hooks[[string]$stage.Key] = @($stage.Value | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+            $rawValue = $stage.Value
+            $entries = if ($rawValue -is [string] -or $rawValue -is [System.Collections.IDictionary]) { @($rawValue) } else { @($rawValue) }
+            $hooks[[string]$stage.Key] = @($entries | Where-Object { $null -ne $_ } | ForEach-Object { Copy-SetupDeploymentHookEntry -Entry $_ })
         }
     }
 
@@ -170,27 +309,33 @@ function Get-SetupDeploymentAssetAndHookIssue {
         }
 
         foreach ($hook in @($Configuration.Hooks[$stage])) {
-            $isAlmHook = ([string]$hook).Trim().Replace('\', '/').StartsWith('[alm]/', [System.StringComparison]::OrdinalIgnoreCase)
-            $pathError = Get-SetupDeploymentRepositoryPathError -Path $hook -AllowAlmPlaceholder
+            $hookDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $hook
+            if ($hookDetail.Error) {
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = [string]$hookDetail.Path; Message = $hookDetail.Error })
+                continue
+            }
+            $hookPath = $hookDetail.Path
+            $isAlmHook = $hookPath.Trim().Replace('\', '/').StartsWith('[alm]/', [System.StringComparison]::OrdinalIgnoreCase)
+            $pathError = Get-SetupDeploymentRepositoryPathError -Path $hookPath -AllowAlmPlaceholder
             if ($pathError) {
-                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = [string]$hook; Message = $pathError })
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hookPath; Message = $pathError })
                 continue
             }
             if ($isAlmHook) {
                 continue
             }
 
-            $normalizedHook = ([string]$hook).Trim().Replace('\', '/').TrimEnd('/')
+            $normalizedHook = $hookPath.Trim().Replace('\', '/').TrimEnd('/')
             $hookFile = Join-Path $RepositoryRoot $normalizedHook
             if (-not (Test-Path -LiteralPath $hookFile -PathType Leaf)) {
-                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hook; Message = 'The hook script does not exist as a file in the repository.' })
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hookPath; Message = 'The hook script does not exist as a file in the repository.' })
             }
 
             $packagedBy = @(@($normalizedAssets) + $normalizedDataPaths | Where-Object {
                     $normalizedHook -eq $_ -or $normalizedHook.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase)
                 })
             if ($packagedBy.Count -eq 0) {
-                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hook; Message = 'The hook script is not packaged. Add it, or a folder containing it, to assets or data.' })
+                $issues.Add([pscustomobject]@{ Severity = 'Error'; Area = 'Hook'; Stage = $stage; Path = $hookPath; Message = 'The hook script is not packaged. Add it, or a folder containing it, to assets or data.' })
             }
         }
     }
@@ -217,7 +362,9 @@ function Get-SetupDeploymentAssetAndHookChange {
     $changedStages = @($stages | Where-Object {
         $currentHooks = @(if ($Current.Hooks.Contains($_)) { $Current.Hooks[$_] })
         $proposedHooks = @(if ($Proposed.Hooks.Contains($_)) { $Proposed.Hooks[$_] })
-        ($currentHooks -join "`n") -cne ($proposedHooks -join "`n")
+        $currentKey = @($currentHooks | ForEach-Object { Get-SetupDeploymentHookEntryComparisonKey -Entry $_ }) -join "`n"
+        $proposedKey = @($proposedHooks | ForEach-Object { Get-SetupDeploymentHookEntryComparisonKey -Entry $_ }) -join "`n"
+        $currentKey -cne $proposedKey
     })
 
     $currentAssets = @($Current.Assets)
@@ -442,9 +589,10 @@ function Get-SetupDeploymentAssetAndHookMenuItems {
         if ($scripts.Count -eq 0) {
             continue
         }
+        $displayScripts = @($scripts | ForEach-Object { Get-SetupDeploymentHookEntryDisplay -Entry $_ })
         $isKnown = $stage -in $knownStages
         $menuItems += [pscustomobject]@{
-            Label  = if ($isKnown) { "Hook ${stage}: $($scripts -join ', ')" } else { "Unsupported hook stage ${stage}: $($scripts -join ', ')" }
+            Label  = if ($isKnown) { "Hook ${stage}: $($displayScripts -join ', ')" } else { "Unsupported hook stage ${stage}: $($displayScripts -join ', ')" }
             Depth  = 1
             Icon   = if ($isKnown) { 'hook' } else { 'warning' }
             Target = [pscustomobject]@{ Kind = 'Hook'; Stage = [string]$stage }
@@ -718,10 +866,12 @@ function Invoke-SetupDeploymentHookStageMenu {
         $menuSections.Add([pscustomobject]@{ Title = 'Add'; StartIndex = 0; ItemCount = 1; IsAction = $true })
         $scriptStartIndex = $items.Count
         for ($scriptIndex = 0; $scriptIndex -lt $scripts.Count; $scriptIndex++) {
-            $items.Add([string]$scripts[$scriptIndex])
+            $scriptDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
+            $scriptDisplay = Get-SetupDeploymentHookEntryDisplay -Entry $scripts[$scriptIndex]
+            $items.Add($scriptDisplay)
             $actions.Add([pscustomobject]@{ Kind = 'Script'; Index = $scriptIndex })
             $scriptRows.Add([pscustomobject]@{
-                    Cells   = @([string]$scripts[$scriptIndex])
+                    Cells   = @($scriptDetail.Path, $(if ($scriptDetail.SkipWhenDataverseDisabled) { 'Yes' } else { 'No' }))
                     Actions = @(
                         [pscustomobject]@{ Name = 'Remove' }
                         [pscustomobject]@{ Name = 'MoveUp'; Disabled = ($scriptIndex -eq 0) }
@@ -734,7 +884,7 @@ function Invoke-SetupDeploymentHookStageMenu {
                     Title      = 'Scripts in run order'
                     StartIndex = $scriptStartIndex
                     ItemCount  = $scriptRows.Count
-                    Columns    = @('Repository path')
+                    Columns    = @('Repository path', 'Skipped without Dataverse')
                     Rows       = $scriptRows.ToArray()
                 })
         }
@@ -781,21 +931,26 @@ function Invoke-SetupDeploymentHookStageMenu {
             $selectedAction = $actions[$selection]
             if ($selectedAction.Kind -eq 'Script') {
                 $scriptIndex = [int]$selectedAction.Index
+                $scriptDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
                 $scriptMenuItems = @('Edit script path')
                 if ($scriptIndex -gt 0) { $scriptMenuItems += 'Move script up' }
                 if ($scriptIndex -lt ($scripts.Count - 1)) { $scriptMenuItems += 'Move script down' }
+                $toggleLabel = if ($scriptDetail.SkipWhenDataverseDisabled) { 'Run when Dataverse is disabled' } else { 'Skip when Dataverse is disabled' }
+                $scriptMenuItems += $toggleLabel
                 $scriptMenuItems += @('Remove script', 'Done')
                 $scriptMenuAction = Select-FromMenu `
-                    -Title "Manage script '$($scripts[$scriptIndex])'" `
+                    -Title "Manage script '$($scriptDetail.Path)'" `
                     -Items $scriptMenuItems `
                     -ActionItems @('Done') `
-                    -PromptGuidanceLines @("Scripts run in the listed order for stage '$Stage'.")
+                    -PromptGuidanceLines @("Scripts run in the listed order for stage '$Stage'.", 'Mark a script that depends on a Dataverse connection to skip it when requiresDataverse is $false.')
                 if ($null -eq $scriptMenuAction) { continue }
                 $selectedAction = [pscustomobject]@{
                     Kind = switch ($scriptMenuItems[$scriptMenuAction]) {
                         'Edit script path' { 'Edit' }
                         'Move script up' { 'MoveUp' }
                         'Move script down' { 'MoveDown' }
+                        'Skip when Dataverse is disabled' { 'SetSkipWhenDataverseDisabled' }
+                        'Run when Dataverse is disabled' { 'ClearSkipWhenDataverseDisabled' }
                         'Remove script' { 'Remove' }
                         default { 'Done' }
                     }
@@ -814,14 +969,16 @@ function Invoke-SetupDeploymentHookStageMenu {
                 if (-not $path) {
                     continue
                 }
-                if ($path -in $scripts) {
+                $existingPaths = @($scripts | ForEach-Object { (ConvertTo-SetupDeploymentHookEntryDetail -Entry $_).Path })
+                if ($path -in $existingPaths) {
                     Write-Host "Script '$path' is already configured for $Stage." -ForegroundColor Yellow
                     continue
                 }
-                $Configuration.Hooks[$Stage] = @($scripts) + @($path)
+                $Configuration.Hooks[$Stage] = @($scripts) + @((ConvertTo-SetupDeploymentHookEntryValue -Path $path))
             }
             'Edit' {
-                $oldPath = [string]$scripts[$scriptIndex]
+                $oldDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
+                $oldPath = $oldDetail.Path
                 $path = Read-SetupDeploymentHookScriptPath `
                     -Stage $Stage `
                     -RepositoryRoot $RepositoryRoot `
@@ -829,16 +986,34 @@ function Invoke-SetupDeploymentHookStageMenu {
                     -HelpDocRelativePath $HelpDocRelativePath `
                     -HelpRef $HelpRef
                 if (-not $path) { continue }
-                if ($path -in @($scripts | Where-Object { $_ -ne $oldPath })) {
+                $otherPaths = @(
+                    for ($candidateIndex = 0; $candidateIndex -lt $scripts.Count; $candidateIndex++) {
+                        if ($candidateIndex -ne $scriptIndex) { (ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$candidateIndex]).Path }
+                    }
+                )
+                if ($path -in $otherPaths -and $path -ne $oldPath) {
                     Write-Host "Script '$path' is already configured for $Stage." -ForegroundColor Yellow
                     continue
                 }
                 $updatedScripts = @($scripts)
-                $updatedScripts[$scriptIndex] = $path
+                $updatedScripts[$scriptIndex] = ConvertTo-SetupDeploymentHookEntryValue -Path $path -SkipWhenDataverseDisabled:$oldDetail.SkipWhenDataverseDisabled
+                $Configuration.Hooks[$Stage] = $updatedScripts
+            }
+            'SetSkipWhenDataverseDisabled' {
+                $scriptDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
+                $updatedScripts = @($scripts)
+                $updatedScripts[$scriptIndex] = ConvertTo-SetupDeploymentHookEntryValue -Path $scriptDetail.Path -SkipWhenDataverseDisabled
+                $Configuration.Hooks[$Stage] = $updatedScripts
+            }
+            'ClearSkipWhenDataverseDisabled' {
+                $scriptDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
+                $updatedScripts = @($scripts)
+                $updatedScripts[$scriptIndex] = ConvertTo-SetupDeploymentHookEntryValue -Path $scriptDetail.Path
                 $Configuration.Hooks[$Stage] = $updatedScripts
             }
             'Remove' {
-                if (-not (Read-YesNo -Prompt "Remove script '$($scripts[$scriptIndex])' from ${Stage}?" -DefaultNo)) {
+                $scriptDetail = ConvertTo-SetupDeploymentHookEntryDetail -Entry $scripts[$scriptIndex]
+                if (-not (Read-YesNo -Prompt "Remove script '$($scriptDetail.Path)' from ${Stage}?" -DefaultNo)) {
                     continue
                 }
                 $remaining = @(
@@ -916,14 +1091,14 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
         Hooks  = [ordered]@{}
     }
     foreach ($stage in $Configuration.Hooks.Keys) {
-        $original.Hooks[[string]$stage] = @($Configuration.Hooks[$stage])
+        $original.Hooks[[string]$stage] = @($Configuration.Hooks[$stage] | ForEach-Object { Copy-SetupDeploymentHookEntry -Entry $_ })
     }
     $current = [pscustomobject]@{
         Assets = @($original.Assets)
         Hooks  = [ordered]@{}
     }
     foreach ($stage in $original.Hooks.Keys) {
-        $current.Hooks[[string]$stage] = @($original.Hooks[$stage])
+        $current.Hooks[[string]$stage] = @($original.Hooks[$stage] | ForEach-Object { Copy-SetupDeploymentHookEntry -Entry $_ })
     }
     $knownStages = @(Get-SetupDeploymentHookStageName)
     $pendingTarget = $InitialEditTarget
@@ -978,7 +1153,10 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
             $stageScripts = if ($current.Hooks.Contains($stage)) { @($current.Hooks[$stage]) } else { @() }
             $stageIssues = @($issues | Where-Object { $_.Area -eq 'Hook' -and $_.Stage -eq $stage -and $_.Severity -eq 'Error' })
             $stageStatus = if (@($stageIssues).Count -gt 0) { 'Error' } elseif (@($stageScripts).Count -gt 0) { 'Ready' } else { 'Not configured' }
-            $stageValue = if (@($stageScripts).Count -gt 0) { $stageScripts -join ', ' } else { 'No scripts configured' }
+            $stageValue = if (@($stageScripts).Count -gt 0) {
+                @($stageScripts | ForEach-Object { Get-SetupDeploymentHookEntryDisplay -Entry $_ }) -join ', '
+            }
+            else { 'No scripts configured' }
             $items.Add("Hook stage: $stage"); $actions.Add([pscustomobject]@{ Kind = 'Hook'; Stage = $stage })
             $configurationRows.Add([pscustomobject]@{
                     Cells = @("Hook: $stage", $stageValue, $stageStatus)
@@ -991,9 +1169,9 @@ function Invoke-SetupDeploymentAssetAndHookEditor {
                 Columns    = @('Item', 'Configured value', 'Status')
                 Rows       = $configurationRows.ToArray()
         })
-        $unknownStages = @($current.Hooks.Keys | Where-Object { $_ -notin $knownStages })
+        $unknownStages = @($current.Hooks.Keys | Where-Object { $_ -notin $knownStages } | Sort-Object)
         foreach ($stage in $unknownStages) {
-            $stageScripts = @($current.Hooks[$stage]) -join ', '
+            $stageScripts = @($current.Hooks[$stage] | ForEach-Object { Get-SetupDeploymentHookEntryDisplay -Entry $_ }) -join ', '
             $items.Add([string]$stage)
             $actions.Add([pscustomobject]@{ Kind = 'UnsupportedStage'; Stage = [string]$stage })
             $configurationRows.Add([pscustomobject]@{

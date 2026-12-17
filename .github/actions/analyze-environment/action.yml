@@ -84,8 +84,10 @@ runs:
 
     - name: Validate authentication inputs
       shell: pwsh
+      env:
+        CANDIDATE_ARTIFACTS_PATH: ${{ steps.artifacts.outputs.candidate_path }}
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1"
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -ConfigPath (Join-Path $env:CANDIDATE_ARTIFACTS_PATH 'alm-config.psd1')
 
     - name: Log in to Azure with GitHub OIDC
       uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0

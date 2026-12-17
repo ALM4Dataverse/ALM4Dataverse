@@ -298,11 +298,11 @@ requirements could not be assessed.
 Per-solution options and Solution Checker are covered in
 [solutions and Solution Checker](solutions-and-solution-checker.md).
 Setup discovers the selected solutions' connection references and environment variables.
-Use the environment's nested **Environment variable and connection reference values**
-item to enter target values. Missing runtime names appear on that environment's menu item
+Use the environment's nested **Environment values** item to enter target values.
+Missing runtime names appear on that environment's menu item
 and in the warning summary above Preview; required values remain in the warning until
 saved, but their values are never shown. See
-[Dataverse environment values](dataverse-runtime-values.md).
+[Dataverse and CMR environment values](dataverse-runtime-values.md).
 
 ### 4. Review optional configuration
 
@@ -313,6 +313,7 @@ the relevant guide:
 | --- | --- |
 | Solution Checker or per-solution options | [Solutions and Solution Checker](solutions-and-solution-checker.md) |
 | Minimum versions for Dynamics 365 apps | [Dynamics 365 apps](d365-apps.md) |
+| Copilot Managed Runtime apps, Dataverse requirement and CMR runtime versions | [CMR apps](cmr.md) |
 | Organization and Power Platform settings | [Organization and Power Platform settings](configuration-settings.md) |
 | Repository variables file or Azure Key Vault secret sources (under **Advanced**) | [Environment value sources](environment-value-sources.md) |
 | Connection references and environment-variable values | [Dataverse environment values](dataverse-runtime-values.md) |

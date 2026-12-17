@@ -132,6 +132,8 @@ function Get-SetupRuntimeDependencyDefaults {
         AzureCliVersion   = ''
         BicepCliVersion   = ''
         TerraformCliVersion = ''
+        CmrCliVersion      = ''
+        CmrNodeVersion     = ''
         ScriptDependencies = [ordered]@{}
         NuGetDependencies = [ordered]@{}
     }
@@ -145,6 +147,12 @@ function Get-SetupRuntimeDependencyDefaults {
     }
     if ($config.ContainsKey('nodeVersion') -and $null -ne $config.nodeVersion) {
         $defaults.NodeVersion = [string]$config.nodeVersion
+    }
+    if ($config.ContainsKey('cmrCliVersion') -and $null -ne $config.cmrCliVersion) {
+        $defaults.CmrCliVersion = [string]$config.cmrCliVersion
+    }
+    if ($config.ContainsKey('cmrNodeVersion') -and $null -ne $config.cmrNodeVersion) {
+        $defaults.CmrNodeVersion = [string]$config.cmrNodeVersion
     }
     foreach ($toolKey in @('azureCliVersion', 'bicepCliVersion', 'terraformCliVersion')) {
         if ($config.ContainsKey($toolKey) -and $null -ne $config[$toolKey]) {

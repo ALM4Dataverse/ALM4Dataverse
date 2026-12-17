@@ -1819,8 +1819,9 @@ Describe 'Read-only Dataverse environment analysis' {
     )
     cmrApps = @(
         @{
-            appId = '11111111-1111-1111-1111-111111111111'
-            targetDisplayName = 'Contacts (ALM4Dataverse)'
+            key = 'contacts'
+            sourceNamePattern = '^Contacts$'
+            displayName = 'Contacts (ALM4Dataverse)'
             deploymentMode = 'artifact'
         }
     )
@@ -1876,6 +1877,25 @@ throw 'Hook code was executed.'
         $summary | Should -Match 'hooks/pre\.ps1'
         Test-Path -LiteralPath (Join-Path $candidateHookPath 'hook-ran.txt') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $baselineHookPath 'hook-ran.txt') | Should -BeFalse
+    }
+
+    It 'reports hook skip marker changes and hooks skipped when Dataverse is disabled' {
+        $baselineHookPath = Join-Path $script:baselinePath 'hooks'
+        $candidateHookPath = Join-Path $script:candidatePath 'hooks'
+        New-Item -ItemType Directory -Path $baselineHookPath, $candidateHookPath -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $baselineHookPath 'pre.ps1') -Value 'Write-Output "same hook"'
+        Set-Content -LiteralPath (Join-Path $candidateHookPath 'pre.ps1') -Value 'Write-Output "same hook"'
+        Set-Content -LiteralPath (Join-Path $script:baselinePath 'alm-config.psd1') -Value "@{ requiresDataverse = `$false; hooks = @{ preDeploy = @('hooks/pre.ps1') } }"
+        Set-Content -LiteralPath (Join-Path $script:candidatePath 'alm-config.psd1') -Value "@{ requiresDataverse = `$false; hooks = @{ preDeploy = @(@{ path = 'hooks/pre.ps1'; skipWhenDataverseDisabled = `$true }) } }"
+
+        & $script:analysisScript -BaselineArtifactsPath $script:baselinePath -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $operation = @($report.DeploymentImpact.Hooks.Operations | Where-Object Path -eq 'hooks/pre.ps1')[0]
+        $operation.Change | Should -Be 'Changed'
+        $operation.Reason | Should -Match 'skips this hook because requiresDataverse is \$false'
+        $summary = Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw
+        $summary | Should -Match 'skips this hook because requiresDataverse'
     }
 
     It 'leaves hook file comparison unassessed without a last deployed build' {
@@ -2202,6 +2222,35 @@ throw 'Hook code was executed.'
         Should -Invoke Get-DataverseConnection -Times 0 -Exactly
     }
 
+    It 'runs environment analysis without Dataverse when requiresDataverse is false' {
+        $offlineCandidate = Join-Path $TestDrive 'offline-candidate'
+        New-Item -ItemType Directory -Path $offlineCandidate -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $offlineCandidate 'alm-config.psd1') -Value @'
+@{
+    requiresDataverse = $false
+    cmrApps = @(
+        @{
+            key = 'contacts'
+            sourceNamePattern = '^Contacts$'
+            deploymentMode = 'artifact'
+            roleAssignments = @(
+                @{ role = 'MicrosoftAppReader'; principals = @('alice@example.com') }
+            )
+        }
+    )
+}
+'@
+        $env:DATAVERSE_URL = ''
+        & $script:analysisScript -CandidateArtifactsPath $offlineCandidate -EnvironmentName TEST -ReportPath $script:reportPath
+
+        $report = Get-Content -LiteralPath $script:reportPath -Raw | ConvertFrom-Json
+        $report.DeploymentImpact.Status | Should -Be 'PartiallyAssessed'
+        $report.Drift.Status | Should -Be 'NotAssessed'
+        @($report.UnsupportedConfiguredComponents | Where-Object Type -eq 'CmrApp').Count | Should -Be 1
+        (Get-Content -LiteralPath ([System.IO.Path]::ChangeExtension($script:reportPath, '.md')) -Raw) | Should -Match 'PREVIEW: Environment comparison'
+        Should -Invoke Get-DataverseConnection -Times 0 -Exactly
+    }
+
     It 'reports when no deployment baseline is configured while still comparing the candidate' {
         & $script:analysisScript -CandidateArtifactsPath $script:candidatePath -EnvironmentName TEST -ReportPath $script:reportPath
 
@@ -2310,6 +2359,7 @@ Describe 'Environment analysis deployment surface inventory' {
 
 Describe 'Environment analysis hook and code app helpers' {
     BeforeAll {
+        . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
         . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/shared.ps1')
         . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/solutions.ps1')
         . (Join-Path $repoRoot 'pipelines/scripts/environment-analysis/code-apps.ps1')

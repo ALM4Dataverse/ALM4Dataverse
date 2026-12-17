@@ -307,6 +307,7 @@ function Get-AzDoSetupArtifactsPreview {
         [Parameter()][AllowNull()][System.Collections.IDictionary]$SolutionCheckerSettings,
         [Parameter()][AllowNull()][pscustomobject]$AssetsAndHooks,
         [Parameter()][AllowNull()][AllowEmptyCollection()][array]$ClassicPowerPagesSites,
+        [Parameter()][AllowNull()][pscustomobject]$CmrConfiguration,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencies,
         [Parameter()][AllowNull()][pscustomobject]$RuntimeDependencyDefaults,
         [Parameter()][AllowNull()][System.Collections.IDictionary]$BuildExportTuning,
@@ -323,9 +324,7 @@ function Get-AzDoSetupArtifactsPreview {
         -ConfigurationSettings $ConfigurationSettings `
         -ExistingConfiguration (Get-OptionalAlmConfigForSetup -ConfigPath (Join-Path $RepoRoot 'alm-config.psd1'))
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $BranchStates
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $SolutionData -PropertyName 'RuntimeValueRequirements'
-        ))
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $SolutionData -CmrConfiguration $CmrConfiguration -RepositoryRoot $RepoRoot))
     $solutions = if ($SolutionData) { @($SolutionData.Solutions) } else { $null }
     $previewRelativePaths = @(
         Get-ChildItem -LiteralPath $CopyRoot -Force -ErrorAction Stop |
@@ -419,6 +418,14 @@ function Invoke-AzDoBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $MainRepoWorkingRoot
     }
+    $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    if ($null -ne $cmrConfiguration) {
+        Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'CmrChanged')) {
+            Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
+        }
+    }
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionData -CmrConfiguration $cmrConfiguration -RepositoryRoot $MainRepoWorkingRoot)
 
     $branchStates = @($WizardState.BranchStates)
     $buildValidationEnvironments = Get-AlmSetupBuildValidationEnvironmentMap -BranchStates $branchStates
@@ -508,9 +515,7 @@ function Invoke-AzDoBranchAwareSetupApply {
             DeploymentEnvironments = @($_.DeploymentEnvironments)
         }
     })
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionData -PropertyName 'RuntimeValueRequirements'
-        ))
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements)
 
     $publishResult = Invoke-WithErrorHandling `
         -OperationName "Publishing repository changes for all branches on '$targetBranch'" `
@@ -563,6 +568,7 @@ function Invoke-AzDoBranchAwareSetupApply {
         BranchStates                              = $branchStates
         EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
         SolutionData                              = $WizardState.SolutionData
+        RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
         BuildValidationEnabled                    = $buildValidationEnabled
         BuildValidationEnvironmentName            = $buildValidationEnvironmentName
@@ -1427,7 +1433,10 @@ function Invoke-AzDoSetupPostApply {
     }
     $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionData = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionData'
-    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
+    if ($null -eq $runtimeValueRequirements) {
+        $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionData -PropertyName 'RuntimeValueRequirements'
+    }
     $buildValidationEnabled = @($branchStates | Where-Object { $_.BuildValidationEnabled }).Count -gt 0
     $script:yamlFiles = @(
         'pipelines/BUILD.yml',

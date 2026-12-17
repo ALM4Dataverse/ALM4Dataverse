@@ -221,6 +221,8 @@ function Invoke-GitHubBranchAwareSetup {
             BuildExportTuningChanged = $false
             RunnerConfiguration = if ($ProviderOptions -and $ProviderOptions.Contains('runner')) { $ProviderOptions['runner'] } else { [ordered]@{} }
             ConfigurationSettings = Get-SetupConfigurationSettingMaps -Configuration (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            Cmr = Get-SetupCmrConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
+            CmrChanged = $false
             RuntimeDependencies = Get-SetupRuntimeDependencyConfiguration -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1'))
             RuntimeDependencyDefaults = Get-SetupRuntimeDependencyDefaults
             RuntimeDependenciesChanged = $false
@@ -326,11 +328,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -353,11 +351,7 @@ function Invoke-GitHubBranchAwareSetup {
                         -SolutionData $wizardState.SolutionResult `
                         -BranchStates @($wizardState.BranchStates) `
                         -DiscoverSolutionsScriptBlock $discoverConfiguredSolutionRuntimeRequirements
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
                     foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
                         Initialize-GitHubDataverseRuntimeValueState `
                             -EnvironmentConfiguration $environmentConfiguration `
@@ -394,11 +388,7 @@ function Invoke-GitHubBranchAwareSetup {
                             PublishPlan                 = (Get-OptionalObjectPropertyValue -InputObject $_ -PropertyName 'PublishPlan')
                         }
                     })
-                    $runtimeValueRequirements = @(
-                        Get-OptionalObjectPropertyValue `
-                            -InputObject $wizardState.SolutionResult `
-                            -PropertyName 'RuntimeValueRequirements'
-                    )
+                    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
 
                     Write-AlmLegacyConfigurationConversionNotice -Conversion $wizardState.LegacyConfigurationConversion
                     $selectedBranchMappings = @(Invoke-WithErrorHandling -OperationName 'Selecting deployment branches' -ScriptBlock {
@@ -832,11 +822,7 @@ function Invoke-GitHubBranchAwareSetup {
                                     throw "Could not find the '$environmentKind' environment '$environmentName' for branch '$($mappingToEdit.BranchName)'."
                                 }
 
-                                $runtimeValueRequirements = @(
-                                    Get-OptionalObjectPropertyValue `
-                                        -InputObject $wizardState.SolutionResult `
-                                        -PropertyName 'RuntimeValueRequirements'
-                                )
+                                $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
                                 Initialize-GitHubDataverseRuntimeValueState `
                                     -EnvironmentConfiguration $environmentConfiguration `
                                     -Requirements $runtimeValueRequirements `
@@ -1233,6 +1219,53 @@ function Invoke-GitHubBranchAwareSetup {
                         -HelpRef $documentationRef `
                         -InitialEditTarget $menuTarget
                     $wizardState.ConfigurationSettings['sharepointpnp'] = ConvertTo-SetupSharePointPnpData -Configuration $wizardState.SharePointPnp
+                }
+            },
+            [pscustomobject]@{
+                Name = 'Configure Copilot Managed Runtime apps'
+                Help = Get-SetupStepHelpText -Name 'Configure Copilot Managed Runtime apps'
+                HelpDocRelativePath = 'docs/setup/cmr.md'
+                IsOptional = $true
+                InputSignature = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+                Summary = { Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults }
+                Warning = {
+                    $warnings = [System.Collections.Generic.List[string]]::new()
+                    $issues = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq Error)
+                    if ($issues.Count -gt 0) {
+                        $warnings.Add("Fix $($issues.Count) CMR configuration issue(s) before applying: $($issues[0].Message)")
+                    }
+                    $metadataWarning = Get-SetupCmrConfigurationWarning -Configuration $wizardState.Cmr -RepositoryRoot $CloneRoot
+                    if (-not [string]::IsNullOrWhiteSpace($metadataWarning)) { $warnings.Add($metadataWarning) }
+                    if (-not $ApplyConfig) {
+                        try {
+                            $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)
+                            foreach ($environmentConfiguration in @(Get-SetupBranchStateEnvironmentConfiguration -BranchStates @($wizardState.BranchStates))) {
+                                Initialize-GitHubDataverseRuntimeValueState `
+                                    -EnvironmentConfiguration $environmentConfiguration `
+                                    -Requirements $runtimeValueRequirements `
+                                    -Owner $RepoOwner `
+                                    -Repo $RepoName `
+                                    -UseGitHubEnvironments ([bool]$ProviderOptions['GitHubUseEnvironments']) `
+                                    -UseRepositoryVariablePrefix ([bool]$ProviderOptions['GitHubUseRepositoryVariablePrefix'])
+                            }
+                            $prerequisiteWarning = Get-SetupDataverseRuntimeValueWarning -BranchStates @($wizardState.BranchStates) -Requirements $runtimeValueRequirements
+                            if (-not [string]::IsNullOrWhiteSpace($prerequisiteWarning)) { $warnings.Add($prerequisiteWarning) }
+                        }
+                        catch {
+                            $warnings.Add("Could not check CMR environment prerequisites: $($_.Exception.Message)")
+                        }
+                    }
+                    return ($warnings -join ' ')
+                }
+                Action = {
+                    param($menuTarget)
+                    $result = Invoke-SetupCmrEditor -Configuration $wizardState.Cmr -InitialEditTarget $menuTarget -Defaults $wizardState.RuntimeDependencyDefaults -HelpDocRelativePath 'docs/setup/cmr.md' -HelpRef $documentationRef
+                    if ($null -eq $result) { return }
+                    $wizardState.Cmr = $result.Configuration
+                    if ($result.Changed) {
+                        $wizardState.CmrChanged = $true
+                        Set-SetupCmrConfigurationSetting -Settings $wizardState.ConfigurationSettings -Configuration $wizardState.Cmr
+                    }
                 }
             },
             [pscustomobject]@{
@@ -1740,6 +1773,11 @@ function Invoke-GitHubBranchAwareSetup {
                         Write-Host "Fix the security assignments before previewing: $($securityAssignmentErrors[0].Message)" -ForegroundColor Yellow
                         return $false
                     }
+                    $cmrErrors = @(Test-SetupCmrConfiguration -Configuration $wizardState.Cmr | Where-Object Severity -eq 'Error')
+                    if ($cmrErrors.Count -gt 0) {
+                        Write-Host "Fix the CMR configuration before previewing: $($cmrErrors[0].Message)" -ForegroundColor Yellow
+                        return $false
+                    }
 
                     $unsupportedSetupKeys = @(Get-AlmUnsupportedConfigKey `
                             -Config (Get-AlmConfigForSetup -ConfigPath (Join-Path $CloneRoot 'alm-config.psd1')) `
@@ -1770,11 +1808,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -PersistD365Apps:$wizardState.D365AppsChanged `
                             -SecurityAssignments $(if ($wizardState.SecurityAssignmentsChanged) { $wizardState.SecurityAssignments } else { $null }) `
                             -PersistSecurityAssignments:$wizardState.SecurityAssignmentsChanged) `
-                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(
-                                Get-OptionalObjectPropertyValue `
-                                    -InputObject $wizardState.SolutionResult `
-                                    -PropertyName 'RuntimeValueRequirements'
-                            )) `
+                        -DataverseRuntimeSecretNames @(Get-SetupDataverseSecretVariableName -Requirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot)) `
                         -SolutionResult $wizardState.SolutionResult `
                         -Data $(if ($wizardState.DataEntriesChanged) { @($wizardState.DataEntries) } else { $null }) `
                         -DataJobSettings $(if ($wizardState.DataJobSettingsChanged) { $wizardState.DataJobSettings } else { $null }) `
@@ -1801,7 +1835,7 @@ function Invoke-GitHubBranchAwareSetup {
                                 -EnableEnvironmentApprovals ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') `
                                 -PullRequestCreationPolicyUpdatedDuringSetup:$wizardState.PullRequestCreationPolicyUpdatedDuringSetup `
                                 -RequiredReviewerIds $(if ([string]$ProviderOptions['GitHubDeploymentPromotionMode'] -eq 'environment-approval') { @($RequiredReviewerIds) } else { @() }) `
-                                -RuntimeValueRequirements @(Get-OptionalObjectPropertyValue -InputObject $wizardState.SolutionResult -PropertyName 'RuntimeValueRequirements') `
+                                -RuntimeValueRequirements @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $wizardState.SolutionResult -CmrConfiguration $wizardState.Cmr -RepositoryRoot $CloneRoot) `
                                 -IsNewRepository:$IsNewRepository `
                                 -SharedWorkflowRepositoryState $SharedWorkflowRepositoryState)
                         'The list shows only changes that remain to be made.'
@@ -1870,6 +1904,7 @@ function Invoke-GitHubBranchAwareSetup {
                             'Solution source branch'  = $(if ([string]::IsNullOrWhiteSpace($wizardState.SolutionSourceBranch)) { '<none>' } else { $wizardState.SolutionSourceBranch })
                             'Solutions selected'      = [string]$(if ($wizardState.SolutionResult) { @($wizardState.SolutionResult.Solutions).Count } else { 0 })
                             'Solution checker'        = (Get-SolutionCheckerSettingsSummary -Settings $wizardState.SolutionCheckerSettings)
+                            'CMR apps'                = "$(Get-SetupCmrSummary -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults)$(if ($wizardState.CmrChanged) { ' (changed)' } else { ' (unchanged)' })"
                             'Data configuration'      = "$([string]@($wizardState.DataEntries).Count) entries; $(Get-SetupDataJobSettingsSummary -Settings $wizardState.DataJobSettings)$(if ($wizardState.DataJobSettingsChanged) { ' (changed)' } else { '' })"
                             'Assets and hooks'        = $(if ($wizardState.AssetsAndHooksChanged) { "$(@($wizardState.AssetsAndHooks.Assets).Count) assets; $(@($wizardState.AssetsAndHooks.Hooks.Keys).Count) hook stages" } else { 'Unchanged' })
                             'Classic Power Pages sites' = $(if ($wizardState.ClassicPowerPagesSitesChanged) { "$(@($wizardState.ClassicPowerPagesSites).Count) sites" } else { 'Unchanged' })
@@ -1903,6 +1938,7 @@ function Invoke-GitHubBranchAwareSetup {
                             -Configuration $wizardState.RuntimeDependencies `
                             -Defaults $wizardState.RuntimeDependencyDefaults
                         Show-SetupBuildExportTuningTable -Settings $wizardState.BuildExportTuning
+                        Show-SetupCmrConfigurationTable -Configuration $wizardState.Cmr -Defaults $wizardState.RuntimeDependencyDefaults
                     }
                     Show-SetupChangeReview `
                         -FileChanges @($artifactPreview.FileChanges) `

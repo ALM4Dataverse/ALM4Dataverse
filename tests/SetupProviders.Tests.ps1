@@ -635,6 +635,44 @@ Describe 'Azure DevOps lookup failure handling' {
         $state.Value | Should -BeNullOrEmpty
     }
 
+    It 'counts a marked Azure secret as configured for an allowed-secret CMR placeholder' {
+        Mock Get-AzDoVariableGroupByName {
+            [pscustomobject]@{
+                variables = [pscustomobject]@{
+                    CONTOSO_CMR_READERS = [pscustomobject]@{
+                        value = $null
+                        isSecret = $true
+                    }
+                }
+            }
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+
+        Initialize-AzDoDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements @([pscustomobject]@{
+                    RuntimeName = 'CONTOSO_CMR_READERS'
+                    IsSensitive = $false
+                    AllowSecret = $true
+                    PassAsSecret = $true
+                }) `
+            -ProjectName project
+
+        $state = Get-SetupDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -RuntimeName 'CONTOSO_CMR_READERS'
+        $state.IsConfigured | Should -BeTrue
+        $state.IsSensitive | Should -BeTrue
+        $state.Value | Should -BeNullOrEmpty
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet `
+            -EnvironmentConfiguration $environment `
+            -RuntimeValueRequirements @([pscustomobject]@{ RuntimeName = 'CONTOSO_CMR_READERS'; IsSensitive = $false; AllowSecret = $true })
+        $writeSet.SecretsToDelete | Should -Not -Contain 'CONTOSO_CMR_READERS'
+        $writeSet.SecretVariables.ContainsKey('CONTOSO_CMR_READERS') | Should -BeFalse
+        Get-SetupDataverseSecretVariableName -Requirements @([pscustomobject]@{ RuntimeName = 'CONTOSO_CMR_READERS'; IsSensitive = $false; PassAsSecret = $true }) |
+            Should -Contain 'CONTOSO_CMR_READERS'
+    }
+
     It 'counts a marked Azure secret as configured without reading its value' {
         Mock Get-AzDoVariableGroupByName {
             [pscustomobject]@{
@@ -2094,7 +2132,7 @@ Describe 'Generated GitHub workflow files' {
         @{ Enabled = $true }
         @{ Enabled = $false }
     ) {
-        $runtimeSecretNames = if ($Enabled) { @('DataverseEnvVar_contoso_APIKey') } else { @() }
+        $runtimeSecretNames = if ($Enabled) { @('DataverseEnvVar_contoso_APIKey', 'CONTOSO_CMR_READERS') } else { @() }
         Update-BuildWorkflowInRepoClone -RepoRoot $workingRoot -SharedWorkflowRepository owner/shared -SharedWorkflowReference stable -BuildEnvironmentName "Build's" -BuildValidationEnabled $Enabled -DataverseRuntimeSecretNames $runtimeSecretNames
         $content = Get-Content (Join-Path $workingRoot '.github/workflows/BUILD.yml') -Raw
         $null = ConvertFrom-Yaml -Yaml $content -ErrorAction Stop
@@ -2111,6 +2149,7 @@ Describe 'Generated GitHub workflow files' {
             $content | Should -Match "name: 'Build''s'"
             $content | Should -Match 'AZURE_CLIENT_SECRET'
             $content | Should -Match "toJSON\(secrets\['DataverseEnvVar_contoso_APIKey'\]\)"
+            $content | Should -Match "toJSON\(secrets\['CONTOSO_CMR_READERS'\]\)"
         }
         else {
             $content | Should -Match "environment-name: ''"
@@ -2814,6 +2853,37 @@ Describe 'GitHub Dataverse runtime value storage' {
         $script:variableLookups.Count | Should -Be 1
         $script:variableLookups[0].VariableName | Should -Be 'DataverseConnRef_contoso_sharedsharepointonline'
         $script:variableLookups[0].EnvironmentName | Should -Be 'TEST'
+    }
+
+    It 'detects an allowed-secret CMR placeholder stored as a GitHub secret' {
+        Mock Get-GitHubActionsVariableValue { return '' }
+        Mock Test-GitHubActionSecretExistence { return $true } -ParameterFilter {
+            $SecretName -eq 'CONTOSO_CMR_READERS'
+        }
+        $environment = [pscustomobject]@{ ShortName = 'TEST' }
+        $requirements = @([pscustomobject]@{
+                Kind = 'CMR'
+                RuntimeName = 'CONTOSO_CMR_READERS'
+                DisplayName = 'Principal placeholder'
+                IsSensitive = $false
+                AllowSecret = $true
+                PassAsSecret = $true
+            })
+
+        Initialize-GitHubDataverseRuntimeValueState `
+            -EnvironmentConfiguration $environment `
+            -Requirements $requirements `
+            -Owner owner `
+            -Repo repo `
+            -UseGitHubEnvironments:$true
+
+        $state = Get-SetupDataverseRuntimeValueState -EnvironmentConfiguration $environment -RuntimeName 'CONTOSO_CMR_READERS'
+        $state.IsConfigured | Should -BeTrue
+        $state.IsSensitive | Should -BeTrue
+        $writeSet = Get-SetupDataverseRuntimeValueWriteSet -EnvironmentConfiguration $environment -RuntimeValueRequirements $requirements
+        $writeSet.SecretsToDelete | Should -Not -Contain 'CONTOSO_CMR_READERS'
+        $writeSet.SecretVariables.ContainsKey('CONTOSO_CMR_READERS') | Should -BeFalse
+        Should -Invoke Test-GitHubActionSecretExistence -Times 1 -Exactly -ParameterFilter { $SecretName -eq 'CONTOSO_CMR_READERS' }
     }
 
     It 'retains a configured GitHub secret without asking to replace it' {

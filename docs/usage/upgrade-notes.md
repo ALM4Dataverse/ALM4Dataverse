@@ -9,6 +9,23 @@ safely.
 
 ## Unreleased
 
+### CMR Apps Use Repository Keys And Per-App Connection Variables
+
+**You'll see:** validation fails for `cmrApps` entries that still use `appId` or
+`targetDisplayName`, or deployments fail because the individual
+`CMR_CONNECTION_REF_<app-id>_<reference>` variables or mass `CMR_CONNECTION_REFS` JSON
+are no longer read.
+
+**Do this:** give each app a stable lowercase-style `key` (using letters, digits, `.`,
+`_` or `-`) and optional `sourceNamePattern` in place of `appId`; use `displayName` in
+place of `targetDisplayName`; move `cmr-apps/<appId>` to `cmr-apps/<key>` or re-run
+EXPORT; rebuild the app artifact; and for each app whose source metadata uses shared
+connections configure one `CMR_CONNECTION_REF_<app-key>` JSON variable mapping connection
+reference names to target connection IDs per environment. See
+[CMR apps](../config/alm-config.md#copilot-managed-runtime-apps) and
+[CMR connection references](../config/alm-config.md#connection-references). The new
+guided setup CMR step can edit these fields.
+
 ### Generated Workflows And Pipelines Need Regeneration For Environment Value Sources
 
 **You'll see:** a shared template version error naming setup and the selected ref when an

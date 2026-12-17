@@ -289,6 +289,15 @@ Describe 'Dependency installation' {
         { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') } | Should -Throw '*installed package version could not be resolved*'
     }
 
+    It 'skips Dataverse PowerShell modules and unneeded tools when requiresDataverse is false' {
+        Set-Content -LiteralPath 'alm-config.psd1' -Value '@{ requiresDataverse = $false; pacCliVersion = "invalid"; scriptDependencies = @{ "Rnwood.Dataverse.Data.PowerShell" = "1.0.0"; "PnP.PowerShell" = "3.5.0" } }'
+        { & (Join-Path $repoRoot 'pipelines/scripts/installdependencies.ps1') -ForBuild } | Should -Not -Throw
+        Should -Invoke Install-Module -Times 0 -Exactly -ParameterFilter { $Name -eq 'Rnwood.Dataverse.Data.PowerShell' }
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'PnP.PowerShell' }
+        Should -Invoke Install-Module -Times 1 -Exactly -ParameterFilter { $Name -eq 'Az.Accounts' }
+        Should -Invoke dotnet -Times 0 -Exactly
+    }
+
     It 'fails when the installed PowerShell module cannot be located' {
         Mock Get-InstalledModule { $null }
         Set-Content -LiteralPath 'alm-config.psd1' -Value '@{}'

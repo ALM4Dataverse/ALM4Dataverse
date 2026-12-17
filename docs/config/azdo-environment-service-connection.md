@@ -177,7 +177,7 @@ service connection does not validate or change its Entra application.
 
 ### Security
 
-- **Dataverse security roles**: Assign the System Administrator and System Customizer security roles to the application user in each Dataverse environment. These are also required for CMR app deployment. CMR app deployment is experimental and limited to Microsoft's CMR `test` cloud when Microsoft allowlists the tenant. See [CMR app configuration and limitations](./alm-config.md#copilot-managed-runtime-apps).
+- **Dataverse security roles**: Assign the System Administrator and System Customizer security roles to the application user in each Dataverse environment. These are also required for CMR app export and deployment. CMR operations call the Power Platform API with the service-connection identity, so both client-secret and workload identity federation (WIF) service connections are supported. CMR app automation is experimental; see [CMR app configuration](./alm-config.md#copilot-managed-runtime-apps).
 - **Dedicated Service Principals**: Create separate service principals for each environment (e.g. separate app registrations for Dev, TEST, UAT, and PROD).
 - **Client Secret Rotation**: Rotate client secrets periodically and track expiration dates to prevent authentication failures.
 

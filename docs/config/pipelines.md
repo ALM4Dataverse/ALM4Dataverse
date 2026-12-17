@@ -182,8 +182,8 @@ is covered by a report section or named in `UnsupportedConfiguredComponents` wit
 reason. That inventory includes CMR apps, process ownership and activation,
 customization publishing, solution import mode and same-version skip decisions,
 infrastructure module parameter values, managed identity ID replacement, and data
-drift since the last deployed build. CMR apps are deployed by the platform CLI outside
-Dataverse, so the report does not inspect the target app or its built files.
+drift since the last deployed build. CMR apps are deployed through the Power Platform API
+outside Dataverse, so the report does not inspect the target app or its built files.
 
 The report catalogs component types exposed by the target's
 `solutioncomponent.componenttype` metadata, then adds types found only in solution

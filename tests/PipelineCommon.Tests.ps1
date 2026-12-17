@@ -87,6 +87,69 @@ Describe 'ALM configuration loading' {
     }
 }
 
+Describe 'Dataverse requirement configuration' {
+    It 'defaults requiresDataverse to true and validates the boolean' {
+        Test-AlmRequiresDataverse -Config @{} | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $null } | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $true } | Should -BeTrue
+        Test-AlmRequiresDataverse -Config @{ requiresDataverse = $false } | Should -BeFalse
+        { Test-AlmRequiresDataverse -Config @{ requiresDataverse = 'false' } } | Should -Throw '*requiresDataverse must be $true or $false*'
+    }
+
+    It 'allows Dataverse-independent configuration when Dataverse is not required' {
+        $config = @{
+            requiresDataverse = $false
+            dataverseDependentModules = @('solutions', 'd365Apps', 'data', 'organizationSettings')
+            cmrApps           = @(@{ key = 'contacts' })
+            solutions         = @()
+            data              = @()
+            hooks             = @{ postDeploy = @('hooks/lint.ps1', @{ path = 'hooks/dataverse.ps1'; skipWhenDataverseDisabled = $true }) }
+            assets            = @('hooks')
+            sharepointpnp     = @{ sets = @(@{ name = 'core'; path = 'sharepoint/core' }) }
+            organizationSettings = @{}
+        }
+        Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD' | Should -BeTrue
+
+        Assert-AlmDataverseIndependentConfiguration -Config @{ requiresDataverse = $true; solutions = @(@{ name = 'Core' }) } -Operation 'BUILD' | Should -BeFalse
+    }
+
+    It 'reads Dataverse-dependent modules from the shared defaults' {
+        $defaults = Import-PowerShellDataFile (Join-Path $repoRoot 'alm-config-defaults.psd1')
+        $modules = @(Get-AlmDataverseDependentModules -Config $defaults)
+        $modules | Should -Contain 'solutions'
+        $modules | Should -Contain 'modules'
+        $modules | Should -Contain 'postDeployPowerPlatformSettings'
+        $modules | Should -Not -Contain 'hooks'
+        $modules | Should -Not -Contain 'sharepointpnp'
+        $modules | Should -Not -Contain 'assets'
+        $powerShellModules = @(Get-AlmDataverseDependentPowerShellModules -Config $defaults)
+        $powerShellModules | Should -Contain 'Rnwood.Dataverse.Data.PowerShell'
+        $powerShellModules | Should -Not -Contain 'Az.Accounts'
+        { Get-AlmDataverseDependentModules -Config @{ dataverseDependentModules = 'solutions' } } | Should -Throw '*must be an array*'
+        { Get-AlmDataverseDependentModules -Config @{ dataverseDependentModules = @('solutions', 'solutions') } } | Should -Throw '*more than once*'
+        { Get-AlmDataverseDependentModules -Config @{} } | Should -Throw '*dataverseDependentModules is missing*'
+        { Get-AlmDataverseDependentPowerShellModules -Config @{} } | Should -Throw '*dataverseDependentPowerShellModules is missing*'
+    }
+
+    It 'fails clearly when Dataverse-dependent settings or operations are used without Dataverse' {
+        {
+            Assert-AlmDataverseIndependentConfiguration -Config @{
+                requiresDataverse = $false
+                dataverseDependentModules = @('solutions', 'd365Apps', 'organizationSettings')
+                solutions         = @(@{ name = 'Core' })
+                d365Apps          = @(@{ uniqueName = 'msdyn_SalesApp' })
+                organizationSettings = @{ isemailmonitoringallowed = $true }
+            } -Operation 'EXPORT'
+        } | Should -Throw 'requiresDataverse is `$false, so EXPORT supports only Dataverse-independent features*Remove or move these Dataverse-dependent settings*: solutions, d365Apps, organizationSettings*'
+
+        {
+            Assert-AlmRequiresDataverse -Config @{ requiresDataverse = $false } -Operation 'environment analysis'
+        } | Should -Throw 'requiresDataverse is `$false, so environment analysis requires Dataverse and is not available*'
+
+        { Assert-AlmRequiresDataverse -Config @{ requiresDataverse = $true } -Operation 'environment analysis' } | Should -Not -Throw
+    }
+}
+
 Describe 'Connection reference resolution' {
     BeforeEach {
         $script:savedConnectionReferenceEnvironment = @{}
@@ -948,6 +1011,43 @@ Describe 'Pipeline hooks' {
         $context.BaseDirectory | Should -Be $TestDrive
         $context.Extra | Should -Be 42
         $context.Config | Should -Be $config
+    }
+
+    It 'runs unmarked and marked hooks when Dataverse is enabled but skips marked hooks when Dataverse is disabled' {
+        $runMarker = Join-Path $TestDrive 'hook-run.log'
+        $unmarkedPath = Join-Path $TestDrive 'unmarked.ps1'
+        $markedPath = Join-Path $TestDrive 'marked.ps1'
+        Set-Content -LiteralPath $unmarkedPath -Value "param(`$Context); Add-Content -LiteralPath '$($runMarker.Replace("'", "''"))' -Value 'unmarked'"
+        Set-Content -LiteralPath $markedPath -Value "param(`$Context); Add-Content -LiteralPath '$($runMarker.Replace("'", "''"))' -Value 'marked'"
+        $hooks = @{
+            preBuild = @(
+                $unmarkedPath
+                @{ path = $markedPath; skipWhenDataverseDisabled = $true }
+            )
+        }
+
+        $enabledConfig = @{ hooks = $hooks }
+        Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config $enabledConfig
+        @(Get-Content -LiteralPath $runMarker) | Should -Be @('unmarked', 'marked')
+
+        Remove-Item -LiteralPath $runMarker -Force
+        $disabledConfig = @{ requiresDataverse = $false; hooks = $hooks }
+        $messages = [System.Collections.Generic.List[string]]::new()
+        Mock Write-Host { $messages.Add([string]$Object[0]) }
+        Invoke-Hook -HookType preBuild -BaseDirectory $TestDrive -Config $disabledConfig
+        @(Get-Content -LiteralPath $runMarker) | Should -Be @('unmarked')
+        ($messages -join "`n") | Should -Match "Skipping preBuild hook '.*marked.ps1'"
+    }
+
+    It 'rejects malformed hook entries before running them' {
+        { Get-AlmHookEntries -Config @{ hooks = @{ preBuild = @(@{ path = 'a.ps1'; requiresDataverse = $true }) } } -HookType preBuild } |
+            Should -Throw '*unsupported properties: requiresDataverse*Supported properties: path, skipWhenDataverseDisabled*'
+        { Get-AlmHookEntries -Config @{ hooks = @{ preBuild = @(@{ path = 'a.ps1'; skipWhenDataverseDisabled = 'yes' }) } } -HookType preBuild } |
+            Should -Throw '*skipWhenDataverseDisabled must be `$true or `$false*'
+        { Get-AlmHookEntries -Config @{ hooks = @{ preBuild = @(@{ skipWhenDataverseDisabled = $true }) } } -HookType preBuild } |
+            Should -Throw '*must specify a non-empty path*'
+        { Get-AlmHookEntries -Config @{ hooks = @{ preBuild = @(42) } } -HookType preBuild } |
+            Should -Throw '*must be a script path string or a hashtable*'
     }
 
     It 'rejects missing hook scripts' {

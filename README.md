@@ -110,7 +110,8 @@ dashboard; results may be incomplete or incorrect. See
   self-hosted runners or job containers when hosted runners do not fit.
 - Run on Microsoft public cloud, with cloud selection also covering test, preproduction,
   US Government and China endpoints (only public cloud is tested so far), and
-  experimental Copilot Managed Runtime (CMR) app support on the test cloud.
+  experimental Copilot Managed Runtime (CMR) app support, including repositories that
+  do not include Dataverse.
 
 ## How It Compares
 

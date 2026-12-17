@@ -149,7 +149,7 @@ modules = @(
 | `dataJobs` | Hashtable | `@{ maxParallel = 2 }`; maximum concurrent data jobs when entries declare `dependsOn`. |
 | `securityAssignments` | Hashtable | Absent in the template; optional role, column security profile, and owner-team membership rules applied after data and the `postDeploy` hook. See [Security assignments](#security-assignments). |
 | `assets` | Array of paths | `@()` in the template; configured `data` folders are packaged automatically. |
-| `hooks` | Hashtable of script-path arrays | Empty in the template. |
+| `hooks` | Hashtable of hook-entry arrays | Empty in the template. Each entry is a script path string or a hashtable with `path` and optional `skipWhenDataverseDisabled`. |
 | `organizationSettings`, `orgDbOrgSettings` | Hashtable of setting names to values | Empty; applied before deployment. |
 | `postDeployOrganizationSettings`, `postDeployOrgDbOrgSettings` | Hashtable of setting names to values | Empty; applied after the `postDeploy` hook. |
 | `powerPlatformSettings` | Hashtable of setting names to values | Empty; patched before deployment through the Power Platform API. |
@@ -162,8 +162,11 @@ modules = @(
 | `bicepCliVersion` | String | `'0.37.4'`; exact Bicep CLI version required by infrastructure tooling. |
 | `terraformCliVersion` | String | `'1.13.3'`; exact Terraform CLI version required by infrastructure tooling. |
 | `cloud` | String | `'public'`; selects the Power Platform, Dataverse discovery, Microsoft Graph, CMR and authentication cloud. Valid values: `public`, `test`, `preprod`, `usgov`, `usgovhigh`, `usgovdod`, `china`. |
-| `cmrApps` | Array of app IDs or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
-| `cmrCliVersion` | String | `'1.0.1'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
+| `requiresDataverse` | Boolean | `$true`; set to `$false` for repositories whose Power Platform environments do not include Dataverse. See [Dataverse requirement](#dataverse-requirement). |
+| `dataverseDependentModules` | Array of setting names | Shared default only; lists the configuration modules rejected when `requiresDataverse` is `$false`. See [Dataverse requirement](#dataverse-requirement). |
+| `dataverseDependentPowerShellModules` | Array of module names | Shared default only; lists the `scriptDependencies` modules skipped when `requiresDataverse` is `$false`. See [PowerShell modules](../setup/runtime-dependencies.md#powershell-modules). |
+| `cmrApps` | Array of app keys or hashtables | Empty; opt-in CMR apps to export, build and deploy. |
+| `cmrCliVersion` | String | `'1.2.0'`; exact npm version, `''`/`'latest'` for latest stable, or `'prerelease'`. Floating selections resolve to an exact version in the BUILD lock file. |
 | `cmrNodeVersion` | Major or exact version string | `'24.11.1'`; Node.js runtime for the CMR CLI, independent of `nodeVersion`. |
 | `importTimeoutSeconds` | Number of seconds | `10800` per solution import and D365 app installation operation. |
 | `provider` | String | Empty until setup; `GitHub` or `azDO`. |
@@ -182,6 +185,56 @@ modules = @(
 | `sharepointpnp` | Hashtable | Optional SharePoint PnP template sets; site URLs are resolved from CI environment variables. |
 
 ## Configuration Sections
+
+### Dataverse requirement
+
+`requiresDataverse` defaults to `$true`, so every configured Power Platform environment
+must include Dataverse. Set it to `$false` only for repositories that deploy CMR apps
+without Dataverse:
+
+- EXPORT, BUILD and DEPLOY allow Dataverse-independent features: CMR apps,
+  SharePoint PnP template sets, assets, and hooks that run around build, export or
+  deployment. The shared `dataverseDependentModules` list in
+  [`alm-config-defaults.psd1`](../../alm-config-defaults.psd1) names every module that
+  requires Dataverse: `solutions`, `d365Apps`, `data`, `classicPowerPagesSites`,
+  `modules`, `securityAssignments` and the organization/Power Platform setting maps.
+  Any non-empty value for a listed module fails with an error naming the incompatible
+  settings. Add new Dataverse-dependent framework modules to that default list so
+  validation stays complete.
+- Hooks run without Dataverse unless an individual hook entry sets
+  `skipWhenDataverseDisabled = $true`; marked entries are skipped with a log message
+  when `requiresDataverse` is `$false`. Unmarked hooks run in both modes. Hook entries
+  are either a script path string or a hashtable with `path` and the optional Boolean
+  marker. In Dataverse-independent mode hooks do not receive a default Dataverse
+  connection or `DATAVERSE_URL`; mark hooks that need that connection context so they
+  skip, or pass the values they need through target environment variables. Hook stages
+  that run per solution only execute when Dataverse solutions are exported or deployed.
+  Environment Analysis reports a hook file or `skipWhenDataverseDisabled` marker change
+  as changed and marks hooks that the proposed Dataverse-independent deployment skips.
+- `dataverseDependentModules` and `dataverseDependentPowerShellModules` are
+  shared-default contracts rather than application settings. Guided setup preserves
+  them if manually present and reports them as preserved keys, because repositories
+  should not override the shared lists.
+- The dependency installer skips only the PowerShell modules listed in
+  `dataverseDependentPowerShellModules` (by default `Rnwood.Dataverse.Data.PowerShell`)
+  when `requiresDataverse` is `$false`. Other configured `scriptDependencies` modules,
+  such as `PnP.PowerShell` for SharePoint templates or hook dependencies, are still
+  installed and loaded. `Az.Accounts` stays enabled because Dataverse-independent
+  workload identity token acquisition and hooks can use it. PAC CLI, infrastructure
+  tools and Power Apps code app Node.js installation remain Dataverse-only.
+- The default Dataverse connection is skipped. Target environment ID resolution uses
+  `POWER_PLATFORM_ENVIRONMENT_ID` (GitHub repository variable or environment variable,
+  GitHub environment variable, or Azure DevOps variable group variable) instead of
+  `DATAVERSE_URL`/WhoAmI.
+- Repositories with `requiresDataverse = $false` support Dataverse-independent
+  features such as `cmrApps` for EXPORT, BUILD, DEPLOY, IMPORT and Environment Analysis
+  without Dataverse. Environment Analysis compares build artifacts and reports
+  Dataverse-backed surfaces that it cannot compare without a Dataverse environment.
+- Guided setup manages `requiresDataverse`, `cmrApps` (including deployment mode,
+  target name and role assignment rules) and the CMR CLI/Node.js versions in its CMR
+  settings step. Guided setup still discovers and configures Dataverse environment
+  metadata for provider resources, so `POWER_PLATFORM_ENVIRONMENT_ID` and any role
+  assignment placeholder variables remain provider environment variables or secrets.
 
 ### Job runners
 
@@ -951,97 +1004,243 @@ versions.
 ### Copilot Managed Runtime Apps
 
 > [!NOTE]
-> Copilot Managed Runtime (CMR) app automation is experimental. Only the CMR `test`
-> cloud is currently supported end to end; public-cloud app-only deployment is blocked by
-> Microsoft.
+> CMR app automation is experimental and its platform API is still in preview.
+> EXPORT, BUILD and DEPLOY use the Power Platform API with the pipeline identity, so
+> both client-secret and workload identity federation (WIF) credentials work.
 
-Configure each CMR app independently of `solutions`. Use the source app's CMR app ID
-as its stable identity; there is no separate CMR schema name needed. Source code is
-stored at `cmr-apps/<appId>`:
+Configure each CMR app independently of `solutions`. Each entry uses a stable,
+repository-owned key; CMR app IDs are platform-generated per environment and are not
+configuration keys. Source code is stored at `cmr-apps/<key>`:
 
 ```powershell
-cloud = 'test'
+cloud = 'public'
 cmrApps = @(
     @{
-        appId = '<managed-app-id-guid>'
+        key = 'customer-contacts'
+        sourceNamePattern = '^Customer Contacts(?: \(Legacy\))?$'
+        displayName = 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'
         deploymentMode = 'artifact' # or 'source'
-        # targetDisplayName = 'Customer Contacts (ALM4Dataverse)'
     }
 )
 ```
 
-CMR uses the global `cloud` setting for every command. The value must also match the
-source app's `ms.config.json` cloud and the target environment's cloud. This feature is
-experimental: only the `test` cloud is currently supported end to end. Public-cloud
-app-only deployment is blocked by Microsoft, and the test cloud requires the tenant to be
-allowlisted by Microsoft. Create the source app in the same cloud. Guided setup preserves
-the CMR app entries but does not edit them because the feature is experimental; select
-the matching cloud with **Select cloud**.
+Each item is a key string or a hashtable:
 
-Each item can be an app ID string or a hashtable with `appId`, `deploymentMode`, and
-optional `targetDisplayName`. The source app must use a platform-managed Git
-repository (`repoType = 'native'`). EXPORT clones the app from the currently
-connected environment into the derived path and removes the nested `.git` directory
-so the source belongs to the application repository. The configured ID must match
-the app ID in the exported `ms.config.json`.
+- **Key** (`key`, required): a stable name using letters, digits, `.`, `_` or `-`
+  and starting with a letter or digit. It names `cmr-apps/<key>` and the app's
+  `CMR_CONNECTION_REF_<key>` provider variable. Keys must be unique. A string item is
+  shorthand for a key whose `sourceNamePattern` matches that key exactly.
+- **Source name pattern** (`sourceNamePattern`, optional): a case-insensitive
+  regular expression matched against app `displayName` values in the currently
+  connected DEV environment. EXPORT requires exactly one match, so an older app
+  display name can still be matched. Defaults to an exact match for `key`.
+- **Display name** (`displayName`, optional): the target app display name, supporting
+  `$(ENV_VAR)` and filtered `$(ENV_VAR | filter)` placeholders resolved per target
+  environment at DEPLOY. For example, `'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'`
+  names the target app per environment. Omitted uses the matched source app display
+  name plus `(ALM4Dataverse)`.
+- **Deployment mode** (`deploymentMode`, optional): `artifact` (default) uploads
+  built output to an externally provided build target app, while `source` pushes
+  source into a platform-managed target Git repository and supports repository role
+  assignments.
+- **Role assignment rules** (`roleAssignments`, optional): desired-state assignments
+  described under [Role assignments](#role-assignments).
 
-When `targetDisplayName` is omitted, the source app display name plus
-`(ALM4Dataverse)` is used. BUILD saves that resolved name and deployment mode in the
-artifact manifest, so target configuration does not need to repeat them.
+CMR uses the global `cloud` setting for every API and Git operation. The value must
+also match the source app's `ms.config.json` cloud and the target environment's cloud.
+Create the source app in the same cloud. The public cloud has been validated with a
+service principal and WIF; other clouds use the endpoint mapping in
+[Cloud selection](#cloud-selection). Guided setup manages `requiresDataverse`, CMR app
+entries, role assignment rules and the CMR CLI and Node.js versions in the
+[Copilot Managed Runtime apps step](../setup/cmr.md); choose the matching cloud with
+**Select cloud**.
+
+Each item can be a key string or a hashtable with `key`, optional
+`sourceNamePattern`, optional `displayName`, `deploymentMode` and optional
+`roleAssignments` rules. The source app must use a platform-managed Git repository
+(`repoType = 'native'`). EXPORT lists apps in the currently connected DEV environment,
+matches `sourceNamePattern` against each `displayName` (case-insensitively), requires
+exactly one match, reads the app metadata from the CMR API, and clones the app into
+`cmr-apps/<key>`, then removes the nested `.git` directory so the source belongs to the
+application repository. The platform `appId` and `environmentId` remain in
+`ms.config.json` as metadata, so different DEV environments may host different source
+app IDs for the same key.
+
+When `displayName` is omitted, the matched source app display name plus
+`(ALM4Dataverse)` is used. When `displayName` contains placeholders, DEPLOY resolves
+them from the target environment's provider variables or secrets before matching or
+creating the target app. BUILD records the display-name template and deployment mode
+in the artifact manifest, so target configuration does not need to repeat them.
 
 BUILD stores the resolved `cloud` value in the build manifest and passes it to every
-CMR command. DEPLOY rejects an artifact whose recorded cloud differs from the current
+CMR operation. DEPLOY rejects an artifact whose recorded cloud differs from the current
 `cloud`, so rebuild after changing it.
 
 `deploymentMode = 'artifact'` is the default. BUILD runs `npm ci` and `ms app pack`,
-then stages the configured client build output and deployment metadata. DEPLOY creates
-or reuses a target app with no source repository and uploads the ZIP with
-`ms app deploy --artifact`.
+then stages the configured client build output and deployment metadata. DEPLOY reuses
+the target app with the resolved display name, or creates an externally provided build
+app (`repoType = 'none'`) when the identity can create one. It uploads the ZIP through
+the CMR API `uploadBuild` endpoint and then calls the `deploy` endpoint with the
+returned commit. On the public cloud, creating an externally provided build app with a
+service principal currently fails with HTTP 502 `The project service is unavailable`.
+Create that target app in advance (for example with `ms app create --repo none` using
+an interactive user), grant the pipeline identity Contributor access on the app, and
+set `displayName` to its display name so DEPLOY reuses it. Where `displayName` resolves
+differently per target environment, the same artifact can deploy to each target with
+that target's resolved name; changing the configured template requires a rebuild.
 
 `deploymentMode = 'source'` also runs the local build during BUILD, and includes a
 filtered source tree in the build artifact. During DEPLOY, ALM4Dataverse creates or
 reuses a target app with a platform-managed Git repository, applies target-specific
-configuration and Dataverse connections, commits and pushes the source, then asks CMR
-to build and deploy that commit. This mode does not require external artifact
-deployment to be enabled. It does require Git push access to the target app's managed
-repository. CMR performs a remote build, so deployment takes longer and depends on
-the platform builder and its package-registry access. The source artifact excludes
-`ms.config.json`, Git metadata, `node_modules`, the local build output, and files
-whose names indicate secrets or credentials; those unsafe filenames fail the build.
-Do not rely on local `.npmrc` credentials or local environment files in a remote
-build.
+configuration and connection references, commits and pushes the source, then starts a
+CMR build for that commit and waits for it to succeed before calling deploy. This mode
+does not require external artifact deployment to be enabled. It does require Git push
+access to the target app's managed repository. CMR performs a remote build, so
+deployment takes longer and depends on the platform builder and its package-registry
+access. The source artifact excludes `ms.config.json`, Git metadata, `node_modules`,
+the local build output, and files whose names indicate secrets or credentials; those
+unsafe filenames fail the build. Do not rely on local `.npmrc` credentials or local
+environment files in a remote build.
 
-DEPLOY and IMPORT create a separate target app with no source repository, or reuse
-the app with the resolved target display name in the connected environment. Source
-mode uses a Git-backed target app instead. Names must be unique within the target
-environment. Automated target connection provisioning currently supports Dataverse
-table data sources only; it creates/reuses an SSO connection bound to the target
-environment rather than carrying the source connection ID forward.
+DEPLOY creates a separate target app when needed and supported, or reuses the app with
+the resolved target display name in the connected environment. Names must be unique
+within the target environment. Artifact mode requires an externally provided build
+target app; source mode uses a platform-managed Git-backed target app.
 
-For artifact mode, enable **AllowExternalArtifactDeployment** on every target
-environment. In Dataverse-enabled environments, the pipeline identity must be an
-application user with the **System Administrator** and **System Customizer** roles.
+#### Connection references
+
+Automated target configuration works with any connector and dataset shape supported by
+CMR. The source app's `ms.config.json` exported from the development environment is the
+fixed definition of what the app needs: connector, display name, data sources,
+authentication type, datasets, table names and `allowedActions`. BUILD copies that
+metadata into the build artifact and does not copy the development environment's
+`sharedConnectionId`. DEPLOY writes the target `ms.config.json` directly, replacing
+only connection IDs, without using the CMR CLI or a client secret. This works with WIF
+for all connectors.
+
+Only the target environment's connection IDs vary per environment. Each app whose
+source metadata uses shared connections has one non-sensitive provider variable named:
+
+```text
+CMR_CONNECTION_REF_<app-key>
+```
+
+Its value is a JSON object mapping connection reference names to target connection IDs:
+
+```text
+CMR_CONNECTION_REF_customer_contacts = {"shared-ref":"<target-connection-id>"}
+```
+
+Characters other than letters, digits and underscores in the app key are replaced with
+underscores, so app key `customer-contacts` becomes `CMR_CONNECTION_REF_customer_contacts`.
+GitHub actions accept the unprefixed variable or an environment-prefixed variable such
+as `TEST_MAIN_CMR_CONNECTION_REF_customer_contacts`; Azure DevOps variable groups expose
+the runtime name directly.
+
+The key is the repository-owned `key` from `cmrApps`, not the source app ID or target
+app ID. It is one stable logical key used by every target environment even when DEV
+environments use different platform app IDs; target apps are matched by the resolved
+display name in each target environment.
+
+- Every source connection reference that had a `sharedConnectionId` in the development
+  environment must have a target connection ID. If it is missing, DEPLOY fails with an
+  error naming the reference.
+- Supplying an ID for a reference that does not use a shared connection is also
+  rejected so configuration drift is visible.
+- References with no `sharedConnectionId` in the source app keep their credential-less
+  SSO metadata unchanged. Source `allowedActions` and all other connection metadata
+  are reused as-is.
+- Connections must already exist and be authenticated in the target environment.
+  Supply the connection ID from the target environment, not a connection-reference
+  record ID. The pipeline writes the binding into the CMR app configuration; it does
+  not create connections or grant permissions on them.
+
+CMR uses its own `CMR_CONNECTION_REF_<app-key>` variables instead of the solution
+`DataverseConnRef_*` or `DATAVERSE_CONNECTION_REFS` variables.
+
+#### Role assignments
+
+Configure optional per-app role assignment rules in `cmrApps` using the actual platform role
+names. EXPORT does not copy development environment role assignments; the rules are
+the desired role assignment state for the target app. Each rule supplies a static principal
+value, a list of values, or values containing `$(ENV_VAR)` placeholders:
+
+```powershell
+cmrApps = @(
+    @{
+        key = 'customer-contacts'
+        sourceNamePattern = '^Customer Contacts$'
+        displayName = 'Customer Contacts - $(ALM_ENVIRONMENT_NAME)'
+        deploymentMode = 'source'
+        roleAssignments = @(
+            @{
+                role = 'MicrosoftAppReader'
+                principals = @('alice@contoso.com', '$(CONTOSO_CMR_READERS)')
+            }
+            @{
+                role = 'MicrosoftAppContributor'
+                principals = @('$(CONTOSO_CMR_ADMINS)')
+            }
+            @{
+                role = 'RepositoryContributor'
+                principals = @('$(CONTOSO_CMR_ADMINS)')
+            }
+        )
+    }
+)
+```
+
+- Each rule has `role`, an actual platform role name, and `principals`, a string or
+  array of strings. App roles start with `MicrosoftApp` (for example
+  `MicrosoftAppReader` and `MicrosoftAppContributor`) and apply to the target app.
+  Repository roles start with `Repository` (for example `RepositoryContributor`) and
+  apply to the app's platform-managed Git repository. A principal is an email address
+  or Microsoft Entra object ID. Use an object ID for groups, teams, and service
+  principals.
+- `$(ENV_VAR)` placeholders use the same configuration placeholder rules as other
+  settings. DEPLOY fails with an error when a referenced provider variable or secret is
+  missing. An existing empty variable is valid and contributes no principals. A
+  placeholder may also expand to several principals separated by commas, semicolons,
+  or newlines (surrounding whitespace is ignored).
+- Omit `roleAssignments` or a role rule to leave that role untouched. Rules are optional; any
+  role you list is applied as desired state.
+- Repository roles apply only to `deploymentMode = 'source'`; an artifact target has no
+  source repository and rejects repository rules.
+- Place the placeholder variables or secrets in each target environment using the
+  normal provider variable and secret configuration. Do not store real principal IDs in
+  committed configuration when they vary by environment.
+- Each configured role is managed as desired state after deployment: missing assignments
+  are added and existing assignments for that role that are not in the target list are
+  removed. Other roles are untouched.
+- A target app must be accessible to the pipeline identity for role management. Apps
+  created by DEPLOY are owned by the pipeline identity. For a pre-created artifact
+  target, grant the identity ownership or sufficient role assignment permissions.
+
+For artifact mode, enable **AllowExternalArtifactDeployment** (the Copilot governance
+setting key is `ManagedApps_AllowExternalArtifactDeploy`) on every target environment.
+Creating source or target apps through the CMR API also requires the
+`ManagedApps_AppCreationFromCLI` setting in that environment. In Dataverse-enabled
+environments, the pipeline identity must be an application user with the **System Administrator** and **System Customizer** roles.
 Guided setup assigns both roles to setup-created service principals in each configured
-environment; manually selected identities need the roles assigned separately.
-Power Platform API delegated OAuth scopes are not service-principal permissions:
-Microsoft documents delegated scopes for user-context applications and RBAC for
-service-principal access. Microsoft's CMR deployment guide documents client-secret
-service-principal authentication. In this release, only the CMR `test` cloud is
-supported end to end, and Microsoft must allowlist the tenant for that non-production
-cloud; public-cloud app-only deployment is not supported.
+environment; manually selected identities need the roles assigned separately. The
+identity also needs access to each CMR app it exports or deploys, such as Contributor
+access on a pre-created artifact target. Power Platform API delegated OAuth scopes are
+not service-principal permissions: Microsoft documents delegated scopes for
+user-context applications and RBAC for service-principal access.
 
-ALM4Dataverse requires `AZURE_CLIENT_SECRET` for CMR API operations. BUILD can still
-run the local `ms app pack` command without credentials: the CLI otherwise treats
-`CI=true` as requiring service-principal credentials even for this local operation,
-so ALM4Dataverse disables that implicit mode only for the pack subprocess. This does
-not enable EXPORT or DEPLOY without supported API authentication. EXPORT and source
-mode also require Git and Git Credential Manager on the runner.
+EXPORT, BUILD and DEPLOY call the Power Platform API with the pipeline identity. The
+identity is `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and either `AZURE_CLIENT_SECRET` or
+workload identity federation (WIF). This supports WIF pipelines for CMR operations.
+BUILD runs the local `ms app pack` command without credentials: the CLI otherwise
+treats `CI=true` as requiring service-principal credentials even for this local
+operation, so ALM4Dataverse disables that implicit mode only for the pack subprocess.
+EXPORT and source mode also require Git and Git Credential Manager on the runner.
 See Microsoft's [CMR deployment prerequisites and permissions](https://learn.microsoft.com/microsoft-365/copilot-managed-runtime/developer/apps/deploy-managed-apps-github-actions?view=o365-worldwide)
 and [Power Platform API authentication and service-principal RBAC](https://learn.microsoft.com/power-platform/admin/programmability-authentication-v2).
 
 `cmrCliVersion` accepts `''` or `'latest'` to select the npm `latest` tag,
 `'prerelease'` to select the newest published prerelease, or an exact version such as
-`'1.0.1'`. BUILD resolves floating selections and records the exact version in
+`'1.2.0'`. BUILD resolves floating selections and records the exact version in
 `scriptDependencies.lock.json`. `cmrNodeVersion` accepts a major version or an exact
 release; the installed runtime must be Node.js 24.11 or newer. CMR uses its own Node
 runtime so it does not change `nodeVersion` for existing Code Apps.
@@ -1765,7 +1964,28 @@ Guided setup can edit these settings with the
 
 ### Hooks
 
-Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook is a list of script paths relative to the repository root that will be executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
+Hook scripts are executed at various stages of the build, export, and deployment processes and can be used to add custom steps. Each hook stage is an ordered array of script paths relative to the repository root (or hook-entry hashtables) executed at one stage of the standard process. 'Pre' hooks occur before the standard steps and 'post' hooks occur after.
+
+By default every hook runs in both Dataverse-enabled and Dataverse-independent
+repositories. Mark a hook that depends on a Dataverse connection or solution context
+so it is skipped when `requiresDataverse = $false`:
+
+```powershell
+hooks = @{
+    postDeploy = @(
+        'scripts/lint.ps1'
+        @{ path = 'scripts/sync-dataverse.ps1'; skipWhenDataverseDisabled = $true }
+    )
+}
+```
+
+A hook entry is either a script path string or a hashtable with a non-empty `path` and
+optional Boolean `skipWhenDataverseDisabled`. Unsupported properties and non-Boolean
+markers fail before any hook runs. Marked hooks still run normally when
+`requiresDataverse` is `$true`. When `requiresDataverse` is `$false`, no default
+Dataverse connection or `DATAVERSE_URL` is available to hooks; use target environment
+variables for Dataverse-independent hooks that need configuration values. Per-solution
+hook stages only run while Dataverse solutions are being exported or deployed.
 
 Scripts can use the built-in `Rnwood.Dataverse.Data.PowerShell` PowerShell module to complete a wide range of activities. [See the project site](https://github.com/ALM4Dataverse/Rnwood.Dataverse.Data.PowerShell) for full documentation. The current environment is automatically set to the target environment.
 
@@ -1820,6 +2040,11 @@ authentication context available to it, see [Writing hooks](../usage/writing-hoo
 > when the migration requires them.
 
 #### Hook Context
+
+When `requiresDataverse = $false`, hooks run without a default Dataverse connection, a
+per-solution `Connection` or `DATAVERSE_URL`. Provide Dataverse-independent hooks with
+target configuration through provider environment variables. Mark hooks that need the
+Dataverse connection with `skipWhenDataverseDisabled = $true` as described above.
 
 Each hook script receives a `$Context` parameter containing:
 

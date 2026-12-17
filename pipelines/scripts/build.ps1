@@ -952,6 +952,51 @@ function Invoke-AlmInfrastructureValidation {
 
 # Read solutions configuration
 $config = Get-AlmConfig -BaseDirectory $SourceDirectory
+# Repositories with requiresDataverse false build Dataverse-independent apps and package deployment scripts without
+# Dataverse solutions, PAC, or Dataverse-dependent configuration.
+if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUILD') {
+    $sharePointPnpSets = @(Get-AlmSharePointPnpConfiguration -Config $config -BaseDirectory $SourceDirectory -RequirePaths -RequireTemplates)
+    New-Item -ItemType Directory -Path $ArtifactStagingDirectory -Force | Out-Null
+    Invoke-Hook -HookType "preBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+    Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
+    if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+        Write-Host "##[group]Copying extra asset files"
+        Copy-AlmBuildAsset -Config $config -Modules @() -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
+        Write-Host "##[endgroup]"
+    }
+    if ($sharePointPnpSets.Count -gt 0) {
+        Write-Host "##[group]Copying SharePoint PnP template sets"
+        foreach ($set in $sharePointPnpSets) {
+            Copy-AlmBuildTree -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory -RelativePath $set.Path
+        }
+        Write-Host "##[endgroup]"
+    }
+    Write-Host "##[group]Copying deployment scripts"
+    Copy-Item (Join-Path $PSScriptRoot '../..') -Destination (Join-Path $ArtifactStagingDirectory 'alm') -Recurse -Force -Verbose
+    Copy-Item (Join-Path $SourceDirectory 'alm-config.psd1') -Destination (Join-Path $ArtifactStagingDirectory 'alm-config.psd1') -Force -Verbose
+    $lockConfig = @{
+        scriptDependencies = if ($config.scriptDependencies -is [hashtable]) { $config.scriptDependencies.Clone() } else { @{} }
+        nugetDependencies  = if ($config.ContainsKey('nugetDependencies') -and $config.nugetDependencies -is [hashtable]) { $config.nugetDependencies.Clone() } else { @{} }
+        pacCliVersion      = [string]$config.pacCliVersion
+        azureCliVersion    = [string]$config.azureCliVersion
+        bicepCliVersion    = [string]$config.bicepCliVersion
+        terraformCliVersion = [string]$config.terraformCliVersion
+        cmrCliVersion      = [string]$config['cmrCliVersion']
+        cmrNodeVersion     = [string]$config['cmrNodeVersion']
+        cloud              = [string]$config['cloud']
+    }
+    $lockConfig | ConvertTo-Json | Out-File (Join-Path $ArtifactStagingDirectory 'scriptDependencies.lock.json') -Encoding UTF8
+    Write-Host "##[endgroup]"
+    Write-Host "##[section]Build completed successfully!"
+    Invoke-Hook -HookType "postBuild" -BaseDirectory $SourceDirectory -Config $config -AdditionalContext @{
+        SourceDirectory = $SourceDirectory
+        ArtifactStagingDirectory = $ArtifactStagingDirectory
+    }
+    return
+}
 $buildSettings = Get-AlmBuildSetting -Config $config
 # BUILD artifacts require the minimum versions that EXPORT records from development.
 $null = @(Get-AlmD365AppConfiguration -Config $config -RequireMinimumVersion)

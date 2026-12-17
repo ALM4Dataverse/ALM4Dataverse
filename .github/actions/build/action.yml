@@ -174,7 +174,7 @@ runs:
       if: inputs.environment-name != ''
       shell: pwsh
       run: |
-        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount
+        & "$env:GITHUB_ACTION_PATH/../common/validate-auth.ps1" -RequireServiceAccount -ConfigPath "$env:GITHUB_WORKSPACE/self/alm-config.psd1"
 
     # No client secret selects OIDC; otherwise the mapper supplies secret credentials.
     # Authentication is subscription-less because the target is Dataverse.

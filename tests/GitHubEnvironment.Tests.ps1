@@ -9,7 +9,7 @@ Describe 'GitHub environment mapping and authentication validation' {
         # Resolver writes survive script scope; remove inherited inputs and restore every tracked
         # mapping afterward so developer credentials or earlier cases cannot satisfy a missing field.
         $script:savedActionEnvironment = @{}
-        foreach ($name in @('GITHUB_ENV', 'VARS_JSON', 'SELECTED_SECRETS_JSON', 'RESOLVED_ENVIRONMENT_NAME', 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_CLIENT_SECRET', 'DATAVERSE_URL', 'DATAVERSESERVICEACCOUNTUPN', 'DATAVERSE_SERVICE_ACCOUNT_UPN', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS', 'ALM_TEST_BOOLEAN', 'ALM_TEST_NUMBER', 'ALM_TEST_ARRAY', 'DATAVERSECONNREF_ALM_MAPPING_TEST', 'DATAVERSEENVVAR_ALM_MAPPING_TEST', 'CONFIG_ALM_MAPPING_TEST')) {
+        foreach ($name in @('GITHUB_ENV', 'VARS_JSON', 'SELECTED_SECRETS_JSON', 'RESOLVED_ENVIRONMENT_NAME', 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_CLIENT_SECRET', 'DATAVERSE_URL', 'DATAVERSESERVICEACCOUNTUPN', 'DATAVERSE_SERVICE_ACCOUNT_UPN', 'DATAVERSE_CONNECTION_REFS', 'DATAVERSE_CONN_REFS', 'CMR_CONNECTION_REF_customer_contacts', 'POWER_PLATFORM_ENVIRONMENT_ID', 'ALM_TEST_BOOLEAN', 'ALM_TEST_NUMBER', 'ALM_TEST_ARRAY', 'ALM_TEST_PRINCIPALS', 'DATAVERSECONNREF_ALM_MAPPING_TEST', 'DATAVERSEENVVAR_ALM_MAPPING_TEST', 'CONFIG_ALM_MAPPING_TEST')) {
             $script:savedActionEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
             [Environment]::SetEnvironmentVariable($name, $null)
         }
@@ -44,6 +44,26 @@ Describe 'GitHub environment mapping and authentication validation' {
         $env:ALM_TEST_NUMBER | Should -Be '0'
         $env:ALM_TEST_ARRAY | Should -Be '[1,2]'
         $env:DATAVERSE_URL | Should -BeNullOrEmpty
+    }
+
+    It 'maps CMR connection reference, environment and placeholder variables per environment' {
+        $cmrVariable = 'CMR_CONNECTION_REF_customer_contacts'
+        [Environment]::SetEnvironmentVariable($cmrVariable, $null)
+        $env:VARS_JSON = '{"CMR_CONNECTION_REF_customer_contacts":"{\"shared-ref\":\"direct-connection\"}","POWER_PLATFORM_ENVIRONMENT_ID":"11111111-2222-3333-4444-555555555555","ALM_TEST_PRINCIPALS":"alice@example.com"}'
+        & $script:environmentResolver
+        [Environment]::GetEnvironmentVariable($cmrVariable) | Should -Be '{"shared-ref":"direct-connection"}'
+        $env:POWER_PLATFORM_ENVIRONMENT_ID | Should -Be '11111111-2222-3333-4444-555555555555'
+        $env:ALM_TEST_PRINCIPALS | Should -Be 'alice@example.com'
+        [Environment]::SetEnvironmentVariable($cmrVariable, $null)
+
+        $env:POWER_PLATFORM_ENVIRONMENT_ID = $null
+        $env:ALM_TEST_PRINCIPALS = $null
+        $env:VARS_JSON = '{"UNIT_TEST_CMR_CONNECTION_REF_customer_contacts":"{\"shared-ref\":\"prefixed-connection\"}","UNIT_TEST_POWERPLATFORMENVIRONMENTID":"22222222-3333-4444-5555-666666666666","UNIT_TEST_ALM_TEST_PRINCIPALS":"a@example.com,b@example.com"}'
+        & $script:environmentResolver
+        [Environment]::GetEnvironmentVariable($cmrVariable) | Should -Be '{"shared-ref":"prefixed-connection"}'
+        $env:POWER_PLATFORM_ENVIRONMENT_ID | Should -Be '22222222-3333-4444-5555-666666666666'
+        $env:ALM_TEST_PRINCIPALS | Should -Be 'a@example.com,b@example.com'
+        [Environment]::SetEnvironmentVariable($cmrVariable, $null)
     }
 
     It 'masks explicitly supplied secrets and writes Azure credentials without exposing them in host messages' {
@@ -95,6 +115,21 @@ Describe 'GitHub environment mapping and authentication validation' {
         $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000001'
         $env:DATAVERSE_URL = 'https://example.crm.dynamics.com'
         & $script:authenticationValidator
+    }
+
+    It 'skips Dataverse-dependent requirements when requiresDataverse is false' {
+        $configPath = Join-Path $TestDrive 'validate-auth-config.psd1'
+        Set-Content -LiteralPath $configPath -Value '@{ requiresDataverse = $false }'
+        $env:AZURE_CLIENT_ID = 'client'
+        $env:AZURE_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+        $env:DATAVERSE_URL = $null
+        $env:DATAVERSESERVICEACCOUNTUPN = $null
+        { & $script:authenticationValidator -RequireServiceAccount -ConfigPath $configPath } | Should -Not -Throw
+
+        Set-Content -LiteralPath $configPath -Value '@{ requiresDataverse = $true }'
+        { & $script:authenticationValidator -ConfigPath $configPath } | Should -Throw '*DATAVERSE_URL is required*'
+        Set-Content -LiteralPath $configPath -Value '@{ requiresDataverse = ''yes'' }'
+        { & $script:authenticationValidator -ConfigPath $configPath } | Should -Throw '*requiresDataverse must be $true or $false*'
     }
 
     It 'honors Dataverse mapping precedence for <Label>' -ForEach @(

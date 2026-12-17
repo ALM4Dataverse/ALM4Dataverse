@@ -790,6 +790,14 @@ function Invoke-GitHubBranchAwareSetupApply {
     if ($null -ne $pnpConfiguration) {
         Assert-SetupSharePointPnpConfiguration -Configuration $pnpConfiguration -RepositoryRoot $CloneRoot
     }
+    $cmrConfiguration = Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'Cmr'
+    if ($null -ne $cmrConfiguration) {
+        Assert-SetupCmrConfiguration -Configuration $cmrConfiguration
+        if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'CmrChanged')) {
+            Set-SetupCmrConfigurationSetting -Settings $ConfigurationSettings -Configuration $cmrConfiguration
+        }
+    }
+    $runtimeValueRequirements = @(Get-SetupCombinedRuntimeValueRequirement -SolutionData $WizardState.SolutionResult -CmrConfiguration $cmrConfiguration -RepositoryRoot $CloneRoot)
 
     Assert-SetupGitHubDeploymentStrategy -ProviderOptions $ProviderOptions
 
@@ -822,9 +830,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         -BranchStates $branchStates `
         -RemovedBranchNames $removedBranchNames
     $solutions = if ($WizardState.SolutionResult) { @($WizardState.SolutionResult.Solutions) } else { $null }
-    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements @(
-            Get-OptionalObjectPropertyValue -InputObject $WizardState.SolutionResult -PropertyName 'RuntimeValueRequirements'
-        ))
+    $dataverseRuntimeSecretNames = @(Get-SetupDataverseSecretVariableName -Requirements $runtimeValueRequirements)
     $data = if ($WizardState.DataEntriesChanged) { @($WizardState.DataEntries) } else { $null }
     $dataJobSettings = if ([bool](Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettingsChanged')) {
         Get-OptionalObjectPropertyValue -InputObject $WizardState -PropertyName 'DataJobSettings'
@@ -938,6 +944,7 @@ function Invoke-GitHubBranchAwareSetupApply {
         BranchStates                              = $branchStates
         EnvironmentValueSources                   = $(if ($ConfigurationSettings.Contains('environmentValueSources')) { $ConfigurationSettings['environmentValueSources'] } else { [ordered]@{} })
         SolutionResult                            = $WizardState.SolutionResult
+        RuntimeValueRequirements                  = @($runtimeValueRequirements)
         SolutionSourceBranch                      = $WizardState.SolutionSourceBranch
         BuildValidationEnabled                    = $buildValidationEnabled
         BuildValidationEnvironmentName            = $buildValidationEnvironmentName
@@ -1493,7 +1500,10 @@ function Invoke-GitHubSetupPostApply {
     }
     $preserveProviderValues = $publishResults.Count -gt 0 -and [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'Mode') -eq 'PullRequest'
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
-    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
+    $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'RuntimeValueRequirements'
+    if ($null -eq $runtimeValueRequirements) {
+        $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
+    }
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
     $currentImmutableSubject = Get-OptionalObjectPropertyValue -InputObject $RepoIdentity -PropertyName 'UseImmutableSubject'
     # A null value means the token could not read the admin-only setting, so it must

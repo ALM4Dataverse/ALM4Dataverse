@@ -67,7 +67,7 @@ function Assert-CmrCliVersionSpecifier {
         return
     }
 
-    throw "cmrCliVersion '$VersionSpecifier' is invalid. Use '', 'latest', 'prerelease', or an exact npm version such as '1.0.1'."
+    throw "cmrCliVersion '$VersionSpecifier' is invalid. Use '', 'latest', 'prerelease', or an exact npm version such as '1.2.0'."
 }
 
 function Resolve-CmrCliVersion {
@@ -120,10 +120,85 @@ function Resolve-CmrCliVersion {
     return $resolvedVersion
 }
 
+function ConvertTo-CmrRoleAssignmentRule {
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$AppId,
+
+        [Parameter()][AllowNull()]
+        [object]$Value
+    )
+
+    if ($null -eq $Value) {
+        return @()
+    }
+    if ($Value -is [System.Collections.IDictionary] -or
+        $Value -is [string] -or
+        $Value -isnot [System.Collections.IList]) {
+        throw "cmrApps roleAssignments for app '$AppId' must be an array of role rules."
+    }
+
+    $rules = [System.Collections.Generic.List[object]]::new()
+    $seenRoles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($rule in $Value) {
+        if ($rule -isnot [System.Collections.IDictionary]) {
+            throw "Each cmrApps roleAssignments rule for app '$AppId' must be a hashtable."
+        }
+        $unknownKeys = @($rule.Keys | Where-Object { [string]$_ -notin @('role', 'principals') })
+        if ($unknownKeys.Count -gt 0) {
+            throw "cmrApps roleAssignments rule for app '$AppId' has unknown properties: $($unknownKeys -join ', '). Supported properties: role, principals."
+        }
+
+        $role = ([string]$rule['role']).Trim()
+        if ([string]::IsNullOrWhiteSpace($role) -or $role -notmatch '^(?:MicrosoftApp|Repository)[A-Za-z0-9]+$') {
+            throw "cmrApps roleAssignments rule for app '$AppId' must specify an actual platform role name such as MicrosoftAppReader, MicrosoftAppContributor or RepositoryContributor."
+        }
+        if (-not $seenRoles.Add($role)) {
+            throw "cmrApps roleAssignments rule for app '$AppId' configures role '$role' more than once."
+        }
+
+        if (-not $rule.Contains('principals')) {
+            throw "cmrApps roleAssignments rule for role '$role' on app '$AppId' must specify principals."
+        }
+        $principalsValue = $rule['principals']
+        if ($principalsValue -is [string]) {
+            $principals = @($principalsValue)
+        }
+        elseif ($null -ne $principalsValue -and $principalsValue -isnot [System.Collections.IDictionary] -and $principalsValue -is [System.Collections.IList]) {
+            $principals = @($principalsValue)
+        }
+        else {
+            throw "cmrApps roleAssignments rule for role '$role' on app '$AppId' principals must be a string or an array of strings."
+        }
+
+        $normalizedPrincipals = [System.Collections.Generic.List[string]]::new()
+        foreach ($principal in $principals) {
+            if ($principal -isnot [string] -or [string]::IsNullOrWhiteSpace($principal)) {
+                throw "cmrApps roleAssignments rule for role '$role' on app '$AppId' contains an empty or invalid principal value."
+            }
+            $normalizedPrincipals.Add($principal.Trim())
+        }
+
+        $rules.Add([pscustomobject]@{
+                Role       = $role
+                Principals = [string[]]$normalizedPrincipals.ToArray()
+            })
+    }
+    return $rules.ToArray()
+}
+
 function Get-CmrAppEntry {
     <#
     .SYNOPSIS
-        Resolves configured CMR app IDs to their derived repository paths and deployment modes.
+        Resolves configured CMR app keys to their derived repository paths and deployment modes.
+    .DESCRIPTION
+        Each cmrApps entry is a key string or a hashtable with a stable key and optional
+        sourceNamePattern, displayName, deploymentMode and roleAssignments. The key is
+        the repository path segment and connection-reference map key; app IDs remain
+        per-environment platform metadata in ms.config.json and are not configuration keys.
+        A missing sourceNamePattern matches the key literally; source matching is
+        case-insensitive regular-expression matching against DEV app display names.
     #>
     [OutputType([object[]])]
     param(
@@ -144,7 +219,7 @@ function Get-CmrAppEntry {
         $configuredApps = @($configuredApps)
     }
     if ($configuredApps -isnot [array]) {
-        throw 'cmrApps must be an array of app IDs or app configuration hashtables.'
+        throw 'cmrApps must be an array of app keys or app configuration hashtables.'
     }
     $null = Assert-CmrCloud -Cloud ([string]$Config['cloud'])
 
@@ -153,31 +228,55 @@ function Get-CmrAppEntry {
         throw "CMR app base directory was not found: $basePath"
     }
 
-    $seenAppIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-    $seenTargetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenConnectionVariables = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenDisplayNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $entries = [System.Collections.Generic.List[object]]::new()
     foreach ($configuredApp in $configuredApps) {
         if ($configuredApp -is [string]) {
-            $appSettings = @{ appId = $configuredApp }
+            $appSettings = @{ key = $configuredApp }
         }
         elseif ($configuredApp -is [System.Collections.IDictionary]) {
             $appSettings = $configuredApp
         }
         else {
-            throw 'Each cmrApps entry must be an app ID string or a hashtable.'
+            throw 'Each cmrApps entry must be an app key string or a hashtable.'
         }
 
-        $appId = [string]$appSettings['appId']
-        $parsedAppId = [guid]::Empty
-        if (-not [guid]::TryParse($appId, [ref]$parsedAppId) -or $parsedAppId -eq [guid]::Empty) {
-            throw 'Each cmrApps entry must contain a non-zero appId GUID.'
+        $key = ([string]$appSettings['key']).Trim()
+        if ([string]::IsNullOrWhiteSpace($key) -or $key -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') {
+            throw "Each cmrApps entry must contain a valid key using letters, digits, '.', '_' or '-' and starting with a letter or digit."
         }
-        $appId = $parsedAppId.ToString()
-        if (-not $seenAppIds.Add($appId)) {
-            throw "Duplicate CMR appId '$appId'."
+        if (-not $seenKeys.Add($key)) {
+            throw "Duplicate CMR app key '$key'."
+        }
+        $connectionVariableName = Get-CmrConnectionReferenceVariableName -AppKey $key
+        if ($seenConnectionVariables.ContainsKey($connectionVariableName)) {
+            throw "CMR app keys '$($seenConnectionVariables[$connectionVariableName])' and '$key' both use provider variable '$connectionVariableName' after characters outside letters, digits and underscores are replaced with underscores. Use keys that remain distinct."
+        }
+        $seenConnectionVariables[$connectionVariableName] = $key
+
+        $sourceNamePatternValue = $appSettings['sourceNamePattern']
+        if ($null -ne $sourceNamePatternValue -and $sourceNamePatternValue -isnot [string]) {
+            throw "cmrApps sourceNamePattern for app '$key' must be a string."
+        }
+        $sourceNamePattern = ([string]$sourceNamePatternValue).Trim()
+        if ([string]::IsNullOrWhiteSpace($sourceNamePattern)) {
+            $sourceNamePattern = '^' + [regex]::Escape($key) + '$'
+        }
+        try {
+            $null = [regex]::new($sourceNamePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        }
+        catch {
+            throw "cmrApps sourceNamePattern '$sourceNamePattern' for app '$key' is not a valid regular expression: $($_.Exception.Message)"
         }
 
-        $relativePath = Join-Path 'cmr-apps' $appId
+        $displayName = ([string]$appSettings['displayName']).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($displayName) -and -not $seenDisplayNames.Add($displayName)) {
+            throw "Duplicate CMR displayName '$displayName'."
+        }
+
+        $relativePath = Join-Path 'cmr-apps' $key
         $appPath = [System.IO.Path]::GetFullPath((Join-Path $basePath $relativePath))
         $null = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $basePath -Path $appPath
         if (Test-Path -LiteralPath $appPath -PathType Leaf) {
@@ -185,14 +284,6 @@ function Get-CmrAppEntry {
         }
         if (-not $AllowMissingProject -and -not (Test-Path -LiteralPath $appPath -PathType Container)) {
             throw "CMR app project '$relativePath' was not found."
-        }
-
-        $targetDisplayName = [string]$appSettings['targetDisplayName']
-        if (-not [string]::IsNullOrWhiteSpace($targetDisplayName)) {
-            $targetDisplayName = $targetDisplayName.Trim()
-            if (-not $seenTargetNames.Add($targetDisplayName)) {
-                throw "Duplicate CMR targetDisplayName '$targetDisplayName'."
-            }
         }
 
         $deploymentMode = [string]$appSettings['deploymentMode']
@@ -205,22 +296,38 @@ function Get-CmrAppEntry {
         }
 
         $entries.Add([pscustomobject]@{
-            RelativePath = [System.IO.Path]::GetRelativePath($basePath, $appPath)
-            AppPath = $appPath
-            ConfiguredAppId = $appId
-            TargetDisplayName = $targetDisplayName
-            DeploymentMode = $deploymentMode
-        })
+                RelativePath         = [System.IO.Path]::GetRelativePath($basePath, $appPath)
+                AppPath              = $appPath
+                Key                  = $key
+                SourceNamePattern    = $sourceNamePattern
+                DisplayName          = $displayName
+                DeploymentMode       = $deploymentMode
+                RoleAssignmentRules  = @(ConvertTo-CmrRoleAssignmentRule -AppId $key -Value $appSettings['roleAssignments'])
+            })
     }
 
     if ($entries.Count -eq 0) {
         return
     }
 
-    return ,$entries.ToArray()
+    return $entries.ToArray()
 }
 
-function Get-CmrDataSourcePlan {
+function Copy-CmrJsonValue {
+    param(
+        [Parameter()][AllowNull()][object]$Value
+    )
+
+    # Configuration values come from JSON. A JSON round trip produces an
+    # independent copy containing only plain objects, arrays and primitive values.
+    if ($null -eq $Value) {
+        return $null
+    }
+    $json = ConvertTo-Json -InputObject $Value -Depth 50 -Compress
+    return ConvertFrom-Json -InputObject $json -AsHashtable
+}
+
+function Get-CmrConnectionReferencePlan {
     param(
         [Parameter(Mandatory)]
         [System.Collections.IDictionary]$AppConfig
@@ -228,48 +335,63 @@ function Get-CmrDataSourcePlan {
 
     $connectionReferences = $AppConfig['connectionReferences']
     if ($null -eq $connectionReferences) {
-        return ,@()
+        return
     }
     if ($connectionReferences -isnot [System.Collections.IDictionary]) {
         throw 'CMR connectionReferences must be a hashtable.'
     }
 
     $plans = [System.Collections.Generic.List[object]]::new()
-    foreach ($reference in $connectionReferences.Values) {
+    foreach ($referenceEntry in $connectionReferences.GetEnumerator()) {
+        $referenceName = [string]$referenceEntry.Key
+        $reference = $referenceEntry.Value
+        if ([string]::IsNullOrWhiteSpace($referenceName) -or $reference -isnot [System.Collections.IDictionary]) {
+            throw 'A CMR connection reference is invalid.'
+        }
         $connectorPath = [string]$reference['id']
-        if ($connectorPath -notmatch '/apis/([^/]+)$') {
-            throw 'A CMR connection reference has an invalid connector identifier.'
+        if ($connectorPath -notmatch '^/providers/Microsoft\.PowerApps/apis/(?<Connector>[A-Za-z0-9][A-Za-z0-9_-]*)$') {
+            throw "CMR connection reference '$referenceName' has an invalid connector identifier."
         }
-        $connectorId = $Matches[1]
-        if ($connectorId -ne 'shared_commondataserviceforapps') {
-            throw "CMR connector '$connectorId' is not supported for automated environment provisioning; use Dataverse table data sources."
+        $connectorId = $Matches['Connector']
+        $displayName = [string]$reference['displayName']
+        if ([string]::IsNullOrWhiteSpace($displayName)) {
+            throw "CMR connection reference '$referenceName' has no displayName."
         }
-
-        $tables = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        $dataSets = $reference['dataSets']
-        if ($dataSets -is [System.Collections.IDictionary]) {
-            foreach ($dataSet in $dataSets.Values) {
-                $dataSources = $dataSet['dataSources']
-                if ($dataSources -is [System.Collections.IDictionary]) {
-                    foreach ($tableName in $dataSources.Keys) {
-                        if (-not [string]::IsNullOrWhiteSpace([string]$tableName)) {
-                            $null = $tables.Add([string]$tableName)
-                        }
-                    }
-                }
+        $dataSources = $reference['dataSources']
+        if ($null -ne $dataSources) {
+            if ($dataSources -is [string] -or $dataSources -isnot [System.Collections.IList] -or
+                @($dataSources | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+                throw "CMR connection reference '$referenceName' has invalid dataSources metadata."
             }
         }
-        if ($tables.Count -eq 0) {
-            throw "CMR connector '$connectorId' has no Dataverse table metadata to provision."
+        if ($null -ne $reference['dataSets'] -and $reference['dataSets'] -isnot [System.Collections.IDictionary]) {
+            throw "CMR connection reference '$referenceName' has invalid dataSets metadata."
+        }
+        $authenticationType = $reference['authenticationType']
+        if ($null -ne $authenticationType -and $authenticationType -isnot [string]) {
+            throw "CMR connection reference '$referenceName' has an invalid authenticationType."
+        }
+        $sourceSharedConnectionId = $reference['sharedConnectionId']
+        if ($null -ne $sourceSharedConnectionId -and $sourceSharedConnectionId -isnot [string]) {
+            throw "CMR connection reference '$referenceName' has an invalid sharedConnectionId."
         }
 
+        $connectionReference = Copy-CmrJsonValue -Value $reference
+        foreach ($key in @($connectionReference.Keys)) {
+            if ([string]$key -ieq 'sharedConnectionId') {
+                $connectionReference.Remove($key)
+            }
+        }
         $plans.Add([pscustomobject]@{
-            ConnectorId = $connectorId
-            Tables = @($tables | Sort-Object)
+            ConnectionReferenceName = $referenceName
+            ConnectorId             = $connectorId
+            DisplayName             = $displayName
+            UsedSharedConnection    = -not [string]::IsNullOrWhiteSpace($sourceSharedConnectionId)
+            ConnectionReference     = $connectionReference
         })
     }
 
-    return ,$plans.ToArray()
+    return $plans.ToArray()
 }
 
 function Get-CmrAppDefinition {
@@ -318,42 +440,39 @@ function Get-CmrAppDefinition {
     if ([string]$appConfig['repoType'] -ne 'native') {
         throw "CMR app project '$($Entry.RelativePath)' must use a platform-managed Git repository (repoType 'native')."
     }
-    if ($Entry.ConfiguredAppId -and $Entry.ConfiguredAppId -ne $parsedAppId.ToString()) {
-        throw "cmrApps appId does not match the app configured at '$($Entry.RelativePath)'."
-    }
 
-    $displayName = [string]$appConfig['appDisplayName']
-    if ([string]::IsNullOrWhiteSpace($displayName)) {
+    $sourceDisplayName = [string]$appConfig['appDisplayName']
+    if ([string]::IsNullOrWhiteSpace($sourceDisplayName)) {
         throw "CMR app project '$($Entry.RelativePath)' has no appDisplayName."
     }
     $buildPath = if ([string]::IsNullOrWhiteSpace([string]$appConfig['buildPath'])) { 'dist' } else { [string]$appConfig['buildPath'] }
     $buildCommand = if ([string]::IsNullOrWhiteSpace([string]$appConfig['buildCommand'])) { 'npm run build' } else { [string]$appConfig['buildCommand'] }
     $buildEntryPoint = if ([string]::IsNullOrWhiteSpace([string]$appConfig['buildEntryPoint'])) { 'index.html' } else { [string]$appConfig['buildEntryPoint'] }
     $buildRoot = Get-CodeAppBuildRoot -CodeAppPath $Entry.AppPath -BuildPath $buildPath -AllowMissing
-    $targetDisplayName = if ([string]::IsNullOrWhiteSpace($Entry.TargetDisplayName)) {
-        "$displayName (ALM4Dataverse)"
+    $displayName = if ([string]::IsNullOrWhiteSpace($Entry.DisplayName)) {
+        "$sourceDisplayName (ALM4Dataverse)"
     }
     else {
-        $Entry.TargetDisplayName
+        [string]$Entry.DisplayName
     }
     $resolvedCloud = Resolve-CmrCloud -ConfiguredCloud $Cloud -SourceCloud ([string]$appConfig['cloud'])
 
     [pscustomobject]@{
-        RelativePath = $Entry.RelativePath
-        AppPath = $Entry.AppPath
-        AppId = $parsedAppId.ToString()
-        EnvironmentId = $parsedEnvironmentId.ToString()
-        DeploymentMode = $Entry.DeploymentMode
-        DisplayName = $displayName
-        TargetDisplayName = $targetDisplayName
-        BuildPath = $buildPath
-        BuildRoot = $buildRoot
-        BuildCommand = $buildCommand
+        RelativePath    = $Entry.RelativePath
+        AppPath         = $Entry.AppPath
+        AppId           = $parsedAppId.ToString()
+        EnvironmentId   = $parsedEnvironmentId.ToString()
+        DeploymentMode  = $Entry.DeploymentMode
+        DisplayName     = $sourceDisplayName
+        TargetDisplayName = $displayName
+        BuildPath       = $buildPath
+        BuildRoot       = $buildRoot
+        BuildCommand    = $buildCommand
         BuildEntryPoint = $buildEntryPoint
-        Cloud = $resolvedCloud
-        Version = [string]$appConfig['version']
-        Schema = [string]$appConfig['$schema']
-        DataSources = @(Get-CmrDataSourcePlan -AppConfig $appConfig)
+        Cloud           = $resolvedCloud
+        Version         = [string]$appConfig['version']
+        Schema          = [string]$appConfig['$schema']
+        ConnectionReferences = @(Get-CmrConnectionReferencePlan -AppConfig $appConfig)
     }
 }
 
@@ -488,10 +607,441 @@ function Assert-CmrManagedGitUrl {
     }
 }
 
+function Get-CmrEnvironmentApiBaseUrl {
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId
+    )
+
+    # The environment-scoped Power Platform API host uses the environment GUID without
+    # hyphens, with the final two characters moved into their own DNS label.
+    $normalizedId = $EnvironmentId.Trim()
+    if ($normalizedId -match '^(?i)Default-(.+)$') {
+        $normalizedId = $Matches[1]
+    }
+    $parsedId = [guid]::Empty
+    if (-not [guid]::TryParse($normalizedId, [ref]$parsedId) -or $parsedId -eq [guid]::Empty) {
+        throw "CMR environment ID '$EnvironmentId' is invalid."
+    }
+    $hex = $parsedId.ToString('N').ToLowerInvariant()
+    $suffix = $hex.Substring($hex.Length - 2)
+    $prefix = $hex.Substring(0, $hex.Length - 2)
+    $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+    return "https://$prefix.$suffix.$($cloud.EnvironmentApiHost)"
+}
+
+function Invoke-CmrApi {
+    <#
+    .SYNOPSIS
+        Calls the environment-scoped CMR app API with the pipeline identity.
+    .DESCRIPTION
+        Uses the Power Platform API token for the configured cloud and a workload or
+        default credential chain. Relative paths are resolved against the environment
+        host; absolute links are accepted only when they stay on that host. Error
+        messages have GUIDs, bearer values and URLs redacted.
+    .PARAMETER EnvironmentId
+        Power Platform environment ID that selects the environment API host.
+    .PARAMETER Method
+        HTTP method for the request.
+    .PARAMETER Path
+        Environment API path beginning with '/', or an absolute next-link URL on the
+        same environment host.
+    .PARAMETER Body
+        JSON request body object or pre-serialized JSON string.
+    .PARAMETER ContentType
+        Content type for the request body or uploaded file.
+    .PARAMETER InFile
+        Existing file uploaded as the request body.
+    .PARAMETER Operation
+        User-facing operation name used in failure messages.
+    #>
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('GET', 'POST', 'PUT', 'PATCH', 'DELETE')]
+        [string]$Method,
+
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$Body,
+
+        [Parameter()]
+        [string]$ContentType = 'application/json',
+
+        [Parameter()]
+        [string]$InFile,
+
+        [Parameter(Mandatory)]
+        [string]$Operation
+    )
+
+    $baseUrl = Get-CmrEnvironmentApiBaseUrl -EnvironmentId $EnvironmentId
+    if ($Path -match '^https?://') {
+        if (-not $Path.StartsWith("$baseUrl/", [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "CMR API operation '$Operation' returned a pagination or operation link outside the environment API."
+        }
+        $uri = $Path
+    }
+    else {
+        $uri = "$baseUrl$Path"
+    }
+
+    $accessToken = Get-PowerPlatformApiAccessToken
+    $request = @{
+        Method      = $Method
+        Uri         = $uri
+        Headers     = @{ Authorization = "Bearer $accessToken" }
+        ErrorAction = 'Stop'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($InFile)) {
+        $request['ContentType'] = $ContentType
+        $request['InFile'] = $InFile
+    }
+    elseif ($null -ne $Body) {
+        $request['ContentType'] = $ContentType
+        $request['Body'] = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 20 -Compress }
+    }
+
+    try {
+        $response = Invoke-WebRequest @request
+    }
+    catch {
+        $statusCode = $null
+        if ($null -ne $_.Exception.Response -and $null -ne $_.Exception.Response.StatusCode) {
+            $statusCode = [int]$_.Exception.Response.StatusCode
+        }
+        $errorCode = ''
+        $detailMessage = [string]$_.ErrorDetails.Message
+        if (-not [string]::IsNullOrWhiteSpace($detailMessage)) {
+            try {
+                $errorBody = $detailMessage | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+                if ($errorBody['error'] -is [System.Collections.IDictionary]) {
+                    $errorCode = [string]$errorBody['error']['code']
+                    if (-not [string]::IsNullOrWhiteSpace([string]$errorBody['error']['message'])) {
+                        $detailMessage = [string]$errorBody['error']['message']
+                    }
+                }
+                elseif (-not [string]::IsNullOrWhiteSpace([string]$errorBody['code'])) {
+                    $errorCode = [string]$errorBody['code']
+                    if (-not [string]::IsNullOrWhiteSpace([string]$errorBody['message'])) {
+                        $detailMessage = [string]$errorBody['message']
+                    }
+                }
+            }
+            catch {
+                Write-Verbose "CMR API operation '$Operation' returned a non-JSON error body: $($_.Exception.Message)"
+            }
+        }
+        $safeMessage = ConvertTo-CmrSafeMessage -Message $detailMessage
+        $failureMessage = "CMR API operation '$Operation' failed"
+        if ($null -ne $statusCode) {
+            $failureMessage += " with HTTP $statusCode"
+        }
+        $failureMessage += '.'
+        if (-not [string]::IsNullOrWhiteSpace($errorCode)) {
+            $failureMessage += " $errorCode"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($safeMessage)) {
+            $failureMessage += ": $safeMessage"
+        }
+        throw $failureMessage
+    }
+
+    $content = $response.Content
+    if ($content -is [byte[]]) {
+        $content = [System.Text.Encoding]::UTF8.GetString($content)
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$content)) {
+        return $null
+    }
+    try {
+        $parsedContent = ConvertFrom-Json -InputObject ([string]$content) -AsHashtable -ErrorAction Stop
+    }
+    catch {
+        throw "CMR API operation '$Operation' returned invalid JSON. $($_.Exception.Message)"
+    }
+    return $parsedContent
+}
+
+function Get-CmrApiAppInfo {
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$AppId
+    )
+
+    $parsedAppId = [guid]::Empty
+    if (-not [guid]::TryParse($AppId, [ref]$parsedAppId) -or $parsedAppId -eq [guid]::Empty) {
+        throw "CMR app identifier '$AppId' is invalid."
+    }
+    $appInfo = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method GET `
+        -Path "/appframework/apps/$($parsedAppId.ToString())?api-version=1" `
+        -Operation 'app info'
+    if ($appInfo -isnot [System.Collections.IDictionary]) {
+        throw "CMR API operation 'app info' returned no app details for '$AppId'."
+    }
+    return $appInfo
+}
+
+function Get-CmrApiAppList {
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter()]
+        [ValidateSet('Repositories.Repositories.Write', 'Repositories.MicrosoftApps.Play.Read')]
+        [string]$Permission = 'Repositories.Repositories.Write'
+    )
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    $seenLinks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $seenAppIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $path = "/appframework/apps?api-version=1&permission=$Permission"
+    while (-not [string]::IsNullOrWhiteSpace($path)) {
+        $page = Invoke-CmrApi `
+            -EnvironmentId $EnvironmentId `
+            -Method GET `
+            -Path $path `
+            -Operation 'app list'
+        if ($page -isnot [System.Collections.IDictionary] -or -not $page.Contains('value')) {
+            throw "CMR API operation 'app list' returned no app list."
+        }
+        foreach ($item in @($page['value'])) {
+            if ($item -isnot [System.Collections.IDictionary]) {
+                throw "CMR API operation 'app list' returned an invalid app entry."
+            }
+            # The service can repeat an entry when permission scopes span pages;
+            # keep the first copy so display-name matching stays unambiguous.
+            $itemId = [string]$item['id']
+            if ([string]::IsNullOrWhiteSpace($itemId) -or -not $seenAppIds.Add($itemId)) {
+                continue
+            }
+            $items.Add($item)
+        }
+        $nextLink = ''
+        if ($page.Contains('nextLink') -and -not [string]::IsNullOrWhiteSpace([string]$page['nextLink'])) {
+            $nextLink = [string]$page['nextLink']
+        }
+        elseif ($page.Contains('@odata.nextLink') -and -not [string]::IsNullOrWhiteSpace([string]$page['@odata.nextLink'])) {
+            $nextLink = [string]$page['@odata.nextLink']
+        }
+        if ([string]::IsNullOrWhiteSpace($nextLink)) {
+            $path = ''
+        }
+        elseif (-not $seenLinks.Add($nextLink)) {
+            throw 'CMR API operation ''app list'' returned a repeated pagination link.'
+        }
+        else {
+            $path = $nextLink
+        }
+    }
+    return $items.ToArray()
+}
+
+function New-CmrNativeApp {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$DisplayName
+    )
+
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create CMR native app')) {
+        return
+    }
+    $project = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method POST `
+        -Path '/managedprojects/projects?api-version=1' `
+        -Body ([ordered]@{ displayName = $DisplayName }) `
+        -Operation 'project create'
+    if ($project -isnot [System.Collections.IDictionary]) {
+        throw "CMR API operation 'project create' returned no project details for '$DisplayName'."
+    }
+    $projectId = [string]$project['projectId']
+    $repositoryId = [string]$project['repositoryId']
+    $parsedProjectId = [guid]::Empty
+    $parsedRepositoryId = [guid]::Empty
+    if (-not [guid]::TryParse($projectId, [ref]$parsedProjectId) -or $parsedProjectId -eq [guid]::Empty -or
+        -not [guid]::TryParse($repositoryId, [ref]$parsedRepositoryId) -or $parsedRepositoryId -eq [guid]::Empty) {
+        throw "CMR API operation 'project create' returned invalid repository details for '$DisplayName'."
+    }
+    $app = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method POST `
+        -Path '/appframework/apps?api-version=1' `
+        -Body ([ordered]@{
+            displayName   = $DisplayName
+            origin        = 'managedapps-cli'
+            projectId     = $parsedProjectId.ToString()
+            repositoryId  = $parsedRepositoryId.ToString()
+        }) `
+        -Operation 'app create'
+    if ($app -isnot [System.Collections.IDictionary]) {
+        throw "CMR API operation 'app create' returned no app details for '$DisplayName'."
+    }
+    return $app
+}
+
+function New-CmrExternalArtifactApp {
+    [CmdletBinding(SupportsShouldProcess = $true)]
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$DisplayName
+    )
+
+    # A zero repository ID creates an externally provided build app with no source
+    # repository, which is the target model for artifact deployment. The public API
+    # currently forwards this request to a project service that rejects service
+    # principals with HTTP 502, so explain the supported workaround when that happens.
+    if (-not $PSCmdlet.ShouldProcess($DisplayName, 'Create CMR external artifact app')) {
+        return
+    }
+    try {
+        $app = Invoke-CmrApi `
+            -EnvironmentId $EnvironmentId `
+            -Method POST `
+            -Path '/appframework/apps?api-version=1' `
+            -Body ([ordered]@{
+                displayName  = $DisplayName
+                origin       = 'managedapps-cli'
+                repositoryId = '00000000-0000-0000-0000-000000000000'
+            }) `
+            -Operation 'app create'
+    }
+    catch {
+        if ($_.Exception.Message -match 'project service is unavailable|BadGateway') {
+            throw "CMR could not create externally provided build app '$DisplayName' because the project service rejected the pipeline identity. Create the target app in advance, grant the pipeline identity Contributor access, and set displayName to its display name so DEPLOY reuses it. $($_.Exception.Message)"
+        }
+        throw
+    }
+    if ($app -isnot [System.Collections.IDictionary]) {
+        throw "CMR API operation 'app create' returned no app details for '$DisplayName'."
+    }
+    return $app
+}
+
+function Copy-CmrManagedRepository {
+    param(
+        [Parameter(Mandatory)]
+        [string]$CloneUrl,
+
+        [Parameter(Mandatory)]
+        [string]$DestinationPath
+    )
+
+    Assert-CmrManagedGitUrl -Url $CloneUrl
+    $accessToken = Get-PowerPlatformApiAccessToken
+    $parentDirectory = Split-Path -Parent $DestinationPath
+    $null = Invoke-CmrGitCommand `
+        -WorkingDirectory $parentDirectory `
+        -Arguments @('clone', '--quiet', $CloneUrl, $DestinationPath) `
+        -GitAuthorizationUrl $CloneUrl `
+        -AccessToken $accessToken
+}
+
+function Invoke-CmrApiBuild {
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$AppId,
+
+        [Parameter(Mandatory)]
+        [string]$CommitSha,
+
+        [Parameter()]
+        [int]$PollIntervalSeconds = 10,
+
+        [Parameter()]
+        [int]$TimeoutSeconds = 1800
+    )
+
+    $null = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method POST `
+        -Path "/appframework/apps/$AppId/build?api-version=1" `
+        -Body ([ordered]@{ commitSha = $CommitSha }) `
+        -Operation 'build'
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    while ($true) {
+        $status = Invoke-CmrApi `
+            -EnvironmentId $EnvironmentId `
+            -Method GET `
+            -Path "/appframework/apps/$AppId/commitBuildOperations/${CommitSha}?api-version=1" `
+            -Operation 'build status'
+        $buildStatus = if ($status -is [System.Collections.IDictionary]) { [string]$status['status'] } else { '' }
+        if ($buildStatus -ieq 'Succeeded') {
+            return
+        }
+        if ($buildStatus -in @('Failed', 'Cancelled', 'Canceled', 'TimedOut')) {
+            $detail = ''
+            if ($status -is [System.Collections.IDictionary] -and $status['result'] -is [System.Collections.IDictionary] -and
+                $status['result']['error'] -is [System.Collections.IDictionary]) {
+                $detail = [string]$status['result']['error']['message']
+            }
+            $safeDetail = ConvertTo-CmrSafeMessage -Message $detail
+            throw "CMR build for app '$AppId' at commit '$CommitSha' $buildStatus. $safeDetail".Trim()
+        }
+        if ([DateTime]::UtcNow -ge $deadline) {
+            throw "CMR build for app '$AppId' at commit '$CommitSha' did not complete within $TimeoutSeconds seconds."
+        }
+        Start-Sleep -Seconds $PollIntervalSeconds
+    }
+}
+
+function Invoke-CmrApiDeploy {
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$AppId,
+
+        [Parameter(Mandatory)]
+        [string]$CommitSha
+    )
+
+    $result = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method POST `
+        -Path "/appframework/apps/$AppId/deploy?api-version=1" `
+        -Body ([ordered]@{ commitSha = $CommitSha }) `
+        -Operation 'deploy'
+    return $result
+}
+
 function Invoke-CmrCli {
     <#
     .SYNOPSIS
-        Runs the pinned CMR CLI with service-principal authentication for API operations.
+        Runs the pinned CMR CLI for local packing and developer commands.
+    .DESCRIPTION
+        The CMR API operations used by the pipelines call the Power Platform API
+        directly, and DEPLOY writes target Dataverse connection references itself.
+        This wrapper remains for local app packing, which needs no cloud credentials,
+        and commands run locally by developers. CLI authentication supports
+        service-principal client secrets only; it cannot use workload identity
+        federation.
     #>
     [OutputType([string])]
     param(
@@ -528,7 +1078,7 @@ function Invoke-CmrCli {
         throw 'AZURE_CLIENT_ID and AZURE_TENANT_ID are required for CMR pipeline authentication.'
     }
     if (-not $localPackWithoutCredentials -and [string]::IsNullOrWhiteSpace($clientSecret)) {
-        throw 'CMR API operations require AZURE_CLIENT_SECRET for the CLI service-principal mode. Public-cloud tests rejected both workload-identity and client-secret app-only access with HTTP 403; client-secret "ms app deploy" was rejected at uploadBuild with a user-delegated credential message. The action metadata currently limits supported end-to-end flow to the test cloud; this tenant''s test-cloud API returns HTTP 409 BAPForbiddenTenantAccess because the tenant is not allowlisted for non-production environments. Local "ms app pack" can run without credentials.'
+        throw 'CMR CLI commands that authenticate require AZURE_CLIENT_SECRET for the CLI service-principal mode. App list, info, create, export, deploy and build operations use the Power Platform API directly and support workload identity; local "ms app pack" can run without credentials.'
     }
 
     $resolvedCliVersion = Resolve-CmrCliVersion -VersionSpecifier $CliVersion -NodeVersion $NodeVersion
@@ -702,14 +1252,25 @@ function Invoke-CmrGitCommand {
 function Resolve-CmrEnvironmentId {
     param(
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$EnvironmentContext
+        [System.Collections.IDictionary]$EnvironmentContext,
+
+        [switch]$RequireEnvironmentVariable
     )
 
     if (-not [string]::IsNullOrWhiteSpace([string]$EnvironmentContext['EnvironmentId'])) {
         return [string]$EnvironmentContext['EnvironmentId']
     }
+    if ($RequireEnvironmentVariable) {
+        if ([string]::IsNullOrWhiteSpace($env:POWER_PLATFORM_ENVIRONMENT_ID)) {
+            throw 'POWER_PLATFORM_ENVIRONMENT_ID is required to resolve the CMR environment when DATAVERSE_URL is not set (for example when requiresDataverse is $false).'
+        }
+        $environmentId = $env:POWER_PLATFORM_ENVIRONMENT_ID.Trim()
+        $null = Get-CmrEnvironmentApiBaseUrl -EnvironmentId $environmentId
+        $EnvironmentContext['EnvironmentId'] = $environmentId
+        return $environmentId
+    }
     if ([string]::IsNullOrWhiteSpace($env:DATAVERSE_URL)) {
-        throw 'DATAVERSE_URL is required to resolve the target CMR environment.'
+        throw 'DATAVERSE_URL is required to resolve the CMR environment when requiresDataverse is $true.'
     }
 
     $whoAmI = Get-DataverseWhoAmI
@@ -736,10 +1297,65 @@ function Get-CmrNoRepositoryType {
     return $normalized -in @('none', 'externallyprovidedbuild', 'externallyprovidedbuildnosource')
 }
 
+function Get-CmrSourceApp {
+    <#
+    .SYNOPSIS
+        Finds the single source CMR app matching a configured display-name pattern.
+    .DESCRIPTION
+        Lists apps visible in the connected development environment and matches each
+        displayName using the configured case-insensitive regular expression. Zero or
+        multiple matches fail rather than guessing which app or environment copy is the
+        source. Returns the platform app ID and app info for the matched app.
+    #>
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$AppKey,
+
+        [Parameter(Mandatory)]
+        [string]$NamePattern
+    )
+
+    $regex = [regex]::new($NamePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    $sourceMatches = @(Get-CmrApiAppList -EnvironmentId $EnvironmentId | Where-Object {
+            $_ -is [System.Collections.IDictionary] -and $regex.IsMatch([string]$_['displayName'])
+        })
+    if ($sourceMatches.Count -eq 0) {
+        throw "No CMR source app for '$AppKey' matches sourceNamePattern '$NamePattern' in environment '$EnvironmentId'."
+    }
+    if ($sourceMatches.Count -gt 1) {
+        $matchLabels = @($sourceMatches | ForEach-Object {
+                $matchedName = [string]$_['displayName']
+                if ($matchedName) { "'$matchedName' ($([string]$_['id']))" } else { [string]$_['id'] }
+            })
+        throw "Multiple CMR source apps for '$AppKey' match sourceNamePattern '$NamePattern' in environment '$EnvironmentId': $($matchLabels -join ', ')."
+    }
+
+    $sourceAppId = [string]$sourceMatches[0]['id']
+    $parsedAppId = [guid]::Empty
+    if (-not [guid]::TryParse($sourceAppId, [ref]$parsedAppId) -or $parsedAppId -eq [guid]::Empty) {
+        throw "CMR app list returned an invalid source app identifier for '$AppKey'."
+    }
+    $parsedSourceAppId = $parsedAppId.ToString()
+    $appInfo = Get-CmrApiAppInfo -EnvironmentId $EnvironmentId -AppId $parsedSourceAppId
+    return [pscustomobject]@{
+        AppId = $parsedSourceAppId
+        Info  = $appInfo
+    }
+}
+
 function Export-CmrApp {
     <#
     .SYNOPSIS
         Synchronizes configured platform-managed CMR projects into the source tree.
+    .DESCRIPTION
+        Resolves each configured source app by matching its sourceNamePattern against
+        display names in the connected DEV environment. The stable app key selects the
+        repository path, so different DEV environments may contain different source app
+        IDs for the same logical app.
     #>
     param(
         [Parameter(Mandatory)]
@@ -756,48 +1372,34 @@ function Export-CmrApp {
     $Config['cmrCliVersion'] = Resolve-CmrCliVersion -VersionSpecifier ([string]$Config.cmrCliVersion) -NodeVersion ([string]$Config.cmrNodeVersion)
     $environmentContext = @{}
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $requiresDataverse = Test-AlmRequiresDataverse -Config $Config
 
     foreach ($entry in $entries) {
         $localConfigPath = Join-Path $entry.AppPath 'ms.config.json'
-        $sourceAppId = $entry.ConfiguredAppId
-        $sourceEnvironmentId = ''
-        $sourceCloud = Resolve-CmrCloud -ConfiguredCloud ([string]$Config['cloud'])
-        if (Test-Path -LiteralPath $entry.AppPath -PathType Container) {
-            if (Test-Path -LiteralPath $localConfigPath -PathType Leaf) {
-                $localDefinition = Get-CmrAppDefinition -Entry $entry -Cloud ([string]$Config['cloud'])
-                $sourceAppId = $localDefinition.AppId
-                $sourceEnvironmentId = $localDefinition.EnvironmentId
-                $sourceCloud = [string]$localDefinition.Cloud
-            }
-            elseif (@(Get-ChildItem -LiteralPath $entry.AppPath -Force).Count -gt 0) {
-                throw "CMR app path '$($entry.RelativePath)' contains files but no ms.config.json."
-            }
-        }
-        if ([string]::IsNullOrWhiteSpace($sourceAppId)) {
-            throw "CMR app path '$($entry.RelativePath)' must contain ms.config.json or configure appId for its initial export."
-        }
-        if ([string]::IsNullOrWhiteSpace($sourceEnvironmentId)) {
-            $sourceEnvironmentId = Resolve-CmrEnvironmentId -EnvironmentContext $environmentContext
+        if (
+            (Test-Path -LiteralPath $entry.AppPath -PathType Container) -and
+            -not (Test-Path -LiteralPath $localConfigPath -PathType Leaf) -and
+            @(Get-ChildItem -LiteralPath $entry.AppPath -Force).Count -gt 0
+        ) {
+            throw "CMR app path '$($entry.RelativePath)' contains files but no ms.config.json."
         }
 
-        $infoOutput = Invoke-CmrCli `
-            -Arguments @('app', 'info', '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--cloud', $sourceCloud, '--non-interactive', '--json') `
-            -WorkingDirectory $SourceDirectory `
-            -CliVersion ([string]$Config.cmrCliVersion) `
-            -NodeVersion ([string]$Config.cmrNodeVersion)
-        $appInfo = ConvertFrom-CmrCliOutput -Output $infoOutput -Operation 'app info'
+        $sourceEnvironmentId = Resolve-CmrEnvironmentId -EnvironmentContext $environmentContext -RequireEnvironmentVariable:(-not $requiresDataverse)
+        $sourceApp = Get-CmrSourceApp -EnvironmentId $sourceEnvironmentId -AppKey $entry.Key -NamePattern $entry.SourceNamePattern
+        $sourceAppId = $sourceApp.AppId
+        $appInfo = $sourceApp.Info
         if (-not (Get-CmrPlatformManagedRepoType -RepoType ([string]$appInfo['repoType']))) {
             throw "CMR app '$($entry.RelativePath)' is not bound to a platform-managed Git repository."
         }
 
-        $targetDisplayName = if ([string]::IsNullOrWhiteSpace($entry.TargetDisplayName)) {
+        $targetDisplayName = if ([string]::IsNullOrWhiteSpace($entry.DisplayName)) {
             "$([string]$appInfo['displayName']) (ALM4Dataverse)"
         }
         else {
-            $entry.TargetDisplayName
+            $entry.DisplayName
         }
         if ([string]::IsNullOrWhiteSpace($targetDisplayName) -or -not $targetNames.Add($targetDisplayName)) {
-            throw "CMR apps must have unique non-empty target display names; '$targetDisplayName' is duplicated or empty."
+            throw "CMR apps must have unique non-empty displayName values; '$targetDisplayName' is duplicated or empty."
         }
 
         $cloneUrl = [string]$appInfo['cloneUrl']
@@ -808,20 +1410,15 @@ function Export-CmrApp {
         New-Item -ItemType Directory -Path $stagingPath | Out-Null
         $backupPath = $null
         try {
-            $null = Invoke-CmrCli `
-                -Arguments @('app', 'clone', $stagingPath, '--app', $sourceAppId, '--environment-id', $sourceEnvironmentId, '--cloud', $sourceCloud, '--non-interactive', '--json') `
-                -WorkingDirectory $SourceDirectory `
-                -CliVersion ([string]$Config.cmrCliVersion) `
-                -NodeVersion ([string]$Config.cmrNodeVersion) `
-                -GitAuthorizationUrl $cloneUrl
+            Copy-CmrManagedRepository -CloneUrl $cloneUrl -DestinationPath $stagingPath
 
             $clonedConfigPath = Join-Path $stagingPath 'ms.config.json'
             if (-not (Test-Path -LiteralPath $clonedConfigPath -PathType Leaf)) {
-                throw "CMR CLI did not create ms.config.json while exporting '$($entry.RelativePath)'."
+                throw "CMR cloned source for '$($entry.RelativePath)' does not contain ms.config.json."
             }
             $clonedConfig = Get-Content -LiteralPath $clonedConfigPath -Raw | ConvertFrom-Json -AsHashtable
             if ([string]$clonedConfig['appId'] -ne $sourceAppId -or [string]$clonedConfig['repoType'] -ne 'native') {
-                throw "CMR CLI cloned a different app or repository type for '$($entry.RelativePath)'."
+                throw "CMR cloned a different app or repository type for '$($entry.RelativePath)'."
             }
 
             $gitMetadataPath = Join-Path $stagingPath '.git'
@@ -847,7 +1444,7 @@ function Export-CmrApp {
                 $backupPath = $null
             }
 
-            Write-Host "Exported CMR app source to '$($entry.RelativePath)' for target '$targetDisplayName'."
+            Write-Host "Exported CMR app source to '$($entry.RelativePath)' for display name template '$targetDisplayName'."
         }
         finally {
             if (Test-Path -LiteralPath $stagingPath -PathType Container) {
@@ -903,7 +1500,7 @@ function Copy-CmrBuildOutput {
     }
 
     $manifest = [ordered]@{
-        schemaVersion = 1
+        schemaVersion = 3
         schema = $Definition.Schema
         targetDisplayName = $Definition.TargetDisplayName
         deploymentMode = $Definition.DeploymentMode
@@ -912,15 +1509,17 @@ function Copy-CmrBuildOutput {
         buildEntryPoint = $Definition.BuildEntryPoint
         cloud = $Definition.Cloud
         version = $Definition.Version
-        dataSources = @($Definition.DataSources | ForEach-Object {
+        connectionReferences = @($Definition.ConnectionReferences | ForEach-Object {
                 [ordered]@{
+                    name = $_.ConnectionReferenceName
                     connectorId = $_.ConnectorId
-                    tables = @($_.Tables)
+                    usedSharedConnection = $_.UsedSharedConnection
+                    connectionReference = $_.ConnectionReference
                 }
             })
     }
     $manifestPath = Join-Path $destinationRoot $script:CmrArtifactManifestFileName
-    $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+    $manifest | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $manifestPath -Encoding utf8
 
     if ($Definition.DeploymentMode -eq 'source') {
         Copy-CmrSourceCode -Definition $Definition -DestinationRoot $destinationRoot
@@ -1032,7 +1631,7 @@ function Build-CmrApp {
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($definition in $definitions) {
         if (-not $targetNames.Add($definition.TargetDisplayName)) {
-            throw "Duplicate CMR target display name '$($definition.TargetDisplayName)'."
+            throw "Duplicate CMR display name '$($definition.TargetDisplayName)'."
         }
 
         $packageJsonPath = Join-Path $definition.AppPath 'package.json'
@@ -1061,6 +1660,94 @@ function Build-CmrApp {
     }
 }
 
+function Assert-CmrAllowedActionList {
+    param(
+        [Parameter()][AllowNull()][object]$Value,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    if ($Value -is [string] -or $Value -isnot [System.Collections.IList] -or $Value.Count -eq 0 -or
+        @($Value | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        throw "$Context must declare allowedActions as a non-empty array of action names."
+    }
+}
+
+function Assert-CmrConnectionReference {
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Reference,
+        [Parameter(Mandatory)][string]$Context
+    )
+
+    $connectorPath = [string]$Reference['id']
+    if ($connectorPath -notmatch '^/providers/Microsoft\.PowerApps/apis/(?<Connector>[A-Za-z0-9][A-Za-z0-9_-]*)$') {
+        throw "$Context has an invalid connector identifier."
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$Reference['displayName'])) {
+        throw "$Context has no displayName."
+    }
+    if ($null -ne $Reference['authenticationType'] -and $Reference['authenticationType'] -isnot [string]) {
+        throw "$Context has an invalid authenticationType."
+    }
+    $dataSources = $Reference['dataSources']
+    if ($null -ne $dataSources) {
+        if ($dataSources -is [string] -or $dataSources -isnot [System.Collections.IList] -or
+            @($dataSources | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+            throw "$Context has invalid dataSources metadata."
+        }
+    }
+    $dataSets = $Reference['dataSets']
+    if ($null -ne $dataSets -and $dataSets -isnot [System.Collections.IDictionary]) {
+        throw "$Context has invalid dataSets metadata."
+    }
+    $sharedConnectionId = $Reference['sharedConnectionId']
+    if ($null -ne $sharedConnectionId -and $sharedConnectionId -isnot [string]) {
+        throw "$Context has an invalid sharedConnectionId."
+    }
+    if ([string]::IsNullOrWhiteSpace($sharedConnectionId)) {
+        return
+    }
+
+    $dataSetBindings = [System.Collections.Generic.List[object]]::new()
+    if ($dataSets -is [System.Collections.IDictionary]) {
+        foreach ($dataSetEntry in $dataSets.GetEnumerator()) {
+            $dataSet = $dataSetEntry.Value
+            if ($dataSet -isnot [System.Collections.IDictionary]) {
+                throw "$Context dataset '$($dataSetEntry.Key)' is invalid."
+            }
+            if ($null -eq $dataSet['dataSources']) {
+                continue
+            }
+            if ($dataSet['dataSources'] -isnot [System.Collections.IDictionary]) {
+                throw "$Context dataset '$($dataSetEntry.Key)' has invalid dataSources."
+            }
+            foreach ($dataSourceEntry in $dataSet['dataSources'].GetEnumerator()) {
+                $dataSetBindings.Add([pscustomobject]@{
+                        Dataset     = [string]$dataSetEntry.Key
+                        DataSource  = [string]$dataSourceEntry.Key
+                        Metadata    = $dataSourceEntry.Value
+                    })
+            }
+        }
+    }
+    if ($dataSetBindings.Count -gt 0) {
+        foreach ($binding in $dataSetBindings) {
+            if ($binding.Metadata -isnot [System.Collections.IDictionary]) {
+                throw "$Context table '$($binding.DataSource)' has invalid metadata."
+            }
+            if ($null -eq $binding.Metadata['allowedActions']) {
+                throw "$Context uses a shared connection; every table data source must declare allowedActions (get, post, patch, delete)."
+            }
+            Assert-CmrAllowedActionList -Value $binding.Metadata['allowedActions'] -Context "$Context table '$($binding.DataSource)'"
+        }
+    }
+    else {
+        if ($null -eq $Reference['allowedActions']) {
+            throw "$Context uses a shared connection and must declare connector-level allowedActions."
+        }
+        Assert-CmrAllowedActionList -Value $Reference['allowedActions'] -Context $Context
+    }
+}
+
 function Read-CmrArtifactManifest {
     param([Parameter(Mandatory)][string]$AppArtifactPath)
 
@@ -1074,7 +1761,7 @@ function Read-CmrArtifactManifest {
     catch {
         throw "CMR build metadata at '$manifestPath' is invalid JSON. $($_.Exception.Message)"
     }
-    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 1) {
+    if ($manifest -isnot [System.Collections.IDictionary] -or $manifest['schemaVersion'] -ne 3) {
         throw "CMR build metadata at '$manifestPath' has an unsupported schema. Rebuild the artifact with a current ALM4Dataverse version."
     }
 
@@ -1101,21 +1788,40 @@ function Read-CmrArtifactManifest {
         throw "CMR build metadata at '$manifestPath' has an unsafe buildEntryPoint."
     }
 
-    $dataSources = $manifest['dataSources']
-    if ($null -eq $dataSources) {
-        $manifest['dataSources'] = @()
+    $connectionReferences = $manifest['connectionReferences']
+    if ($null -eq $connectionReferences) {
+        $manifest['connectionReferences'] = @()
     }
-    elseif ($dataSources -isnot [array]) {
-        throw "CMR build metadata at '$manifestPath' has invalid dataSources."
+    elseif ($connectionReferences -isnot [array]) {
+        throw "CMR build metadata at '$manifestPath' has invalid connectionReferences. Rebuild the artifact with a current ALM4Dataverse version."
     }
-    foreach ($dataSource in $manifest['dataSources']) {
-        if ($dataSource -isnot [System.Collections.IDictionary] -or
-            [string]$dataSource['connectorId'] -ne 'shared_commondataserviceforapps' -or
-            $dataSource['tables'] -isnot [array] -or
-            @($dataSource['tables'] | Where-Object { $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
-            throw "CMR build metadata at '$manifestPath' contains an unsupported data source."
+    $referenceNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $manifest['connectionReferences']) {
+        if ($entry -isnot [System.Collections.IDictionary]) {
+            throw "CMR build metadata at '$manifestPath' has an invalid connection reference. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        $referenceName = [string]$entry['name']
+        if ([string]::IsNullOrWhiteSpace($referenceName) -or -not $referenceNames.Add($referenceName)) {
+            throw "CMR build metadata at '$manifestPath' has an invalid or duplicate connection reference name. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        $connectorId = [string]$entry['connectorId']
+        if ($connectorId -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
+            throw "CMR build metadata at '$manifestPath' has an invalid connector identifier. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        if ($entry['usedSharedConnection'] -isnot [bool]) {
+            throw "CMR build metadata at '$manifestPath' has invalid shared connection metadata. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        $reference = $entry['connectionReference']
+        if ($reference -isnot [System.Collections.IDictionary]) {
+            throw "CMR build metadata at '$manifestPath' has invalid connection reference details. Rebuild the artifact with a current ALM4Dataverse version."
+        }
+        Assert-CmrConnectionReference -Reference $reference -Context "CMR build metadata connection reference '$referenceName'"
+        $metadataConnectorId = [regex]::Match([string]$reference['id'], '/apis/([^/]+)$').Groups[1].Value
+        if ($metadataConnectorId -ine $connectorId) {
+            throw "CMR build metadata connection reference '$referenceName' does not match its connector identifier. Rebuild the artifact with a current ALM4Dataverse version."
         }
     }
+
     return $manifest
 }
 
@@ -1128,29 +1834,18 @@ function Get-CmrTargetApp {
         [string]$DeploymentMode,
 
         [Parameter(Mandatory)]
-        [string]$EnvironmentId,
-
-        [Parameter(Mandatory)]
-        [string]$Cloud,
-
-        [Parameter(Mandatory)]
-        [string]$WorkingDirectory,
-
-        [Parameter(Mandatory)]
-        [string]$CliVersion,
-
-        [Parameter(Mandatory)]
-        [string]$NodeVersion
+        [string]$EnvironmentId
     )
 
-    $listOutput = Invoke-CmrCli `
-        -Arguments @('app', 'list', '--environment-id', $EnvironmentId, '--cloud', $Cloud, '--non-interactive', '--json') `
-        -WorkingDirectory $WorkingDirectory `
-        -CliVersion $CliVersion `
-        -NodeVersion $NodeVersion
-    $appList = ConvertFrom-CmrCliOutput -Output $listOutput -Operation 'app list'
-    $appMatches = @($appList['items'] | Where-Object {
-            [string]$_.displayName -ieq $TargetDisplayName
+    $listPermission = if ($DeploymentMode -eq 'artifact') {
+        'Repositories.MicrosoftApps.Play.Read'
+    }
+    else {
+        'Repositories.Repositories.Write'
+    }
+    $appList = @(Get-CmrApiAppList -EnvironmentId $EnvironmentId -Permission $listPermission)
+    $appMatches = @($appList | Where-Object {
+            $_ -is [System.Collections.IDictionary] -and [string]$_['displayName'] -ieq $TargetDisplayName
         })
     if ($appMatches.Count -gt 1) {
         throw "Multiple CMR apps named '$TargetDisplayName' exist in the target environment."
@@ -1159,17 +1854,12 @@ function Get-CmrTargetApp {
         return $null
     }
 
-    $appId = [string]$appMatches[0].appId
+    $appId = [string]$appMatches[0]['id']
     $parsedAppId = [guid]::Empty
     if (-not [guid]::TryParse($appId, [ref]$parsedAppId) -or $parsedAppId -eq [guid]::Empty) {
         throw "CMR app list returned an invalid app identifier for '$TargetDisplayName'."
     }
-    $infoOutput = Invoke-CmrCli `
-        -Arguments @('app', 'info', '--app', $parsedAppId.ToString(), '--environment-id', $EnvironmentId, '--cloud', $Cloud, '--non-interactive', '--json') `
-        -WorkingDirectory $WorkingDirectory `
-        -CliVersion $CliVersion `
-        -NodeVersion $NodeVersion
-    $appInfo = ConvertFrom-CmrCliOutput -Output $infoOutput -Operation 'app info'
+    $appInfo = Get-CmrApiAppInfo -EnvironmentId $EnvironmentId -AppId $parsedAppId.ToString()
     $targetRepoType = [string]$appInfo['repoType']
     if ($DeploymentMode -eq 'source' -and -not (Get-CmrPlatformManagedRepoType -RepoType $targetRepoType)) {
         throw "CMR target app '$TargetDisplayName' must use a platform-managed repository for source deployment."
@@ -1177,15 +1867,205 @@ function Get-CmrTargetApp {
     if ($DeploymentMode -eq 'artifact' -and -not (Get-CmrNoRepositoryType -RepoType $targetRepoType)) {
         throw "CMR target app '$TargetDisplayName' must be an externally provided build app with no source repository."
     }
-    if ([string]$appInfo['environmentId'] -ne $EnvironmentId) {
+    if ([string]$appInfo['environmentId'] -ine $EnvironmentId) {
         throw "CMR target app '$TargetDisplayName' belongs to a different environment."
     }
 
     [pscustomobject]@{
-        AppId = $parsedAppId.ToString()
-        DisplayName = [string]$appInfo['displayName']
-        RepoType = $targetRepoType
-        CloneUrl = [string]$appInfo['cloneUrl']
+        AppId         = $parsedAppId.ToString()
+        DisplayName   = [string]$appInfo['displayName']
+        RepoType      = $targetRepoType
+        CloneUrl      = [string]$appInfo['cloneUrl']
+        ProjectId     = [string]$appInfo['projectId']
+        RepositoryId  = [string]$appInfo['repositoryId']
+    }
+}
+
+function Get-CmrConnectionReferenceVariableName {
+    <#
+    .SYNOPSIS
+        Builds the one provider variable name for an app's CMR connection references.
+    .DESCRIPTION
+        Uses the CMR_CONNECTION_REF_ prefix followed by the configured app key.
+        Characters other than letters, digits and underscores are replaced with
+        underscores so the result is valid in provider variables and secrets.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$AppKey
+    )
+
+    $keySegment = $AppKey -replace '[^A-Za-z0-9_]', '_'
+    return "CMR_CONNECTION_REF_${keySegment}"
+}
+
+function Get-CmrConnectionReferenceMap {
+    <#
+    .SYNOPSIS
+        Reads target connection IDs for one configured CMR app key.
+    .DESCRIPTION
+        Each app uses one provider variable named by Get-CmrConnectionReferenceVariableName
+        (CMR_CONNECTION_REF_<app-key>) containing a JSON object that maps connection
+        reference names to target connection IDs. Matching is case-insensitive and
+        errors avoid logging supplied values.
+    #>
+    [OutputType([System.Collections.IDictionary])]
+    param(
+        [Parameter(Mandatory)]
+        [Alias('AppId')]
+        [string]$Key
+    )
+
+    $connectionIds = @{}
+    $variableName = Get-CmrConnectionReferenceVariableName -AppKey $Key
+    $json = $null
+    foreach ($item in Get-ChildItem Env:) {
+        if ([string]$item.Name -ieq $variableName) {
+            $json = [string]$item.Value
+            break
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($json)) {
+        return $connectionIds
+    }
+    try {
+        $root = ConvertFrom-Json -InputObject $json -AsHashtable -ErrorAction Stop
+    }
+    catch {
+        throw "$variableName is not valid JSON; supplied values were not logged."
+    }
+    if ($root -isnot [System.Collections.IDictionary]) {
+        throw "$variableName must be a JSON object; supplied values were not logged."
+    }
+
+    foreach ($entry in $root.GetEnumerator()) {
+        $referenceName = [string]$entry.Key
+        if ([string]::IsNullOrWhiteSpace($referenceName)) {
+            throw "$variableName contains an empty connection reference name."
+        }
+        if ($entry.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.Value)) {
+            throw "$variableName entry for reference '$referenceName' must be a non-empty target connection ID string."
+        }
+        $connectionIds[$referenceName] = $entry.Value.Trim()
+    }
+    return $connectionIds
+}
+
+function Get-CmrAppRoleAssignmentPlan {
+    <#
+    .SYNOPSIS
+        Builds desired role assignments from cmrApps config.
+    .DESCRIPTION
+        Each cmrApps roleAssignments rule supplies static principals and/or $(ENV_VAR)
+        placeholders for one actual platform role. Roles whose names start with
+        MicrosoftApp target the app; roles whose names start with Repository target
+        the app's managed Git repository (source deployment only). The configured
+        environment variables are resolved here at deployment time; a missing
+        variable fails, while an existing empty variable contributes no principals.
+    #>
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)]
+        [Alias('AppId')]
+        [string]$AppKey,
+
+        [Parameter(Mandatory)]
+        [ValidateSet('artifact', 'source')]
+        [string]$DeploymentMode,
+
+        [Parameter()]
+        [AllowNull()]
+        [object[]]$RoleAssignmentRules = @(),
+
+        [Parameter()]
+        [string]$LiquidVersion = '2.3.260'
+    )
+
+    $rules = @(@($RoleAssignmentRules) | Where-Object { $null -ne $_ })
+    $appPlan = [ordered]@{}
+    $repositoryPlan = [ordered]@{}
+    $configuredRoles = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($rule in $rules) {
+        $roleValue = if ($rule -is [System.Collections.IDictionary]) { $rule['role'] } else { $rule.Role }
+        $principalsValue = if ($rule -is [System.Collections.IDictionary]) { $rule['principals'] } else { $rule.Principals }
+        $role = ([string]$roleValue).Trim()
+        if ([string]::IsNullOrWhiteSpace($role) -or $role -notmatch '^(?:MicrosoftApp|Repository)[A-Za-z0-9]+$') {
+            throw "cmrApps roleAssignments rule for app '$AppKey' must specify an actual platform role name such as MicrosoftAppReader, MicrosoftAppContributor or RepositoryContributor."
+        }
+        if (-not $configuredRoles.Add($role)) {
+            throw "cmrApps roleAssignments for app '$AppKey' configures role '$role' more than once."
+        }
+
+        if ($role -like 'Repository*') {
+            if ($DeploymentMode -ne 'source') {
+                throw "cmrApps roleAssignments configures repository role '$role' for app '$AppKey', but repository roles apply only to source deployment mode."
+            }
+            $targetPlan = $repositoryPlan
+        }
+        else {
+            $targetPlan = $appPlan
+        }
+
+        $resolvedValue = Resolve-ConfiguredSettingValue `
+            -Value $principalsValue `
+            -SettingMapName 'cmrApps' `
+            -SettingName "roleAssignments for app '$AppKey' role '$role'" `
+            -LiquidVersion $LiquidVersion
+        $resolvedStrings = if ($resolvedValue -is [string]) {
+            @($resolvedValue)
+        }
+        elseif ($null -ne $resolvedValue -and $resolvedValue -is [System.Collections.IEnumerable] -and $resolvedValue -isnot [System.Collections.IDictionary]) {
+            @($resolvedValue)
+        }
+        else {
+            throw "cmrApps roleAssignments principals for role '$role' on app '$AppKey' must resolve to a string or an array of strings."
+        }
+
+        $entries = [System.Collections.Generic.List[object]]::new()
+        $seenPrincipals = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        foreach ($resolvedString in $resolvedStrings) {
+            if ($resolvedString -isnot [string]) {
+                throw "cmrApps roleAssignments principals for role '$role' on app '$AppKey' must resolve to strings."
+            }
+            foreach ($token in ($resolvedString -split '[,;\r\n]+')) {
+                $principalText = $token.Trim()
+                if ([string]::IsNullOrWhiteSpace($principalText)) {
+                    continue
+                }
+                $isObjectId = $principalText -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+                $isEmail = (-not $isObjectId) -and $principalText -match '^[^@\s,;]+@[^@\s,;]+$' -and $principalText -notmatch '[\x00-\x1f\x7f]'
+                if (-not $isObjectId -and -not $isEmail) {
+                    throw "cmrApps roleAssignments principal '$principalText' for role '$role' on app '$AppKey' must be an email address or Entra object ID."
+                }
+                if (-not $seenPrincipals.Add($principalText)) {
+                    continue
+                }
+                if ($isObjectId) {
+                    $principal = [ordered]@{ id = $principalText }
+                    $objectId = $principalText
+                    $email = $null
+                }
+                else {
+                    $principal = [ordered]@{ email = $principalText }
+                    $objectId = $null
+                    $email = $principalText
+                }
+                $entries.Add([pscustomobject]@{
+                        Input     = $principalText
+                        ObjectId  = $objectId
+                        Email     = $email
+                        Principal = $principal
+                    })
+            }
+        }
+        $targetPlan[$role] = @($entries.ToArray())
+    }
+
+    return [pscustomobject]@{
+        App        = $appPlan
+        Repository = $repositoryPlan
     }
 }
 
@@ -1204,7 +2084,10 @@ function Get-CmrTargetProjectConfig {
         [string]$EnvironmentId,
 
         [Parameter(Mandatory)]
-        [string]$DeploymentMode
+        [string]$DeploymentMode,
+
+        [Parameter()]
+        [System.Collections.IDictionary]$ConnectionReferenceOverrides = @{}
     )
 
     $projectConfig = [ordered]@{}
@@ -1220,11 +2103,264 @@ function Get-CmrTargetProjectConfig {
     $projectConfig['cloud'] = [string]$Manifest['cloud']
     $projectConfig['environmentId'] = $EnvironmentId
     $projectConfig['repoType'] = if ($DeploymentMode -eq 'source') { 'native' } else { 'none' }
-    if (-not [string]::IsNullOrWhiteSpace([string]$Manifest['version'])) {
-        $projectConfig['version'] = [string]$Manifest['version']
+    $projectVersion = [string]$Manifest['version']
+    $projectConfig['version'] = if ([string]::IsNullOrWhiteSpace($projectVersion)) { '0.0' } else { $projectVersion }
+
+    $connectionReferences = [ordered]@{}
+    foreach ($entry in @($Manifest['connectionReferences'])) {
+        if ($entry -isnot [System.Collections.IDictionary]) {
+            throw 'CMR build metadata contains an invalid connection reference.'
+        }
+        $referenceName = [string]$entry['name']
+        $reference = Copy-CmrJsonValue -Value $entry['connectionReference']
+        if ($reference -isnot [System.Collections.IDictionary]) {
+            throw "CMR build metadata connection reference '$referenceName' has invalid details."
+        }
+        foreach ($key in @($reference.Keys)) {
+            if ([string]$key -ieq 'sharedConnectionId') {
+                $reference.Remove($key)
+            }
+        }
+
+        $usesSharedConnection = $entry['usedSharedConnection'] -is [bool] -and $entry['usedSharedConnection']
+        $hasTargetConnectionId = $ConnectionReferenceOverrides.Contains($referenceName)
+        if ($usesSharedConnection) {
+            if (-not $hasTargetConnectionId) {
+                throw "CMR connection reference '$referenceName' uses a shared connection in the source app but no target connection ID is configured. Set the CMR_CONNECTION_REF_<app-key> variable for the target environment with a JSON object keyed by connection reference name."
+            }
+            $connectionId = $ConnectionReferenceOverrides[$referenceName]
+            if ($connectionId -isnot [string] -or [string]::IsNullOrWhiteSpace($connectionId)) {
+                throw "CMR connection ID for reference '$referenceName' must be a non-empty string in the CMR_CONNECTION_REF_<app-key> JSON object."
+            }
+            $reference['sharedConnectionId'] = $connectionId.Trim()
+        }
+        elseif ($hasTargetConnectionId) {
+            throw "The CMR_CONNECTION_REF_<app-key> variable configures a connection ID for '$referenceName', but the source app does not use a shared connection for that reference."
+        }
+        Assert-CmrConnectionReference -Reference $reference -Context "CMR target connection reference '$referenceName'"
+        $connectionReferences[$referenceName] = $reference
     }
-    $projectConfig['connectionReferences'] = @{}
+    $projectConfig['connectionReferences'] = if ($connectionReferences.Count -eq 0) { @{} } else { $connectionReferences }
     return $projectConfig
+}
+
+function Get-CmrRoleAssignment {
+    [OutputType([object[]])]
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$RoleAssignmentsPath,
+
+        [Parameter(Mandatory)]
+        [string]$Operation
+    )
+
+    $items = [System.Collections.Generic.List[object]]::new()
+    $seenLinks = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $path = $RoleAssignmentsPath
+    while (-not [string]::IsNullOrWhiteSpace($path)) {
+        $page = Invoke-CmrApi `
+            -EnvironmentId $EnvironmentId `
+            -Method GET `
+            -Path $path `
+            -Operation $Operation
+        if ($page -isnot [System.Collections.IDictionary] -or
+            -not $page.Contains('value') -or
+            $page['value'] -isnot [System.Collections.IList]) {
+            throw "CMR API operation '$Operation' returned an invalid role assignment list."
+        }
+        foreach ($item in @($page['value'])) {
+            if ($item -isnot [System.Collections.IDictionary]) {
+                throw "CMR API operation '$Operation' returned an invalid role assignment."
+            }
+            $items.Add($item)
+        }
+        $nextLink = ''
+        if ($page.Contains('nextLink') -and -not [string]::IsNullOrWhiteSpace([string]$page['nextLink'])) {
+            $nextLink = [string]$page['nextLink']
+        }
+        elseif ($page.Contains('@odata.nextLink') -and -not [string]::IsNullOrWhiteSpace([string]$page['@odata.nextLink'])) {
+            $nextLink = [string]$page['@odata.nextLink']
+        }
+        if ([string]::IsNullOrWhiteSpace($nextLink)) {
+            break
+        }
+        if (-not $seenLinks.Add($nextLink)) {
+            throw "CMR API operation '$Operation' returned a repeated pagination link."
+        }
+        $path = $nextLink
+    }
+    return $items.ToArray()
+}
+
+function Sync-CmrRoleAssignment {
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$ResourcePath,
+
+        [Parameter(Mandatory)]
+        [string]$RoleName,
+
+        [Parameter()]
+        [object[]]$Principals = @(),
+
+        [Parameter(Mandatory)]
+        [string]$Operation
+    )
+
+    $desired = [System.Collections.Generic.List[object]]::new()
+    $desiredIds = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $desiredEmails = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($principal in @($Principals)) {
+        if ($principal -isnot [pscustomobject]) {
+            throw "CMR role assignment plan for '$Operation' contains an invalid principal."
+        }
+        $objectId = [string]$principal.ObjectId
+        $email = [string]$principal.Email
+        if (-not [string]::IsNullOrWhiteSpace($objectId)) {
+            if ($desiredIds.Add($objectId)) {
+                $desired.Add($principal)
+            }
+        }
+        elseif (-not [string]::IsNullOrWhiteSpace($email)) {
+            if ($desiredEmails.Add($email)) {
+                $desired.Add($principal)
+            }
+        }
+        else {
+            throw "CMR role assignment plan for '$Operation' contains a principal without an email or object ID."
+        }
+    }
+
+    $current = @(Get-CmrRoleAssignment `
+            -EnvironmentId $EnvironmentId `
+            -RoleAssignmentsPath "$ResourcePath/roleAssignments?api-version=1" `
+            -Operation $Operation)
+    $put = [System.Collections.Generic.List[object]]::new()
+    $delete = [System.Collections.Generic.List[object]]::new()
+    $matchedDesired = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($assignment in $current) {
+        if ([string]$assignment['roleDefinitionName'] -ne $RoleName) {
+            continue
+        }
+        $assignmentId = [string]$assignment['principalObjectId']
+        $assignmentEmail = [string]$assignment['principalEmail']
+        if (-not [string]::IsNullOrWhiteSpace($assignmentId) -and $desiredIds.Contains($assignmentId)) {
+            $null = $matchedDesired.Add("id:$assignmentId")
+            continue
+        }
+        if (-not [string]::IsNullOrWhiteSpace($assignmentEmail) -and $desiredEmails.Contains($assignmentEmail)) {
+            $null = $matchedDesired.Add("email:$assignmentEmail")
+            continue
+        }
+        $delete.Add($assignment)
+    }
+    foreach ($principal in $desired) {
+        $key = if (-not [string]::IsNullOrWhiteSpace([string]$principal.ObjectId)) {
+            "id:$([string]$principal.ObjectId)"
+        }
+        else {
+            "email:$([string]$principal.Email)"
+        }
+        if ($matchedDesired.Contains($key)) {
+            continue
+        }
+        $put.Add([ordered]@{
+                name       = [string]$principal.Input
+                properties = [ordered]@{
+                    roleName  = $RoleName
+                    principal = $principal.Principal
+                }
+            })
+    }
+    if ($put.Count -eq 0 -and $delete.Count -eq 0) {
+        return [pscustomobject]@{ Added = 0; Removed = 0 }
+    }
+
+    $body = [ordered]@{}
+    if ($put.Count -gt 0) {
+        $body['put'] = @($put.ToArray())
+    }
+    if ($delete.Count -gt 0) {
+        $body['delete'] = @($delete.ToArray())
+    }
+    $null = Invoke-CmrApi `
+        -EnvironmentId $EnvironmentId `
+        -Method POST `
+        -Path "$ResourcePath/modifyRoleAssignments?api-version=1" `
+        -Body $body `
+        -Operation $Operation
+    return [pscustomobject]@{ Added = $put.Count; Removed = $delete.Count }
+}
+
+function Invoke-CmrAppRoleAssignment {
+    param(
+        [Parameter(Mandatory)]
+        [string]$EnvironmentId,
+
+        [Parameter(Mandatory)]
+        [string]$AppId,
+
+        [Parameter(Mandatory)]
+        [string]$DeploymentMode,
+
+        [Parameter()]
+        [AllowNull()]
+        [AllowEmptyString()]
+        [string]$RepositoryId,
+
+        [Parameter()]
+        [AllowNull()]
+        [object]$RoleAssignmentPlan
+    )
+
+    if ($null -eq $RoleAssignmentPlan) {
+        return [pscustomobject]@{ Added = 0; Removed = 0 }
+    }
+    $appPlan = if ($RoleAssignmentPlan -is [System.Collections.IDictionary]) { $RoleAssignmentPlan['App'] } else { $RoleAssignmentPlan.App }
+    $repositoryPlan = if ($RoleAssignmentPlan -is [System.Collections.IDictionary]) { $RoleAssignmentPlan['Repository'] } else { $RoleAssignmentPlan.Repository }
+    $appRoles = if ($appPlan -is [System.Collections.IDictionary]) { $appPlan.Count } else { 0 }
+    $repositoryRoles = if ($repositoryPlan -is [System.Collections.IDictionary]) { $repositoryPlan.Count } else { 0 }
+    if ($appRoles -eq 0 -and $repositoryRoles -eq 0) {
+        return [pscustomobject]@{ Added = 0; Removed = 0 }
+    }
+    if ($repositoryRoles -gt 0 -and $DeploymentMode -ne 'source') {
+        throw 'CMR repository role assignments require a source deployment target with a managed Git repository.'
+    }
+    if ($repositoryRoles -gt 0 -and [string]::IsNullOrWhiteSpace($RepositoryId)) {
+        throw 'CMR repository role assignments require the target app repository ID.'
+    }
+
+    $added = 0
+    $removed = 0
+    foreach ($roleName in @($appPlan.Keys)) {
+        $principals = @($appPlan[$roleName])
+        $result = Sync-CmrRoleAssignment `
+            -EnvironmentId $EnvironmentId `
+            -ResourcePath "/appframework/apps/$AppId" `
+            -RoleName ([string]$roleName) `
+            -Principals $principals `
+            -Operation 'share app'
+        $added += $result.Added
+        $removed += $result.Removed
+    }
+    foreach ($roleName in @($repositoryPlan.Keys)) {
+        $principals = @($repositoryPlan[$roleName])
+        $repoResult = Sync-CmrRoleAssignment `
+            -EnvironmentId $EnvironmentId `
+            -ResourcePath "/appframework/git/repositories/$RepositoryId" `
+            -RoleName ([string]$roleName) `
+            -Principals $principals `
+            -Operation 'share app repository'
+        $added += $repoResult.Added
+        $removed += $repoResult.Removed
+    }
+    return [pscustomobject]@{ Added = $added; Removed = $removed }
 }
 
 function Write-CmrArtifactZip {
@@ -1338,13 +2474,23 @@ function Deploy-CmrApp {
     if ($entries.Count -eq 0) {
         return
     }
-    $Config['cmrCliVersion'] = Resolve-CmrCliVersion -VersionSpecifier ([string]$Config.cmrCliVersion) -NodeVersion ([string]$Config.cmrNodeVersion)
-    $environmentId = Resolve-CmrEnvironmentId -EnvironmentContext $EnvironmentContext
+    $environmentId = Resolve-CmrEnvironmentId -EnvironmentContext $EnvironmentContext -RequireEnvironmentVariable:(-not (Test-AlmRequiresDataverse -Config $Config))
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
     foreach ($entry in $entries) {
         $appArtifactPath = Assert-CodeAppPathHasNoReparsePoint -BaseDirectory $ArtifactsPath -Path $entry.AppPath
         $manifest = Read-CmrArtifactManifest -AppArtifactPath $appArtifactPath
+        $manifestDeploymentMode = [string]$manifest['deploymentMode']
+        if ($entry.DeploymentMode -ne $manifestDeploymentMode) {
+            throw "Configured deploymentMode '$($entry.DeploymentMode)' for '$($entry.RelativePath)' does not match the built artifact '$manifestDeploymentMode'; rebuild after changing cmrApps."
+        }
+        $connectionReferenceOverrides = Get-CmrConnectionReferenceMap -Key $entry.Key
+        $liquidVersion = Get-AlmNuGetDependencyVersion -Config $Config -PackageId 'DotLiquid' -DefaultVersion '2.3.260'
+        $roleAssignmentPlan = Get-CmrAppRoleAssignmentPlan `
+            -AppKey $entry.Key `
+            -DeploymentMode $manifestDeploymentMode `
+            -RoleAssignmentRules @($entry.RoleAssignmentRules) `
+            -LiquidVersion $liquidVersion
         # The artifact travels between jobs and can be edited or stale. Never let its
         # cloud override the pipeline configuration, which validated the target
         # environment and identity.
@@ -1353,17 +2499,22 @@ function Deploy-CmrApp {
         if ($artifactCloud -cne $configuredCloud) {
             throw "CMR artifact for '$($entry.RelativePath)' was built for cloud '$artifactCloud' but the configuration selects '$configuredCloud'. Rebuild the artifact after changing cloud."
         }
-        $targetDisplayName = if ([string]::IsNullOrWhiteSpace($entry.TargetDisplayName)) {
-            [string]$manifest['targetDisplayName']
+        $manifestDisplayName = [string]$manifest['targetDisplayName']
+        if (-not [string]::IsNullOrWhiteSpace($entry.DisplayName) -and $entry.DisplayName -ne $manifestDisplayName) {
+            throw "Configured displayName for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
         }
-        else {
-            $entry.TargetDisplayName
-        }
-        if ($targetDisplayName -ne [string]$manifest['targetDisplayName']) {
-            throw "Configured targetDisplayName for '$($entry.RelativePath)' does not match the built artifact; rebuild after changing cmrApps."
+        $displayNameTemplate = if ([string]::IsNullOrWhiteSpace($entry.DisplayName)) { $manifestDisplayName } else { $entry.DisplayName }
+        $resolvedDisplayName = Resolve-ConfiguredSettingValue `
+            -Value $displayNameTemplate `
+            -SettingMapName 'cmrApps' `
+            -SettingName "displayName for CMR app '$($entry.Key)'" `
+            -LiquidVersion $liquidVersion
+        $targetDisplayName = ([string]$resolvedDisplayName).Trim()
+        if ([string]::IsNullOrWhiteSpace($targetDisplayName)) {
+            throw "CMR displayName for '$($entry.RelativePath)' resolved to an empty value."
         }
         if (-not $targetNames.Add($targetDisplayName)) {
-            throw "Duplicate CMR target display name '$targetDisplayName'."
+            throw "Duplicate CMR display name '$targetDisplayName'."
         }
 
         $buildRoot = Get-CodeAppBuildRoot -CodeAppPath $appArtifactPath -BuildPath ([string]$manifest['buildPath'])
@@ -1383,106 +2534,69 @@ function Deploy-CmrApp {
             $targetApp = Get-CmrTargetApp `
                 -TargetDisplayName $targetDisplayName `
                 -DeploymentMode ([string]$manifest['deploymentMode']) `
-                -EnvironmentId $environmentId `
-                -Cloud ([string]$manifest['cloud']) `
-                -WorkingDirectory $workspace `
-                -CliVersion ([string]$Config.cmrCliVersion) `
-                -NodeVersion ([string]$Config.cmrNodeVersion)
+                -EnvironmentId $environmentId
 
             if ($null -eq $targetApp) {
-                $createOutput = Invoke-CmrCli `
-                    -Arguments @(
-                        'app', 'create', $workspace,
-                        '--display-name', $targetDisplayName,
-                        '--environment-id', $environmentId,
-                        '--repo', $(if ([string]$manifest['deploymentMode'] -eq 'source') { 'native' } else { 'none' }),
-                        '--build-path', [string]$manifest['buildPath'],
-                        '--build-entry-point', [string]$manifest['buildEntryPoint'],
-                        '--cloud', [string]$manifest['cloud'],
-                        '--non-interactive', '--json'
-                    ) `
-                    -WorkingDirectory $workspace `
-                    -CliVersion ([string]$Config.cmrCliVersion) `
-                    -NodeVersion ([string]$Config.cmrNodeVersion)
-                $null = ConvertFrom-CmrCliOutput -Output $createOutput -Operation 'app create'
-                $targetConfigPath = Join-Path $workspace 'ms.config.json'
-                if (-not (Test-Path -LiteralPath $targetConfigPath -PathType Leaf)) {
-                    throw "CMR app create did not create ms.config.json for '$targetDisplayName'."
-                }
-                $createdConfig = Get-Content -LiteralPath $targetConfigPath -Raw | ConvertFrom-Json -AsHashtable
-                $createdAppId = [string]$createdConfig['appId']
-                $parsedCreatedAppId = [guid]::Empty
-                $createdRepoTypeValid = if ([string]$manifest['deploymentMode'] -eq 'source') {
-                    Get-CmrPlatformManagedRepoType -RepoType ([string]$createdConfig['repoType'])
+                $createdApp = if ([string]$manifest['deploymentMode'] -eq 'source') {
+                    New-CmrNativeApp -EnvironmentId $environmentId -DisplayName $targetDisplayName
                 }
                 else {
-                    Get-CmrNoRepositoryType -RepoType ([string]$createdConfig['repoType'])
+                    New-CmrExternalArtifactApp -EnvironmentId $environmentId -DisplayName $targetDisplayName
+                }
+                $createdAppId = [string]$createdApp['id']
+                $parsedCreatedAppId = [guid]::Empty
+                $createdRepoType = [string]$createdApp['repoType']
+                $createdRepoTypeValid = if ([string]$manifest['deploymentMode'] -eq 'source') {
+                    Get-CmrPlatformManagedRepoType -RepoType $createdRepoType
+                }
+                else {
+                    Get-CmrNoRepositoryType -RepoType $createdRepoType
                 }
                 if (-not $createdRepoTypeValid -or
                     -not [guid]::TryParse($createdAppId, [ref]$parsedCreatedAppId) -or
                     $parsedCreatedAppId -eq [guid]::Empty) {
                     throw "CMR app create returned an invalid app for deploymentMode '$($manifest['deploymentMode'])' and target '$targetDisplayName'."
                 }
+                if (-not [string]::IsNullOrWhiteSpace([string]$createdApp['environmentId']) -and
+                    [string]$createdApp['environmentId'] -ine $environmentId) {
+                    throw "CMR app create returned an app in a different environment for target '$targetDisplayName'."
+                }
                 $targetApp = [pscustomobject]@{
-                    AppId = $parsedCreatedAppId.ToString()
-                    DisplayName = $targetDisplayName
-                    RepoType = [string]$createdConfig['repoType']
-                    CloneUrl = ''
-                    Created = $true
+                    AppId        = $parsedCreatedAppId.ToString()
+                    DisplayName  = if ([string]::IsNullOrWhiteSpace([string]$createdApp['displayName'])) { $targetDisplayName } else { [string]$createdApp['displayName'] }
+                    RepoType     = $createdRepoType
+                    CloneUrl     = [string]$createdApp['cloneUrl']
+                    ProjectId    = [string]$createdApp['projectId']
+                    RepositoryId = [string]$createdApp['repositoryId']
+                    Created      = $true
                 }
             }
 
             if ([string]$manifest['deploymentMode'] -eq 'source') {
-                if ($targetApp.Created) {
-                    $infoOutput = Invoke-CmrCli `
-                        -Arguments @('app', 'info', '--app', $targetApp.AppId, '--environment-id', $environmentId, '--cloud', [string]$manifest['cloud'], '--non-interactive', '--json') `
-                        -WorkingDirectory $workspace `
-                        -CliVersion ([string]$Config.cmrCliVersion) `
-                        -NodeVersion ([string]$Config.cmrNodeVersion)
-                    $targetInfo = ConvertFrom-CmrCliOutput -Output $infoOutput -Operation 'app info'
+                if ([string]::IsNullOrWhiteSpace([string]$targetApp.CloneUrl)) {
+                    $targetInfo = Get-CmrApiAppInfo -EnvironmentId $environmentId -AppId $targetApp.AppId
                     $targetApp.CloneUrl = [string]$targetInfo['cloneUrl']
                 }
-                else {
-                    $null = Invoke-CmrCli `
-                        -Arguments @('app', 'clone', $workspace, '--app', $targetApp.AppId, '--environment-id', $environmentId, '--cloud', [string]$manifest['cloud'], '--non-interactive', '--json') `
-                        -WorkingDirectory $workspace `
-                        -CliVersion ([string]$Config.cmrCliVersion) `
-                        -NodeVersion ([string]$Config.cmrNodeVersion)
-                }
                 Assert-CmrManagedGitUrl -Url ([string]$targetApp.CloneUrl)
+                Copy-CmrManagedRepository -CloneUrl ([string]$targetApp.CloneUrl) -DestinationPath $workspace
                 if (-not (Test-Path -LiteralPath (Join-Path $workspace '.git'))) {
                     throw "CMR source target '$targetDisplayName' did not provide its managed Git repository."
                 }
                 Copy-CmrSourceArtifact -AppArtifactPath $appArtifactPath -TargetProjectPath $workspace
             }
 
+            # Write target connection metadata directly so the CLI data-source command
+            # (client-secret only) and its current-environment/Dataverse assumptions
+            # are not part of deployment.
             $projectConfig = Get-CmrTargetProjectConfig `
                 -Manifest $manifest `
                 -TargetDisplayName $targetDisplayName `
                 -AppId $targetApp.AppId `
                 -EnvironmentId $environmentId `
-                -DeploymentMode ([string]$manifest['deploymentMode'])
+                -DeploymentMode ([string]$manifest['deploymentMode']) `
+                -ConnectionReferenceOverrides $connectionReferenceOverrides
             $targetConfigPath = Join-Path $workspace 'ms.config.json'
-            $projectConfig | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $targetConfigPath -Encoding utf8
-
-            foreach ($dataSource in $manifest['dataSources']) {
-                foreach ($tableName in $dataSource['tables']) {
-                    $null = Invoke-CmrCli `
-                        -Arguments @(
-                            'app', 'add', 'data-source',
-                            '--connector', [string]$dataSource['connectorId'],
-                            '--as', 'table',
-                            '--table', [string]$tableName,
-                            '--dataverse-environment-id', $environmentId,
-                            '--cloud', [string]$manifest['cloud'],
-                            '--use-sso',
-                            '--non-interactive', '--json'
-                        ) `
-                        -WorkingDirectory $workspace `
-                        -CliVersion ([string]$Config.cmrCliVersion) `
-                        -NodeVersion ([string]$Config.cmrNodeVersion)
-                }
-            }
+            $projectConfig | ConvertTo-Json -Depth 50 | Set-Content -LiteralPath $targetConfigPath -Encoding utf8
 
             if ([string]$manifest['deploymentMode'] -eq 'source') {
                 $gitPath = Join-Path $workspace '.git'
@@ -1512,11 +2626,8 @@ function Deploy-CmrApp {
                 if ($commitSha -notmatch '^[0-9a-f]{40,64}$') {
                     throw "CMR source target '$targetDisplayName' returned an invalid Git commit ID."
                 }
-                $null = Invoke-CmrCli `
-                    -Arguments @('app', 'deploy', '--commit', $commitSha, '--non-interactive', '--json') `
-                    -WorkingDirectory $workspace `
-                    -CliVersion ([string]$Config.cmrCliVersion) `
-                    -NodeVersion ([string]$Config.cmrNodeVersion)
+                Invoke-CmrApiBuild -EnvironmentId $environmentId -AppId $targetApp.AppId -CommitSha $commitSha
+                $null = Invoke-CmrApiDeploy -EnvironmentId $environmentId -AppId $targetApp.AppId -CommitSha $commitSha
             }
             else {
                 $workspaceBuildRoot = Join-Path $workspace ([string]$manifest['buildPath'])
@@ -1527,18 +2638,34 @@ function Deploy-CmrApp {
                 $archivePath = Join-Path $workspace 'cmr-deploy.zip'
                 Write-CmrArtifactZip -WorkingDirectory $workspace -BuildPath ([string]$manifest['buildPath']) -ArchivePath $archivePath
                 try {
-                    $null = Invoke-CmrCli `
-                        -Arguments @('app', 'deploy', '--artifact', $archivePath, '--non-interactive', '--json') `
-                        -WorkingDirectory $workspace `
-                        -CliVersion ([string]$Config.cmrCliVersion) `
-                        -NodeVersion ([string]$Config.cmrNodeVersion)
+                    $uploadResult = Invoke-CmrApi `
+                        -EnvironmentId $environmentId `
+                        -Method POST `
+                        -Path "/appframework/apps/$($targetApp.AppId)/uploadBuild?api-version=1" `
+                        -ContentType 'application/zip' `
+                        -InFile $archivePath `
+                        -Operation 'upload build'
+                    $uploadedCommit = if ($uploadResult -is [System.Collections.IDictionary]) { [string]$uploadResult['commitSha'] } else { '' }
+                    if ($uploadedCommit -notmatch '^[0-9a-f]{40,64}$') {
+                        throw "CMR artifact upload for '$targetDisplayName' returned an invalid Git commit ID."
+                    }
+                    $null = Invoke-CmrApiDeploy -EnvironmentId $environmentId -AppId $targetApp.AppId -CommitSha $uploadedCommit
                 }
                 catch {
-                    if ($_.Exception.Message -match 'AllowExternalArtifactDeployment') {
+                    if ($_.Exception.Message -match 'AllowExternalArtifactDeployment|ExternalArtifactDeploymentDisabled|External artifact deployment is not enabled') {
                         throw "CMR app '$targetDisplayName' cannot be deployed because AllowExternalArtifactDeployment is disabled in the target environment. Enable that environment setting and retry."
                     }
                     throw
                 }
+            }
+            $roleAssignmentResult = Invoke-CmrAppRoleAssignment `
+                -EnvironmentId $environmentId `
+                -AppId $targetApp.AppId `
+                -DeploymentMode ([string]$manifest['deploymentMode']) `
+                -RepositoryId ([string]$targetApp.RepositoryId) `
+                -RoleAssignmentPlan $roleAssignmentPlan
+            if ($roleAssignmentResult.Added -gt 0 -or $roleAssignmentResult.Removed -gt 0) {
+                Write-Host "Updated role assignments for CMR app '$targetDisplayName' (added $($roleAssignmentResult.Added), removed $($roleAssignmentResult.Removed))."
             }
             Write-Host "Deployed CMR app '$targetDisplayName'."
         }

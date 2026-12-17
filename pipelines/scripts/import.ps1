@@ -4,6 +4,8 @@
 .DESCRIPTION
     This script first builds the latest version of artifacts based on the source directory.
     It then deploys the packed solutions to the connected Dataverse environment using the deploy script.
+    For a repository with requiresDataverse = $false, both steps handle Dataverse-independent features (currently CMR apps)
+    and no Dataverse connection is required.
 
     This is used to "import" the latest source code changes into a Dataverse environment.
 .PARAMETER SourceDirectory
@@ -34,7 +36,8 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "##[section]Importing"
 
-
+# Build and deploy use the same configuration. Dataverse-backed repositories
+# import their solutions; otherwise they build and deploy Dataverse-independent features.
 # Step 1: Build/pack the solutions
 Write-Host "##[group]Step 1: Packing solutions"
 & "$PSScriptRoot/build.ps1" `
