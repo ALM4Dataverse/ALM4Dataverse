@@ -2,6 +2,7 @@ BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     . (Join-Path $repoRoot 'pipelines/scripts/common.ps1')
     . (Join-Path $repoRoot 'pipelines/scripts/cmr-apps.ps1')
+    function Get-DataverseWhoAmI {}
 
     function Write-CmrTestProject {
         param(
