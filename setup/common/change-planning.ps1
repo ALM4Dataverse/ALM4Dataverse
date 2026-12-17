@@ -221,12 +221,13 @@ function Get-SetupDataversePrincipalChanges {
     .SYNOPSIS
         Plans Dataverse application and service-account user and role changes.
     .DESCRIPTION
-        Always targets the root business unit for the application user. The service
+        Always targets the root business unit for the application user and checks both
+        its System Administrator and System Customizer role assignments. The service
         account targets ServiceAccountBusinessUnit when supplied, otherwise the root
-        business unit. Each target resolves its own System Administrator role ID.
-        Existing service-account users in another business unit plan a move before
-        the target business unit role association is checked. Missing or ambiguous
-        business units and missing roles throw rather than guessing.
+        business unit, and checks its System Administrator role there. Existing
+        service-account users in another business unit plan a move before the target
+        business unit role association is checked. Missing or ambiguous business units
+        and missing roles throw rather than guessing.
     #>
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'Returns the pending principal and role changes for one environment.')]
     [CmdletBinding()]
@@ -265,17 +266,21 @@ function Get-SetupDataversePrincipalChanges {
         }
     }
 
-    $rootRole = Get-DataverseRecord `
-        -Connection $connection `
-        -TableName 'role' `
-        -FilterValues @{ name = 'System Administrator'; businessunitid = $rootBusinessUnit.Id } `
-        -Columns 'roleid' |
-        Select-Object -First 1
-    if (-not $rootRole) {
-        throw "${inspectionPrefix}: the root business unit System Administrator role was not found."
+    $rootRoles = @{}
+    foreach ($rootRoleName in @('System Administrator', 'System Customizer')) {
+        $rootRole = Get-DataverseRecord `
+            -Connection $connection `
+            -TableName 'role' `
+            -FilterValues @{ name = $rootRoleName; businessunitid = $rootBusinessUnit.Id } `
+            -Columns 'roleid' |
+            Select-Object -First 1
+        if (-not $rootRole) {
+            throw "${inspectionPrefix}: the root business unit $rootRoleName role was not found."
+        }
+        $rootRoles[$rootRoleName] = $rootRole
     }
 
-    $serviceRole = $rootRole
+    $serviceRole = $rootRoles['System Administrator']
     if (-not [string]::Equals($serviceBusinessUnit.Id, $rootBusinessUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)) {
         $serviceRole = Get-DataverseRecord `
             -Connection $connection `
@@ -296,7 +301,10 @@ function Get-SetupDataversePrincipalChanges {
             Identifier       = $ApplicationId
             Filter           = @{ applicationid = $ApplicationId }
             TargetUnit       = $rootBusinessUnit
-            Role             = $rootRole
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $rootRoles['System Administrator'] }
+                [pscustomobject]@{ Name = 'System Customizer'; Record = $rootRoles['System Customizer'] }
+            )
             IsServiceAccount = $false
         }
         [pscustomobject]@{
@@ -304,44 +312,32 @@ function Get-SetupDataversePrincipalChanges {
             Identifier       = $ServiceAccountUPN
             Filter           = @{ domainname = $ServiceAccountUPN }
             TargetUnit       = $serviceBusinessUnit
-            Role             = $serviceRole
+            Roles            = @(
+                [pscustomobject]@{ Name = 'System Administrator'; Record = $serviceRole }
+            )
             IsServiceAccount = $true
         }
     )
 
     foreach ($principal in $principals) {
         $targetUnit = $principal.TargetUnit
-        $roleDescription = if ($targetUnit.IsRoot) {
-            'the root-business-unit System Administrator role'
-        }
-        else {
-            "the System Administrator role in $($targetUnit.DisplayName)"
-        }
-
         $user = Get-DataverseRecord `
             -Connection $connection `
             -TableName 'systemuser' `
             -FilterValues $principal.Filter `
             -Columns 'systemuserid', 'businessunitid' |
             Select-Object -First 1
+        $userExists = $null -ne $user
 
-        if (-not $user) {
+        if (-not $userExists) {
             $changes.Add([pscustomobject]@{
                     Action   = 'Create'
                     Resource = "Dataverse $($principal.Label)"
                     Target   = $target
                     Details  = "Create $($principal.Label) '$($principal.Identifier)' in $($targetUnit.DisplayName)."
                 })
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
-                    Target   = $target
-                    Details  = "Assign $roleDescription to the new $($principal.Label) '$($principal.Identifier)'."
-                })
-            continue
         }
-
-        if (
+        elseif (
             $principal.IsServiceAccount -and
             -not [string]::Equals([string]$user.businessunitid, [string]$targetUnit.Id, [System.StringComparison]::OrdinalIgnoreCase)
         ) {
@@ -353,18 +349,38 @@ function Get-SetupDataversePrincipalChanges {
                 })
         }
 
-        $association = Get-DataverseRecord `
-            -Connection $connection `
-            -TableName 'systemuserroles' `
-            -FilterValues @{ systemuserid = $user.systemuserid; roleid = $principal.Role.roleid } `
-            -Top 1
-        if (-not $association) {
-            $changes.Add([pscustomobject]@{
-                    Action   = 'Grant'
-                    Resource = 'Dataverse System Administrator role'
-                    Target   = $target
-                    Details  = "Assign $roleDescription to existing $($principal.Label) '$($principal.Identifier)'."
-                })
+        foreach ($requiredRole in @($principal.Roles)) {
+            $roleName = [string]$requiredRole.Name
+            $roleDescription = if ($targetUnit.IsRoot) {
+                "the root-business-unit $roleName role"
+            }
+            else {
+                "the $roleName role in $($targetUnit.DisplayName)"
+            }
+
+            if (-not $userExists) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to the new $($principal.Label) '$($principal.Identifier)'."
+                    })
+                continue
+            }
+
+            $association = Get-DataverseRecord `
+                -Connection $connection `
+                -TableName 'systemuserroles' `
+                -FilterValues @{ systemuserid = $user.systemuserid; roleid = $requiredRole.Record.roleid } `
+                -Top 1
+            if (-not $association) {
+                $changes.Add([pscustomobject]@{
+                        Action   = 'Grant'
+                        Resource = "Dataverse $roleName role"
+                        Target   = $target
+                        Details  = "Assign $roleDescription to existing $($principal.Label) '$($principal.Identifier)'."
+                    })
+            }
         }
     }
 

@@ -5517,7 +5517,14 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         return $null
@@ -5535,14 +5542,59 @@ Describe 'Dataverse principal change planning' {
                 -ServiceAccountUPN automation@example.com `
                 -TenantId example.com)
 
-        $changes.Count | Should -Be 3
+        $changes.Count | Should -Be 4
         $changes[0].Resource | Should -Be 'Dataverse application user'
         $changes[0].Action | Should -Be Create
         $changes[0].Details | Should -Match "application user 'app-id' in the root business unit"
         $changes[1].Resource | Should -Be 'Dataverse System Administrator role'
         $changes[1].Details | Should -Match "new application user 'app-id'"
-        $changes[2].Resource | Should -Be 'Dataverse System Administrator role'
-        $changes[2].Details | Should -Match "existing service-account user 'automation@example.com'"
+        $changes[2].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[2].Details | Should -Match "new application user 'app-id'"
+        $changes[3].Resource | Should -Be 'Dataverse System Administrator role'
+        $changes[3].Details | Should -Match "existing service-account user 'automation@example.com'"
+    }
+
+    It 'plans a missing System Customizer role for an existing application user' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
+                'systemuser' {
+                    if ($FilterValues.ContainsKey('applicationid')) {
+                        [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
+                    }
+                    else {
+                        [pscustomobject]@{ systemuserid = 'service-account-user'; businessunitid = 'root-business-unit' }
+                    }
+                }
+                'systemuserroles' {
+                    if ($FilterValues.roleid -eq 'system-customizer-role') {
+                        return $null
+                    }
+                    [pscustomobject]@{ systemuserid = $FilterValues.systemuserid }
+                }
+            }
+        }
+
+        $changes = @(Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com)
+
+        $changes.Count | Should -Be 1
+        $changes[0].Action | Should -Be Grant
+        $changes[0].Resource | Should -Be 'Dataverse System Customizer role'
+        $changes[0].Details | Should -Match "root-business-unit System Customizer role.*existing application user 'app-id'"
     }
 
     It 'plans no changes when both users already have the role' {
@@ -5550,7 +5602,14 @@ Describe 'Dataverse principal change planning' {
         Mock Get-DataverseRecord {
             switch ($TableName) {
                 'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
-                'role' { [pscustomobject]@{ roleid = 'system-administrator-role' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'system-customizer-role' }
+                    }
+                    else {
+                        [pscustomobject]@{ roleid = 'system-administrator-role' }
+                    }
+                }
                 'systemuser' {
                     if ($FilterValues.ContainsKey('applicationid')) {
                         [pscustomobject]@{ systemuserid = 'application-user'; businessunitid = 'root-business-unit' }
@@ -5618,6 +5677,29 @@ Describe 'Dataverse principal change planning' {
         } | Should -Throw '*System Administrator role was not found*'
     }
 
+    It 'fails closed when the System Customizer role is missing' {
+        Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
+        Mock Get-DataverseRecord {
+            switch ($TableName) {
+                'businessunit' { [pscustomobject]@{ businessunitid = 'root-business-unit' } }
+                'role' {
+                    if ($FilterValues.name -eq 'System Administrator') {
+                        [pscustomobject]@{ roleid = 'root-admin-role' }
+                    }
+                }
+            }
+        }
+
+        {
+            Get-SetupDataversePrincipalChanges `
+                -EnvironmentUrl 'https://prod.example.com' `
+                -EnvironmentName PROD `
+                -ApplicationId app-id `
+                -ServiceAccountUPN automation@example.com `
+                -TenantId example.com
+        } | Should -Throw '*System Customizer role was not found*'
+    }
+
     It 'plans named business unit creation, movement, and role lookup for the service account' {
         Mock Get-DataverseConnection { [pscustomobject]@{ Url = $Url } }
         $script:serviceAccountInNamedBusinessUnit = $true
@@ -5637,6 +5719,9 @@ Describe 'Dataverse principal change planning' {
                     if ($FilterValues.businessunitid -eq 'contoso-business-unit') {
                         [pscustomobject]@{ roleid = 'contoso-admin-role' }
                     }
+                    elseif ($FilterValues.name -eq 'System Customizer') {
+                        [pscustomobject]@{ roleid = 'root-customizer-role' }
+                    }
                     else {
                         [pscustomobject]@{ roleid = 'root-admin-role' }
                     }
@@ -5652,7 +5737,7 @@ Describe 'Dataverse principal change planning' {
                 'systemuserroles' {
                     if (
                         ($FilterValues.systemuserid -eq 'service-account-user' -and $FilterValues.roleid -eq 'contoso-admin-role') -or
-                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -eq 'root-admin-role')
+                        ($FilterValues.systemuserid -eq 'application-user' -and $FilterValues.roleid -in @('root-admin-role', 'root-customizer-role'))
                     ) {
                         [pscustomobject]@{ systemuserroleid = 'association-id' }
                     }
