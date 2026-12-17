@@ -824,7 +824,7 @@ function Get-SetupReviewActionPresentation {
     }
 
     switch -Wildcard ($Resource) {
-        '*System Administrator role*' { $type = 'Dataverse role'; $icon = 'shield'; break }
+        'Dataverse * role*' { $type = 'Dataverse role'; $icon = 'shield'; break }
         '*application user*' { $type = 'Application user'; $icon = 'identity'; break }
         '*service-account user*' { $type = 'Service-account user'; $icon = 'identity'; break }
         '*service account user*' { $type = 'Service-account user'; $icon = 'identity'; break }

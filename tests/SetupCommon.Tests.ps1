@@ -5075,6 +5075,12 @@ Describe 'Setup repository change review' {
                 Details = "Grant the System Administrator role to the existing application user 'example-app-id'."
             }
             [pscustomobject]@{
+                Action = 'Grant'
+                Resource = 'Dataverse System Customizer role'
+                Target = 'Application user / PROD (https://contoso-production.crm.dynamics.com)'
+                Details = "Grant the System Customizer role to the existing application user 'example-app-id'."
+            }
+            [pscustomobject]@{
                 Action = 'Create'
                 Resource = 'Dataverse service-account user'
                 Target = 'automation@example.invalid / PROD (https://contoso-production.crm.dynamics.com)'
@@ -5089,7 +5095,8 @@ Describe 'Setup repository change review' {
         )
 
         $applicationUser = @($plan.Items | Where-Object Resource -eq 'Dataverse application user')[0]
-        $applicationRole = @($plan.Items | Where-Object { $_.Details -like '*existing application user*' })[0]
+        $applicationRole = @($plan.Items | Where-Object { $_.Resource -eq 'Dataverse System Administrator role' -and $_.Details -like '*existing application user*' })[0]
+        $customizerRole = @($plan.Items | Where-Object Resource -eq 'Dataverse System Customizer role')[0]
         $serviceAccount = @($plan.Items | Where-Object Resource -eq 'Dataverse service-account user')[0]
         $serviceAccountRole = @($plan.Items | Where-Object { $_.Details -like '*existing service-account user*' })[0]
         $applicationRole.ParentName | Should -Be $applicationUser.ParentName
@@ -5097,6 +5104,9 @@ Describe 'Setup repository change review' {
         $applicationUser.GroupName | Should -Be $applicationRole.GroupName
         $serviceAccount.GroupName | Should -Be $serviceAccountRole.GroupName
         $applicationRole.OperationName | Should -Be 'Grant System Administrator role'
+        $customizerRole.ParentName | Should -Be $applicationUser.ParentName
+        $customizerRole.Icon | Should -Be 'shield'
+        $customizerRole.OperationName | Should -Be 'Grant System Customizer role'
         $serviceAccountRole.OperationName | Should -Be 'Grant System Administrator role'
     }
 
