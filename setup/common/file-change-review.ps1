@@ -1550,7 +1550,11 @@ function Get-SetupReviewOutcomeReport {
                 'Optional; verify selection'
             }
             elseif ($state -eq 'Succeeded') {
-                if ($kind -eq 'Publication') { 'Todo for you' } else { 'Completed' }
+                if ($kind -eq 'Publication') {
+                    $pullRequestResult = @($publicationResults | Where-Object { $_.Mode -eq 'PullRequest' -and -not [string]::IsNullOrWhiteSpace($_.TargetBranch) } | Select-Object -First 1)
+                    if ($pullRequestResult.Count -gt 0) { 'Todo for you' } else { 'Completed' }
+                }
+                else { 'Completed' }
             }
             elseif ($state -eq 'Failed') {
                 'Outcome not confirmed'

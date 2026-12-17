@@ -277,7 +277,9 @@ variables = @{
 - `branch` is optional. Blank reads the file from the running branch; a branch name reads
   the file from that branch in the application repository.
 - JSON keys may include the environment prefix (`TEST_MAIN_DATAVERSE_URL` for
-  `TEST-main`); prefixed keys take precedence over unprefixed keys.
+  `TEST-main`); prefixed keys take precedence over unprefixed keys. Shared files receive
+  environment-prefixed keys for each environment during Apply. Reserved pipeline
+  credential and control names are rejected.
 
 #### Azure Key Vault secrets
 
@@ -309,7 +311,9 @@ secrets = @{
 - `secrets` is optional. Each key is a runtime variable name and each value is a secret
   name template (supporting `{environment}`, `{environmentPrefix}`, and `{name}`) or
   `$false` to exclude that runtime variable from convention loading. Explicit mappings
-  take precedence over convention matches.
+  take precedence over convention matches. Reserved pipeline credential and control
+  variable names are rejected; with the convention disabled, setup requires an explicit
+  mapping before writing a sensitive value.
 - By default the convention template is `{environmentPrefix}-{name}`, so `TEST-main`
   resolves `DataverseEnvVar_contoso_ApiKey` from
   `TEST-MAIN-DataverseEnvVar-contoso-ApiKey`. Setup writes sensitive values it manages

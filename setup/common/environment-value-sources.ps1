@@ -26,6 +26,26 @@ function Get-SetupEnvironmentVariablePrefix {
     }
 }
 
+function Test-SetupEnvironmentValueNameIsReserved {
+    <#
+    .SYNOPSIS
+        Reports whether a runtime environment variable name is owned by pipeline authentication or control.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    $reservedNames = @(
+        'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
+    )
+    if ($reservedNames -contains $Name) { return $true }
+    foreach ($prefix in @('AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+        if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 function Expand-SetupEnvironmentValueTemplate {
     <#
     .SYNOPSIS
@@ -145,6 +165,7 @@ function Get-SetupEnvironmentValueSourceIssue {
                 else {
                     foreach ($runtimeName in @($vault['secrets'].Keys)) {
                         if ([string]$runtimeName -notmatch '^[A-Za-z_][A-Za-z0-9_]*$') { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Key Vault secret runtime name '$runtimeName' is not a valid environment variable name." }) }
+                        elseif (Test-SetupEnvironmentValueNameIsReserved -Name ([string]$runtimeName)) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Key Vault secret runtime name '$runtimeName' is reserved for pipeline credentials or control variables." }) }
                         $mapping = $vault['secrets'][$runtimeName]
                         if ($mapping -is [bool]) { if ($mapping -ne $false) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Key Vault secret '$runtimeName' must map to a string or `$false." }) } }
                         elseif ($mapping -isnot [string] -or [string]::IsNullOrWhiteSpace($mapping)) { $issues.Add([pscustomobject]@{ Severity = 'Error'; Message = "Key Vault secret '$runtimeName' must map to a non-empty string or `$false." }) }
@@ -715,6 +736,10 @@ function Invoke-SetupEnvironmentKeyVaultMappingsEditor {
                 Write-Host "Runtime variable name '$runtimeName' is invalid." -ForegroundColor Yellow
                 continue
             }
+            if (Test-SetupEnvironmentValueNameIsReserved -Name $runtimeName) {
+                Write-Host "Runtime variable name '$runtimeName' is reserved for pipeline credentials or control variables." -ForegroundColor Yellow
+                continue
+            }
         }
         else {
             $runtimeName = [string]$action.Name
@@ -1178,15 +1203,35 @@ function Write-SetupEnvironmentVariablesFiles {
             if (-not $environments.ContainsKey($shortName)) { $environments[$shortName] = $environment }
         }
     }
+    $pathGroups = @{}
     foreach ($sourceName in @($environments.Keys | Sort-Object)) {
         $effective = Get-SetupEffectiveEnvironmentValueSource -Sources $Sources -EnvironmentName ([string]$sourceName)
         if ($effective.Variables.Mode -ne 'repository' -or $null -eq $effective.Variables.File) { continue }
-        $file = $effective.Variables.File
-        $path = $file.Path
-        if (-not [string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $file.Branch -ine $PublishBranch) {
-            Write-Warning "Environment variables file '$path' for '$sourceName' is configured on branch '$($file.Branch)', not the publication branch '$PublishBranch'. Update that branch separately; setup did not overwrite it."
-            continue
+        $path = $effective.Variables.File.Path
+        $groupKey = $path.ToLowerInvariant()
+        if (-not $pathGroups.ContainsKey($groupKey)) { $pathGroups[$groupKey] = [System.Collections.Generic.List[object]]::new() }
+        $pathGroups[$groupKey].Add([pscustomobject]@{
+                EnvironmentName = [string]$sourceName
+                Environment     = $environments[$sourceName]
+                File            = $effective.Variables.File
+            })
+    }
+    foreach ($groupKey in @($pathGroups.Keys | Sort-Object)) {
+        $groupEntries = @($pathGroups[$groupKey])
+        $shared = $groupEntries.Count -gt 1
+        $activeEntries = [System.Collections.Generic.List[object]]::new()
+        foreach ($entry in $groupEntries) {
+            $file = $entry.File
+            $path = [string]$file.Path
+            if (-not [string]::IsNullOrWhiteSpace($file.Branch) -and -not [string]::IsNullOrWhiteSpace($PublishBranch) -and $file.Branch -ine $PublishBranch) {
+                Write-Warning "Environment variables file '$path' for '$($entry.EnvironmentName)' is configured on branch '$($file.Branch)', not the publication branch '$PublishBranch'. Update that branch separately; setup did not overwrite it."
+                continue
+            }
+            $activeEntries.Add($entry)
         }
+        if ($activeEntries.Count -eq 0) { continue }
+
+        $path = [string]$activeEntries[0].File.Path
         $fullPath = Join-Path $RepositoryRoot ($path -replace '/', [System.IO.Path]::DirectorySeparatorChar)
         $values = [ordered]@{}
         if (Test-Path -LiteralPath $fullPath -PathType Leaf) {
@@ -1201,19 +1246,22 @@ function Write-SetupEnvironmentVariablesFiles {
             }
             catch { throw "Existing environment variables file '$path' is not valid JSON: $($_.Exception.Message)" }
         }
-        $runtimeValues = Get-OptionalObjectPropertyValue -InputObject $environments[$sourceName] -PropertyName 'DataverseRuntimeValues'
-        if ($runtimeValues -is [System.Collections.IDictionary]) {
+        foreach ($entry in @($activeEntries | Sort-Object { $_.EnvironmentName })) {
+            $prefix = Get-SetupEnvironmentVariablePrefix -EnvironmentName $entry.EnvironmentName
+            $runtimeValues = Get-OptionalObjectPropertyValue -InputObject $entry.Environment -PropertyName 'DataverseRuntimeValues'
+            if ($runtimeValues -isnot [System.Collections.IDictionary]) { continue }
             foreach ($runtimeName in @($runtimeValues.Keys | Sort-Object)) {
                 $state = $runtimeValues[$runtimeName]
                 $isSensitive = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsSensitive')
                 $isConfigured = [bool](Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'IsConfigured')
+                $key = if ($shared -and -not [string]::IsNullOrWhiteSpace($prefix.Underscore)) { "$($prefix.Underscore)$runtimeName" } else { [string]$runtimeName }
                 if ($isSensitive -or -not $isConfigured) {
-                    if ($values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }
+                    if ($values.Contains($key)) { $values.Remove($key) }
                     continue
                 }
                 $value = Get-OptionalObjectPropertyValue -InputObject $state -PropertyName 'Value'
-                if ($null -eq $value) { if ($values.Contains([string]$runtimeName)) { $values.Remove([string]$runtimeName) }; continue }
-                $values[[string]$runtimeName] = [string]$value
+                if ($null -eq $value) { if ($values.Contains($key)) { $values.Remove($key) }; continue }
+                $values[$key] = [string]$value
             }
         }
         $directory = Split-Path -Parent $fullPath
@@ -1221,7 +1269,9 @@ function Write-SetupEnvironmentVariablesFiles {
         $content = ($values | ConvertTo-Json -Depth 5) + [Environment]::NewLine
         $original = if (Test-Path -LiteralPath $fullPath -PathType Leaf) { [System.IO.File]::ReadAllText($fullPath) } else { $null }
         if ($original -cne $content) { [System.IO.File]::WriteAllText($fullPath, $content) }
-        $written.Add([pscustomobject]@{ EnvironmentName = [string]$sourceName; Path = $path })
+        foreach ($entry in $activeEntries) {
+            $written.Add([pscustomobject]@{ EnvironmentName = [string]$entry.EnvironmentName; Path = $path; Shared = $shared })
+        }
     }
     return @($written.ToArray())
 }
@@ -1251,6 +1301,25 @@ function Set-SetupKeyVaultSecret {
         Invoke-RestMethod -Uri "$resourceUrl/secrets/$SecretName`?api-version=7.4" -Method Put -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -ErrorAction Stop | Out-Null
     }
     catch { throw "Could not write secret '$SecretName' to Azure Key Vault '$VaultName': $($_.Exception.Message)" }
+}
+
+function Get-SetupEnvironmentKeyVaultDisabledRuntimeName {
+    <#
+    .SYNOPSIS
+        Returns runtime variable names explicitly disabled from Key Vault loading.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([Parameter()][AllowNull()][object]$KeyVault)
+
+    if ($null -eq $KeyVault) { return [string[]]@() }
+    $secrets = Get-OptionalObjectPropertyValue -InputObject $KeyVault -PropertyName 'Secrets'
+    if ($secrets -isnot [System.Collections.IDictionary]) { return [string[]]@() }
+    return [string[]]@(
+        foreach ($runtimeName in @($secrets.Keys)) {
+            if ($secrets[$runtimeName] -is [bool] -and $secrets[$runtimeName] -eq $false) { [string]$runtimeName }
+        }
+    )
 }
 
 function Set-SetupEnvironmentKeyVaultSecrets {

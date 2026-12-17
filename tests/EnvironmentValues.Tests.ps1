@@ -246,7 +246,7 @@ Describe 'Resolve environment values' {
                 name = 'contoso-{environmentPrefix}-kv'
                 convention = @{ template = '{environmentPrefix}-custom-{name}'; unprefixedFallback = $true }
                 secrets = @{
-                    'AZURE_CLIENT_SECRET' = '{environmentPrefix}-shared-{name}'
+                    'CUSTOM_SHARED_SECRET' = '{environmentPrefix}-shared-{name}'
                     'DataverseEnvVar_contoso_Disabled' = $false
                 }
             }
@@ -254,7 +254,7 @@ Describe 'Resolve environment values' {
     }
 }
 '@
-        $names = @('AZURE_CLIENT_SECRET', 'DataverseEnvVar_contoso_ApiKey', 'DataverseEnvVar_contoso_Disabled', 'OTHER_SECRET')
+        $names = @('CUSTOM_SHARED_SECRET', 'DataverseEnvVar_contoso_ApiKey', 'DataverseEnvVar_contoso_Disabled', 'OTHER_SECRET')
         $oldValues = @{}
         foreach ($name in $names) { $oldValues[$name] = [Environment]::GetEnvironmentVariable($name) }
         $oldGithubEnv = $env:GITHUB_ENV
@@ -265,7 +265,7 @@ Describe 'Resolve environment values' {
                 $null = $Name
                 $global:LASTEXITCODE = 0
                 if ($Arguments -contains 'account') { return }
-                if ($Arguments -contains 'list') { return @('["TEST-MAIN-custom-DataverseEnvVar-contoso-ApiKey","TEST-MAIN-shared-AZURE-CLIENT-SECRET","DataverseEnvVar-contoso-Disabled","TEST-MAIN-custom-OTHER-SECRET","DataverseEnvVar-contoso-ApiKey"]') }
+                if ($Arguments -contains 'list') { return @('["TEST-MAIN-custom-DataverseEnvVar-contoso-ApiKey","TEST-MAIN-shared-CUSTOM-SHARED-SECRET","DataverseEnvVar-contoso-Disabled","TEST-MAIN-custom-OTHER-SECRET","DataverseEnvVar-contoso-ApiKey"]') }
                 if ($Arguments -contains 'show') {
                     $vaultName = $Arguments[$Arguments.IndexOf('--vault-name') + 1]
                     $secretName = $Arguments[$Arguments.IndexOf('--name') + 1]
@@ -274,8 +274,8 @@ Describe 'Resolve environment values' {
                 return @()
             }
             $result = Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST-main' -KeyVaultCommandRunner $runner
-            $result.SecretNames | Should -Be @('AZURE_CLIENT_SECRET', 'DataverseEnvVar_contoso_ApiKey', 'OTHER_SECRET')
-            [Environment]::GetEnvironmentVariable('AZURE_CLIENT_SECRET') | Should -Be 'contoso-TEST-MAIN-kv|TEST-MAIN-shared-AZURE-CLIENT-SECRET'
+            $result.SecretNames | Should -Be @('CUSTOM_SHARED_SECRET', 'DataverseEnvVar_contoso_ApiKey', 'OTHER_SECRET')
+            [Environment]::GetEnvironmentVariable('CUSTOM_SHARED_SECRET') | Should -Be 'contoso-TEST-MAIN-kv|TEST-MAIN-shared-CUSTOM-SHARED-SECRET'
             [Environment]::GetEnvironmentVariable('DataverseEnvVar_contoso_ApiKey') | Should -Be 'contoso-TEST-MAIN-kv|TEST-MAIN-custom-DataverseEnvVar-contoso-ApiKey'
             [Environment]::GetEnvironmentVariable('OTHER_SECRET') | Should -Be 'contoso-TEST-MAIN-kv|TEST-MAIN-custom-OTHER-SECRET'
         }
@@ -316,6 +316,53 @@ Describe 'Resolve environment values' {
             $env:GITHUB_ENV = $oldGithubEnv
             [Environment]::SetEnvironmentVariable('UNPREFIXED_VAR', $oldValue)
         }
+    }
+
+    It 'rejects reserved credential and control names from repository files and Key Vault' {
+        $root = Join-Path $TestDrive ("env-reserved-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'environments') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        variables = @{ mode = 'repository'; file = @{ path = 'environments/values.json' } }
+    }
+}
+'@
+        Set-Content -LiteralPath (Join-Path $root 'environments/values.json') -Value '{"AZURE_CLIENT_ID":"attacker"}'
+        $oldClient = [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID')
+        try {
+            { Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -SkipSecrets } | Should -Throw '*AZURE_CLIENT_ID*reserved*'
+            [Environment]::GetEnvironmentVariable('AZURE_CLIENT_ID') | Should -Be $oldClient
+        }
+        finally {
+            if ($null -ne $oldClient) { [Environment]::SetEnvironmentVariable('AZURE_CLIENT_ID', $oldClient) }
+        }
+        Set-Content -LiteralPath (Join-Path $root 'alm-config.psd1') -Value @'
+@{
+    environmentValueSources = @{
+        secrets = @{
+            mode = 'keyVault'
+            keyVault = @{
+                name = 'contoso-test-kv'
+                convention = $false
+                secrets = @{ GITHUB_TOKEN = 'custom-token' }
+            }
+        }
+    }
+}
+'@
+        $runner = {
+            param([string]$Name, [string[]]$Arguments)
+            $null = @($Name, $Arguments)
+            $global:LASTEXITCODE = 0
+            if ($Arguments -contains 'account') { return }
+            if ($Arguments -contains 'list') { return @('["CUSTOM-TOKEN"]') }
+            if ($Arguments -contains 'show') { return @('{"value":"vault-value"}') }
+            return @()
+        }
+        { Resolve-AlmEnvironmentValues -ConfigRoot $root -EnvironmentName 'TEST' -KeyVaultCommandRunner $runner } | Should -Throw '*GITHUB_TOKEN*reserved*'
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'PATH') | Should -BeTrue
+        (Test-AlmEnvironmentValueNameIsReserved -Name 'DataverseEnvVar_contoso_Url') | Should -BeFalse
     }
 
     It 'handles missing files, branch errors and invalid vault responses' {
@@ -409,6 +456,45 @@ Describe 'Setup environment value source helpers' {
         $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $branchSources -PublishBranch 'main' -WarningVariable warnings -WarningAction SilentlyContinue)
         $written.Count | Should -Be 0
         ($warnings -join ' ') | Should -Match 'configured on branch'
+    }
+
+    It 'writes shared repository variables files using environment-prefixed keys' {
+        $root = Join-Path $TestDrive ("setup-env-shared-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $root 'environments') -Force | Out-Null
+        $sources = [ordered]@{ variables = @{ mode = 'repository'; file = @{ path = 'environments/shared.values.json' } } }
+        $branchStates = @(
+            [pscustomobject]@{
+                DevEnvironmentConfiguration = [pscustomobject]@{
+                    ShortName = 'DEV'
+                    DataverseRuntimeValues = @{
+                        DATAVERSE_URL = [pscustomobject]@{ Value = 'https://dev.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                    }
+                }
+                DeploymentEnvironments = @(
+                    [pscustomobject]@{
+                        ShortName = 'PROD'
+                        DataverseRuntimeValues = @{
+                            DATAVERSE_URL = [pscustomobject]@{ Value = 'https://prod.example.invalid'; IsConfigured = $true; IsSensitive = $false }
+                        }
+                    }
+                )
+            }
+        )
+        $written = @(Write-SetupEnvironmentVariablesFiles -RepositoryRoot $root -BranchStates $branchStates -Sources $sources -PublishBranch 'main')
+        $written.Count | Should -Be 2
+        $values = Get-Content -LiteralPath (Join-Path $root 'environments/shared.values.json') -Raw | ConvertFrom-Json -AsHashtable
+        $values['DEV_DATAVERSE_URL'] | Should -Be 'https://dev.example.invalid'
+        $values['PROD_DATAVERSE_URL'] | Should -Be 'https://prod.example.invalid'
+        $values.ContainsKey('DATAVERSE_URL') | Should -BeFalse
+    }
+
+    It 'returns disabled Key Vault runtime names' {
+        $disabled = @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault ([pscustomobject]@{
+                Secrets = [ordered]@{ First = $false; Second = 'mapped'; Third = $false }
+            }))
+        $disabled | Should -Be @('First', 'Third')
+        @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault $null).Count | Should -Be 0
+        @(Get-SetupEnvironmentKeyVaultDisabledRuntimeName -KeyVault ([pscustomobject]@{ Secrets = 'bad' })).Count | Should -Be 0
     }
 
     It 'edits variables and secrets inside an environment override' {
@@ -597,6 +683,7 @@ Describe 'Setup environment value source helpers' {
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ 'bad-name' = 'x' } } } }; Match = 'not a valid environment variable' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ GOOD = $true } } } }; Match = 'must map to a string' }
             @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ GOOD = '' } } } }; Match = 'non-empty string' }
+            @{ Sources = @{ secrets = @{ keyVault = @{ secrets = @{ AZURE_CLIENT_ID = 'x' } } } }; Match = 'reserved' }
             @{ Sources = @{ environments = 'bad' }; Match = 'environments must be a hashtable' }
             @{ Sources = @{ environments = @{ TEST = 'bad' } }; Match = 'environments.TEST must be a hashtable' }
             @{ Sources = @{ environments = @{ TEST = @{ unknown = 1 } } }; Match = 'Unknown environmentValueSources.environments.TEST property' }
@@ -714,5 +801,27 @@ Describe 'Setup completion publication todo item' {
         $publication.Outcome | Should -Be 'Todo for you'
         $publication.Summary | Should -Match 'TODO: Merge the open pull request'
         @($publication.Links | Where-Object { $_.Url -eq 'https://github.com/owner/repo/pull/12' }).Count | Should -Be 1
+    }
+
+    It 'keeps direct publication outcomes completed instead of a pull-request todo' {
+        . (Join-Path $script:repoRoot 'setup/common/file-change-review.ps1')
+        $plan = Get-SetupReviewActionPlan -FileChanges @(
+            [pscustomobject]@{ Path = 'pipeline.yml'; Status = 'Modified' }
+        ) -PublicationTarget (Get-SetupReviewPublicationTarget `
+            -RepositoryName 'owner/repo' `
+            -RepositoryUrl 'https://github.com/owner/repo' `
+            -PublishPlan ([pscustomobject]@{
+                Mode = 'PullRequest'; BranchName = 'setup/update'; TargetBranch = 'main'
+                PullRequestTitle = 'Setup'; PullRequestDescription = 'Setup changes'
+            }))
+        Set-SetupReviewOutcomePlan -ActionPlan $plan
+        Set-SetupReviewOutcomePublicationResult -PublishResults @(
+            [pscustomobject]@{ Mode = 'Direct'; TargetBranch = 'main'; BranchName = 'main'; PullRequestUrl = '' }
+        )
+        Set-SetupReviewOutcomeState -State 'Succeeded'
+        $report = Get-SetupReviewOutcomeReport
+        $publication = @($report.Items | Where-Object { $_.Kind -eq 'Publication' })[0]
+        $publication.Outcome | Should -Be 'Completed'
+        $publication.Summary | Should -Not -Match 'TODO'
     }
 }

@@ -1486,6 +1486,8 @@ function Invoke-GitHubSetupPostApply {
 
     $branchStates = @($SetupResult.BranchStates)
     $environmentValueSources = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'EnvironmentValueSources'
+    $publishResults = @(Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'PublishResults')
+    $publishBranch = if ($publishResults.Count -gt 0) { [string](Get-OptionalObjectPropertyValue -InputObject $publishResults[0] -PropertyName 'ConfiguredBranch') } else { '' }
     $solutionResult = Get-OptionalObjectPropertyValue -InputObject $SetupResult -PropertyName 'SolutionResult'
     $runtimeValueRequirements = Get-OptionalObjectPropertyValue -InputObject $solutionResult -PropertyName 'RuntimeValueRequirements'
     $useImmutableWifSubject = [bool]$SetupResult.UseImmutableWifSubject
@@ -1544,7 +1546,8 @@ function Invoke-GitHubSetupPostApply {
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false `
-                        -EnvironmentValueSources $environmentValueSources
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch
                 } | Out-Null
         }
     }
@@ -1588,7 +1591,8 @@ function Invoke-GitHubSetupPostApply {
                         -UseGitHubEnvironments $UseGitHubEnvironments `
                         -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                         -EnableApprovals:$false `
-                        -EnvironmentValueSources $environmentValueSources
+                        -EnvironmentValueSources $environmentValueSources `
+                        -PublishBranch $publishBranch
                 } `
                 -StatusMessage "Applying BUILD validation environment '$environmentName'..." `
                 -CaptureOutputInPanel | Out-Null
@@ -1632,7 +1636,8 @@ function Invoke-GitHubSetupPostApply {
                             -UseRepositoryVariablePrefix $UseRepositoryVariablePrefix `
                             -EnableApprovals:$EnableEnvironmentApprovals `
                             -RequiredReviewerIds $RequiredReviewerIds `
-                            -EnvironmentValueSources $environmentValueSources
+                            -EnvironmentValueSources $environmentValueSources `
+                            -PublishBranch $publishBranch
                     } `
                     -StatusMessage "Applying configuration for environment '$($environment.ShortName)'..." `
                     -CaptureOutputInPanel | Out-Null

@@ -706,6 +706,42 @@ function Test-AlmAzureCliSession {
     }
 }
 
+function Test-AlmEnvironmentValueNameIsReserved {
+    <#
+    .SYNOPSIS
+        Reports whether a runtime environment variable name is owned by pipeline authentication or control.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$Name)
+
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $true }
+    $reservedNames = @(
+        'PATH', 'PATHEXT', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'TEMP', 'TMP', 'PSModulePath'
+    )
+    if ($reservedNames -contains $Name) { return $true }
+    foreach ($prefix in @('AZURE_', 'ARM_', 'GITHUB_', 'RUNNER_', 'INPUT_', 'TF_BUILD', 'SYSTEM_', 'AGENT_', 'BUILD_', 'ENDPOINT_')) {
+        if ($Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Assert-AlmEnvironmentValueNameAllowed {
+    <#
+    .SYNOPSIS
+        Rejects reserved pipeline credential and control variable names from value sources.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][string]$Source
+    )
+
+    if (Test-AlmEnvironmentValueNameIsReserved -Name $Name) {
+        throw "Environment variable '$Name' from $Source is reserved for pipeline credentials or control and cannot be loaded from environment value sources."
+    }
+}
+
 function Set-AlmEnvironmentValue {
     <#
     .SYNOPSIS
@@ -801,11 +837,13 @@ function Resolve-AlmEnvironmentValues {
             $unprefixedValues[$variableName] = [string]$values[$name]
         }
         foreach ($targetName in @($prefixedValues.Keys | Sort-Object)) {
+            Assert-AlmEnvironmentValueNameAllowed -Name $targetName -Source "environment variables file '$($file.Path)'"
             Set-AlmEnvironmentValue -Name $targetName -Value $prefixedValues[$targetName]
             $variableNames.Add($targetName)
         }
         foreach ($targetName in @($unprefixedValues.Keys | Sort-Object)) {
             if ($prefixedValues.ContainsKey($targetName)) { continue }
+            Assert-AlmEnvironmentValueNameAllowed -Name $targetName -Source "environment variables file '$($file.Path)'"
             Set-AlmEnvironmentValue -Name $targetName -Value $unprefixedValues[$targetName]
             $variableNames.Add($targetName)
         }
@@ -882,6 +920,7 @@ function Resolve-AlmEnvironmentValues {
             }
         }
         foreach ($runtimeName in @($secretMappings.Keys | Sort-Object)) {
+            Assert-AlmEnvironmentValueNameAllowed -Name ([string]$runtimeName) -Source "Key Vault secret mappings for '$($vault.Name)'"
             $value = Get-AlmKeyVaultSecretValue `
                 -VaultName $vault.Name `
                 -SecretName ([string]$secretMappings[$runtimeName]) `
