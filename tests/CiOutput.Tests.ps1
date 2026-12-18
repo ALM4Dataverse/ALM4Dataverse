@@ -31,7 +31,7 @@ Describe 'CI output provider detection' {
 
     It 'escapes workflow-command message data for each provider' {
         ConvertTo-AlmCiGitHubEscapedData -Text "100%`r`nline" | Should -Be '100%25%0D%0Aline'
-        ConvertTo-AlmCiAzureEscapedData -Text "100%`r`nline" | Should -Be '100%AZP25%0D%0Aline'
+        ConvertTo-AlmCiAzureEscapedData -Text "100%];`r`nline" | Should -Be '100%AZP25%5D%3B%0D%0Aline'
         ConvertTo-AlmCiSingleLine -Text " first `r`n second " | Should -Be 'first second'
         ConvertTo-AlmCiSingleLine -Text $null | Should -Be ''
     }

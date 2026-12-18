@@ -52,7 +52,7 @@ function ConvertTo-AlmCiAzureEscapedData {
     [OutputType([string])]
     param([Parameter()][AllowEmptyString()][string]$Text = '')
 
-    return $Text.Replace('%', '%AZP25').Replace("`r", '%0D').Replace("`n", '%0A')
+    return $Text.Replace('%', '%AZP25').Replace("`r", '%0D').Replace("`n", '%0A').Replace(';', '%3B').Replace(']', '%5D')
 }
 
 function ConvertTo-AlmCiSingleLine {
