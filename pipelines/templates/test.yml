@@ -44,10 +44,12 @@ stages:
             persistCredentials: false
             fetchDepth: 1
             displayName: 'Checkout application'
+            path: self
 
           - checkout: ALM4Dataverse
             fetchDepth: 1
             displayName: 'Checkout ALM4Dataverse'
+            path: alm
 
           - pwsh: |
               $ErrorActionPreference = 'Stop'

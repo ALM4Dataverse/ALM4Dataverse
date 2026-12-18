@@ -793,6 +793,7 @@ function Copy-AlmBuildTree {
         copies. Terraform builds omit state and .terraform from copied assets.
         Infrastructure validation also omits common credential and runtime files;
         assets overlapping Terraform module paths cannot restore those files there.
+        ExcludedNames omits directories or files by name at every copied level.
         Filename filtering does not replace careful curation of asset contents.
     #>
     param(
@@ -801,7 +802,8 @@ function Copy-AlmBuildTree {
         [Parameter(Mandatory)][string]$RelativePath,
         [switch]$ExcludeTerraformState,
         [switch]$ExcludeInfrastructureSecrets,
-        [string[]]$TerraformModulePaths = @()
+        [string[]]$TerraformModulePaths = @(),
+        [string[]]$ExcludedNames = @()
     )
 
     if ([System.IO.Path]::IsPathRooted($RelativePath)) { throw "Path '$RelativePath' must be relative to the repository." }
@@ -850,8 +852,9 @@ function Copy-AlmBuildTree {
         if (Test-Path -LiteralPath $destination -PathType Leaf) { throw "Cannot merge directory '$source' into file '$destination'." }
         New-Item -ItemType Directory -Path $destination -Force | Out-Null
         foreach ($child in @(Get-ChildItem -LiteralPath $source -Force)) {
+            if ($ExcludedNames.Count -gt 0 -and $child.Name -in $ExcludedNames) { continue }
             $childRelative = [System.IO.Path]::GetRelativePath([System.IO.Path]::GetFullPath($SourceRoot), $child.FullName)
-            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths $TerraformModulePaths
+            Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $childRelative -ExcludeTerraformState:$ExcludeTerraformState -ExcludeInfrastructureSecrets:$ExcludeInfrastructureSecrets -TerraformModulePaths $TerraformModulePaths -ExcludedNames $ExcludedNames
         }
     }
     else {
@@ -862,17 +865,25 @@ function Copy-AlmBuildTree {
 }
 
 function Copy-AlmPlaywrightTestProject {
-    # Playwright dependencies, auth state and reports are runner-local. Copy only
-    # source, lock files and config so a BUILD artifact stays reproducible.
+    # Playwright dependencies, auth state and reports are runner-local. The guarded
+    # build copier rejects linked paths and omits credential-like files so a BUILD
+    # artifact contains only reproducible test sources and configuration.
     param([string]$SourceRoot, [string]$DestinationRoot, [string]$RelativePath)
-    $source = Join-Path $SourceRoot $RelativePath
-    $destination = Join-Path $DestinationRoot $RelativePath
-    New-Item -ItemType Directory -Path $destination -Force | Out-Null
     $excluded = @('node_modules', '.auth', 'playwright-report', 'playwright-results', 'test-results', '.git')
-    foreach ($item in @(Get-ChildItem -LiteralPath $source -Force)) {
-        if ($item.Name -in $excluded) { continue }
-        Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+    Copy-AlmBuildTree -SourceRoot $SourceRoot -DestinationRoot $DestinationRoot -RelativePath $RelativePath -ExcludeInfrastructureSecrets -ExcludedNames $excluded
+}
+
+function Test-AlmBuildAssetCopyRequired {
+    # Assets need staging when an explicit asset path exists or when the Playwright
+    # project is enabled, because its files are copied even with assets = @().
+    param([hashtable]$Config)
+    if ($Config.ContainsKey('assets') -and $null -ne $Config.assets -and @($Config.assets).Count -gt 0) {
+        return $true
     }
+    if ($Config.ContainsKey('playwright') -and $null -ne $Config.playwright) {
+        return [bool](Get-AlmPlaywrightTestConfiguration -Config $Config).Enabled
+    }
+    return $false
 }
 
 function Copy-AlmBuildAsset {
@@ -998,7 +1009,7 @@ if (Assert-AlmDataverseIndependentConfiguration -Config $config -Operation 'BUIL
         ArtifactStagingDirectory = $ArtifactStagingDirectory
     }
     Build-CmrApp -Config $config -SourceDirectory $SourceDirectory -ArtifactStagingDirectory $ArtifactStagingDirectory
-    if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+    if (Test-AlmBuildAssetCopyRequired -Config $config) {
         Write-Host "##[group]Copying extra asset files"
         Copy-AlmBuildAsset -Config $config -Modules @() -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
         Write-Host "##[endgroup]"
@@ -1491,7 +1502,7 @@ elseif (-not $SkipVersionCollisionGuard) {
     Write-Warning 'BUILD solution version collision guard is disabled. Different package content may be published under the same solution version.'
 }
 
-if ($config.ContainsKey('assets') -and $config.assets -and $config.assets.Count -gt 0) {
+if (Test-AlmBuildAssetCopyRequired -Config $config) {
     Write-Host "##[group]Copying extra asset files"
     Copy-AlmBuildAsset -Config $config -Modules $resolvedModules -SourceRoot $SourceDirectory -DestinationRoot $ArtifactStagingDirectory
     Write-Host "##[endgroup]"

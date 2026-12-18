@@ -6,7 +6,7 @@ BeforeAll {
     $errors = $null
     $script:buildAst = [System.Management.Automation.Language.Parser]::ParseFile($script:buildFile, [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw $errors[0] }
-    foreach ($name in @('Copy-AlmBuildTree', 'Copy-AlmPlaywrightTestProject', 'Copy-AlmBuildAsset', 'Invoke-AlmInfrastructureValidation')) {
+    foreach ($name in @('Copy-AlmBuildTree', 'Copy-AlmPlaywrightTestProject', 'Test-AlmBuildAssetCopyRequired', 'Copy-AlmBuildAsset', 'Invoke-AlmInfrastructureValidation')) {
         $definition = $script:buildAst.Find({
             param($node)
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
@@ -94,6 +94,9 @@ Describe 'Infrastructure packaging' {
         Set-Content -LiteralPath (Join-Path $project 'node_modules/pkg/index.js') -Value 'dependency'
         Set-Content -LiteralPath (Join-Path $project '.auth/user.json') -Value 'token'
         Set-Content -LiteralPath (Join-Path $project 'playwright-report/index.html') -Value 'report'
+        foreach ($name in @('.env.local', '.npmrc', 'private-key.pem', 'cert.pfx', 'serviceaccount.json', 'tests/.env')) {
+            Set-Content -LiteralPath (Join-Path $project $name) -Value 'secret'
+        }
 
         Copy-AlmBuildAsset -Config @{ playwright = @{ enabled = $true; path = 'tests/playwright' } } -SourceRoot $script:source -DestinationRoot $script:stage
 
@@ -103,6 +106,19 @@ Describe 'Infrastructure packaging' {
         Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/node_modules') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/.auth') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:stage 'tests/playwright/playwright-report') | Should -BeFalse
+        foreach ($name in @('.env.local', '.npmrc', 'private-key.pem', 'cert.pfx', 'serviceaccount.json', 'tests/.env')) {
+            Test-Path -LiteralPath (Join-Path $script:stage "tests/playwright/$name") | Should -BeFalse
+        }
+    }
+
+    It 'requires asset staging for explicit assets or an enabled Playwright project' {
+        Test-AlmBuildAssetCopyRequired -Config @{} | Should -BeFalse
+        Test-AlmBuildAssetCopyRequired -Config @{ assets = @() } | Should -BeFalse
+        Test-AlmBuildAssetCopyRequired -Config @{ assets = @('assets') } | Should -BeTrue
+        Test-AlmBuildAssetCopyRequired -Config @{ playwright = @{ enabled = $false } } | Should -BeFalse
+        Test-AlmBuildAssetCopyRequired -Config @{ playwright = @{ enabled = $true; path = 'tests/playwright' } } | Should -BeTrue
+        Test-AlmBuildAssetCopyRequired -Config @{ playwright = @{ enabled = $true; path = 'tests/playwright'; accounts = @('maker') } } | Should -BeTrue
+        ([regex]::Matches($script:buildAst.Extent.Text, 'if \(Test-AlmBuildAssetCopyRequired -Config \$config\)')).Count | Should -Be 2
     }
 
     It 'filters state from assets and other sensitive filenames from module and validation copies' {

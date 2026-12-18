@@ -139,6 +139,13 @@ Describe 'Workflow and pipeline YAML validation' {
         $applyConfigTemplate | Should -Not -Match 'Build\.SourcesDirectory\)/alm'
     }
 
+    It 'checks out the manual Playwright test template under fixed paths' {
+        $testTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/test.yml') -Raw
+        $testTemplate | Should -Match '(?ms)- checkout: self\s+persistCredentials: false\s+fetchDepth: 1\s+displayName: ''Checkout application''\s+path: self'
+        $testTemplate | Should -Match '(?ms)- checkout: ALM4Dataverse\s+fetchDepth: 1\s+displayName: ''Checkout ALM4Dataverse''\s+path: alm'
+        $testTemplate | Should -Not -Match 'Build\.SourcesDirectory'
+    }
+
     It 'handles legacy Azure DevOps collection URIs and scopes GitHub action credentials' {
         $applyConfigTemplate = Get-Content -LiteralPath (Join-Path $repoRoot 'pipelines/templates/apply-config.yml') -Raw
         $legacyHostCheck = $applyConfigTemplate.IndexOf("if (`$organizationUri.Host -match '^([^.]+)\.visualstudio\.com$')")
