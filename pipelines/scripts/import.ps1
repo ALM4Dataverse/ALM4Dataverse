@@ -65,7 +65,8 @@ try {
     # Deploy the packed solutions using the deploy script.
     & "$PSScriptRoot/deploy.ps1" `
         -ArtifactsPath "$ArtifactStagingDirectory" `
-        -UseUnmanagedSolutions
+        -UseUnmanagedSolutions `
+        -Operation IMPORT
     if (-not $?) { throw 'Deploy step failed.' }
 }
 catch {

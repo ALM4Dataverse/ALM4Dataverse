@@ -641,7 +641,7 @@ function Invoke-Alm4dConfigIntent {
         }
         '^hook set$|^hook remove$' {
             $stage = [string]$p[0]
-            $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'dataMigrations')
+            $validStages = @('preBuild', 'postBuild', 'preExport', 'postExport', 'preExportSolution', 'parallelExportSolution', 'postExportSolution', 'preDeploy', 'postDeploy', 'postDeployVerification', 'dataMigrations')
             if ($stage -notin $validStages) { Stop-Alm4d -ExitCode 2 -Code 'invalid_hook_stage' -Message "Unknown hook stage '$stage'." -Hint "Use one of: $($validStages -join ', ')." }
             $hooks = Initialize-Alm4dConfigMap -Config $Config -Key 'hooks'
             if ($type -eq 'hook remove') { Set-Alm4dMapValue -Map $hooks -Key $stage -Value @() }
@@ -704,6 +704,23 @@ function Invoke-Alm4dConfigIntent {
             }
             $fabricConfiguration = Get-SetupFabricConfiguration -Config $Config
             $issues = @(Test-SetupFabricConfiguration -Configuration $fabricConfiguration | Where-Object Severity -eq 'Error')
+            if ($issues.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$issues[0].Message) }
+        }
+        '^assurance set$' {
+            $root = Initialize-Alm4dConfigMap -Config $Config -Key 'deploymentAssurance'
+            if (Test-Alm4dIntentOption -Options $o -Name 'preflight') { $root['preflight'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'preflight') }
+            if (Test-Alm4dIntentOption -Options $o -Name 'verification') { $root['verification'] = ConvertTo-Alm4dBool -Value (Get-Alm4dIntentOption -Options $o -Name 'verification') }
+            $backup = if ($root.Contains('backup') -and $root['backup'] -is [System.Collections.IDictionary]) { $root['backup'] } else { [ordered]@{} }
+            if (Test-Alm4dIntentOption -Options $o -Name 'clear-backup-environments') { $backup['environments'] = @() }
+            if (Test-Alm4dIntentOption -Options $o -Name 'backup-environment') {
+                $backup['environments'] = @(Get-Alm4dIntentArray -Options $o -Name 'backup-environment' | ForEach-Object { [string]$_ })
+            }
+            $root['backup'] = $backup
+            if (-not $root.Contains('preflight')) { $root['preflight'] = $false }
+            if (-not $root.Contains('verification')) { $root['verification'] = $false }
+            $assuranceConfiguration = Get-SetupDeploymentAssuranceConfiguration -Config $Config
+            $knownAssuranceEnvironments = @(Get-SetupDeploymentAssuranceKnownEnvironmentNameFromConfig -Config $Config)
+            $issues = @(Test-SetupDeploymentAssuranceConfiguration -Configuration $assuranceConfiguration -KnownEnvironments $knownAssuranceEnvironments | Where-Object Severity -eq 'Error')
             if ($issues.Count -gt 0) { Stop-Alm4d -ExitCode 2 -Code 'invalid_value' -Message ([string]$issues[0].Message) }
         }
         '^infrastructure-module add$|^infrastructure-module set$|^infrastructure-module remove$' {
@@ -1404,6 +1421,17 @@ function Invoke-Alm4dConfigRead {
                 useAzDoExtension = [bool](Get-Alm4dMapValue -Map $target.Config -Key 'azDOUseAlm4DataverseExtension' -Default $true)
             }
             $human = @((ConvertTo-Alm4dJsonCompatible -Value $data | ConvertTo-Json -Depth 10) -split "`n")
+        }
+        'assurance' {
+            $settings = Get-SetupDeploymentAssuranceConfiguration -Config $target.Config
+            $data = [ordered]@{
+                deploymentAssurance = ConvertTo-Alm4dJsonCompatible -Value ([ordered]@{
+                        preflight = [bool]$settings.Preflight
+                        verification = [bool]$settings.Verification
+                        backup = [ordered]@{ environments = @($settings.BackupEnvironments) }
+                    })
+            }
+            $human = @((ConvertTo-Alm4dJsonCompatible -Value $data.deploymentAssurance | ConvertTo-Json -Depth 10) -split "`n")
         }
         'runtime' {
             $data = [ordered]@{

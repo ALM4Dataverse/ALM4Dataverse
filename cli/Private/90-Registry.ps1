@@ -428,7 +428,7 @@ function Initialize-Alm4dCommandRegistry {
         @('infrastructure-module list', 'List infrastructure modules.', 0, 0), @('infrastructure-module show', 'Show an infrastructure module.', 1, 1),
         @('runner show', 'Show job runner settings.', 0, 0), @('tuning show', 'Show build, export and deployment tuning.', 0, 0),
         @('value-source show', 'Show environment variable and secret source settings.', 0, 0),
-        @('deployment show', 'Show deployment strategy settings.', 0, 0), @('runtime list', 'Show runtime dependency versions.', 0, 0), @('runtime show', 'Show runtime dependency versions.', 0, 0),
+        @('deployment show', 'Show deployment strategy settings.', 0, 0), @('assurance show', 'Show deployment assurance settings.', 0, 0), @('runtime list', 'Show runtime dependency versions.', 0, 0), @('runtime show', 'Show runtime dependency versions.', 0, 0),
         @('identity list', 'List identities from Microsoft Entra.', 0, 0), @('identity show', 'Show an identity.', 1, 1)
     )
     foreach ($entry in $readCommands) {
@@ -498,6 +498,7 @@ function Initialize-Alm4dCommandRegistry {
         @('runtime set', 'Set a runtime dependency version.', @{ kind = 'String'; name = 'String'; version = 'String' }, 0, 0),
         @('runtime remove', 'Remove a runtime dependency override.', @{ kind = 'String'; name = 'String' }, 0, 0),
         @('deployment set', 'Set deployment strategy and credential storage.', @{ promotion = 'String'; 'use-environments' = 'Bool'; 'use-repository-variable-prefix' = 'Bool'; 'immutable-subject' = 'Bool'; 'use-extension' = 'Bool' }, 0, 0),
+        @('assurance set', 'Set deployment assurance settings.', @{ preflight = 'Bool'; verification = 'Bool'; 'backup-environment' = 'StringArray'; 'clear-backup-environments' = 'Switch' }, 0, 0),
         @('value-source set', 'Set environment variable and secret sources.', @{ environment = 'String'; 'variables-mode' = 'String'; 'variables-path' = 'String'; 'variables-branch' = 'String'; 'secrets-mode' = 'String'; 'key-vault' = 'String'; 'convention-enabled' = 'Bool'; 'convention-template' = 'String'; 'unprefixed-fallback' = 'Bool'; 'secret-mapping' = 'StringArray' }, 0, 0),
         @('value-source remove', 'Remove environment value source settings or an environment override.', @{ environment = 'String' }, 0, 0),
         @('shared source set', 'Set the shared workflow repository and ref.', @{}, 0, 0)

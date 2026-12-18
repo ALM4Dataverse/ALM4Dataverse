@@ -2402,7 +2402,32 @@ Describe 'CMR environment API' {
 
         {
             Invoke-CmrApi -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -Method GET -Path 'https://other.example/appframework/apps' -Operation 'app list'
-        } | Should -Throw '*outside the environment API*'
+        } | Should -Throw '*outside the selected Power Platform API host*'
+    }
+
+    It 'uses the tenant Power Platform API host for tenant-scoped preview routes' {
+        $script:cmrApiRequest = $null
+        Mock Get-PowerPlatformApiAccessToken { 'pipeline-token' }
+        Mock Invoke-WebRequest {
+            $script:cmrApiRequest = [pscustomobject]@{ Method = $Method; Uri = $Uri; Authorization = $Headers.Authorization }
+            [pscustomobject]@{ Content = '{"settingName":"ManagedApps_AppCreationFromCLI","value":true}' }
+        }
+
+        $result = Invoke-CmrApi `
+            -EnvironmentId '12345678-1234-1234-1234-1234567890ab' `
+            -Method GET `
+            -Path '/copilotgovernance/environments/12345678-1234-1234-1234-1234567890ab/settings/ManagedApps_AppCreationFromCLI?api-version=2024-10-01' `
+            -Operation 'governance setting' `
+            -PowerPlatformApiHost
+
+        $result['value'] | Should -BeTrue
+        $script:cmrApiRequest.Method | Should -Be 'GET'
+        $script:cmrApiRequest.Uri | Should -Be 'https://api.powerplatform.com/copilotgovernance/environments/12345678-1234-1234-1234-1234567890ab/settings/ManagedApps_AppCreationFromCLI?api-version=2024-10-01'
+        $script:cmrApiRequest.Authorization | Should -Be 'Bearer pipeline-token'
+
+        {
+            Invoke-CmrApi -EnvironmentId '12345678-1234-1234-1234-1234567890ab' -Method GET -Path 'https://other.example/copilotgovernance/settings' -Operation 'governance setting' -PowerPlatformApiHost
+        } | Should -Throw '*outside the selected Power Platform API host*'
     }
 
     It 'follows app list pagination and rejects invalid app IDs' {

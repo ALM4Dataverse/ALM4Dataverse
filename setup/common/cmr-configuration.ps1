@@ -773,8 +773,7 @@ function Get-SetupCmrConnectionReferenceVariableName {
         [Parameter(Mandatory)][string]$AppKey
     )
 
-    $keySegment = $AppKey -replace '[^A-Za-z0-9_]', '_'
-    return "CMR_CONNECTION_REF_${keySegment}"
+    return Get-AlmCmrConnectionReferenceVariableName -AppKey $AppKey
 }
 
 function Get-SetupCmrRuntimeValueRequirement {

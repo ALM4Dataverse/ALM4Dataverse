@@ -5970,6 +5970,25 @@ function Get-AlmHookEntries {
     return [object[]]@($entries.ToArray())
 }
 
+function Resolve-AlmHookPath {
+    <#
+    .SYNOPSIS
+        Resolves one configured hook path using the shared [alm] root rule.
+    .DESCRIPTION
+        Replaces [alm] with the ALM4Dataverse repository root. Other relative paths
+        stay relative to the caller's current location, matching Invoke-Hook and
+        post-deployment verification hooks.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$Path
+    )
+
+    $almRootPath = Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..' | Resolve-Path | Select-Object -ExpandProperty Path
+    return $Path -replace '\[alm\]', $almRootPath
+}
+
 function Invoke-Hook {
     <#
     .SYNOPSIS
@@ -6017,8 +6036,7 @@ function Invoke-Hook {
             }
 
             # Replace [alm] placeholder with the absolute path of the ALM repo root
-            $almRootPath = Join-Path -Path $PSScriptRoot -ChildPath ".." -AdditionalChildPath ".." | Resolve-Path | Select-Object -ExpandProperty Path
-            $hookPath = $hook -replace '\[alm\]', $almRootPath
+            $hookPath = Resolve-AlmHookPath -Path $hook
 
             if (Test-Path $hookPath) {
 

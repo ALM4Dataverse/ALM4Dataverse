@@ -400,6 +400,41 @@ separately with the same build identity.
 > timeout or cancellation may leave an import running server-side. Hooks may already
 > have partially changed data; repeated execution must be safe.
 
+## Deployment Assurance And Preflight
+
+Deployment assurance is an opt-in preview capability aligned with COMPARE/drift
+analysis. Set `deploymentAssurance.preflight = $true` to enable read-only
+preflight checks before any target change. When enabled, DEPLOY checks
+credentials, service accounts, runtime inputs, target solution state, settings
+prerequisites and CMR readiness. Blocked checks fail before changes are applied
+and produce a `failed_preflight` receipt; preflight is off by default.
+
+To inspect the same checks without creating a deployment attempt, enable preflight
+and run **COMPARE** for the branch and environment. Its read-only report includes a
+**Deployment preflight** section showing each check, finding, remediation and
+status (`Passed`, `Warning`, `Blocked` or `Unassessable`). When preflight is
+disabled, COMPARE omits that section. COMPARE does not create a backup, receipt,
+tag or deployment record, and a passing result does not replace the preflight
+that DEPLOY runs again immediately before mutation.
+
+Post-deployment verification is also off by default; set
+`deploymentAssurance.verification = $true` to enable it. After deployment,
+built-in verification checks installed solution versions, applied
+environment-variable and connection-reference values, process activation and
+ownership, and configuration data where feasible, then runs any
+`postDeployVerification` hooks. Verification failures report that changes
+were applied but verification failed and prevent success tags from moving.
+Managed-identity deployment assertions remain a separate mandatory gate after
+post-deployment hooks regardless of the verification setting; their failures are
+reported as verification failures when verification is enabled and as deployment
+failures otherwise. Hook console output and exception text are not copied into receipts; the receipt
+records hook status and a generic failure message only.
+Deployment receipts and summaries are published from the artifact even when
+deployment or verification fails. Opt-in backup checkpoints are configured
+through `deploymentAssurance.backup.environments` and run only for DEPLOY; see the
+[configuration reference](../config/alm-config.md#deployment-assurance) and the
+[setup guide](../setup/deployment-assurance.md).
+
 ## Deployment Sequence
 
 `DEPLOY`, `IMPORT`, and BUILD deployment validation run the same deployment sequence.

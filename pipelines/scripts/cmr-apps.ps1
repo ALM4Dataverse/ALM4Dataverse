@@ -1,4 +1,6 @@
 . (Join-Path $PSScriptRoot 'cloud-configuration.ps1')
+. (Join-Path $PSScriptRoot 'cmr-configuration-rules.ps1')
+. (Join-Path $PSScriptRoot 'cmr-preflight.ps1')
 
 $script:CmrArtifactManifestFileName = 'cmr-app.json'
 $script:CmrMinimumNodeVersion = [version]'24.11.0'
@@ -1125,6 +1127,7 @@ function ConvertTo-CmrSafeMessage {
 
     $safeMessage = [string]$Message
     $safeMessage = $safeMessage -replace '(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b', '<GUID>'
+    $safeMessage = $safeMessage -replace '(?i)\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b', '<EMAIL>'
     $safeMessage = $safeMessage -replace '(?i)(bearer\s+)[^\s,;"]+', '$1<redacted>'
     $safeMessage = $safeMessage -replace 'https?://\S+', '<URL>'
     return $safeMessage
@@ -1173,11 +1176,12 @@ function Get-CmrEnvironmentApiBaseUrl {
 function Invoke-CmrApi {
     <#
     .SYNOPSIS
-        Calls the environment-scoped CMR app API with the pipeline identity.
+        Calls a CMR app or tenant Power Platform API endpoint with the pipeline identity.
     .DESCRIPTION
         Uses the Power Platform API token for the configured cloud and a workload or
         default credential chain. Relative paths are resolved against the environment
-        host; absolute links are accepted only when they stay on that host. Error
+        host unless PowerPlatformApiHost selects the tenant Power Platform API host.
+        Absolute links are accepted only when they stay on the selected host. Error
         messages have GUIDs, bearer values and URLs redacted.
     .PARAMETER EnvironmentId
         Power Platform environment ID that selects the environment API host.
@@ -1194,6 +1198,10 @@ function Invoke-CmrApi {
         Existing file uploaded as the request body.
     .PARAMETER Operation
         User-facing operation name used in failure messages.
+    .PARAMETER PowerPlatformApiHost
+        Sends the request to the tenant Power Platform API host instead of the
+        environment API host. Use for tenant-scoped preview APIs such as Copilot
+        governance settings and environment connection lists.
     #>
     [OutputType([System.Collections.IDictionary])]
     param(
@@ -1218,13 +1226,22 @@ function Invoke-CmrApi {
         [string]$InFile,
 
         [Parameter(Mandatory)]
-        [string]$Operation
+        [string]$Operation,
+
+        [Parameter()]
+        [switch]$PowerPlatformApiHost
     )
 
-    $baseUrl = Get-CmrEnvironmentApiBaseUrl -EnvironmentId $EnvironmentId
+    $baseUrl = if ($PowerPlatformApiHost) {
+        $cloud = if ($null -ne $script:AlmCloudConfiguration) { $script:AlmCloudConfiguration } else { Get-AlmCloudConfiguration }
+        $cloud.PowerPlatformApiUrl.TrimEnd('/')
+    }
+    else {
+        Get-CmrEnvironmentApiBaseUrl -EnvironmentId $EnvironmentId
+    }
     if ($Path -match '^https?://') {
         if (-not $Path.StartsWith("$baseUrl/", [System.StringComparison]::OrdinalIgnoreCase)) {
-            throw "CMR API operation '$Operation' returned a pagination or operation link outside the environment API."
+            throw "CMR API operation '$Operation' returned a pagination or operation link outside the selected Power Platform API host."
         }
         $uri = $Path
     }
@@ -1912,6 +1929,7 @@ function Export-CmrApp {
     $environmentContext = @{}
     $targetNames = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $requiresDataverse = Test-AlmRequiresDataverse -Config $Config
+    $resolvedSources = [System.Collections.Generic.List[object]]::new()
 
     foreach ($entry in $entries) {
         $localConfigPath = Join-Path $entry.AppPath 'ms.config.json'
@@ -1943,6 +1961,21 @@ function Export-CmrApp {
 
         $cloneUrl = [string]$appInfo['cloneUrl']
         Assert-CmrManagedGitUrl -Url $cloneUrl
+        $resolvedSources.Add([pscustomobject]@{
+                Entry            = $entry
+                AppId            = $sourceAppId
+                Info             = $appInfo
+                TargetDisplayName = $targetDisplayName
+                CloneUrl         = $cloneUrl
+            })
+    }
+
+    foreach ($resolved in $resolvedSources) {
+        $entry = $resolved.Entry
+        $sourceAppId = $resolved.AppId
+        $appInfo = $resolved.Info
+        $targetDisplayName = $resolved.TargetDisplayName
+        $cloneUrl = $resolved.CloneUrl
         $parentDirectory = Split-Path -Parent $entry.AppPath
         New-Item -ItemType Directory -Path $parentDirectory -Force | Out-Null
         $stagingPath = Join-Path $parentDirectory ".cmr-export-$([guid]::NewGuid().ToString('N'))"
@@ -2205,7 +2238,8 @@ function Build-CmrApp {
             -not (Test-Path -LiteralPath $shrinkwrapPath -PathType Leaf)) {
             throw "CMR app '$($definition.RelativePath)' must contain package-lock.json or npm-shrinkwrap.json."
         }
-
+    }
+    foreach ($definition in $definitions) {
         Start-AlmCiGroup "Building CMR app: $($definition.RelativePath)"
         Invoke-CmrNpmCommand `
             -WorkingDirectory $definition.AppPath `
@@ -2525,8 +2559,7 @@ function Get-CmrConnectionReferenceVariableName {
         [Parameter(Mandatory)][string]$AppKey
     )
 
-    $keySegment = $AppKey -replace '[^A-Za-z0-9_]', '_'
-    return "CMR_CONNECTION_REF_${keySegment}"
+    return Get-AlmCmrConnectionReferenceVariableName -AppKey $AppKey
 }
 
 function Get-CmrConnectionReferenceMap {
@@ -2558,27 +2591,11 @@ function Get-CmrConnectionReferenceMap {
     if ([string]::IsNullOrWhiteSpace($json)) {
         return $connectionIds
     }
-    try {
-        $root = ConvertFrom-Json -InputObject $json -AsHashtable -ErrorAction Stop
+    $parsed = ConvertFrom-AlmCmrConnectionReferenceMap -VariableName $variableName -Text $json
+    if ($parsed.Issues.Count -gt 0) {
+        throw [string]$parsed.Issues[0]
     }
-    catch {
-        throw "$variableName is not valid JSON; supplied values were not logged."
-    }
-    if ($root -isnot [System.Collections.IDictionary]) {
-        throw "$variableName must be a JSON object; supplied values were not logged."
-    }
-
-    foreach ($entry in $root.GetEnumerator()) {
-        $referenceName = [string]$entry.Key
-        if ([string]::IsNullOrWhiteSpace($referenceName)) {
-            throw "$variableName contains an empty connection reference name."
-        }
-        if ($entry.Value -isnot [string] -or [string]::IsNullOrWhiteSpace($entry.Value)) {
-            throw "$variableName entry for reference '$referenceName' must be a non-empty target connection ID string."
-        }
-        $connectionIds[$referenceName] = $entry.Value.Trim()
-    }
-    return $connectionIds
+    return $parsed.Map
 }
 
 function Get-CmrAppRoleAssignmentPlan {
@@ -2666,7 +2683,7 @@ function Get-CmrAppRoleAssignmentPlan {
                 $isObjectId = $principalText -match '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
                 $isEmail = (-not $isObjectId) -and $principalText -match '^[^@\s,;]+@[^@\s,;]+$' -and $principalText -notmatch '[\x00-\x1f\x7f]'
                 if (-not $isObjectId -and -not $isEmail) {
-                    throw "cmrApps roleAssignments principal '$principalText' for role '$role' on app '$AppKey' must be an email address or Entra object ID."
+                    throw "CMR role assignment principal for role '$role' on app '$AppKey' must be an email address or Entra object ID."
                 }
                 if (-not $seenPrincipals.Add($principalText)) {
                     continue

@@ -34,6 +34,7 @@ function Get-SetupConfigurationOwnershipDefinition {
         'd365Apps'                         = 'Managed'
         'data'                             = 'Managed'
         'dataJobs'                         = 'Managed'
+        'deploymentAssurance'              = 'Managed'
         'securityAssignments'              = 'Managed'
         'assets'                           = 'Managed'
         'classicPowerPagesSites'           = 'Managed'
@@ -86,6 +87,8 @@ function Get-SetupConfigurationOwnershipNestedDefinition {
         'cmrApps'                     = @('key', 'sourceNamePattern', 'displayName', 'deploymentMode', 'roleAssignments', 'connectionReferenceOverrides', 'appSettings', 'configurationFiles')
         'solutions.mappings'          = @('type', 'source', 'destination', 'buildCommand')
         'solutions.mappings.buildCommand' = @('name', 'executable', 'arguments', 'workingDirectory', 'parallel')
+        'deploymentAssurance'         = @('preflight', 'verification', 'backup')
+        'deploymentAssurance.backup'  = @('environments')
         'securityAssignments'         = @('securityRoles', 'columnSecurityProfiles', 'teamMemberships', 'excludeEnvironments', 'maxParallel')
         'securityAssignments.securityRoles' = @('mode', 'roleBusinessUnit', 'roles', 'principal')
         'securityAssignments.securityRoles.principal' = @('type', 'name', 'businessUnit', 'systemManaged')
@@ -472,6 +475,26 @@ function Get-SetupConfigurationOwnership {
                                 -Status 'Preserved' `
                                 -Description 'Unknown Fabric workspace property. Setup reports it and preserves it.'))
                 }
+            }
+        }
+    }
+
+    if ($Configuration.Contains('deploymentAssurance') -and $Configuration.deploymentAssurance -is [System.Collections.IDictionary]) {
+        $assurance = $Configuration.deploymentAssurance
+        foreach ($property in @($assurance.Keys | Sort-Object)) {
+            if ([string]$property -in $nested['deploymentAssurance']) { continue }
+            $records.Add((Get-SetupConfigurationOwnershipMember `
+                        -Path "deploymentAssurance.$property" `
+                        -Status 'Preserved' `
+                        -Description 'Unknown deployment assurance setting. Setup reports it and preserves it.'))
+        }
+        if ($assurance.Contains('backup') -and $assurance.backup -is [System.Collections.IDictionary]) {
+            foreach ($property in @($assurance.backup.Keys | Sort-Object)) {
+                if ([string]$property -in $nested['deploymentAssurance.backup']) { continue }
+                $records.Add((Get-SetupConfigurationOwnershipMember `
+                            -Path "deploymentAssurance.backup.$property" `
+                            -Status 'Preserved' `
+                            -Description 'Unknown deployment assurance backup setting. Setup reports it and preserves it.'))
             }
         }
     }
