@@ -290,6 +290,30 @@ Describe 'Playwright report summary' {
         Test-Path -LiteralPath $script:summaryPath | Should -BeFalse
     }
 
+    It 'summarizes JUnit results and failed tests for each stage' {
+        New-Item -ItemType Directory -Path (Join-Path $TestDrive 'playwright-report/preDeploy'), (Join-Path $TestDrive 'playwright-results/preDeploy') -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $TestDrive 'playwright-results/preDeploy/results.xml') -Value @'
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="1" errors="0" skipped="1" time="42.5">
+  <testsuite name="MDA" tests="3" failures="1" errors="0" skipped="1" time="42.5">
+    <testcase name="opens app" classname="MDA" time="2.0"><failure message="Expected title to match">Snapshot</failure></testcase>
+    <testcase name="records data" classname="MDA" time="1.0" />
+    <testcase name="edits data" classname="MDA" time="1.0"><skipped /></testcase>
+  </testsuite>
+</testsuites>
+'@
+
+        & $script:summaryScript -ReportDirectory 'playwright-report' -ArtifactName 'playwright-report'
+
+        $content = Get-Content -LiteralPath $script:summaryPath -Raw
+        $content | Should -Match '\| preDeploy \| Failed \| 3 \| 1 \| 1 \| 1 \| 42\.5s \|'
+        $content | Should -Match '### Failed tests'
+        $content | Should -Match 'MDA > opens app'
+        $content | Should -Match 'Expected title to match'
+        $content | Should -Match '`playwright-results` artifact'
+        $content | Should -Match 'preDeploy/index\.html'
+    }
+
     It 'writes nothing outside GitHub Actions' {
         $env:GITHUB_STEP_SUMMARY = ''
         New-Item -ItemType Directory -Path (Join-Path $TestDrive 'missing-standalone-report/standalone') -Force | Out-Null

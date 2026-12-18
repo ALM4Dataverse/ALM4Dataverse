@@ -311,7 +311,7 @@ function Get-SetupPlaywrightEnabledSecretVariableNames {
         [Parameter()][AllowNull()][object]$Configuration
     )
 
-    if ($null -eq $Configuration) { return @() }
+    if ($null -eq $Configuration) { return [string[]]@() }
     $enabled = $false
     $accounts = @()
     if ($Configuration -is [System.Collections.IDictionary]) {
@@ -323,8 +323,8 @@ function Get-SetupPlaywrightEnabledSecretVariableNames {
         if ($propertyNames -contains 'enabled') { $enabled = [bool]$Configuration.enabled }
         if ($propertyNames -contains 'accounts') { $accounts = @($Configuration.accounts) }
     }
-    if (-not $enabled) { return @() }
-    return @(Get-SetupPlaywrightSecretVariableNames -Accounts $accounts -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration))
+    if (-not $enabled) { return [string[]]@() }
+    return [string[]]@(Get-SetupPlaywrightSecretVariableNames -Accounts $accounts -Authentication (Get-SetupPlaywrightAuthentication -Configuration $Configuration))
 }
 
 function Get-SetupPlaywrightTargetEnvironments {
