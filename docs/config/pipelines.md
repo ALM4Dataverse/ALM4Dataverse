@@ -253,7 +253,8 @@ Both providers write a Markdown run summary for BUILD, EXPORT, IMPORT and DEPLOY
 with the result, target, build identity, artifacts or tags, and next action. COMPARE
 writes its environment comparison report as the summary. Warnings and errors use each
 provider's native annotations, and configuration dumps and debug details stay hidden
-unless debug logging is enabled.
+unless debug logging is enabled (`ALM_CI_DEBUG=true` for local runs, or the provider's
+own debug option).
 
 | Workflow | Trigger | Declared token permissions |
 | --- | --- | --- |

@@ -94,9 +94,13 @@ Describe 'CI output provider detection' {
 
         $messages | Should -Contain 'Build'
         $messages | Should -Contain '--- Step one ---'
-        $messages | Should -Contain '[debug] detail'
+        $messages | Should -Not -Contain '[debug] detail'
         $messages | Should -Contain 'ERROR: broken'
         Should -Invoke Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -eq 'careful' }
+
+        $env:ALM_CI_DEBUG = 'true'
+        Write-AlmCiDebug -Message 'detail'
+        $messages | Should -Contain '[debug] detail'
     }
 
     It 'publishes summaries to GitHub, Azure or an existing Markdown file' {
@@ -180,6 +184,8 @@ Describe 'CI output provider detection' {
         $env:TF_BUILD = 'True'
         Set-AlmCiSecret -Value 'plain-secret'
         $messages | Should -Contain '##vso[task.setsecret]plain-secret'
+        Set-AlmCiSecret -Value 'azure%secret'
+        $messages | Should -Contain '##vso[task.setsecret]azure%AZP25secret'
         $env:TF_BUILD = 'True'
         Add-AlmCiPath -Directory '/opt/tools'
         $messages | Should -Contain '##vso[task.prependpath]/opt/tools'

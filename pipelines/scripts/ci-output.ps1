@@ -132,6 +132,10 @@ function Write-AlmCiDebug {
     <#
     .SYNOPSIS
         Writes a diagnostic line that CI providers hide unless debug logging is on.
+    .DESCRIPTION
+        GitHub Actions and Azure Pipelines receive their native debug command so the
+        provider controls visibility. Local runs print nothing unless ALM_CI_DEBUG is
+        set to true or 1.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Message)
@@ -139,7 +143,12 @@ function Write-AlmCiDebug {
     switch (Get-AlmCiProvider) {
         'GitHub' { Write-Host "::debug::$(ConvertTo-AlmCiGitHubEscapedData -Text $Message)" }
         'AzureDevOps' { Write-Host "##[debug]$(ConvertTo-AlmCiAzureEscapedData -Text $Message)" }
-        default { Write-Host "[debug] $Message" }
+        default {
+            if ([string]::Equals([string]$env:ALM_CI_DEBUG, 'true', [System.StringComparison]::OrdinalIgnoreCase) -or
+                [string]::Equals([string]$env:ALM_CI_DEBUG, '1', [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Host "[debug] $Message"
+            }
+        }
     }
 }
 
@@ -304,6 +313,6 @@ function Set-AlmCiSecret {
         Write-Host "::add-mask::$($Value.Replace('%', '%25'))"
     }
     elseif ([string]::Equals([string]$env:TF_BUILD, 'True', [System.StringComparison]::OrdinalIgnoreCase)) {
-        Write-Host "##vso[task.setsecret]$Value"
+        Write-Host "##vso[task.setsecret]$(ConvertTo-AlmCiAzureEscapedData -Text $Value)"
     }
 }
