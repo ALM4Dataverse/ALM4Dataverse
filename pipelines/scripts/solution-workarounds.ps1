@@ -388,6 +388,7 @@ function Repair-AlmAgentFileAttachmentPackage {
 
         $outputArchive.Dispose()
         $outputArchive = $null
+        $outputStream.Dispose()
         $outputStream = $null
         $sourceArchive.Dispose()
         $sourceArchive = $null
