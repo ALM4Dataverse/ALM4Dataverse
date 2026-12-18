@@ -332,7 +332,7 @@ function Expand-BaselineArchive {
     }
 }
 
-function Test-BuildArtifactHasInfrastructureDependencies {
+function Test-BuildArtifactHasInfrastructureDependency {
     # Modules or Fabric workspaces need CLI lock switching before deployment. Read
     # bundled main and defaults tables so older packages without defaults still work.
     param([Parameter(Mandatory)][string]$BuildArtifactsPath)
@@ -360,7 +360,7 @@ function Test-BuildArtifactHasInfrastructureDependencies {
     return $false
 }
 
-function Restore-BuildInfrastructureDependencies {
+function Restore-BuildInfrastructureDependency {
     # Run the current shared installer from the selected artifact so its lock file
     # and configuration control infrastructure and Fabric CLI versions.
     param([Parameter(Mandatory)][string]$BuildArtifactsPath)
@@ -455,16 +455,16 @@ if ($null -eq $baseline) {
     return
 }
 
-$candidateHasInfrastructure = Test-BuildArtifactHasInfrastructureDependencies -BuildArtifactsPath $ArtifactsPath
+$candidateHasInfrastructure = Test-BuildArtifactHasInfrastructureDependency -BuildArtifactsPath $ArtifactsPath
 $baselineArtifactsPath = Join-Path $env:RUNNER_TEMP "alm4dataverse-baseline-$([guid]::NewGuid().ToString('N'))"
 # Use each package's bundled deployment implementation, but the caller's current
 # connection/dependencies. A baseline failure must stop before candidate deployment.
 try {
     $baselineReleaseTag = Resolve-BaselineReleaseTag -Baseline $baseline
     Save-BaselineReleaseAsset -ReleaseTag $baselineReleaseTag -DestinationPath $baselineArtifactsPath
-    $baselineHasInfrastructure = Test-BuildArtifactHasInfrastructureDependencies -BuildArtifactsPath $baselineArtifactsPath
+    $baselineHasInfrastructure = Test-BuildArtifactHasInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
     if ($baselineHasInfrastructure) {
-        Restore-BuildInfrastructureDependencies -BuildArtifactsPath $baselineArtifactsPath
+        Restore-BuildInfrastructureDependency -BuildArtifactsPath $baselineArtifactsPath
     }
 
     Write-Host "Deploying GitHub Release '$baselineReleaseTag' (BUILD run $($baseline.RunId)) to validation environment '$EnvironmentName'."
@@ -472,7 +472,7 @@ try {
 
     if ($baselineHasInfrastructure -and $candidateHasInfrastructure) {
         # Restore the candidate's CLI lock after deploying the baseline.
-        Restore-BuildInfrastructureDependencies -BuildArtifactsPath $ArtifactsPath
+        Restore-BuildInfrastructureDependency -BuildArtifactsPath $ArtifactsPath
     }
     Write-Host "Deploying candidate BUILD artifacts to validation environment '$EnvironmentName'."
     & (Join-Path $ArtifactsPath 'alm/pipelines/scripts/deploy.ps1') -ArtifactsPath $ArtifactsPath
