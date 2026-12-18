@@ -392,56 +392,215 @@ function Get-AlmFabricActiveParameterEnvironmentVariables {
     $environmentMappingKeys = @('replace_value', 'connection_id')
     $names = [System.Collections.Generic.List[string]]::new()
     $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $stack = [System.Collections.Generic.List[object]]::new()
+    $blockStack = [System.Collections.Generic.List[object]]::new()
+    $flowStack = [System.Collections.Generic.List[object]]::new()
     foreach ($line in @($Content -split '\r?\n')) {
-        if ([string]::IsNullOrWhiteSpace($line) -or $line -match '^\s*#') { continue }
-        $indent = ([regex]::Match($line, '^\s*')).Length
-        $trimmed = $line.Trim()
-        $lineIndent = $indent
-        if ($trimmed.StartsWith('- ')) {
-            $trimmed = $trimmed.Substring(2).TrimStart()
-            $lineIndent += 2
-        }
-        while ($stack.Count -gt 0 -and $stack[$stack.Count - 1].Indent -ge $lineIndent) {
-            $stack.RemoveAt($stack.Count - 1)
-        }
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $blockLineEnvironmentKey = ''
+        if ($flowStack.Count -eq 0) {
+            if ($line -match '^\s*#') { continue }
+            $indent = ([regex]::Match($line, '^\s*')).Length
+            $trimmed = $line.Trim()
+            $lineIndent = $indent
+            if ($trimmed.StartsWith('- ')) {
+                $trimmed = $trimmed.Substring(2).TrimStart()
+                $lineIndent += 2
+            }
+            while ($blockStack.Count -gt 0 -and $blockStack[$blockStack.Count - 1].Indent -ge $lineIndent) {
+                $blockStack.RemoveAt($blockStack.Count - 1)
+            }
 
-        $key = ''
-        $hasKey = $false
-        if ($trimmed -match '^(?<key>"[^"]*"|''[^'']*''|[^:#][^:]*?)\s*:\s*(?<value>.*)$') {
-            $hasKey = $true
-            $key = $Matches['key'].Trim().Trim('"').Trim("'")
-        }
-        $parentKey = if ($stack.Count -gt 0) { [string]$stack[$stack.Count - 1].Key } else { '' }
-        $isEnvironmentMapping = $hasKey -and ($parentKey -in $environmentMappingKeys)
-        $environmentKey = if ($isEnvironmentMapping) {
-            $key
-        }
-        else {
-            $ancestorKey = ''
-            for ($stackIndex = $stack.Count - 1; $stackIndex -ge 0; $stackIndex--) {
-                if ([bool]$stack[$stackIndex].IsEnvironmentMapping) {
-                    $ancestorKey = [string]$stack[$stackIndex].Key
-                    break
+            $key = ''
+            $hasKey = $false
+            if (-not $trimmed.StartsWith('{') -and -not $trimmed.StartsWith('[') -and
+                $trimmed -match '^(?<key>"[^"]*"|''[^'']*''|[^:#][^:]*?)\s*:\s*(?<value>.*)$') {
+                $hasKey = $true
+                $key = $Matches['key'].Trim().Trim('"').Trim("'")
+            }
+            $parentKey = if ($blockStack.Count -gt 0) { [string]$blockStack[$blockStack.Count - 1].Key } else { '' }
+            $isEnvironmentMapping = $hasKey -and ($parentKey -in $environmentMappingKeys)
+            if ($isEnvironmentMapping) {
+                $blockLineEnvironmentKey = $key
+            }
+            else {
+                for ($blockIndex = $blockStack.Count - 1; $blockIndex -ge 0; $blockIndex--) {
+                    if ([bool]$blockStack[$blockIndex].IsEnvironmentMapping) {
+                        $blockLineEnvironmentKey = [string]$blockStack[$blockIndex].Key
+                        break
+                    }
                 }
             }
-            $ancestorKey
-        }
-        $isActive = ($environmentKey -eq '') -or
-            ($environmentKey -ieq '_ALL_') -or
-            [string]::Equals($environmentKey, $EnvironmentName, [System.StringComparison]::Ordinal)
-        if ($isActive) {
-            foreach ($match in [regex]::Matches($line, '\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')) {
-                $name = $match.Groups['name'].Value
-                if ($seen.Add($name)) { $names.Add($name) }
+            if ($hasKey) {
+                $blockStack.Add([pscustomobject]@{
+                        Indent                = $lineIndent
+                        Key                   = $key
+                        IsEnvironmentMapping  = $isEnvironmentMapping
+                    })
             }
         }
-        if ($hasKey) {
-            $stack.Add([pscustomobject]@{
-                    Indent                = $lineIndent
-                    Key                   = $key
-                    IsEnvironmentMapping  = $isEnvironmentMapping
-                })
+
+        $charIndex = 0
+        $quoteCharacter = [char]0
+        while ($charIndex -lt $line.Length) {
+            $character = $line[$charIndex]
+            if ($quoteCharacter -ne [char]0) {
+                if ($quoteCharacter -eq [char]'"' -and $character -eq [char]'\') {
+                    if ($flowStack.Count -gt 0) {
+                        $topFlow = $flowStack[$flowStack.Count - 1]
+                        if ($topFlow.Kind -eq 'Map' -and $topFlow.InKey) {
+                            $null = $topFlow.KeyBuffer.Append($character)
+                            if ($charIndex + 1 -lt $line.Length) { $null = $topFlow.KeyBuffer.Append($line[$charIndex + 1]) }
+                        }
+                    }
+                    $charIndex += 2
+                    continue
+                }
+                if ($quoteCharacter -eq [char]'"' -and $character -eq [char]'"') {
+                    $quoteCharacter = [char]0
+                    $charIndex++
+                    continue
+                }
+                if ($quoteCharacter -eq [char]"'" -and $character -eq [char]"'") {
+                    if ($charIndex + 1 -lt $line.Length -and $line[$charIndex + 1] -eq [char]"'") {
+                        if ($flowStack.Count -gt 0) {
+                            $topFlow = $flowStack[$flowStack.Count - 1]
+                            if ($topFlow.Kind -eq 'Map' -and $topFlow.InKey) { $null = $topFlow.KeyBuffer.Append([char]"'") }
+                        }
+                        $charIndex += 2
+                        continue
+                    }
+                    $quoteCharacter = [char]0
+                    $charIndex++
+                    continue
+                }
+                if ($flowStack.Count -gt 0) {
+                    $topFlow = $flowStack[$flowStack.Count - 1]
+                    if ($topFlow.Kind -eq 'Map' -and $topFlow.InKey) { $null = $topFlow.KeyBuffer.Append($character) }
+                }
+            }
+            else {
+                if ($character -eq [char]'"' -or $character -eq [char]"'") {
+                    $quoteCharacter = $character
+                    $charIndex++
+                    continue
+                }
+                if ($character -eq [char]'#' -and ($charIndex -eq 0 -or [char]::IsWhiteSpace($line[$charIndex - 1]))) {
+                    break
+                }
+                if ($character -eq [char]'{' -or $character -eq [char]'[') {
+                    $parentFlow = if ($flowStack.Count -gt 0) { $flowStack[$flowStack.Count - 1] } else { $null }
+                    $inheritedEnvironmentKey = $blockLineEnvironmentKey
+                    if ($character -eq [char]'{') {
+                        $isEnvironmentMappingCollection = $false
+                        if ($null -ne $parentFlow) {
+                            if ($parentFlow.Kind -eq 'Map') {
+                                if ($parentFlow.IsEnvironmentMapping) {
+                                    $inheritedEnvironmentKey = if ($parentFlow.InKey) { '' } else { [string]$parentFlow.CurrentKey }
+                                }
+                                else {
+                                    $inheritedEnvironmentKey = [string]$parentFlow.InheritedEnvironmentKey
+                                    if (-not $parentFlow.InKey -and $parentFlow.CurrentKey -in $environmentMappingKeys) {
+                                        $isEnvironmentMappingCollection = $true
+                                    }
+                                }
+                            }
+                            else {
+                                $inheritedEnvironmentKey = [string]$parentFlow.InheritedEnvironmentKey
+                            }
+                        }
+                        elseif ($blockStack.Count -gt 0 -and [string]$blockStack[$blockStack.Count - 1].Key -in $environmentMappingKeys) {
+                            $isEnvironmentMappingCollection = $true
+                        }
+                        $flowStack.Add([pscustomobject]@{
+                                Kind                  = 'Map'
+                                IsEnvironmentMapping = $isEnvironmentMappingCollection
+                                InheritedEnvironmentKey = $inheritedEnvironmentKey
+                                InKey                 = $true
+                                KeyBuffer             = [System.Text.StringBuilder]::new()
+                                CurrentKey            = ''
+                            })
+                    }
+                    else {
+                        if ($null -ne $parentFlow) {
+                            if ($parentFlow.Kind -eq 'Map') {
+                                if ($parentFlow.IsEnvironmentMapping) {
+                                    $inheritedEnvironmentKey = if ($parentFlow.InKey) { '' } else { [string]$parentFlow.CurrentKey }
+                                }
+                                else {
+                                    $inheritedEnvironmentKey = [string]$parentFlow.InheritedEnvironmentKey
+                                }
+                            }
+                            else {
+                                $inheritedEnvironmentKey = [string]$parentFlow.InheritedEnvironmentKey
+                            }
+                        }
+                        $flowStack.Add([pscustomobject]@{
+                                Kind                  = 'Seq'
+                                InheritedEnvironmentKey = $inheritedEnvironmentKey
+                            })
+                    }
+                    $charIndex++
+                    continue
+                }
+                if (($character -eq [char]'}' -or $character -eq [char]']') -and $flowStack.Count -gt 0) {
+                    $flowStack.RemoveAt($flowStack.Count - 1)
+                    $charIndex++
+                    continue
+                }
+                if ($flowStack.Count -gt 0) {
+                    $topFlow = $flowStack[$flowStack.Count - 1]
+                    if ($topFlow.Kind -eq 'Map') {
+                        if ($character -eq [char]',') {
+                            $topFlow.InKey = $true
+                            $topFlow.CurrentKey = ''
+                            $null = $topFlow.KeyBuffer.Clear()
+                            $charIndex++
+                            continue
+                        }
+                        if ($topFlow.InKey -and $character -eq [char]':') {
+                            $topFlow.CurrentKey = ($topFlow.KeyBuffer.ToString()).Trim().Trim('"').Trim("'")
+                            $topFlow.InKey = $false
+                            $charIndex++
+                            continue
+                        }
+                        if ($topFlow.InKey) {
+                            $null = $topFlow.KeyBuffer.Append($character)
+                        }
+                    }
+                }
+            }
+
+            if ($character -eq [char]'$' -and $charIndex + 5 -le $line.Length -and
+                $line.Substring($charIndex, 5) -ceq '$ENV:') {
+                $match = [regex]::Match($line.Substring($charIndex), '^\$ENV:(?<name>[A-Za-z_][A-Za-z0-9_]*)')
+                if ($match.Success) {
+                    $environmentKey = $blockLineEnvironmentKey
+                    if ($flowStack.Count -gt 0) {
+                        $topFlow = $flowStack[$flowStack.Count - 1]
+                        if ($topFlow.Kind -eq 'Map') {
+                            if ($topFlow.IsEnvironmentMapping) {
+                                $environmentKey = if ($topFlow.InKey) { '' } else { [string]$topFlow.CurrentKey }
+                            }
+                            else {
+                                $environmentKey = [string]$topFlow.InheritedEnvironmentKey
+                            }
+                        }
+                        else {
+                            $environmentKey = [string]$topFlow.InheritedEnvironmentKey
+                        }
+                    }
+                    $isActive = ($environmentKey -eq '') -or
+                        ($environmentKey -ieq '_ALL_') -or
+                        [string]::Equals($environmentKey, $EnvironmentName, [System.StringComparison]::Ordinal)
+                    if ($isActive) {
+                        $name = $match.Groups['name'].Value
+                        if ($seen.Add($name)) { $names.Add($name) }
+                    }
+                    $charIndex += $match.Length
+                    continue
+                }
+            }
+            $charIndex++
         }
     }
     return [string[]]@($names.ToArray())
